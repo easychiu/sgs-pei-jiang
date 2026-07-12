@@ -381,13 +381,21 @@ function backToMatchmaking() {
 async function load() {
   const j = u => fetch(u).then(r => r.json()).catch(() => []);
   const jo = u => fetch(u).then(r => r.json()).catch(() => ({}));
-  const [g, t, bs, bo, eq, sm, to, esrc, ratings] = await Promise.all([
+  const [g, t, bs, bo, eq, sm, to, esrc, ratings, co] = await Promise.all([
     fetch("data/generals.json").then(r => r.json()),
     fetch("data/tactics_parsed.json").then(r => r.json()),
     j("data/bingshu_parsed.json"), j("data/bonds_parsed.json"), j("data/equips_parsed.json"),
     jo("data/season_modifiers.json"), jo("data/tech_options.json"), jo("data/equips_effects_source.json"),
-    jo("data/ratings.json")]);                                 // 批51: 聯賽評分, 缺檔時 jo() 已 catch 回傳{}, 優雅降級
+    jo("data/ratings.json"),
+    jo("data/co_wushuang.json")]);                              // 無雙(CO)疊加檔: 獨立檔案, 缺檔時jo()已catch回傳{}, 優雅降級
   if (ratings && ratings.generals) RATINGS = ratings.generals;  // 保持null=未載入, 供顯示層判斷是否畫徽章
+  // 無雙(CO)系列疊加: 併入 generals/tactics/bonds 三個來源陣列後, 沿用下方既有 buildPool/
+  // TAC_*/RAW 建構邏輯(比照現有三檔schema, 見 docs/data/co_wushuang.json 結構), 不需另開
+  // 一套POOL/TAC_DATA合併機制。三個子陣列缺一均以Array.isArray防禦, co本身缺檔時co={}
+  // (jo已catch), 三個if均不成立, 等同未疊加、不影響既有資料。
+  if (co && Array.isArray(co.generals)) g.push(...co.generals);
+  if (co && Array.isArray(co.tactics)) t.push(...co.tactics);
+  if (co && Array.isArray(co.bonds)) bo.push(...co.bonds);
   g.forEach(x => RAW[x.name] = x);
   TECH_OPTIONS = to;
   t.forEach(x => {                                            // 分級/分類/可裝備 皆取自戰法資料(quality/cat/src)
@@ -769,7 +777,11 @@ function renderTacDex() {
   $("#tacDexCount").textContent = `共 ${names.length} 個戰法`;
   $("#tacDexGrid").innerHTML = names.map(n => {
     const tier = tacTier(n), badge = tier ? `<span class="tier t${tier}">${tier}</span>` : "";
-    const full = tacSummary(n, true);
+    // 無雙(CO)疊加: 有 effectText(完整官方本文, 見 docs/data/co_wushuang.json)者優先顯示本文,
+    // 供user逐字勘誤——現行tacSummary只吐得出「+0%/99回合」這類結構化摘要, 無法核對原文用字。
+    // 未來其他戰法若也補上effectText, 同樣自動走本文顯示分支(非CO專屬判斷, 純看欄位是否存在)。
+    const srcT = TAC_DATA[n];
+    const full = (srcT && srcT.effectText) ? escHtml(srcT.effectText) : tacSummary(n, true);
     return `<div class="tacdex-card">
       <div class="tacdex-card-head">${badge}<b class="gold2">${n}</b><span class="tacdex-card-cat">${tacCat(n)}</span></div>
       <div class="tacdex-card-eff">${full || "（無可顯示效果摘要）"}</div>
