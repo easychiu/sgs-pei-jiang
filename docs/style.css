@@ -269,3 +269,37 @@ footer{text-align:center;color:#7a6b50;font-size:12px;padding:20px;
   border-top:1px solid var(--line)}
 @media(max-width:620px){.teams{flex-direction:column}.vs{transform:rotate(90deg)}
   .detail img{width:100%}}
+
+/* 需求2: 儲存配對的隊伍(存檔/載入列, 位於配將模擬頁季選下方) */
+.pair-bar{text-align:center;margin-bottom:14px;display:flex;flex-wrap:wrap;
+  gap:10px;align-items:center;justify-content:center}
+.pair-bar button{font-family:inherit;font-size:13px;border-radius:6px;padding:7px 14px;
+  cursor:pointer;background:#241a10;color:var(--gold2);border:1px solid var(--gold)}
+.pair-bar button:hover{background:#2a2212;filter:brightness(1.15)}
+.pair-load-group{display:inline-flex;align-items:center;gap:6px}
+.pair-load-group select{background:#2a2018;color:var(--ink);border:1px solid var(--line);
+  padding:7px 8px;border-radius:6px;font-family:inherit;font-size:13px;max-width:220px}
+#pairDelBtn{border-color:var(--line);color:#c98a8a}
+#pairDelBtn:hover{border-color:var(--red);background:#2a1414}
+
+/* 需求3: 模擬結果/推演明細 返回配將設定頁 按鈕 */
+.back-btn{font-family:inherit;font-size:14px;border-radius:6px;padding:8px 16px;cursor:pointer;
+  background:#2a2018;color:var(--gold2);border:1px solid var(--gold)}
+.back-btn:hover{background:#2a2212;filter:brightness(1.15)}
+
+/* 需求1: 戰法列表(圖鑑) */
+#tacDexSearch{width:100%;max-width:340px;display:block;margin:0 auto 14px;padding:11px;
+  background:#2a2018;color:var(--ink);border:1px solid var(--line);border-radius:8px;
+  font-size:15px;font-family:inherit}
+.tacdex-filters{display:flex;flex-direction:column;gap:8px;align-items:center;margin-bottom:12px}
+.tacdex-filter-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.tacdex-filter-label{color:#9a8b6a;font-size:13px}
+.tacdex-count{text-align:center;color:#8a7c5c;font-size:12px;margin-bottom:10px}
+.tacdex-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.tacdex-card{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tacdex-card-head{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.tacdex-card-head b{font-size:15px}
+.tacdex-card-cat{margin-left:auto;font-size:11px;color:#9a8b6a;border:1px solid var(--line);
+  border-radius:8px;padding:1px 8px}
+.tacdex-card-eff{font-size:12.5px;color:#cdbf9c;line-height:1.6}
+.tacdex-empty{text-align:center;padding:20px;grid-column:1/-1}

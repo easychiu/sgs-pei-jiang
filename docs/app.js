@@ -4,6 +4,14 @@ let TAC_TYPE = {}, TAC_KIND = {};             // 戰法名→引擎type / 名→
 let NONEQUIP = new Set();                      // 不可裝備(自帶INNATE / 內政INTERNAL),戰法選單一律排除
 let TAC_TIER = {};                            // 戰法名→品質階 S/A/B
 let TAC_DATA = {};                            // 戰法名→完整解析物件(coef/rate/n/effects/_est), 供效果摘要生成
+let TAC_LIST = [];                            // 需求1: 戰法列表資料源(tactics_parsed.json原始物件陣列, 已排除EXCLUDED_TACTICS)
+// 需求4(UI四項, app.js層): 戰法列表/選單一律不得列出的名單, 集中管理於此一個 Set——目前
+// root data(tactics_parsed.json)已將三軍之眾標為 type:"none"(資料層修正, 由資料維護者處理,
+// 非本檔改動), load()內既有的「type:"none"併入EXCLUDED_TACTICS」邏輯已能自動涵蓋它; 這裡
+// 仍保留具名的"三軍之眾"字面量作 defense-in-depth(若資料層未來又回歸誤植, 這裡不受影響)。
+// 本常數只服務 app.js 自己的戰法列表/選單渲染, 不跨檔案匯出——matchmaker.js 的傳承戰法指派
+// 邏輯由資料維護者另行處理(該檔本次未改動, 見 git diff)。
+const EXCLUDED_TACTICS = new Set(["三軍之眾"]);
 let EQUIP_SRC = {};                           // 特技名→原文效果說明(equips_effects_source.json)
 let RATINGS = null;                           // 批51: 武將名→{winRate,tier,rank,teams,...}(data/ratings.json), 缺失時維持null優雅降級
 const FACBG = { "魏": "var(--魏)", "蜀": "var(--蜀)", "吳": "var(--吳)", "群": "var(--群)" };
@@ -271,6 +279,103 @@ function applyPreset(key) {                  // 套用預設隊到敵方(B): 三
   $("#simResult").classList.add("hidden");
 }
 
+// ---- 需求2: 儲存配對的隊伍(localStorage) ----
+// 快照涵蓋 user 明確指定的六項 A+B 狀態: teams(選將)/inhsel(傳承)/bsel(兵書)/eqsel(裝備)/
+// builds(養成)/troops(兵種)。多組可存, 以「名稱」為鍵(同名視為覆蓋, 覆蓋前 confirm)。
+const PAIR_SAVE_KEY = "sgsSavedPairs_v1";
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function loadSavedPairs() {
+  try { const v = JSON.parse(localStorage.getItem(PAIR_SAVE_KEY) || "[]"); return Array.isArray(v) ? v : []; }
+  catch { return []; }
+}
+function writeSavedPairs(list) {
+  try { localStorage.setItem(PAIR_SAVE_KEY, JSON.stringify(list)); return true; }
+  catch (e) { alert("儲存失敗（瀏覽器儲存空間已滿或處於隱私模式）：" + e.message); return false; }
+}
+function snapshotSide(side) {
+  return {
+    teams: teams[side].slice(),
+    inhsel: inhsel[side].map(a => (a || []).slice()),
+    bsel: bsel[side].map(x => x ? JSON.parse(JSON.stringify(x)) : null),
+    eqsel: eqsel[side].map(x => JSON.parse(JSON.stringify(x || {}))),
+    builds: builds[side].map(x => x ? JSON.parse(JSON.stringify(x)) : null),
+    troops: troops[side] || "",
+  };
+}
+function applySideSnapshot(side, s) {
+  if (!s) return;
+  const pad3 = (arr, mk) => { const a = (arr || []).slice(0, 3); while (a.length < 3) a.push(mk()); return a; };
+  teams[side] = pad3(s.teams, () => null);
+  inhsel[side] = pad3(s.inhsel, () => []).map(a => (a || []).slice());
+  bsel[side] = pad3(s.bsel, () => null);
+  eqsel[side] = pad3(s.eqsel, () => ({})).map(x => x || {});
+  builds[side] = pad3(s.builds, () => null);
+  troops[side] = s.troops || "";
+  const sel = document.querySelector(`.troop[data-side="${side}"]`);
+  if (sel) sel.value = troops[side] || "";
+}
+function defaultPairName() {
+  const a = teams.A.filter(Boolean)[0] || "我方", b = teams.B.filter(Boolean)[0] || "敵方";
+  return `${a} vs ${b}`;
+}
+function savePairPrompt() {
+  if (!teams.A.some(Boolean) || !teams.B.some(Boolean)) { alert("兩邊各至少放 1 名武將才能儲存配對"); return; }
+  const name = prompt("為這組配對命名：", defaultPairName());
+  if (name === null) return;                       // 使用者取消
+  const trimmed = name.trim();
+  if (!trimmed) { alert("名稱不可空白"); return; }
+  const list = loadSavedPairs();
+  const idx = list.findIndex(p => p.name === trimmed);
+  if (idx >= 0 && !confirm(`已存在同名配對「${trimmed}」，要覆蓋嗎？`)) return;
+  const entry = { name: trimmed, ts: Date.now(), A: snapshotSide("A"), B: snapshotSide("B") };
+  if (idx >= 0) list[idx] = entry; else list.push(entry);
+  if (!writeSavedPairs(list)) return;
+  refreshPairSelect();
+  $("#pairLoadSelect").value = String(idx >= 0 ? idx : list.length - 1);
+  alert(`已儲存配對「${trimmed}」`);
+}
+function refreshPairSelect() {
+  const list = loadSavedPairs();
+  const sel = $("#pairLoadSelect");
+  sel.innerHTML = list.length
+    ? list.map((p, i) => `<option value="${i}">${escHtml(p.name)}</option>`).join("")
+    : `<option value="">（尚無已存配對）</option>`;
+}
+function loadPairSelected() {
+  const list = loadSavedPairs();
+  const sel = $("#pairLoadSelect");
+  const entry = list[+sel.value];
+  if (!entry) { alert("請先儲存或選擇一組已存配對"); return; }
+  applySideSnapshot("A", entry.A);
+  applySideSnapshot("B", entry.B);
+  renderSlots("A"); renderSlots("B");
+  $("#simResult").classList.add("hidden");
+  document.querySelector('.tab[data-tab="sim"]').click();
+  const missing = [...teams.A, ...teams.B].filter(n => n && !POOL[n]);
+  alert(missing.length
+    ? `已載入配對「${entry.name}」，但下列武將資料已異動、暫時顯示空位：${missing.join("、")}`
+    : `已載入配對「${entry.name}」`);
+}
+function deletePairSelected() {
+  const list = loadSavedPairs();
+  const sel = $("#pairLoadSelect");
+  const idx = +sel.value;
+  const entry = list[idx];
+  if (!entry) return;
+  if (!confirm(`刪除已存配對「${entry.name}」？`)) return;
+  list.splice(idx, 1);
+  writeSavedPairs(list);
+  refreshPairSelect();
+}
+
+// ---- 需求3: 模擬/推演明細結束後返回配將設定頁(不清空目前隊伍配置) ----
+function backToMatchmaking() {
+  closeModal();                                     // 若由推演明細(modal)呼叫: 關閉覆蓋層, 底下配將頁本就未被清空
+  document.querySelector('.tab[data-tab="sim"]').click();
+  const teamsEl = document.querySelector('.teams');
+  if (teamsEl) teamsEl.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 async function load() {
   const j = u => fetch(u).then(r => r.json()).catch(() => []);
   const jo = u => fetch(u).then(r => r.json()).catch(() => ({}));
@@ -288,6 +393,7 @@ async function load() {
     if (x.quality) TAC_TIER[x.nameZh] = x.quality;
     if (x.cat) TAC_KIND[x.nameZh] = x.cat;
     if (x.src === "INNATE" || x.cat === "INTERNAL") NONEQUIP.add(x.nameZh);   // 自帶/內政 不列入戰法選單
+    if (x.type === "none") EXCLUDED_TACTICS.add(x.nameZh);    // 需求4: 幽靈/內政戰法併入集中排除名單(三軍之眾已由matchmaker.js預先放入同一個Set)
     TAC_DATA[x.nameZh] = x;                                   // 完整解析物件(供效果摘要生成)
   });
   ["武器特技", "防具特技", "坐騎特技", "寶物特技", "通用屬性加成類"].forEach(cat => {
@@ -295,7 +401,8 @@ async function load() {
   });
   SEASON_MODS = sm;
   POOL = SGZ.buildPool(g, t, bs, bo, eq, sm).POOL;
-  TACTIC_NAMES = t.filter(x => x.type !== "none").map(x => x.nameZh).sort((a, b) => a.localeCompare(b));
+  TACTIC_NAMES = t.filter(x => !EXCLUDED_TACTICS.has(x.nameZh)).map(x => x.nameZh).sort((a, b) => a.localeCompare(b));   // 需求4: 統一經EXCLUDED_TACTICS過濾(涵蓋type:none與三軍之眾), 取代原本單看type!=="none"
+  TAC_LIST = t.filter(x => !EXCLUDED_TACTICS.has(x.nameZh));  // 需求1: 戰法列表資料源
   const sc = await j("data/scenarios.json");                  // 賽季(資訊性)
   if (sc.length) {
     const ss = $("#season");
@@ -310,7 +417,7 @@ async function load() {
     };
     ss.onchange = showSeason; showSeason();
   }
-  $("#stat").textContent = `${Object.keys(POOL).length} 武將 · ${t.filter(x => x.type !== "none").length} 戰法`;
+  $("#stat").textContent = `${Object.keys(POOL).length} 武將 · ${TAC_LIST.length} 戰法`;
   initTabs();
   ["A", "B"].forEach(s => {
     const sel = document.querySelector(`.troop[data-side="${s}"]`);
@@ -335,6 +442,15 @@ async function load() {
   $("#runAi").onclick = runAiMatch;
   $("#dexSearch").oninput = renderDex;
   $("#modal").onclick = e => { if (e.target.id === "modal") closeModal(); };
+  // 需求2: 存隊伍(儲存/載入配對) — localStorage 讀寫皆在 refreshPairSelect/savePairPrompt/loadPairSelected 內完成
+  $("#pairSaveBtn").onclick = savePairPrompt;
+  $("#pairLoadBtn").onclick = loadPairSelected;
+  $("#pairDelBtn").onclick = deletePairSelected;
+  refreshPairSelect();
+  // 需求1: 戰法列表(圖鑑分頁)
+  $("#tacDexSearch").oninput = renderTacDex;
+  renderTacDexChips();
+  renderTacDex();
   renderDex();
 }
 function initTabs() {
@@ -411,7 +527,9 @@ function runSim() {
     <div class="b" style="width:${r.winB * 100}%">${pct(r.winB)}%</div></div>
     <div>我方[${ta}兵] <b class="gold">${pct(r.winA)}%</b> 勝　·　敵方[${tb}兵] <b class="gold">${pct(r.winB)}%</b> 勝　·　平均 ${r.rounds} 回合</div>
     ${r.killA != null ? `<div style="font-size:13px;color:#b8a987;margin-top:4px">我方 殲滅${pct(r.killA)}%＋判定${pct(r.judgeA)}%　·　敵方 殲滅${pct(r.killB)}%＋判定${pct(r.judgeB)}%　<span style="color:#8a7c5c">(判定=8回合打滿按剩餘兵力)</span></div>` : ""}
-    <div style="font-size:13px;color:#9a8b6a;margin-top:6px">${A.join("／")}　vs　${B.join("／")}</div>`;
+    <div style="font-size:13px;color:#9a8b6a;margin-top:6px">${A.join("／")}　vs　${B.join("／")}</div>
+    <div style="margin-top:12px"><button id="backToMM" class="back-btn">← 返回配將</button></div>`;
+  $("#backToMM").onclick = backToMatchmaking;
 }
 
 function openTrace() {                                         // 推演明細: 跑一場並顯示「遊戲式」逐回合戰報
@@ -476,10 +594,12 @@ function openTrace() {                                         // 推演明細: 
           <div class="tr-main">${broadcastHtml}${segsHtml}${(!broadcastHtml && !segsHtml) ? `<div class="logln" style="color:#8a7c5c">（此回合無事件）</div>` : ""}</div>
         </div>`;
     }
-    box.innerHTML = `<h2 class="gold">📜 推演明細　<small style="color:#b8a987">${winTxt}</small></h2>
+    box.innerHTML = `<div style="text-align:right;margin-bottom:8px"><button id="trBack" class="back-btn">← 返回配將</button></div>
+      <h2 class="gold">📜 推演明細　<small style="color:#b8a987">${winTxt}</small></h2>
       <div id="trTabs" class="catchips" style="margin:6px 0"></div>
       ${bodyHtml}
       <div id="trStatPop" class="tr-statpop hidden"></div>`;
+    $("#trBack").onclick = backToMatchmaking;       // 需求3: 推演明細(modal覆蓋整頁)返回配將設定頁, 不清空隊伍配置
     $("#trTabs").innerHTML = tabs.map((t, i) => `<button class="catchip${i === cur ? " on" : ""}" data-i="${i}">${t}</button>`).join("");
     $("#trTabs").querySelectorAll(".catchip").forEach(b => b.onclick = () => { cur = +b.dataset.i; render(); });
     if (!isStructured || !segs.length) return;
@@ -626,6 +746,34 @@ function renderAiResults(anchor, top, gauntlet) {
   });
 }
 
+// ---- 需求1: 戰法列表(圖鑑分頁) — 讀 TAC_LIST(已排除 EXCLUDED_TACTICS, 見 load()), 可搜尋+依品質/類型篩選 ----
+let tacDexType = "全部", tacDexTier = "全部";
+const TAC_DEX_TIERS = ["全部", "S", "A", "B"];
+function renderTacDexChips() {
+  const typeBox = $("#tacDexTypeChips");
+  typeBox.innerHTML = TAC_CHIPS.map(c => `<button class="catchip${c === tacDexType ? " on" : ""}" data-c="${c}">${c}</button>`).join("");
+  typeBox.querySelectorAll(".catchip").forEach(b => b.onclick = () => { tacDexType = b.dataset.c; renderTacDexChips(); renderTacDex(); });
+  const tierBox = $("#tacDexTierChips");
+  tierBox.innerHTML = TAC_DEX_TIERS.map(c => `<button class="catchip${c === tacDexTier ? " on" : ""}" data-c="${c}">${c}</button>`).join("");
+  tierBox.querySelectorAll(".catchip").forEach(b => b.onclick = () => { tacDexTier = b.dataset.c; renderTacDexChips(); renderTacDex(); });
+}
+function renderTacDex() {
+  const q = ($("#tacDexSearch").value || "").trim();
+  const names = TAC_LIST.map(x => x.nameZh)
+    .filter(n => !q || n.includes(q))
+    .filter(n => tacDexType === "全部" || tacCat(n) === tacDexType)
+    .filter(n => tacDexTier === "全部" || tacTier(n) === tacDexTier)
+    .sort((a, b) => (TIER_RANK[tacTier(a)] ?? 9) - (TIER_RANK[tacTier(b)] ?? 9) || a.localeCompare(b));
+  $("#tacDexCount").textContent = `共 ${names.length} 個戰法`;
+  $("#tacDexGrid").innerHTML = names.map(n => {
+    const tier = tacTier(n), badge = tier ? `<span class="tier t${tier}">${tier}</span>` : "";
+    const full = tacSummary(n, true);
+    return `<div class="tacdex-card">
+      <div class="tacdex-card-head">${badge}<b class="gold2">${n}</b><span class="tacdex-card-cat">${tacCat(n)}</span></div>
+      <div class="tacdex-card-eff">${full || "（無可顯示效果摘要）"}</div>
+    </div>`;
+  }).join("") || `<div class="sub tacdex-empty">無符合條件的戰法</div>`;
+}
 function renderDex() {
   const q = ($("#dexSearch").value || "").trim();
   const names = Object.keys(POOL).filter(n => !q || n.includes(q))

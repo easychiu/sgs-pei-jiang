@@ -15,6 +15,7 @@
     <button class="tab" data-tab="rec">自動推薦</button>
     <button class="tab" data-tab="ai">AI配將</button>
     <button class="tab" data-tab="dex">武將圖鑑</button>
+    <button class="tab" data-tab="tacdex">戰法列表</button>
   </nav>
 </header>
 
@@ -22,6 +23,14 @@
   <!-- 配將模擬 -->
   <section id="sim" class="panel active">
     <div class="season-bar">賽季 <select id="season"></select><span id="seasonInfo"></span></div>
+    <div class="pair-bar">
+      <button id="pairSaveBtn" title="把目前雙方陣容(選將/傳承/兵書/裝備/養成/兵種)存成一組命名快照">💾 儲存此配對</button>
+      <span class="pair-load-group">
+        <select id="pairLoadSelect"></select>
+        <button id="pairLoadBtn">載入</button>
+        <button id="pairDelBtn" title="刪除已存配對">🗑</button>
+      </span>
+    </div>
     <div class="teams">
       <div class="team" data-side="A"><h2>我方</h2>
         <div class="troop-sel">兵種 <select class="troop" data-side="A"></select>
@@ -83,6 +92,17 @@
   <section id="dex" class="panel">
     <input id="dexSearch" placeholder="搜尋武將…" autocomplete="off">
     <div id="dexGrid" class="grid"></div>
+  </section>
+
+  <!-- 戰法列表: 需求1, 列出所有可用戰法(已排除EXCLUDED_TACTICS, 如三軍之眾), 可搜尋/依品質/類型篩選 -->
+  <section id="tacdex" class="panel">
+    <input id="tacDexSearch" placeholder="搜尋戰法…" autocomplete="off">
+    <div class="tacdex-filters">
+      <div class="tacdex-filter-row"><span class="tacdex-filter-label">品質</span><div id="tacDexTierChips" class="catchips"></div></div>
+      <div class="tacdex-filter-row"><span class="tacdex-filter-label">類型</span><div id="tacDexTypeChips" class="catchips"></div></div>
+    </div>
+    <div id="tacDexCount" class="tacdex-count"></div>
+    <div id="tacDexGrid" class="tacdex-grid"></div>
   </section>
 </main>
 
