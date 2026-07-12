@@ -12,6 +12,8 @@ let TAC_LIST = [];                            // 需求1: 戰法列表資料源(
 // 本常數只服務 app.js 自己的戰法列表/選單渲染, 不跨檔案匯出——matchmaker.js 的傳承戰法指派
 // 邏輯由資料維護者另行處理(該檔本次未改動, 見 git diff)。
 const EXCLUDED_TACTICS = new Set(["三軍之眾"]);
+// 批56: 內政將(不上陣戰鬥)——單一來源取自 matchmaker.js 的清單, 選卡/選將清單一律排除。
+const INTERNAL_GENERALS = (typeof Matchmaker !== "undefined" && Matchmaker.INTERNAL_GENERALS) || new Set();
 let EQUIP_SRC = {};                           // 特技名→原文效果說明(equips_effects_source.json)
 let RATINGS = null;                           // 批51: 武將名→{winRate,tier,rank,teams,...}(data/ratings.json), 缺失時維持null優雅降級
 const FACBG = { "魏": "var(--魏)", "蜀": "var(--蜀)", "吳": "var(--吳)", "群": "var(--群)" };
@@ -438,7 +440,7 @@ async function load() {
   $("#optimize").onclick = optimizeTeam;
   $("#clearSim").onclick = () => { for (const s of ["A", "B"]) { teams[s] = [null, null, null]; bsel[s] = [null, null, null]; eqsel[s] = [{}, {}, {}]; builds[s] = [null, null, null]; inhsel[s] = [[], [], []]; } renderSlots("A"); renderSlots("B"); $("#simResult").classList.add("hidden"); };
   $("#runRec").onclick = runRec;
-  $("#aiAnchorList").innerHTML = Object.keys(POOL).sort((a, b) => (RAW[b].stars || 0) - (RAW[a].stars || 0)).map(n => `<option value="${n}">`).join("");
+  $("#aiAnchorList").innerHTML = Object.keys(POOL).filter(n => !INTERNAL_GENERALS.has(n)).sort((a, b) => (RAW[b].stars || 0) - (RAW[a].stars || 0)).map(n => `<option value="${n}">`).join("");
   $("#runAi").onclick = runAiMatch;
   $("#dexSearch").oninput = renderDex;
   $("#modal").onclick = e => { if (e.target.id === "modal") closeModal(); };
@@ -791,7 +793,7 @@ function renderDex() {
 }
 
 function openPicker(side, idx) {
-  const names = Object.keys(POOL).sort((a, b) => (RAW[b].stars || 0) - (RAW[a].stars || 0));
+  const names = Object.keys(POOL).filter(n => !INTERNAL_GENERALS.has(n)).sort((a, b) => (RAW[b].stars || 0) - (RAW[a].stars || 0));
   const box = $("#modal .modal-box");
   box.innerHTML = `<h2 class="gold">選擇武將（${side === "A" ? "我方" : "敵方"}）</h2>
     <input id="pickSearch" placeholder="搜尋…" style="width:100%;padding:9px;margin:8px 0;background:#2a2018;color:var(--ink);border:1px solid var(--line);border-radius:6px">

@@ -224,9 +224,13 @@
   // ---- 批53 A-1: 「M為核心」路徑 —— 沿用批48-49既有邏輯, 角色互補湊隊友(anchor固定在
   // team[0], 之後 stage2/stage3 的 leaderPermutations 仍會依語意重新排列主將, 這裡的順序
   // 只是候選生成階段的暫定順序)。----
+  // 批56: 內政將排除清單(user提供的5星內政名鑑, 2026-07-12)。資料庫無「內政/武將」欄位,
+  // 且數值/戰法/兵書皆無法乾淨區分(戰鬥輔助如荀彧/甄姬/大小喬數值像文官、貂蟬等真戰鬥將反而
+  // 資料雙缺), 故採 user 權威名單。這些將不上陣戰鬥, 從配將器候選池與選卡清單排除。
+  const INTERNAL_GENERALS = new Set(["荀彧", "蔡邕", "蔣琬", "曹丕", "大喬", "司馬徽", "小喬", "張紘", "張昭", "馬鈞", "陳群", "曹植", "甄姬"]);
   function stage1Heuristic(POOL, BONDS, anchorName, { limit = 250 } = {}) {
     const anchor = POOL[anchorName];
-    const names = Object.keys(POOL).filter(n => n !== anchorName);
+    const names = Object.keys(POOL).filter(n => n !== anchorName && !INTERNAL_GENERALS.has(n));
     const anchorBase = baseOf(anchorName);
     const candidates = [];
     for (let i = 0; i < names.length; i++) {
@@ -282,7 +286,7 @@
     const candidates = [];
     const dedupe = new Set();
     for (const seed of seeds) {
-      const squad = seed.team.filter(n => POOL[n]);       // 防禦: 種子隊含資料池已無的武將(理論上不會, 保守過濾)
+      const squad = seed.team.filter(n => POOL[n] && !INTERNAL_GENERALS.has(n));   // 防禦: 濾掉資料池已無/內政將(含內政的種子隊會因length!=3被跳過)
       if (squad.length !== 3) continue;
       const bases = squad.map(baseOf);
       if (bases.includes(anchorBase)) continue;            // M自己(或其SP/本體)已在此強核, 跳過(頂替自己無意義)
@@ -715,6 +719,8 @@
     stage1Guest, seedSquadsFromRatings,
     // 批54: 強天梯, 供 league.js/驗證腳本直接檢視組成或重跑診斷
     buildRatingsGauntlet, seedGauntletTeamsFromRatings,
+    // 批56: 內政將排除清單, 供 app.js 選卡清單/選將器同步排除(單一來源避免漂移)
+    INTERNAL_GENERALS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = root.Matchmaker;
 })(typeof window !== "undefined" ? window : globalThis);
