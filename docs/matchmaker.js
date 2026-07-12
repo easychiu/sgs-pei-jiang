@@ -423,7 +423,9 @@
     for (const n of names) {
       const g = POOL[n];
       if (withBingshu) {
-        const cat = (g.bingshuOptions ? Object.keys(g.bingshuOptions)[0] : (g.bingshuCats || [])[0]) || null;
+        // 批56: 空 bingshuOptions({}) 也要 fallback 到 bingshuCats —— 否則 Object.keys({})[0]=undefined
+        // 導致該將完全配不到兵書(如華佗), 與遊戲「每個上陣武將都有兵書」不符(base sim 失真)。
+        const cat = ((g.bingshuOptions && Object.keys(g.bingshuOptions).length) ? Object.keys(g.bingshuOptions)[0] : (g.bingshuCats || [])[0]) || null;
         let main = null, subs = [];
         if (cat && g.bingshuOptions && g.bingshuOptions[cat]) {
           main = (g.bingshuOptions[cat].primary || [])[0] ? cat + "·" + g.bingshuOptions[cat].primary[0] : null;
