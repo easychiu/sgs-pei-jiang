@@ -481,6 +481,14 @@
   // 傳承)沒有 type:"active" 戰法時排除; (4) ifLeaderIs 指名武將不在隊上時降檔(排到候選池
   // 最後, 除非其 base 段本身仍勝過其他選項才會被選中——用「附加惰性排序鍵」而非直接排除,
   // 因為 base 段仍可能生效, 只是「統領增益」這塊機會成本高)。
+  // 批56: 傳承戰法「合理配置」—— 每個武將依自身定位挑合適戰法(取代舊版全域品質階貪心:
+  // 那讓每支隊伍都搶同一批高階戰法, 造成「所有隊伍同位置拿到一模一樣的戰法、完全不看是誰」
+  // ——user反映「後兩將亂配、怎麼配都同一個」的根因)。fit 依「武將」算, 故不同武將自然拿到
+  // 不同且合適的戰法。fit 訊號: (1)學派匹配——傷害戰法要合武將主攻屬性(force≥intel=主武, 配
+  // phys戰法; 反之配intel), 錯配(如智力謀士配物理突擊)=最典型的「配的奇怪」故重罰; (2)角色
+  // 相符——戰法角色與武將自帶戰法角色重疊(輸出將配輸出/增傷、控制將配控制、治療將配治療…);
+  // (3)ifLeaderIs指名不在隊=吃不到統領增益故降分。品質階(S/A/B)只作「同 fit 時」的決定性
+  // tie-break, 不主導排序(user: 不准用技能加權分數當評分依據)。
   function pickInheritTactics(POOL, TAC_DATA, TAC_TIER, NONEQUIP, team, troop, teamFactions) {
     const tierRank = { S: 0, A: 1, B: 2 };
     const factions = teamFactions || team.map(n => POOL[n] && POOL[n].faction);
@@ -488,14 +496,21 @@
     const pool = names.map(nm => ({ nm, t: TAC_DATA[nm], tier: TAC_TIER[nm] || "C" }))
       .filter(x => x.t && x.t.type !== "none")
       .filter(x => !(x.t.teamGate && !teamGateOkLocal(x.t.teamGate, factions)))     // (1) teamGate 不滿足整條排除
-      .filter(x => !troopMismatch(x.t, troop))                                     // (2) troopLimit 兵種不符整條排除(批E)
-      .sort((a, b) => {
-        const dl = (leaderIsUndeployed(a.t, team) ? 1 : 0) - (leaderIsUndeployed(b.t, team) ? 1 : 0);   // (4) ifLeaderIs指名不在隊降檔
-        if (dl) return dl;
-        return (tierRank[a.tier] ?? 9) - (tierRank[b.tier] ?? 9);
-      });
-    // 陣法/兵種類(FORMATION/TROOP)全隊只應有一人持有(同 app.js teamHasCat 慣例), 貪心指派時
-    // 隊上已有人佔用該分類後, 後續其他人不再指派同分類的傳承戰法(留給未來更精細的位置感知再優化)。
+      .filter(x => !troopMismatch(x.t, troop));                                    // (2) troopLimit 兵種不符整條排除(批E)
+    // 依「此武將」算戰法適配度(閉包引用 team 供 leaderIsUndeployed 判斷)。分數越高越適合。
+    const tacticFit = (g, t) => {
+      let s = 0;
+      const roles = tacticRoles(t);
+      if (roles.has("dmg") && t.kind && g.base) {                                   // 學派匹配(僅對傷害戰法有意義)
+        const genSchool = g.base.force >= g.base.intel ? "phys" : "intel";
+        s += (t.kind === genSchool) ? 4 : -4;                                       // 合學派加分 / 錯學派重罰
+      }
+      const gr = generalRoles(g);
+      for (const r of roles) if (gr.has(r)) s += 2;                                 // 角色相符(可疊)
+      if (leaderIsUndeployed(t, team)) s -= 2;                                      // ifLeaderIs指名不在隊, 吃不到統領增益
+      return s;
+    };
+    // 陣法/兵種類(FORMATION/TROOP)全隊只應有一人持有(同 app.js teamHasCat 慣例)。
     const teamCatTaken = new Set();
     const inh = team.map(() => [null, null]);
     const inhNames = team.map(() => []);                // 供 (3) 逐步累積判斷「此人是否已有主動戰法」
@@ -505,15 +520,19 @@
         const g = POOL[team[i]];
         if (!g) continue;
         const nativeName = g.tacticName;
-        const pick = pool.find(x => !used.has(x.nm) && x.nm !== nativeName &&
+        const legal = pool.filter(x => !used.has(x.nm) && x.nm !== nativeName &&
           !inh[i].includes(x.nm) &&
           !((x.t.cat === "FORMATION" || x.t.cat === "TROOP") && teamCatTaken.has(x.t.cat)) &&
           !(requiresOwnActive(x.t) && !holderHasActiveTactic(g, inhNames[i], TAC_DATA))   // (3) 無主動戰法者排除主動依賴戰法
         );
-        if (pick) {
-          inh[i][slot] = pick.nm; used.add(pick.nm); inhNames[i].push(pick.nm);
-          if (pick.t.cat === "FORMATION" || pick.t.cat === "TROOP") teamCatTaken.add(pick.t.cat);
-        }
+        if (!legal.length) continue;
+        // 依此武將的 fit 由高到低; 同 fit 以品質階、再以名稱決定性 tie-break(結果可重現)
+        legal.sort((a, b) => (tacticFit(g, b.t) - tacticFit(g, a.t))
+          || ((tierRank[a.tier] ?? 9) - (tierRank[b.tier] ?? 9))
+          || a.nm.localeCompare(b.nm));
+        const pick = legal[0];
+        inh[i][slot] = pick.nm; used.add(pick.nm); inhNames[i].push(pick.nm);
+        if (pick.t.cat === "FORMATION" || pick.t.cat === "TROOP") teamCatTaken.add(pick.t.cat);
       }
     }
     return inh.map(a => a.filter(Boolean));
