@@ -433,9 +433,10 @@
     for (const n of names) {
       const g = POOL[n];
       if (withBingshu) {
-        // 批56: 有 curated bingshuOptions 用其首選學派; 否則(含空{}, 如華佗)依武將定位選學派
-        // (bingshuSchoolFor, 見上)——修「空bingshuOptions配不到兵書」+「一律作戰不真實」兩問題。
-        const cat = ((g.bingshuOptions && Object.keys(g.bingshuOptions).length) ? Object.keys(g.bingshuOptions)[0] : bingshuSchoolFor(g)) || null;
+        // 批56: 所有將一律依定位選學派(bingshuSchoolFor)——不再取 bingshuOptions 第一個(=作戰),
+        // 否則178個有curated資料的將也全配作戰、治療/輔助將失真。選定學派後從該將 bingshuOptions
+        // 取該學派的 primary/secondary(每將的 bingshuOptions 含全6學派); 無資料(15空將)退回 mainByCat。
+        const cat = bingshuSchoolFor(g);
         let main = null, subs = [];
         if (cat && g.bingshuOptions && g.bingshuOptions[cat]) {
           main = (g.bingshuOptions[cat].primary || [])[0] ? cat + "·" + g.bingshuOptions[cat].primary[0] : null;
