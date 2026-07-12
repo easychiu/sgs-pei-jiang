@@ -1,7 +1,7 @@
 {
  "_meta": {
   "note": "無雙(CO)系列疊加檔——8武將+8戰法+4緣分, user官方截圖抽取(2026-07-12/13)。獨立疊加檔, 不修改 data/tactics.json / docs/data/tactics_parsed.json / docs/data/bingshu_parsed.json / engine.js / sgz.py。由 docs/app.js load() fetch 後併入 generals/tactics/bonds 陣列, 再交給既有 SGZ.buildPool() 處理——結構完全比照既有三檔(generals.json/tactics_parsed.json/bonds_parsed.json)schema, 缺檔時優雅降級不影響既有功能。",
-  "levelCaveat": "除堅強之花(CO大喬, 已滿級=max值)外, 其餘7個戰法數值皆為Lv1→Lv2(非最終滿級max), 已於各戰法 level/_todo 欄位標註, 待user提供滿級數值後校正。",
+  "levelCaveat": "user校正(2026-07-13): effectText「X→Y」的Y=Lv10滿級值(非Lv1→Lv2)。8戰法數值均已滿級, structured rate/prob採滿級值(受禪0.48/鬼神0.48/純潔0.60/玉肌0.40); 堅強之花本為滿級單值。複雜機制仍未建模(_todo), 但數值本身完整。",
   "charmScale": "受魅力影響(scale:\"charm\")是縮放屬性, engine.js 的 scaleOf() 已支援(讀取 caster.charm), 玉肌花貌(CO甄姬)戰法已據此標註, 無需額外引擎改動。",
   "generatedBy": "Claude(sonnet), 依 scratchpad/co_wushuang_generals.json / co_wushuang_tactics.json / co_wushuang_bonds.json 轉譯。禁近似令: 機制/數值無法對應既有引擎原語精確結構化者, effects 一律留空並以 _todo 誠實揭露, 不臆造。"
  },
@@ -288,7 +288,7 @@
    "quality": "S",
    "cat": "COMMAND",
    "src": "INNATE",
-   "level": "1→2(未滿級)",
+   "level": "滿級(effectText箭頭後值=Lv10)",
    "troopLimit": [
     "CAVALRY",
     "SHIELD",
@@ -296,7 +296,7 @@
     "SPEAR",
     "SIEGE"
    ],
-   "_todo": "1) 「降低敵軍統率最高的武將15→30點統率(受武力影響, scale:force)」未建模: 引擎targetSel現僅有minCommand(統率最低), 無maxCommand(統率最高)這個枚舉值(見engine.js TARGETSEL_KEY完整列表), 無法精確選標(誤用minCommand方向相反, 退化全體又過寬), 待engine補maxCommand。Lv1=15點。 2) 「並有50→90%機率增加1~3持續回合」未建模: 現無「按機率骰出額外1~3回合」的條件延長(extendDur)原語, 現行disarm/stat效果的dur僅支援固定值。Lv1機率50%。 3) 「主將為關羽時, 效果會持續2~4回合」未建模: ifLeaderIs原語雖存在(見丹陽兵/陶謙precedent), 但該precedent只示範「疊加額外數值段」而非「條件式改變控制狀態的dur」, 且此段與上述50-90%延長機率的交互規則(互斥或疊加)本文未清楚說明, 禁止臆測, 待user補充機制細節。數值待滿級校正(現值為Lv1→Lv2, 非最終max)。"
+   "_todo": "1) 「降低敵軍統率最高的武將15→30點統率(受武力影響, scale:force)」未建模: 引擎targetSel現僅有minCommand(統率最低), 無maxCommand(統率最高)這個枚舉值(見engine.js TARGETSEL_KEY完整列表), 無法精確選標(誤用minCommand方向相反, 退化全體又過寬), 待engine補maxCommand。Lv1=15點。 2) 「並有50→90%機率增加1~3持續回合」未建模: 現無「按機率骰出額外1~3回合」的條件延長(extendDur)原語, 現行disarm/stat效果的dur僅支援固定值。Lv1機率50%。 3) 「主將為關羽時, 效果會持續2~4回合」未建模: ifLeaderIs原語雖存在(見丹陽兵/陶謙precedent), 但該precedent只示範「疊加額外數值段」而非「條件式改變控制狀態的dur」, 且此段與上述50-90%延長機率的交互規則(互斥或疊加)本文未清楚說明, 禁止臆測, 待user補充機制細節。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
   },
   {
    "nameZh": "受禪稱帝",
@@ -304,7 +304,7 @@
    "type": "command",
    "kind": "phys",
    "coef": 0,
-   "rate": 0.24,
+   "rate": 0.48,
    "n": 1,
    "prep": 0,
    "target": "自己",
@@ -313,7 +313,7 @@
    "quality": "S",
    "cat": "COMMAND",
    "src": "INNATE",
-   "level": "1→2(未滿級)",
+   "level": "滿級(effectText箭頭後值=Lv10)",
    "troopLimit": [
     "CAVALRY",
     "SHIELD",
@@ -321,7 +321,7 @@
     "SPEAR",
     "SIEGE"
    ],
-   "_todo": "極高複雜度, 全段未建模(禁近似令: 逐一誠實揭露, 不臆造機制): 1) 「受禪」觸發計數器(每次友軍成功發動主動戰法後24→48%機率+1次)未建模: 引擎無「累計事件計數達3次觸發質變效果」的原語。 2) 「獲得友軍單體8→16%的屬性」(屬性偷取accumulate)未建模: 引擎無「複製/疊加他人屬性百分比」的原語。 3) 第3次「立魏稱帝」: 清除自身負面狀態+隨機3次兵刃或謀略攻擊(傷害率104→208%, scale:force)+擊殺後再次發動——均未建模, 引擎無「擊殺後重新發動同一戰法」的retrigger原語。 4) 「自身為主將時, 觸發受禪時我方全體減傷6→12%(受智力影響)持續2回合」: ifLeader:true原語雖存在(見一騎當千 extraHits precedent), 但此效果掛在無法表達的「觸發受禪時」事件下, 無法獨立套用。以上4組機制多數需要engine新增原語, 現全部留空避免臆造, 待與user/engine維護方確認可行的最小建模範圍。數值待滿級校正(現值為Lv1→Lv2, 非最終max)。"
+   "_todo": "極高複雜度, 全段未建模(禁近似令: 逐一誠實揭露, 不臆造機制): 1) 「受禪」觸發計數器(每次友軍成功發動主動戰法後24→48%機率+1次)未建模: 引擎無「累計事件計數達3次觸發質變效果」的原語。 2) 「獲得友軍單體8→16%的屬性」(屬性偷取accumulate)未建模: 引擎無「複製/疊加他人屬性百分比」的原語。 3) 第3次「立魏稱帝」: 清除自身負面狀態+隨機3次兵刃或謀略攻擊(傷害率104→208%, scale:force)+擊殺後再次發動——均未建模, 引擎無「擊殺後重新發動同一戰法」的retrigger原語。 4) 「自身為主將時, 觸發受禪時我方全體減傷6→12%(受智力影響)持續2回合」: ifLeader:true原語雖存在(見一騎當千 extraHits precedent), 但此效果掛在無法表達的「觸發受禪時」事件下, 無法獨立套用。以上4組機制多數需要engine新增原語, 現全部留空避免臆造, 待與user/engine維護方確認可行的最小建模範圍。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
   },
   {
    "nameZh": "坐釣鯨鰲",
@@ -338,7 +338,7 @@
    "quality": "S",
    "cat": "PASSIVE",
    "src": "INNATE",
-   "level": "1→2(未滿級)",
+   "level": "滿級(effectText箭頭後值=Lv10)",
    "troopLimit": [
     "CAVALRY",
     "SHIELD",
@@ -346,7 +346,7 @@
     "SPEAR",
     "SIEGE"
    ],
-   "_todo": "全段未建模: 1) 「戰鬥中無法發動普通攻擊(無法被淨化)」——引擎無「永久禁止自己普攻且不可被dispel」的原語(disarm是對敵方施加的控制, 非自我永久限定)。 2) 「每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦」——block(抵禦/警戒同族)原語存在, 但觸發條件「敵軍全體皆不處於灼燒」是跨敵方單位的聚合條件, 非既有ifTargetHas(檢查『這個目標』有無狀態)可表達。 3) 「每當自身抵禦被消耗時...對處於灼燒狀態的敵軍造成一次兵刃傷害(傷害率=累計消耗抵禦次數×25→52%)」——無「抵禦消耗」事件反應鉤可掛載, 且傷害率隨『累計消耗次數』動態線性增長亦無對應原語(與既有e.coefFromStack的『疊層計數器』來源不同, 這裡計數源頭是『格擋觸發次數』, 未確認是否可共用)。傷害率係數Lv1=25%(每消耗1次抵禦)。以上3項均為結構性新機制, 現不建模, 待engine擴充。數值待滿級校正(現值為Lv1→Lv2, 非最終max)。"
+   "_todo": "全段未建模: 1) 「戰鬥中無法發動普通攻擊(無法被淨化)」——引擎無「永久禁止自己普攻且不可被dispel」的原語(disarm是對敵方施加的控制, 非自我永久限定)。 2) 「每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦」——block(抵禦/警戒同族)原語存在, 但觸發條件「敵軍全體皆不處於灼燒」是跨敵方單位的聚合條件, 非既有ifTargetHas(檢查『這個目標』有無狀態)可表達。 3) 「每當自身抵禦被消耗時...對處於灼燒狀態的敵軍造成一次兵刃傷害(傷害率=累計消耗抵禦次數×25→52%)」——無「抵禦消耗」事件反應鉤可掛載, 且傷害率隨『累計消耗次數』動態線性增長亦無對應原語(與既有e.coefFromStack的『疊層計數器』來源不同, 這裡計數源頭是『格擋觸發次數』, 未確認是否可共用)。傷害率係數Lv1=25%(每消耗1次抵禦)。以上3項均為結構性新機制, 現不建模, 待engine擴充。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
   },
   {
    "nameZh": "伏盾反攻",
@@ -378,7 +378,7 @@
    "quality": "S",
    "cat": "ACTIVE",
    "src": "INNATE",
-   "level": "1→2(未滿級)",
+   "level": "滿級(effectText箭頭後值=Lv10)",
    "troopLimit": [
     "CAVALRY",
     "SHIELD",
@@ -386,7 +386,7 @@
     "SPEAR",
     "SIEGE"
    ],
-   "_todo": "1) 護盾10%未見Lv2箭頭值(本文僅單一數字, 其餘Lv1→Lv2值多以箭頭雙值呈現)——可能為不隨等級變動的固定值, 亦可能是截圖擷取時Lv2值缺漏, 待user核對。護盾的『受統率影響』縮放亦未建模(k:\"shield\"無scale參數)。 2) 「護盾存在期間受到控制狀態時有50→80%(受統率影響)機率免疫」未建模: 現無「持有特定buff(護盾)期間機率抵抗控制」原語(dodge的dmgType僅分兵刃/謀略傷害類型, 非『是否處於控制』的另一維度)。Lv1機率50%, scale:command。 3) 「下回合行動前若自身護盾仍存在, 則對敵軍群體(2人)造成兵刃傷害(傷害率77→154%)」未建模: 現無『以buff存續與否為觸發閘門』的延遲條件攻擊原語(與everyRound/when.until等既有回合窗機制性質不同)。Lv1傷害率77%; 本句原文未重複標註『受統率影響』(該標註只出現在護盾/免疫兩句), 暫不預設此傷害率亦受統率縮放。數值待滿級校正(現值為Lv1→Lv2, 非最終max)。"
+   "_todo": "1) 護盾10%未見Lv2箭頭值(本文僅單一數字, 其餘Lv1→Lv2值多以箭頭雙值呈現)——可能為不隨等級變動的固定值, 亦可能是截圖擷取時Lv2值缺漏, 待user核對。護盾的『受統率影響』縮放亦未建模(k:\"shield\"無scale參數)。 2) 「護盾存在期間受到控制狀態時有50→80%(受統率影響)機率免疫」未建模: 現無「持有特定buff(護盾)期間機率抵抗控制」原語(dodge的dmgType僅分兵刃/謀略傷害類型, 非『是否處於控制』的另一維度)。Lv1機率50%, scale:command。 3) 「下回合行動前若自身護盾仍存在, 則對敵軍群體(2人)造成兵刃傷害(傷害率77→154%)」未建模: 現無『以buff存續與否為觸發閘門』的延遲條件攻擊原語(與everyRound/when.until等既有回合窗機制性質不同)。Lv1傷害率77%; 本句原文未重複標註『受統率影響』(該標註只出現在護盾/免疫兩句), 暫不預設此傷害率亦受統率縮放。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
   },
   {
    "nameZh": "鬼神之女",
@@ -394,7 +394,7 @@
    "type": "command",
    "kind": "phys",
    "coef": 0,
-   "rate": 0.3,
+   "rate": 0.48,
    "n": 2,
    "nMax": 3,
    "prep": 0,
@@ -404,7 +404,7 @@
    "quality": "S",
    "cat": "COMMAND",
    "src": "INNATE",
-   "level": "1→2(未滿級)",
+   "level": "滿級(effectText箭頭後值=Lv10)",
    "troopLimit": [
     "CAVALRY",
     "SHIELD",
@@ -412,7 +412,7 @@
     "SPEAR",
     "SIEGE"
    ],
-   "_todo": "本戰法主體是『每回合30→48%機率(scale:force)判定後, 依「自身武力是否為我方最高」二分支』的條件分支結構。已確認engine有everyRound+e.rate(own_round逐回合重擲, 見錦囊妙計precedent)可表達外層機率, 但『自身武力是否高於其他友軍』的分支條件是『caster與自己隊友互比排名』——現有ifSelfStatCompare是『同一單位自己兩項屬性互比』(如武力vs智力, 非跨單位), ifTargetIsRank已知實作僅對enemies池呼叫、未確認可否套用於allies池表達『自身是我方武力最高』。為避免誤用導致兩分支邏輯顛倒或片面套用, 本次不建模此分支判斷, 兩分支數值一併留白: (a)最高武力分支: 對敵群體2-3人兵刃傷害62%→98%(scale:force); (b)否則分支: 自身武力+25.5→30點(持續到戰鬥結束, dur:99)、我方武力最高者獲得反擊36%→72%(k:counter, 其中『武力最高的友軍』選標本身可用targetSel:maxForce, 但因整體仍在無法判定的外層分支之下一併留白)、自身主動戰法發動率+8%(自身為主將時+15%, 可用ifLeader top-up: 8%基礎+7%top-up表達, 同樣卡在外層分支判定, 一併留白)。待user確認『自身武力最高』分支判定的可行建模方式(或engine補上allies範圍的排名比較原語)後再行結構化。數值待滿級校正(現值為Lv1→Lv2, 非最終max)。"
+   "_todo": "本戰法主體是『每回合30→48%機率(scale:force)判定後, 依「自身武力是否為我方最高」二分支』的條件分支結構。已確認engine有everyRound+e.rate(own_round逐回合重擲, 見錦囊妙計precedent)可表達外層機率, 但『自身武力是否高於其他友軍』的分支條件是『caster與自己隊友互比排名』——現有ifSelfStatCompare是『同一單位自己兩項屬性互比』(如武力vs智力, 非跨單位), ifTargetIsRank已知實作僅對enemies池呼叫、未確認可否套用於allies池表達『自身是我方武力最高』。為避免誤用導致兩分支邏輯顛倒或片面套用, 本次不建模此分支判斷, 兩分支數值一併留白: (a)最高武力分支: 對敵群體2-3人兵刃傷害62%→98%(scale:force); (b)否則分支: 自身武力+25.5→30點(持續到戰鬥結束, dur:99)、我方武力最高者獲得反擊36%→72%(k:counter, 其中『武力最高的友軍』選標本身可用targetSel:maxForce, 但因整體仍在無法判定的外層分支之下一併留白)、自身主動戰法發動率+8%(自身為主將時+15%, 可用ifLeader top-up: 8%基礎+7%top-up表達, 同樣卡在外層分支判定, 一併留白)。待user確認『自身武力最高』分支判定的可行建模方式(或engine補上allies範圍的排名比較原語)後再行結構化。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
   },
   {
    "nameZh": "純潔之花",
@@ -420,7 +420,7 @@
    "type": "command",
    "kind": "phys",
    "coef": 0,
-   "rate": 0.33,
+   "rate": 0.6,
    "n": 1,
    "prep": 0,
    "target": "自己",
@@ -429,7 +429,7 @@
    "quality": "S",
    "cat": "COMMAND",
    "src": "INNATE",
-   "level": "1→2(未滿級)",
+   "level": "滿級(effectText箭頭後值=Lv10)",
    "troopLimit": [
     "CAVALRY",
     "SHIELD",
@@ -437,7 +437,7 @@
     "SPEAR",
     "SIEGE"
    ],
-   "_todo": "兩段皆為條件式, 均未建模: 1) 『若自身兵種適性為我方最低...』——『自身兵種適性是否為隊上最低』的比較條件現無對應原語(既有targetSel/ifSelfStatCompare比較的是戰鬥數值屬性, 非「兵種適性等級」這種另一維度的資料), 其後果『不會被選定為普通攻擊目標』(嘲諷反向/免疫成為隨機普攻目標)與『全屬性+10%→15%』一併留白(全屬性stat原語本身存在, 但前提條件不可判定, 片面套用會過度寬鬆)。 2) 『我軍cost值最高的武將發動主動/突擊戰法時』——『隊伍cost值排序』與『某隊友發動主動/突擊戰法』的複合觸發事件現無對應原語(全新cost-trigger機制), 其後果(33→60%機率, scale:force, 對混亂/計窮/灼燒狀態敵軍造成兵刃傷害70%→136%, scale:force, 並使其傷害降低15%→30%, scale:force, 持續1回合)一併留白。『對處於混亂,計窮,灼燒狀態的敵軍』三選一OR條件, ifTargetHas現行只認單一狀態字串, 是否支援陣列/多值OR待確認, 即便觸發條件可解, 此三態OR過濾仍需先驗證。數值待滿級校正(現值為Lv1→Lv2, 非最終max)。"
+   "_todo": "兩段皆為條件式, 均未建模: 1) 『若自身兵種適性為我方最低...』——『自身兵種適性是否為隊上最低』的比較條件現無對應原語(既有targetSel/ifSelfStatCompare比較的是戰鬥數值屬性, 非「兵種適性等級」這種另一維度的資料), 其後果『不會被選定為普通攻擊目標』(嘲諷反向/免疫成為隨機普攻目標)與『全屬性+10%→15%』一併留白(全屬性stat原語本身存在, 但前提條件不可判定, 片面套用會過度寬鬆)。 2) 『我軍cost值最高的武將發動主動/突擊戰法時』——『隊伍cost值排序』與『某隊友發動主動/突擊戰法』的複合觸發事件現無對應原語(全新cost-trigger機制), 其後果(33→60%機率, scale:force, 對混亂/計窮/灼燒狀態敵軍造成兵刃傷害70%→136%, scale:force, 並使其傷害降低15%→30%, scale:force, 持續1回合)一併留白。『對處於混亂,計窮,灼燒狀態的敵軍』三選一OR條件, ifTargetHas現行只認單一狀態字串, 是否支援陣列/多值OR待確認, 即便觸發條件可解, 此三態OR過濾仍需先驗證。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
   },
   {
    "nameZh": "玉肌花貌",
@@ -445,7 +445,7 @@
    "type": "passive",
    "kind": "phys",
    "coef": 0,
-   "rate": 0.22,
+   "rate": 0.4,
    "n": 1,
    "prep": 0,
    "target": "自己",
@@ -454,7 +454,7 @@
     {
      "k": "dodge",
      "who": "self",
-     "prob": 0.22,
+     "prob": 0.4,
      "dur": 1,
      "everyRound": true,
      "when": {
@@ -467,7 +467,7 @@
    "quality": "S",
    "cat": "PASSIVE",
    "src": "INNATE",
-   "level": "1→2(未滿級)",
+   "level": "滿級(effectText箭頭後值=Lv10)",
    "troopLimit": [
     "CAVALRY",
     "SHIELD",
@@ -475,7 +475,7 @@
     "SPEAR",
     "SIEGE"
    ],
-   "_todo": "『奇數回合自身發動主動戰法時有22→40%機率(受魅力影響)再發動一次』未建模: 現無『同回合內重新發動一次已發動的主動戰法』(recast)原語, rateup只能提升下一次獨立判定的發動率, 無法保證『這一次』重新觸發。Lv1機率22%, scale:charm。數值待滿級校正(現值為Lv1→Lv2, 非最終max, 已建模的規避段亦同)。"
+   "_todo": "『奇數回合自身發動主動戰法時有22→40%機率(受魅力影響)再發動一次』未建模: 現無『同回合內重新發動一次已發動的主動戰法』(recast)原語, rateup只能提升下一次獨立判定的發動率, 無法保證『這一次』重新觸發。Lv1機率22%, scale:charm。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
   },
   {
    "nameZh": "堅強之花",
