@@ -418,14 +418,24 @@
     const primary = stat4.reduce((a, b) => g.base[b] > g.base[a] ? b : a, "force");
     return { adv, alloc: { [primary]: pool } };
   }
+  // 批56: 依武將定位選兵書學派(資料驅動性格: 作戰=amp/pierce/chargeup攻擊向; 軍形=mitig×9
+  // +healBoost防禦支援向, 兩系效果資料完整無缺口)。純輸出將→作戰; 含治療/或純輔助控制(生存
+  // 支援向)→軍形。取代舊版一律取 bingshuCats[0](=作戰)的預設——治療將(如華佗)配作戰(純傷害
+  // 兵書)不真實。其餘四系(虛實/九變/始計/用間)尚有效果缺口(協作方批K實作中), 補齊後再納入
+  // 更細分類(如虛實critUp給會心流輸出)。
+  function bingshuSchoolFor(g) {
+    const roles = generalRoles(g);
+    if (roles.has("dmg") && !roles.has("heal")) return "作戰";   // 輸出向
+    return "軍形";                                               // 治療/輔助/控制(生存支援向)
+  }
   function defaultParamsFor(POOL, names, { withBingshu = true } = {}) {
     const bs = [], ad = [], inh = [];
     for (const n of names) {
       const g = POOL[n];
       if (withBingshu) {
-        // 批56: 空 bingshuOptions({}) 也要 fallback 到 bingshuCats —— 否則 Object.keys({})[0]=undefined
-        // 導致該將完全配不到兵書(如華佗), 與遊戲「每個上陣武將都有兵書」不符(base sim 失真)。
-        const cat = ((g.bingshuOptions && Object.keys(g.bingshuOptions).length) ? Object.keys(g.bingshuOptions)[0] : (g.bingshuCats || [])[0]) || null;
+        // 批56: 有 curated bingshuOptions 用其首選學派; 否則(含空{}, 如華佗)依武將定位選學派
+        // (bingshuSchoolFor, 見上)——修「空bingshuOptions配不到兵書」+「一律作戰不真實」兩問題。
+        const cat = ((g.bingshuOptions && Object.keys(g.bingshuOptions).length) ? Object.keys(g.bingshuOptions)[0] : bingshuSchoolFor(g)) || null;
         let main = null, subs = [];
         if (cat && g.bingshuOptions && g.bingshuOptions[cat]) {
           main = (g.bingshuOptions[cat].primary || [])[0] ? cat + "·" + g.bingshuOptions[cat].primary[0] : null;
