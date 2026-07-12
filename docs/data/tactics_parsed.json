@@ -199,7 +199,7 @@
  },
  {
   "nameZh": "三軍之眾",
-  "type": "active",
+  "type": "none",
   "kind": "phys",
   "coef": 0,
   "rate": 0.45,
