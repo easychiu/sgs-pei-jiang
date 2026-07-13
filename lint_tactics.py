@@ -697,6 +697,15 @@ KNOWN_EFFECT_FIELDS = {
     # 的eRate計算段落, 亦另外接線於activeFiredFor/active_fired_for反應式派發(戰法級t.rateScale
     # +效果級e.rateScale兩處, 見其實作)。鬼神之女「每回合行動時,有48%機率(受武力影響)」的
     # 反之分支/純潔之花「小喬有60%機率(受武力影響)」首次落地。
+    # 批59: 補全B類機率閘門縮放缺口——healedFor/healed_for、onHit(Effect/Eq/Bs)、
+    # onDeal(Effect/Eq)五條反應式效果級派發過去皆未消費e.rateScale(見engine.js/sgz.py對應
+    # 註解「批59」), 現已補上, 與effects[]同層級語意不變, 沿用同一組KNOWN_EFFECT_FIELDS登記
+    # (非新欄位, 純粹補齊消費端, 此處無需新增條目)。
+    "rateScaleBase",  # 效果級「rateScaleOf/rate_scale_of曲線的基準點」(選填, 預設100) ——
+    # 雁行陣本文明寫具體公式「(統率+570)/570」, 標準1+(v-100)/div型無法精確重現(基準點需為0
+    # 而非100), 新增此欄位覆蓋基準點(見rateScaleOf/rate_scale_of第4參數docstring)。與
+    # e.rateScale/e.rateScaleDiv同層級, 只在雁行陣三效果(stealStat/transferMitig/
+    # transferDebuff)首次使用, 其餘效果不傳此欄位時預設100(零回歸)。
     "casterIsCostMax",  # when子欄位(非頂層effect欄位, 隨when一起巢狀, 比照既有casterIsLeader
     # 慣例不另立獨立技術白名單條目, 純文件登記): activeFired反應式的效果級/戰法級/兵書級旗標,
     # 限定觸發者u(而非持有者holder)必須是其隊伍cost值最高者(targetSel:"maxCost")才放行, 對稱
@@ -2521,7 +2530,14 @@ ENGINE_CAPABILITY_ALIASES = {
                 "engine.js/sgz.py apply_effects()/applyEffects()的eRate計算段落, 亦接線於"
                 "activeFiredFor/active_fired_for反應式派發。鬼神之女「每回合行動時有48%機率"
                 "(受武力影響)」/純潔之花「小喬有60%機率(受武力影響)」首次落地。「現無按屬性"
-                "縮放effects[]單一效果自身觸發機率的原語」這類措辭是此落地前的舊近似說明。",
+                "縮放effects[]單一效果自身觸發機率的原語」這類措辭是此落地前的舊近似說明。"
+                "批59: 補全healedFor/healed_for、onHitEffectTacs/onHitEq/onHitBs(受擊反應式"
+                "三派發點)、onDealEffectTacs/onDealEq(造成傷害反應式兩派發點)共5條過去遺漏"
+                "消費e.rateScale的通道, 並補上戰法級onHitTacs(t0.rateScale無rateScaleIfGender"
+                "時)/onDealTacs(t.rateLeader/t.rateScale, 全新支援)兩處。另新增e.rateScaleBase"
+                "(選填, 對稱rateScaleOf/rate_scale_of新增第4參數base, 預設100)——雁行陣本文"
+                "精確公式「(統率+570)/570」需要基準點0而非100才能精確表達, 見rateScaleOf/"
+                "rate_scale_of定義處docstring。",
     "我軍cost值最高觸發": "when.casterIsCostMax(無雙CO批2新增, activeFired反應式的效果級/"
                 "戰法級/兵書級旗標, 搭配targetSel:\"maxCost\"新增TARGETSEL_KEY枚舉)——限定"
                 "觸發事件的實際發動者u(而非持有此效果的holder)必須是其隊伍cost值最高者才"
@@ -3828,9 +3844,11 @@ PER_SHAPE_TOP_FIELDS = {
     "reactive:attacked": {"rateLeader", "rateScale", "rateScaleIfGender", "rateScaleDiv"},
     "reactive:damaged": {"rateLeader", "rateScale", "rateScaleIfGender", "rateScaleDiv"},
     # dealt_damage_for(): 讀 targetSel(批32 B新增, 監統震軍「對負傷最高之敵造成謀略傷害」)。
-    # 未讀 rateLeader/rateScale(全庫核對目前無 on:"dealtDamage" 戰法需要, 若未來新增必須
-    # 同步在此登記+補 dealt_damage_for()/dealtDamageFor() 讀取, 否則會是下一個孤兒)。
-    "reactive:dealtDamage": {"targetSel"},
+    # 批59: 補上 rateLeader/rateScale/rateScaleDiv 讀取(對稱reactive:attacked/damaged既有
+    # 支援, 見dealt_damage_for()/dealtDamageFor()新增段落)——此前本規則的註解明確標記「若
+    # 未來新增必須同步在此登記」, 全庫目前仍無戰法實際使用(坐斷東南/監統震軍皆未設此二
+    # 欄位), 純粹補齊通道完整性, 對既有資料零回歸。
+    "reactive:dealtDamage": {"targetSel", "rateLeader", "rateScale", "rateScaleDiv"},
     # active_fired_for()/healed_for()/fire_controlled(): 逐一讀原始碼確認皆不讀本規則
     # 列管的任何頂層稀有欄位(active_fired_for()的coef傷害段固定用pick_targets(), 無
     # lockTarget/targetSel/rateLeader任何分支) —— 陷陣突襲的lockTarget死欄位即屬此類。
@@ -5074,9 +5092,16 @@ SELFTEST_CASES = {
         ("摧鋒斷刃式回歸(charge型+hitsRepeat, 批D修復後應讀得到, 不應誤報)",
          _base_tactic(type="charge", coef=0.5, n=3, hitsRepeat=True),
          "普攻後發動三次隨機打擊", False),
-        ("rateLeader用在reactive:dealtDamage(該shape未支援rateLeader讀取, 應抓到)",
+        ("批59更新: rateLeader用在reactive:dealtDamage(dealt_damage_for()已補上讀取, 不應誤報,"
+         "取代批52前「該shape未支援」的舊回歸樣例)",
          _base_tactic(type="passive", coef=1.0, when={"on": "dealtDamage"}, rateLeader=0.6),
-         "自身造成傷害時…自身為主將時機率提升", True),
+         "自身造成傷害時…自身為主將時機率提升", False),
+        ("批59: reactive:dealtDamage上仍不支援的欄位(ammo, 對稱其餘shape既有孤兒欄位偵測邏輯)應抓到",
+         _base_tactic(type="passive", coef=1.0, when={"on": "dealtDamage"}, ammo=10),
+         "自身造成傷害時…", True),
+        ("批59: rateScale用在reactive:dealtDamage(dealt_damage_for()已補上讀取, 不應誤報)",
+         _base_tactic(type="passive", coef=1.0, when={"on": "dealtDamage"}, rateScale="force"),
+         "自身造成傷害時…機率受武力影響", False),
         ("同一rateLeader用在reactive:attacked(淵然難測式, on_hit_for()已支援, 不應誤報)",
          _base_tactic(type="passive", coef=0, when={"on": "attacked"}, rateLeader=0.6,
                       effects=[{"k": "amp", "who": "self", "val": 0.03, "dur": 1}]),

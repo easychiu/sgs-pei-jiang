@@ -466,13 +466,20 @@ RATE_SCALE_DEFAULT_DIV = 1 / RATE_SCALE_C  # ≈384.6154 —— rateup/chargeup 
 # amp/mitig 的 scale_of 第三參數 scale_div 慣例)。實測依據: 十二奇策(docs/data/
 # calibration_anchors.json → shierqice_20260707) user七點齊發精確收斂 D=335.1±0.15。
 
+# 批59: 第4參數 scale_base(選填, 預設100) —— 雁行陣本文明寫具體公式「(統率+570)/570」, 代入
+# 標準 1+(v-100)/div 型無法精確重現(該公式在v=0時應得1.0, 但標準式在div=570時v=0得0.8246,
+# 兩者恆差100/570, 即公式的「基準點」是0而非100), 純代數上等價於把公式改寫成 1+(v-base)/div
+# 且base=0。新增此選填第4參數(預設100, 對所有既有呼叫端=不傳第4引數時100%零回歸)僅為了讓
+# 雁行陣這類「基準點非100」的既有官方公式可被精確表達, 對稱engine.js同名新增第4參數。
 
-def rate_scale_of(caster, scale, scale_div=None):
+
+def rate_scale_of(caster, scale, scale_div=None, scale_base=None):
     if not scale:
         return 1.0
     div = scale_div or RATE_SCALE_DEFAULT_DIV
+    base = 100 if scale_base is None else scale_base
     v = caster.charm if scale == "charm" else caster.eff(scale)
-    return 1 + (v - 100) / div
+    return 1 + (v - base) / div
 
 
 def morale_mult(m):
@@ -2986,6 +2993,13 @@ def healed_for(hurt, caster, actual, allies, enemies):
                     if id(e) in holder.hit_flags:        # 同回合每單位每效果最多觸發1次(防無限鏈)
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
+                    # 批59: e["rateScale"] —— healed_for()是獨立於apply_effects()通用_e_rate前置
+                    # 區塊的另一條rate判定路徑(呼叫apply_effects時rate_checked=True, 見下方), 過去
+                    # 完全未消費此欄位, 對稱active_fired_effect_tacs等既有e["rateScale"]補線寫法。
+                    # 權僭九鼎「機率(受統率影響)」/離月「機率(受智力影響)」首次使用此通道的
+                    # 屬性縮放。
+                    if e.get("rateScale"):
+                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                     if random.random() >= ev_rate:
                         continue
                     holder.hit_flags.add(id(e))
@@ -3513,8 +3527,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 需要此欄位, 與e["scale"]同層級但語意/消費端完全獨立。用rate_scale_of(獨立於SCALE_G
         # 的另一條曲線), 對稱「rateup/chargeup的scale」一貫使用rate_scale_of而非scale_of的
         # 既有原則。夾clamp在[0,1](機率語意)。
+        # 批59: e["rateScaleBase"](選填) —— 對稱rate_scale_of新增的第4參數(見其定義處), 雁行陣
+        # 「(統率+570)/570」需要scale_base=0(而非預設100)才能精確表達, 傳入時該效果零回歸
+        # (其餘效果不傳此欄位, base沿用預設100, 行為完全不變)。
         if e.get("rateScale") and _e_rate is not None:
-            _e_rate = max(0.0, min(1.0, _e_rate * rate_scale_of(caster, e["rateScale"], e.get("rateScaleDiv"))))
+            _e_rate = max(0.0, min(1.0, _e_rate * rate_scale_of(caster, e["rateScale"], e.get("rateScaleDiv"), e.get("rateScaleBase"))))
         # 批52g: ratePerTarget/rateStatusBonus —— 逐目標擲骰(五雷轟頂水攻/沙暴加機率),
         # 跳過此處全局一次擲骰, 改在 dests 選定後按目標狀態調 rate 再各自判定。
         _per_tgt_rate = bool(e.get("ratePerTarget") or e.get("rateStatusBonus"))
@@ -5407,6 +5424,14 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     got = gmap.get((holder.g.gender if holder.g else "") or "", holder.g.gender if holder.g else "")
                     if got == want:
                         _fire_rate = t0["rate"] * rate_scale_of(holder, t0["rateScale"], t0.get("rateScaleDiv"))
+                elif t0.get("rateScale"):
+                    # 批59: t0["rateScale"](無rateScaleIfGender時) —— 過去這個欄位只在搭配
+                    # rateScaleIfGender(魅惑專屬組合)才會被消費, 未搭配時(如淵然難測「25%→50%
+                    # 機率(受統率影響,自身為主將時,基礎機率提升至30%→60%)」的單純戰法級
+                    # t.rateScale)是死欄位, 完全不影響_fire_rate。此處補上無條件消費分支, 對稱
+                    # active_fired_for()既有t["rateScale"]寫法(見fight()主迴圈「批52i: rateScale」
+                    # 段), 在rateLeader調整後的_fire_rate基礎上再乘上屬性縮放倍率(clamp 0..1)。
+                    _fire_rate = max(0.0, min(1.0, _fire_rate * rate_scale_of(holder, t0["rateScale"], t0.get("rateScaleDiv"))))
                 if random.random() >= _fire_rate:
                     continue
                 holder.hit_flags.add(id(t0))
@@ -5460,6 +5485,12 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     if e.get("once") and id(e) in holder.when_fired:
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
+                    # 批59: e["rateScale"] —— on_hit_effect_tacs效果級反應式派發過去完全未消費
+                    # 此欄位, 對稱active_fired_effect_tacs等既有e["rateScale"]補線寫法。承天靖世
+                    # 「機率(受統帥影響)威懾隨機敵軍」/蕙質蘭心「機率(受智力影響)治療」首次使用
+                    # 此通道的屬性縮放。
+                    if e.get("rateScale"):
+                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                     if random.random() >= ev_rate:
                         continue
                     holder.hit_flags.add(id(e))
@@ -5487,6 +5518,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 if id(e) in holder.hit_flags:
                     continue
                 ev_rate = e.get("rate", 1)
+                # 批59: e["rateScale"] —— 對稱同函式on_hit_effect_tacs段同款補線, 裝備效果級
+                # 反應式過去同樣完全未消費此欄位。
+                if e.get("rateScale"):
+                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -5511,6 +5546,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 if id(e) in holder.hit_flags:
                     continue
                 ev_rate = e.get("rate", 1)
+                # 批59: e["rateScale"] —— 對稱同函式on_hit_effect_tacs段同款補線, 兵書效果級
+                # 反應式過去同樣完全未消費此欄位。
+                if e.get("rateScale"):
+                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -5582,7 +5621,18 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 if id(t) in holder.hit_flags:            # 同回合每單位每戰法最多觸發1次(防無限鏈), 與 on_hit 共用同一 hit_flags(不同方向的觸發各自用不同id(t)/id(e)鍵, 不會互相誤判)
                     continue
-                if random.random() >= t["rate"]:
+                # 批59: t["rateLeader"]/t["rateScale"] —— 對稱on_hit_for()既有寫法(該處已支援,
+                # 見上方), 過去on_deal_tacs(戰法級dealtDamage反應式)完全不讀這兩個欄位
+                # (lint_tactics.py PER_SHAPE_TOP_FIELDS["reactive:dealtDamage"]註解明確標記此
+                # 缺口「若未來新增必須同步在此登記+補dealt_damage_for()讀取」), 全庫目前無戰法
+                # 使用(坐斷東南/監統震軍皆未設rateLeader/rateScale), 純粹補齊通道完整性, 對
+                # 既有資料零回歸。
+                _deal_rate = t["rate"]
+                if t.get("rateLeader") is not None and allies_of(holder) and allies_of(holder)[0] is holder:
+                    _deal_rate = t["rateLeader"]
+                if t.get("rateScale"):
+                    _deal_rate = max(0.0, min(1.0, _deal_rate * rate_scale_of(holder, t["rateScale"], t.get("rateScaleDiv"))))
+                if random.random() >= _deal_rate:
                     continue
                 holder.hit_flags.add(id(t))
                 if t["coef"]:
@@ -5639,6 +5689,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     if e.get("requireDmg", False) and not (dmg and dmg > 0):
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
+                    # 批59: e["rateScale"] —— on_deal_effect_tacs效果級反應式派發過去完全未消費
+                    # 此欄位, 對稱on_hit_effect_tacs同款補線(見其註解)。藏器待時「機率(受武力
+                    # 影響)附帶破陣」首次使用此通道的屬性縮放。
+                    if e.get("rateScale"):
+                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                     if random.random() >= ev_rate:
                         continue
                     if not _multi:
@@ -5669,6 +5724,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 if id(e) in holder.hit_flags:
                     continue
                 ev_rate = e.get("rate", 1)
+                # 批59: e["rateScale"] —— 對稱同函式on_deal_effect_tacs段同款補線, 裝備效果級
+                # dealtDamage反應式過去同樣完全未消費此欄位。
+                if e.get("rateScale"):
+                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -10185,8 +10244,12 @@ def demo():
     sczx_mitigs = [e for e in sczx_tac["effects"] if e.get("k") == "mitig"]
     assert len(sczx_mitigs) == 2, f"深藏若虛: 應有base+topup兩段mitig, got {len(sczx_mitigs)}"
     assert all(e.get("everyRound") for e in sczx_mitigs), "深藏若虛: 兩段mitig皆應帶everyRound(每回合自參照時序修正批)"
-    # 本地複本強制rate=1.0(隔離驗證ifTargetHas/ifTargetHasNot互斥邏輯本身, e.rate機制另有批23 A4既有測試涵蓋)
-    sczx_forced = {"nameZh": "深藏若虛測試", "effects": [dict(e, rate=1.0) for e in sczx_mitigs]}
+    # 本地複本強制rate=1.0(隔離驗證ifTargetHas/ifTargetHasNot互斥邏輯本身, e.rate機制另有批23 A4既有測試涵蓋)。
+    # 批59: 兩段mitig現皆帶rateScale:"intel"(見批59資料接線), 若不一併中和, 低智力持有者(如張飛)
+    # 的rateScaleOf(intel)<1.0會使forced的rate=1.0經縮放後又低於1.0, 讓這個原本設計為「必定觸發」
+    # 的隔離測試變成機率性(小機率翻車, flaky), 與本測試「只驗證互斥邏輯本身, 不涉及機率」的既有
+    # 意圖矛盾。同步覆寫rateScale=None中和縮放, 確保forced rate恆為真正的1.0。
+    sczx_forced = {"nameZh": "深藏若虛測試", "effects": [dict(e, rate=1.0, rateScale=None) for e in sczx_mitigs]}
     sczx_clean = Unit(POOL["張飛"], "騎")
     sczx_clean.own_round = 1
     apply_effects(sczx_clean, None, sczx_forced, [sczx_clean], [], own_turn=True)
@@ -11707,16 +11770,21 @@ def demo():
         apply_effects(c, None, jnmj234_tac, [c, a], [], own_turn=True)
         return any(x[0] == "rateup" for x in c.adds) or any(x[0] == "rateup" for x in a.adds)
 
+    # 批59: 諸葛亮(本戰法真實持有者)智力247/兵種弓適性S, eff("intel")≈352, rateScaleOf≈1.6553
+    # ——effects[0]/[1]兩段rateup本批新增rateScale:"intel"後, 經驗機率不再是flat的0.32/0.75,
+    # 而是乘上屬性縮放倍率(clamp 0..1)。奇數段0.32×1.6553≈0.530(未超過1不受clamp影響); 偶數段
+    # 0.75×1.6553≈1.242→clamp至1.0(諸葛亮智力夠高時必定觸發)。以下期望值據此重算(取代批59前
+    # 假設無縮放的0.32/0.75舊期望值), 驗證rateScale確實生效且clamp正確運作。
     random.seed(20260712)
     _N234 = 4000
     _odd234_fire = sum(1 for _ in range(_N234) if _jnmj234_trial(1))
     _odd234_rate = _odd234_fire / _N234
-    assert abs(_odd234_rate - 0.32) < 0.03, f"錦囊妙計own_round=1(奇數)經驗觸發率應≈32%, 實測{_odd234_rate:.3f}(N={_N234})"
+    assert abs(_odd234_rate - 0.530) < 0.03, f"錦囊妙計own_round=1(奇數)經驗觸發率應≈53.0%(0.32×rateScaleOf(諸葛亮智力352)≈1.6553), 實測{_odd234_rate:.3f}(N={_N234})"
     _even234_fire = sum(1 for _ in range(_N234) if _jnmj234_trial(2))
     _even234_rate = _even234_fire / _N234
-    assert abs(_even234_rate - 0.75) < 0.03, f"錦囊妙計own_round=2(偶數)經驗觸發率應≈75%, 實測{_even234_rate:.3f}(N={_N234})"
-    print(f"    [每回合自參照時序修正批 234b] 錦囊妙計: rateup prep不套用(a)/own_round奇偶各自對應段觸發(b)/"
-          f"經驗機率奇{_odd234_rate:.3f}≈0.32偶{_even234_rate:.3f}≈0.75(N={_N234}, own_round每回合獨立重擲)(c) 驗證通過")
+    assert _even234_rate > 0.99, f"錦囊妙計own_round=2(偶數)經驗觸發率應≈100%(0.75×rateScaleOf≈1.242, clamp至1.0), 實測{_even234_rate:.3f}(N={_N234})"
+    print(f"    [每回合自參照時序修正批 234b, 批59更新] 錦囊妙計: rateup prep不套用(a)/own_round奇偶各自對應段觸發(b)/"
+          f"經驗機率奇{_odd234_rate:.3f}≈0.530(受智力縮放)偶{_even234_rate:.3f}≈1.0(clamp)(N={_N234}, own_round每回合獨立重擲)(c) 驗證通過")
 
     # 234c) 全庫掃描補全(每回合自參照時序修正批): 溯江搖櫓dispel/扶危定傾dispel+3個stat/仁德載世
     # mitig+amp/深藏若虛mitig×2/威武並昭pierce, 皆補everyRound(取代準備階段套用一次殘留缺口)。
@@ -13441,6 +13509,155 @@ def demo():
           "只建效果級prepStartEffectTacs, 同組效果共用單一擲骰非各自獨立重擲/counter.maxPerRound"
           "每回合觸發上限/千里走單騎user抓錯修正: 不再開戰常駐, 改為事件制+70%×武力縮放+反擊每回合"
           "上限1次, 三處皆驗證通過)")
+
+    # =====================================================================
+    # 269) 批59: B類系統性修——效果機率閘門的屬性縮放接線(rateScale)統計驗證
+    # =====================================================================
+    # 目的: 用真實(非合成)資料的3筆代表性戰法, 各自涵蓋一條不同的機率擲骰通道, 端到端驗證
+    # 「低屬性 vs 高屬性」兩組經驗觸發率差, 精確符合 rate_scale_of() 的縮放公式(而非批59前的
+    # flat無縮放行為)。三筆戰法/三條通道:
+    #   (a) 機鑑先識 effects[1](block, everyRound) —— applyEffects()通用eRate通道(批2既有)
+    #   (b) 權僭九鼎 effects[1](stat, on:"healed") —— healedFor/healed_for反應式通道(批59新接)
+    #   (c) 江東小霸王(頂層t.rate/t.rateLeader/t.rateScale) —— fight()主迴圈頂層fire-dispatch通道
+    #       (批52i既有, 本批新資料使用)
+    print("\n--- 批59: B類機率閘門rateScale縮放接線統計驗證 ---")
+
+    def _b59_mk_unit(name, **stats):
+        base_stats = {"武力": 80, "智力": 80, "統率": 80, "速度": 80, "魅力": 60}
+        base_stats.update(stats)
+        g = General({"name": name, "faction": "test", "gender": "Male",
+                     "affinity": {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"},
+                     "stats": base_stats})
+        return Unit(g, "盾")
+
+    # (a) 機鑑先識: effects[1]帶rate:0.42+rateScale:"intel", everyRound+when.until:3。用own_turn=True
+    # 通道(對稱既有test 234b的_jnmj234_trial手法), own_round=1落在視窗內。每次試驗建全新Unit避免
+    # block累積跨試驗污染。
+    jj269_tac = TACTICS["機鑑先識"]
+    assert any(e.get("rateScale") == "intel" for e in jj269_tac["effects"]), \
+        "269a前置: 機鑑先識應有效果帶rateScale:\"intel\"(批59資料接線)"
+
+    def _b59_jj_trial(intel_val):
+        c = _b59_mk_unit("_b59_jj_u", 智力=intel_val)
+        c.own_round = 1
+        apply_effects(c, None, jj269_tac, [c], [], own_turn=True)
+        return len(c.block) > 0
+
+    random.seed(20260759001)
+    _N269a = 3000
+    _lo269a_eff = _b59_mk_unit("_b59_jj_probe_lo", 智力=20).eff("intel")
+    _hi269a_eff = _b59_mk_unit("_b59_jj_probe_hi", 智力=300).eff("intel")
+    _lo269a_expect = min(1.0, 0.42 * rate_scale_of(_b59_mk_unit("_b59_jj_probe_lo2", 智力=20), "intel"))
+    _hi269a_expect = min(1.0, 0.42 * rate_scale_of(_b59_mk_unit("_b59_jj_probe_hi2", 智力=300), "intel"))
+    _lo269a_rate = sum(1 for _ in range(_N269a) if _b59_jj_trial(20)) / _N269a
+    _hi269a_rate = sum(1 for _ in range(_N269a) if _b59_jj_trial(300)) / _N269a
+    assert abs(_lo269a_rate - _lo269a_expect) < 0.04, \
+        f"269a低智力: 機鑑先識警戒獲得率應≈{_lo269a_expect:.3f}(0.42×rateScaleOf(intel={_lo269a_eff:.0f})), 實測{_lo269a_rate:.3f}"
+    assert abs(_hi269a_rate - _hi269a_expect) < 0.04, \
+        f"269a高智力: 機鑑先識警戒獲得率應≈{_hi269a_expect:.3f}(0.42×rateScaleOf(intel={_hi269a_eff:.0f})), 實測{_hi269a_rate:.3f}"
+    assert _hi269a_rate > _lo269a_rate + 0.15, \
+        f"269a: 高智力觸發率應顯著高於低智力(rateScale確實生效, 非flat常數), 低{_lo269a_rate:.3f} 高{_hi269a_rate:.3f}"
+    print(f"    [批59 269a] 機鑑先識(applyEffects通用eRate通道): 低智力{_lo269a_eff:.0f}經驗率{_lo269a_rate:.3f}"
+          f"≈{_lo269a_expect:.3f}/高智力{_hi269a_eff:.0f}經驗率{_hi269a_rate:.3f}≈{_hi269a_expect:.3f}"
+          f"(N={_N269a}/組) 驗證通過")
+
+    # (b) 權僭九鼎: effects[1](stat, add型stackKey, rate:0.5+rateScale:"command", when:{on:"healed",
+    # who:"self"})。經healed_for()直接呼叫觸發(hurt=caster自己, 對應「自身受到治療時」, 見
+    # healed_for()groups[0]=self組)。healed_for()簽章的第2參數caster未在函式本體內實際使用
+    # (經查證函式原始碼確認), 傳None不影響行為。
+    qsjd269_tac = TACTICS["權僭九鼎"]
+    assert any(e.get("rateScale") == "command" and (e.get("when") or {}).get("who") == "self"
+               for e in qsjd269_tac["effects"]), "269b前置: 權僭九鼎應有效果帶rateScale:\"command\"+when.who:\"self\"(批59資料接線)"
+
+    def _b59_qsjd_trial(command_val):
+        c = _b59_mk_unit("_b59_qsjd_u", 統率=command_val)
+        c.on_heal_effect_tacs = [qsjd269_tac]
+        healed_for(c, None, 100.0, [c], [])
+        return any(a[0] == "command" for a in c.stat_adds)
+
+    random.seed(20260759002)
+    _N269b = 3000
+    _lo269b_eff = _b59_mk_unit("_b59_qsjd_probe_lo", 統率=20).eff("command")
+    _hi269b_eff = _b59_mk_unit("_b59_qsjd_probe_hi", 統率=300).eff("command")
+    _lo269b_expect = min(1.0, 0.5 * rate_scale_of(_b59_mk_unit("_b59_qsjd_probe_lo2", 統率=20), "command"))
+    _hi269b_expect = min(1.0, 0.5 * rate_scale_of(_b59_mk_unit("_b59_qsjd_probe_hi2", 統率=300), "command"))
+    _lo269b_rate = sum(1 for _ in range(_N269b) if _b59_qsjd_trial(20)) / _N269b
+    _hi269b_rate = sum(1 for _ in range(_N269b) if _b59_qsjd_trial(300)) / _N269b
+    assert abs(_lo269b_rate - _lo269b_expect) < 0.04, \
+        f"269b低統率: 權僭九鼎統率疊層觸發率應≈{_lo269b_expect:.3f}(0.5×rateScaleOf(command={_lo269b_eff:.0f})), 實測{_lo269b_rate:.3f}"
+    assert abs(_hi269b_rate - _hi269b_expect) < 0.04, \
+        f"269b高統率: 權僭九鼎統率疊層觸發率應≈{_hi269b_expect:.3f}(0.5×rateScaleOf(command={_hi269b_eff:.0f})), 實測{_hi269b_rate:.3f}"
+    assert _hi269b_rate > _lo269b_rate + 0.15, \
+        f"269b: 高統率觸發率應顯著高於低統率(healedFor/healed_for通道rateScale確實生效), 低{_lo269b_rate:.3f} 高{_hi269b_rate:.3f}"
+    print(f"    [批59 269b] 權僭九鼎(healedFor/healed_for反應式通道, 批59新接線): 低統率{_lo269b_eff:.0f}經驗率"
+          f"{_lo269b_rate:.3f}≈{_lo269b_expect:.3f}/高統率{_hi269b_eff:.0f}經驗率{_hi269b_rate:.3f}≈{_hi269b_expect:.3f}"
+          f"(N={_N269b}/組) 驗證通過")
+
+    # (c) 江東小霸王: 頂層type="passive",coef=1.92,rate=0.5,rateLeader=0.5,rateScale="force"(批59
+    # 新增)。fight()主迴圈的頂層fire-dispatch邏輯深藏於閉包內, 直接量測「是否造成傷害」會被同
+    # 單位當回合的普通攻擊傷害混淆(兩者皆命中同一敵人, 無法單獨歸因)。改用乾淨的旁路訊號:
+    # apply_stack_cast()——u.stack.stackPer=="cast"時, 只要「任一戰法本次成功fire(通過本批測試
+    # 的頂層fire-dispatch判定, 不論type/不論該戰法是否有coef)」就會+1層(見fight()主迴圈「批26
+    # B2: stack.stackPer=="cast"」段, 呼叫點就在fire判定通過的if區塊內, 對active/command/passive
+    # 一視同仁)。額外掛一個「_b59_stack_probe」helper戰法(僅prep階段k:"stack"注入計數器, coef=0
+    # 不會自己fire, 見下方type/coef設計), 使測試單位在戰鬥開始時就擁有stack計數器, 之後只要
+    # 江東小霸王(唯一另一個、真正可能fire的戰法)fire過, own_round=1結束時stack.n就會從0變1。
+    # ROUNDS=1(monkeypatch)確保每場fight()恰為單回合單次判定, 對稱既有268系列手法。
+    jdxbw269_tac = TACTICS["江東小霸王"]
+    assert jdxbw269_tac.get("rateScale") == "force", "269c前置: 江東小霸王頂層應有rateScale:\"force\"(批59資料接線)"
+    TACTICS["_b59_stack_probe"] = {"nameZh": "_b59_stack_probe", "type": "passive", "coef": 0, "rate": 1,
+                                    "n": 1, "prep": 0,
+                                    "effects": [{"k": "stack", "who": "self", "stackPer": "cast",
+                                                 "per": 0.1, "max": 99}]}
+    _rounds269_backup = ROUNDS
+    globals()["ROUNDS"] = 1
+    try:
+        _apt269c = {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"}
+        POOL["_b59_jdxbw_foe"] = General({"name": "_b59_jdxbw_foe", "faction": "test", "gender": "Male",
+                                           "affinity": _apt269c,
+                                           "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 999.0, "魅力": 60}})
+
+        def _b59_jdxbw_mk(name, force_val):
+            POOL[name] = General({"name": name, "faction": "test", "gender": "Male",
+                                   "affinity": _apt269c, "tactic": "江東小霸王",
+                                   "stats": {"武力": force_val, "統率": 80, "智力": 80,
+                                             "速度": 1.0, "魅力": 60}})
+
+        def _b59_jdxbw_trial(name):
+            _exp = []
+            fight([name], ["_b59_jdxbw_foe"], troopA="盾", troopB="盾",
+                  inhA=[["_b59_stack_probe"]], inhB=[None], expose=_exp)
+            _u = _exp[0][0]
+            return bool(_u.stack and _u.stack.get("n", 0) > 0)
+
+        random.seed(20260759003)
+        _N269c = 1500
+        _b59_jdxbw_mk("_b59_jdxbw_lo", 20.0)
+        _b59_jdxbw_mk("_b59_jdxbw_hi", 300.0)
+        _lo269c_eff = Unit(POOL["_b59_jdxbw_lo"], "盾").eff("force")
+        _hi269c_eff = Unit(POOL["_b59_jdxbw_hi"], "盾").eff("force")
+        _lo269c_expect = min(1.0, 0.5 * rate_scale_of(Unit(POOL["_b59_jdxbw_lo"], "盾"), "force"))
+        _hi269c_expect = min(1.0, 0.5 * rate_scale_of(Unit(POOL["_b59_jdxbw_hi"], "盾"), "force"))
+        _lo269c_rate = sum(1 for _ in range(_N269c) if _b59_jdxbw_trial("_b59_jdxbw_lo")) / _N269c
+        _hi269c_rate = sum(1 for _ in range(_N269c) if _b59_jdxbw_trial("_b59_jdxbw_hi")) / _N269c
+        assert abs(_lo269c_rate - _lo269c_expect) < 0.05, \
+            f"269c低武力: 江東小霸王頂層fire率應≈{_lo269c_expect:.3f}(0.5×rateScaleOf(force={_lo269c_eff:.0f})), 實測{_lo269c_rate:.3f}"
+        assert abs(_hi269c_rate - _hi269c_expect) < 0.05, \
+            f"269c高武力: 江東小霸王頂層fire率應≈{_hi269c_expect:.3f}(0.5×rateScaleOf(force={_hi269c_eff:.0f})), 實測{_hi269c_rate:.3f}"
+        assert _hi269c_rate > _lo269c_rate + 0.15, \
+            f"269c: 高武力頂層fire率應顯著高於低武力(t.rateScale確實生效於主迴圈fire-dispatch), 低{_lo269c_rate:.3f} 高{_hi269c_rate:.3f}"
+        print(f"    [批59 269c] 江東小霸王(fight()主迴圈頂層fire-dispatch通道, apply_stack_cast()旁路訊號): "
+              f"低武力{_lo269c_eff:.0f}經驗率{_lo269c_rate:.3f}≈{_lo269c_expect:.3f}/高武力{_hi269c_eff:.0f}經驗率"
+              f"{_hi269c_rate:.3f}≈{_hi269c_expect:.3f}(N={_N269c}/組, ROUNDS=1) 驗證通過")
+    finally:
+        globals()["ROUNDS"] = _rounds269_backup
+        TACTICS.pop("_b59_stack_probe", None)
+        for _k in ("_b59_jdxbw_foe", "_b59_jdxbw_lo", "_b59_jdxbw_hi"):
+            POOL.pop(_k, None)
+
+    print("批59 demo自檢: 269a/b/c全數通過(機鑑先識/權僭九鼎/江東小霸王三筆真實資料代表性戰法, "
+          "涵蓋applyEffects通用eRate通道/healedFor反應式通道/fight()主迴圈頂層fire-dispatch通道"
+          "三種不同擲骰路徑, 各自的低屬性vs高屬性經驗觸發率皆精確符合rate_scale_of()縮放公式)")
 
     # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
     # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。

@@ -147,9 +147,16 @@
   // 的384.6是兩條不同斜率的獨立曲線(同語意「受智力影響提高發動機率」, 但不同戰法数值出處不同,
   // 比照 SCALE_G 的 375/350 慣例, 不擅自把預設384.6改掉, 只在有明確實測錨點佐證的效果才標
   // scaleDiv:335)。
-  const rateScaleOf = (caster, scale, scaleDiv) => {
+  // 批59: 第4參數 base(選填, 預設100) —— 雁行陣本文明寫具體公式「(統率+570)/570」, 代入標準
+  // 1+(v-100)/div 型無法精確重現(該公式在v=0時應得1.0, 但標準式在div=570時v=0得0.8246,
+  // 兩者恆差100/570, 即公式的「基準點」是0而非100), 純代數上等價於把公式改寫成
+  // 1+(v-base)/div 且base=0。新增此選填第4參數(預設100, 對所有既有呼叫端=不傳第4引數時
+  // 100% 零回歸)僅為了讓雁行陣這類「基準點非100」的既有官方公式可被精確表達, 不改變其餘
+  // 曲線族(rateup/chargeup/十二奇策等)的既有行為。
+  const rateScaleOf = (caster, scale, scaleDiv, base) => {
     const div = scaleDiv || RATE_SCALE_DEFAULT_DIV;
-    return scale === "charm" ? 1 + (caster.charm - 100) / div : (scale ? 1 + (caster.eff(scale) - 100) / div : 1);
+    const b = base != null ? base : 100;
+    return scale === "charm" ? 1 + (caster.charm - b) / div : (scale ? 1 + (caster.eff(scale) - b) / div : 1);
   };
   // 批18: 傷兵池(治療上限) —— user 遊戲實測: 受到的傷害按「當時回合數」轉化為「可救援(計入
   // 傷兵池, 治療只能回這部分)」vs「不可救援(直接陣亡, 治療無法挽回)」, 轉化率隨回合遞減
@@ -2671,7 +2678,12 @@
             // 時序徹底一致化批: 改用holder(反應式效果持有者)自己ownRound, 取代全局CUR_R。
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
             if (holder.hitFlags.has(e)) continue;   // 同回合每單位每效果最多觸發1次(防無限鏈), 沿用 onHit/dealtDamage 共用的 hitFlags 慣例
-            const evRate = e.rate ?? t.rate ?? 1;
+            let evRate = e.rate ?? t.rate ?? 1;
+            // 批59: e.rateScale —— healedFor()是獨立於applyEffects()通用eRate前置區塊的另一條
+            // rate判定路徑(呼叫applyEffects時rateChecked:true, 見下方), 過去完全未消費此欄位,
+            // 對稱activeFiredEffectTacs等既有e.rateScale補線寫法(見其註解)。權僭九鼎「機率(受
+            // 統率影響)」/離月「機率(受智力影響)」首次使用此通道的屬性縮放。
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（受到治療觸發）發動`);
@@ -3003,7 +3015,10 @@
       // 縮放機率, 各自作用於不同東西)。用 rateScaleOf(獨立於SCALE_G的另一條曲線, 見其定義處),
       // 對稱「rateup/chargeup的scale」一貫使用rateScaleOf而非scaleOf的既有原則(觸發率/發動率
       // 類縮放曲線家族, 非數值/傷害類縮放曲線家族)。夾clamp在[0,1](機率語意, 避免疊加後失真)。
-      if (e.rateScale && eRate != null) eRate = Math.max(0, Math.min(1, eRate * rateScaleOf(caster, e.rateScale, e.rateScaleDiv)));
+      // 批59: e.rateScaleBase(選填) —— 對稱rateScaleOf新增的第4參數(見其定義處), 雁行陣
+      // 「(統率+570)/570」需要base:0(而非預設100)才能精確表達, 傳入時該效果零回歸(其餘
+      // 效果不傳此欄位, base沿用預設100, 行為完全不變)。
+      if (e.rateScale && eRate != null) eRate = Math.max(0, Math.min(1, eRate * rateScaleOf(caster, e.rateScale, e.rateScaleDiv, e.rateScaleBase)));
       // 批52g: ratePerTarget/rateStatusBonus —— 逐目標擲骰, 跳過全局一次 rate
       const perTgtRate = !!(e.ratePerTarget || e.rateStatusBonus);
       // 每回合自參照時序修正批: e.everyRound 效果本身在下方(批30分支)有自己專屬的 evRate 擲骰
@@ -4779,6 +4794,14 @@
             const want = gmap[t0.rateScaleIfGender] || t0.rateScaleIfGender;
             const got = gmap[(holder.g && holder.g.gender) || ""] || ((holder.g && holder.g.gender) || "");
             if (got === want) fireRate = t0.rate * rateScaleOf(holder, t0.rateScale, t0.rateScaleDiv);
+          } else if (t0.rateScale) {
+            // 批59: t0.rateScale(無rateScaleIfGender時) —— 過去這個欄位只在搭配rateScaleIfGender
+            // (魅惑專屬組合)才會被消費, 未搭配時(如淵然難測「25%→50%機率(受統率影響,自身為
+            // 主將時,基礎機率提升至30%→60%)」的單純戰法級t.rateScale)是死欄位, 完全不影響
+            // fireRate。此處補上無條件消費分支, 對稱activeFiredFor()既有t.rateScale寫法(見
+            // fight()主迴圈「無雙CO批2: t.rateScale」段), 在rateLeader調整後的fireRate基礎上
+            // 再乘上屬性縮放倍率(clamp 0..1, 機率語意)。
+            fireRate = Math.max(0, Math.min(1, fireRate * rateScaleOf(holder, t0.rateScale, t0.rateScaleDiv)));
           }
           if (rnd() >= fireRate) continue;
           holder.hitFlags.add(t0);
@@ -4821,7 +4844,12 @@
             // whenFired(見Unit建構式)是「效果物件去重, 不隨回合重置」的既有欄位(既有when.rounds
             // /e.once等機制早已使用), 借用同一份持久化去重狀態表達reactive路徑的一次性消耗。
             if (e.once && holder.whenFired.has(e)) continue;
-            const evRate = e.rate ?? t.rate ?? 1;
+            let evRate = e.rate ?? t.rate ?? 1;
+            // 批59: e.rateScale —— onHitEffectTacs效果級反應式派發(獨立於applyEffects()通用
+            // eRate前置區塊, 呼叫applyEffects時rateChecked:true, 見下方), 過去完全未消費此
+            // 欄位。承天靖世「機率(受統帥影響)威懾隨機敵軍」/蕙質蘭心「機率(受智力影響)治療」
+            // 首次使用此通道的屬性縮放。
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (e.once) holder.whenFired.add(e);
@@ -4840,7 +4868,10 @@
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk({ when: e.when }, holder.ownRound)) continue;
           if (holder.hitFlags.has(e)) continue;
-          const evRate = e.rate ?? 1;
+          let evRate = e.rate ?? 1;
+          // 批59: e.rateScale —— 對稱同函式onHitEffectTacs段同款補線, 裝備效果級反應式過去
+          // 同樣完全未消費此欄位。
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔特技·${e._eqNm || "?"}〕（${holder === dst ? "受擊觸發" : "友軍/敵軍受擊觸發"}）發動`);
@@ -4857,7 +4888,10 @@
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk({ when: e.when }, holder.ownRound)) continue;
           if (holder.hitFlags.has(e)) continue;
-          const evRate = e.rate ?? 1;
+          let evRate = e.rate ?? 1;
+          // 批59: e.rateScale —— 對稱同函式onHitEffectTacs段同款補線, 兵書效果級反應式過去
+          // 同樣完全未消費此欄位。
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書〕（${holder === dst ? "受擊觸發" : "友軍/敵軍受擊觸發"}）發動`);
@@ -4908,7 +4942,15 @@
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk(t, holder.ownRound)) continue;
           if (holder.hitFlags.has(t)) continue;        // 同回合每單位每戰法最多觸發1次(防無限鏈), 與 onHit 共用同一 hitFlags(不同方向的觸發各自用不同t/e鍵, 不會互相誤判)
-          if (rnd() >= t.rate) continue;
+          // 批59: t.rateLeader/t.rateScale —— 對稱onHitTacs既有寫法(該處已支援, 見onHitFor()),
+          // 過去onDealTacs(戰法級dealtDamage反應式)完全不讀這兩個欄位(lint_tactics.py
+          // PER_SHAPE_TOP_FIELDS["reactive:dealtDamage"]註解明確標記此缺口「若未來新增必須
+          // 同步在此登記+補dealtDamageFor()讀取」), 全庫目前無戰法使用(坐斷東南/監統震軍皆
+          // 未設rateLeader/rateScale), 純粹補齊通道完整性, 對既有資料零回歸。
+          let dealRate = t.rate;
+          if (t.rateLeader != null && alliesOf(holder) && alliesOf(holder)[0] === holder) dealRate = t.rateLeader;
+          if (t.rateScale) dealRate = Math.max(0, Math.min(1, dealRate * rateScaleOf(holder, t.rateScale, t.rateScaleDiv)));
+          if (rnd() >= dealRate) continue;
           holder.hitFlags.add(t);
           if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】（${holder === src ? "造成傷害觸發" : "友軍/敵軍造成傷害觸發"}）發動`);
           // 批32 B: targetSel(依準則選標) —— 過去 dealtDamage 的 coef 傷害段固定命中 dst(觸發
@@ -4941,7 +4983,11 @@
             if (e.once && holder.whenFired.has(e)) continue;  // 禁近似令-批K: 見onHitFor同款e.once註解
             // 批52f: 預設不要求 dmg>0(抵禦/虛弱歸零仍算); 僅 e.requireDmg===true 才過濾
             if ((e.requireDmg != null ? e.requireDmg : false) && !(dmg > 0)) continue;
-            const evRate = e.rate ?? t.rate ?? 1;
+            let evRate = e.rate ?? t.rate ?? 1;
+            // 批59: e.rateScale —— onDealEffectTacs效果級反應式派發過去完全未消費此欄位,
+            // 對稱onHitEffectTacs同款補線(見其註解)。藏器待時「機率(受武力影響)附帶破陣」
+            // 首次使用此通道的屬性縮放。
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
             if (rnd() >= evRate) continue;
             if (!multi) holder.hitFlags.add(e);
             if (e.once) holder.whenFired.add(e);
@@ -4961,7 +5007,10 @@
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk({ when: ew }, holder.ownRound)) continue;
           if (holder.hitFlags.has(e)) continue;
-          const evRate = e.rate ?? 1;
+          let evRate = e.rate ?? 1;
+          // 批59: e.rateScale —— 對稱同函式onDealEffectTacs段同款補線, 裝備效果級dealtDamage
+          // 反應式過去同樣完全未消費此欄位。
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           // 批G: e.coef(可選)—— 對稱onDealTacs的t.coef直傷派發, 讓裝備效果級dealtDamage也能
@@ -5523,8 +5572,8 @@
     Unit, hit, damage, pickTarget, pickTargets, pickTargetChaos, resolveLockedTarget, applyEffects, roundOk, fireExtraHits,
     hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
     resolveDur, selfAllyRankOk, doNormalAttack,
-    fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf,
-    rollShieldCtrlImmune, resolvePendingShieldStrike };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測)
+    fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf, rateScaleOf,
+    rollShieldCtrlImmune, resolvePendingShieldStrike };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);
