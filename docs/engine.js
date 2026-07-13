@@ -538,6 +538,11 @@
       this.healBase = this.troop * HEAL_TROOP_C;
       this.silence = 0; this.disarm = 0; this.insight = 0; this.first = 0;  // 控制細分: 計窮/繳械/洞察(免控) + 先攻(優先行動, 剩餘回合數)
       this.chaos = 0;                              // 批12 ModeF: 混亂(不鎖行動, 但普攻/單體主動戰法改為敵我不分隨機選目標), 剩餘回合數
+      // 英雄命世/柳沁·杯弓蛇影: 恐懼 —— 與混亂完全不同。持有者「造成傷害或施加控制時」
+      // 依 fearFailBase(預設20%)/若處於潰逃|叛逃則 fearFailFlee(預設40%) 機率失敗(本文)。
+      this.fearDur = 0;
+      this.fearFailBase = 0.2;
+      this.fearFailFlee = 0.4;
       this.ambush = 0;                              // 批18: 遇襲(先攻的反面, 遲緩) —— 剩餘回合數, 行動排序時與 first 一併算 effFirst(見 fight() 排序鍵)
       // 狀態疊加精修批(user規則 status_stacking_detail_20260712): 嚴密 —— 赴湯蹈火「賦予我軍
       // 群體抵禦狀態與特殊護盾『嚴密』」的第二個狀態(過去只建模了抵禦/block那一半, 嚴密本身
@@ -748,7 +753,11 @@
       // hit() 內對應判斷。
       this.absorbGuards = [];
       this.tauntBy = null; this.tauntDur = 0;      // 嘲諷: 被嘲諷時強制普攻/單體戰法指向 tauntBy, 剩餘回合
-      this.shield = null;                          // 護盾: {amt, dur} 吸收固定量傷害, 先於兵力扣減
+      this.shield = null;                          // 護盾: {amt, dur, undispellable, ctrlImmune} 吸收固定量傷害, 先於兵力扣減; ctrlImmune見k==="shield"分支/rollShieldCtrlImmune()
+      // 無雙CO批5新原語: ifShieldSurvives 的pending記錄(伏盾反攻「下回合行動前若自身護盾仍
+      // 存在, 則對敵軍造成傷害」) —— {coef,n,nMax,kind,nameZh}或null, 見k==="ifShieldSurvives"
+      // 分支(設定)/resolvePendingShieldStrike()(消費, fight()主迴圈own_round-before-action掛點)。
+      this.pendingShieldStrike = null;
       this.block = [];                              // 批22: 次數型格擋(抵禦/警戒同族) —— [{val, n, src}], 消耗順序見 hit(); val=1.0全擋/0.x部分減傷, n=剩餘次數
       this.ammo = {};                               // 批52g: 彈藥計數(高櫓連營) name->剩餘
       this.captured = 0;                            // 批52j: 捕獲(暗箭難防)不可淨化
@@ -1241,7 +1250,7 @@
     decayDurations() {
       // 遊戲式戰報批: 到期偵測前先記錄控制類欄位的「之前」值(純讀取, 不影響下方任何既有
       // 邏輯), 供本方法末尾統一補一則「解除」TRACE訊息(user需求「狀態過期」)。
-      const _ctrlBefore = { stun: this.stun, silence: this.silence, disarm: this.disarm, chaos: this.chaos, ambush: this.ambush };
+      const _ctrlBefore = { stun: this.stun, silence: this.silence, disarm: this.disarm, chaos: this.chaos, ambush: this.ambush, fearDur: this.fearDur };
       this.dots = this.dots.filter(d => {
         const keep = --d[1] > 0;
         if (!keep && TRACE) lg(`　▸ ${this.nm}【${d[3] || "持續傷害"}】狀態過期`, { etype: "expire", status: d[3] || null });
@@ -1259,6 +1268,7 @@
       this.silence = Math.max(0, this.silence - 1);
       this.disarm = Math.max(0, this.disarm - 1);
       this.chaos = Math.max(0, this.chaos - 1);      // 批12 ModeF: 混亂 逐回合遞減
+      this.fearDur = Math.max(0, this.fearDur - 1);  // 英雄命世: 恐懼 逐回合遞減
       this.insight = Math.max(0, this.insight - 1);
       this.first = Math.max(0, this.first - 1);       // 先攻: 逐回合遞減(dur=N 覆蓋前 N 回合, 如「戰鬥前3回合」)
       this.ambush = Math.max(0, this.ambush - 1);     // 批18: 遇襲 逐回合遞減(先攻的反面, 遲緩)
@@ -1268,6 +1278,7 @@
       if (TRACE) {
         const _CTRL_ZH = { stun: "震懾", silence: "計窮", disarm: "繳械", chaos: "混亂", ambush: "遇襲" };
         for (const _k of Object.keys(_CTRL_ZH)) if (_ctrlBefore[_k] > 0 && this[_k] <= 0) lg(`　▸ ${this.nm}【${_CTRL_ZH[_k]}】狀態解除`, { etype: "expire", status: _CTRL_ZH[_k] });
+        if (_ctrlBefore.fearDur > 0 && this.fearDur <= 0) lg(`　▸ ${this.nm}【恐懼】狀態解除`, { etype: "expire", status: "恐懼" });
       }
       this.rigorous = Math.max(0, this.rigorous - 1); // 狀態疊加精修批: 嚴密 逐回合遞減(同insight/first慣例)
       this.healblock = Math.max(0, this.healblock - 1);  // 批8: 禁療 逐回合遞減
@@ -1366,6 +1377,14 @@
     // chargeOnly 標記的加成(僅突擊戰法傷害生效/降低, 見一鼓作氣/藏刀)。
     // 批52j: 捕獲狀態無法造成傷害
     if (src.captured > 0) return 0;
+    // 英雄命世: 恐懼 —— 「造成傷害…有機率失敗」(與混亂無差別選標完全不同, 見 fearFailChance)
+    if (src.fearDur > 0) {
+      const fp = fearFailChance(src);
+      if (rnd() < fp) {
+        if (TRACE) lg(`　▸ ${src.nm} 因恐懼，造成傷害失敗（${Math.round(fp * 100)}%）`);
+        return 0;
+      }
+    }
     const totalAmp = src.amp(kind, isNormal, isActive, isCharge, dotStatus);  // 禁近似令-批L: dotStatus(可選, 尾端新增, 向後相容既有全部呼叫點)—— 供k==="dot"分支傳入該次dot的具名狀態(才辯機捷 e.dmgFromStatus 過濾用)
     base *= totalAmp <= -1 ? 0 : 1 + Math.max(-0.9, totalAmp);
     // 禁近似令-批K: forcePierce(可選, 尾端新增, 向後相容既有全部呼叫點) —— dot 效果級 e.pierce:true
@@ -1733,6 +1752,27 @@
       u.settle = null;
     } else s.left -= 1;
   }
+  // 無雙CO批5: e.ifShieldSurvives 的延遲結算 —— 「own_round相二」(單位自己行動前)檢查點,
+  // 對稱settleTick/dotSettle既有掛點(見fight()主迴圈呼叫序: dotSettle()→tickStack()→
+  // applyOwnTurnEffects()→settleTick()→本函式), 刻意放在settleTick()之後, 使本回合任何
+  // DoT/settle對caster自身護盾的消耗都已結算完畢, 讀到的u.shield是「行動前最新」狀態。刻意
+  // 不受u.stun/u.captured影響(DoT/settle等既有own_round-before-action機制皆不因持有者被
+  // 控制而跳過, 本函式對稱比照, 故main迴圈呼叫點刻意放在stun/captured判斷之前)。一次性:
+  // 進入本函式後無論護盾是否仍存在都立即清除pending(不重複觸發)。模組層級函式(對稱
+  // settleTick/settleHuchen), 供fight()主迴圈直接呼叫。
+  function resolvePendingShieldStrike(u, enemies) {
+    const rec = u.pendingShieldStrike;
+    if (!rec) return;
+    u.pendingShieldStrike = null;                    // 一次性: 不論觸發與否, 檢查後立即清除
+    if (!u.alive) return;
+    if (!(u.shield && u.shield.amt > 0)) { if (TRACE) lg(`　▸ ${u.nm} 護盾已不存在，〔${rec.nameZh || "?"}〕延遲反擊未觸發`); return; }
+    const pool = (enemies || []).filter(x => x.alive);
+    const cnt = rec.nMax ? rec.n + Math.floor(rnd() * (rec.nMax - rec.n + 1)) : rec.n;
+    const dests = pickTargets(pool, cnt);
+    if (!dests.length) return;
+    if (TRACE) lg(`　▸ ${u.nm} 護盾仍存在，〔${rec.nameZh || "?"}〕觸發延遲反擊`);
+    for (const v of dests) hit(u, v, rec.coef, rec.kind, false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal);
+  }
   function targetHas(u, type) {
     if (!u) return false;
     // 批I(禁近似令-scale/比較族): type 可為陣列 —— OR語意, 只要命中其中任一單一type即算
@@ -1744,6 +1784,7 @@
     if (type === "huchen" || type === "虎嗔") return !!u.huchen;
     if (type === "capture" || type === "捕獲" || type === "captured") return (u.captured || 0) > 0;
     if (type === "stun" || type === "silence" || type === "disarm" || type === "chaos" || type === "insight") return u[type] > 0;
+    if (type === "fear" || type === "恐懼") return (u.fearDur || 0) > 0;
     // 批I: weak/虛弱 —— 偵測「amp總和<=-1」(無法造成傷害的虛弱狀態, 挫志怒襲等戰法用amp
     // val:-1.0表達), 對稱既有extra/群攻用addbonus查詢的慣例。
     if (type === "weak" || type === "虛弱" || type === "weakened") return u.addbonus("amp") <= -1;
@@ -1825,6 +1866,7 @@
       u.dots = u.dots.filter(d => d[2]);                 // 保留 undispellable(d[2]=true)的 dot, 清除其餘
       u.huchen = null;                                   // 批52d: 虎嗔為負面狀態, 草船/刮骨可清
       u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.healblock = 0; u.fakeReportDur = 0; u.ambush = 0;
+      u.fearDur = 0;  // 英雄命世: 恐懼為負面狀態, 可被驅散
       // 批52j: captured 不清除(無法被淨化)
     }
     if (TRACE) lg(`　▸ ${u.nm} 被驅散〔${what === "buffs" ? "增益" : "減益"}〕`);
@@ -2511,6 +2553,7 @@
       case "silence": return `計窮·禁主動戰法${d || "(1回合)"}`;
       case "disarm": return `繳械·禁普攻${d || "(1回合)"}`;
       case "chaos": return `混亂(敵我不分)${d || "(1回合)"}`;
+      case "fear": return `恐懼·傷/控失敗${p(e.failProb ?? 0.2)}${d || "(1回合)"}`;
       case "insight": return `洞察·免疫控制${d || "(1回合)"}`;
       case "first": return "先攻·優先行動";
       case "ambush": return `遇襲(遲緩)${d || "(1回合)"}`;
@@ -2526,7 +2569,7 @@
       case "settle": return "猛毒·結算傷害";
       case "heal": return "治療";
       case "taunt": return `嘲諷·強制指向施放者${d || "(1回合)"}`;
-      case "shield": return `護盾${e.amt ? "+" + Math.round(e.amt) : ""}${e.pct ? "(相當於" + p(e.pct) + "兵力)" : ""}${d}`;
+      case "shield": return `護盾${e.amt ? "+" + Math.round(e.amt) : ""}${e.pct ? "(相當於" + p(e.pct) + "兵力)" : ""}${d}` + sfx;
       case "dodge": return `規避${p(e.prob ?? 0)}${d}`;
       case "block": { const bv = (e.scale && caster) ? Math.max(0, Math.min(1, capValOf((e.val ?? 1.0) * lockedScaleOf(caster, e), e.capVal))) : (e.val ?? 1.0); return `${bv >= 1 ? "抵禦" : `警戒(減傷${p(bv)})`}(${e.times ?? 1}次)` + sfx; }
       case "surehit": return `必中·無視規避${d}`;
@@ -2740,6 +2783,44 @@
     target[field] = dur;
     if (!noCtrlReflect) fireControlled(target, ctype, dur, allies, enemies);
     return true;
+  }
+  // 無雙CO批5新原語: shieldCtrlImmune —— 護盾存在期間, 機率完全免疫被施加控制狀態(伏盾反攻
+  // 「護盾存在期間受到控制狀態時有80%(受統率影響)的機率免疫」)。接線: 沿用既有insight(全免)/
+  // isImmuneTo(單項免疫)同一組「控制施加前置檢查」(stun/silence/disarm/chaos/ambush, 皆走
+  // applyControlDur()這個「唯一+同等或更強擋新」upsert入口), 新增第三道防線, 判定順序
+  // insight→isImmuneTo→shieldCtrlImmune(任一命中即免疫, 短路求值; 未持有護盾/護盾無
+  // ctrlImmune設定時直接回傳false不消耗rnd(), 對既有戰法self-check的rnd()呼叫序列零回歸)。
+  // 刻意不擴及taunt(嘲諷)——engine既有規則明文「insight 不擋嘲諷」(見CTRL_K定義處註解), 若讓
+  // 這個機率式護盾免疫反而擋得比全免的洞察更廣, 會與既有免疫層級(insight⊇isImmuneTo)矛盾,
+  // 保守不擴權限。虛弱(weaken)則無獨立k分支/離散施加事件可接(NAMED_STATUS「虛弱」條目:
+  // 由amp/stat累加emergent判定addbonus("amp")<=-1, 非離散施加事件, 見該處註解), 現有引擎
+  // 架構下無法安全掛勾, 誠實不做(此二者取捨已記錄於co_wushuang.json伏盾反攻_note)。
+  function rollShieldCtrlImmune(u) {
+    const ci = (u.shield && u.shield.amt > 0) ? u.shield.ctrlImmune : null;
+    if (!ci) return false;
+    const p = Math.max(0, Math.min(1, (ci.prob ?? 0) * (ci.scale ? scaleOf(u, ci.scale, ci.scaleDiv) : 1)));
+    return rnd() < p;
+  }
+  // 英雄命世/柳沁: 恐懼失敗率 —— 本文「造成傷害或施加控制時，有20%機率失敗…若處於叛逃或潰逃
+  // 狀態，則基礎機率提升至40%」。潰逃/叛逃以具名 DoT 狀態名判定(與 engine 既有 dots[3] 慣例)。
+  function hasFleeOrDefect(u) {
+    if (!u || !u.dots) return false;
+    return u.dots.some(d => d[3] === "潰逃" || d[3] === "叛逃");
+  }
+  function fearFailChance(u) {
+    if (!u || !(u.fearDur > 0)) return 0;
+    if (hasFleeOrDefect(u)) return u.fearFailFlee ?? 0.4;
+    return u.fearFailBase ?? 0.2;
+  }
+  /** 持有恐懼者嘗試「施加控制」時的失敗判定(與造成傷害各自獨立擲骰) */
+  function fearBlocksControl(caster) {
+    if (!caster || !(caster.fearDur > 0)) return false;
+    const p = fearFailChance(caster);
+    if (rnd() < p) {
+      if (TRACE) lg(`　▸ ${caster.nm} 因恐懼，施加控制失敗（${Math.round(p * 100)}%）`);
+      return true;
+    }
+    return false;
   }
   // 無雙CO批1新原語: extendDur(機率延長持續回合) —— e.extendDur:{prob,min,max,scale,scaleDiv,
   // leaderOverride} 效果級可選欄位。resolveDur() 統一算出「這次要套用的最終dur」: 以機率prob
@@ -3632,7 +3713,7 @@
         continue;
       }
       const who = e.who || "ally";
-      const CTRL_K = k === "stun" || k === "silence" || k === "disarm" || k === "taunt" || k === "chaos";  // 控制/嘲諷類: 按戰法 n/nMax 選目標數(insight 不擋嘲諷, 只擋 stun/silence/disarm/chaos)
+      const CTRL_K = k === "stun" || k === "silence" || k === "disarm" || k === "taunt" || k === "chaos" || k === "fear";  // 控制/嘲諷/恐懼類: 按戰法 n/nMax 選目標數; 恐懼≠混亂(見 k==="fear")
       let dests;
       // 批23 A1: 效果級 e.n(可配 e.nMax) —— 非CTRL效果(amp/mitig/stat/dot/healblock/rateup/…)
       // 過去無條件把 who:"enemy"/"ally" 放大成全體敵軍/我軍, 大量原文寫「單體」「目標」「我軍
@@ -3935,10 +4016,29 @@
         else if (k === "critDmgUp") u.pushAdd("critDmgUp", svVal(e.val), e.dur, dtSrc, udFlags, e.maxStack);
         // 批16: immuneTo(單項控制免疫) —— isImmuneTo(k) 只免疫清單內控制類型, 與 insight(全免) 並列判斷
         // 批52h: 成功施加後 fireControlled(機鑑反彈); opt.noCtrlReflect 時跳過
-        else if (k === "stun") { if (!u.insight && !u.isImmuneTo("stun")) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
-        else if (k === "silence") { if (!u.insight && !u.isImmuneTo("silence")) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
-        else if (k === "disarm") { if (!u.insight && !u.isImmuneTo("disarm")) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
-        else if (k === "chaos") { if (!u.insight && !u.isImmuneTo("chaos")) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
+        else if (k === "stun") { if (fearBlocksControl(caster)) { /* 恐懼: 施加控制失敗 */ } else if (!u.insight && !u.isImmuneTo("stun") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
+        else if (k === "silence") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("silence") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
+        else if (k === "disarm") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("disarm") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
+        else if (k === "chaos") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("chaos") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
+        // 英雄命世/柳沁: 恐懼 —— 本文「造成傷害或施加控制時有20%失敗(叛逃/潰逃40%)」, 絕非混亂
+        // 施加恐懼本身不走 fearBlocksControl(恐懼非震懾/計窮等硬控列表; 本文括號定義的是持有者失敗率)
+        else if (k === "fear") {
+          const newDur = e.dur ?? 1;
+          if (newDur > (u.fearDur || 0)) {
+            u.fearDur = newDur;
+            let base = e.failProb ?? 0.2;
+            let flee = e.failProbFlee ?? 0.4;
+            // 失敗率「受智力影響」: 施加時以施放者 scale 鎖定(對稱 rateScale 慣例)
+            if (e.scale || e.failScale) {
+              const sc = scaleOf(caster, e.failScale || e.scale, e.scaleDiv);
+              base = Math.max(0, Math.min(1, base * sc));
+              flee = Math.max(0, Math.min(1, flee * sc));
+            }
+            u.fearFailBase = base;
+            u.fearFailFlee = flee;
+            if (TRACE) lg(`　▸ ${u.nm} 陷入恐懼（傷/控失敗${Math.round(base * 100)}%，潰逃叛逃${Math.round(flee * 100)}%）`);
+          } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的恐懼效果，本次不覆蓋`);
+        }
         // 狀態疊加精修批(追加規則): 洞察比照unique_strongest——只有本次施加確實「同等或
         // 更強」而真的套用(applyControlDur回傳true)時, 才觸發解除既有控制的副作用; 較弱的
         // 洞察施加完全跳過(不解控、不覆蓋dur)。
@@ -3954,7 +4054,7 @@
         // 批18: ambush(遇襲, 先攻的反面/遲緩) —— 不鎖行動(仍可行動), 只影響排序(見 fight() 的
         // effFirst 三檔排序鍵)。insight(全免)/immuneTo(單項免疫)可免, 同其他控制類慣例。
         // 狀態疊加精修批(追加規則): 遇襲比照控制類同套unique_strongest(唯一+同等或更強擋新)
-        else if (k === "ambush") { if (!u.insight && !u.isImmuneTo("ambush")) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }
+        else if (k === "ambush") { if (!u.insight && !u.isImmuneTo("ambush") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }
         // 批42: e.stackKey(truthy旗標) —— stat 效果的「每次觸發對目標疊加1層」模式, 取代既有
         // add/mult 二選一的「單次套用」語意。原文族: 傲睨王侯「敵軍目標受普攻時觸發1個破綻,
         // 該目標降3%武智統速(受智力影響)可疊加」——每次事件命中對「這一個目標」疊1層, 疊層數
@@ -4246,6 +4346,9 @@
           }
         }
         else if (k === "taunt") {
+          // 英雄命世: 恐懼攔截「施加控制」(嘲諷屬控制語意)
+          if (fearBlocksControl(caster)) { /* skip this dest */ }
+          else {
           // 禁近似令-批K: e.tauntTarget(force_attack_reverse族) —— 反向taunt, 被強制攻擊的
           // 目標不再永遠是「caster自己」, 可改指定:
           //   "leader": 目標=我方隊伍主將(武鋒陣「主將優先成為敵軍戰法目標」, dests=enemies,
@@ -4269,12 +4372,36 @@
               if (TRACE) lg(`　▸ ${u.nm} 被迫優先攻擊 ${forceTarget.nm}`);
             } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的嘲諷效果，本次不覆蓋`);
           }
+          } // end fearBlocksControl else
         }
         else if (k === "shield") {
           // 英雄命世: shield 別名 pct←val(若 val 像比例 <2, 蕭芷俘兵盾)
           const shPct = e.pct != null ? e.pct : (typeof e.val === "number" && e.val < 2 ? e.val : null);
-          const amt = (e.amt ?? 0) + (shPct ? shPct * caster.troop : 0);
-          u.shield = { amt: (u.shield ? u.shield.amt : 0) + amt, dur: e.dur ?? 99, undispellable: !!e.undispellable };  // 時序重構: dur原值不補償+1(decayDurations於該單位行動輪之後遞減)
+          // 無雙CO批5新原語: e.scale/e.scaleDiv —— pct(兵力比例)受屬性縮放, 對稱heal
+          // wantEach/stealStat等既有「基礎值×(e.scale?scaleOf(caster,e.scale,e.scaleDiv):1)」
+          // 消費慣例(伏盾反攻護盾10%「受統率影響」, 過去因k:"shield"分支無scale參數只能
+          // 套用文本基礎值, 見co_wushuang.json該戰法_note)。amt(固定量)維持原樣不受scale
+          // 影響(本文僅pct那句標註「受統率影響」)。
+          const shPctScaled = (shPct != null && e.scale) ? shPct * scaleOf(caster, e.scale, e.scaleDiv) : shPct;
+          const amt = (e.amt ?? 0) + (shPctScaled ? shPctScaled * caster.troop : 0);
+          // 無雙CO批5新原語: e.shieldCtrlImmune:{prob,scale,scaleDiv} —— 護盾存在期間, 被
+          // 施加控制狀態時以機率(可受scale縮放)完全免疫該次施加。掛在shield物件本身(而非u
+          // 的獨立欄位), 使「護盾存在期間」與「享有此機率免疫」天生綁定同一生命週期(shield
+          // 被打破/到期/驅散→shield物件本身被設null, ctrlImmune自然一併消失, 不需額外dur
+          // 追蹤)。消費端見rollShieldCtrlImmune()/stun|silence|disarm|chaos|ambush五個
+          // applyControlDur()前置閘門(伏盾反攻CO星彩首次使用)。
+          u.shield = { amt: (u.shield ? u.shield.amt : 0) + amt, dur: e.dur ?? 99, undispellable: !!e.undispellable, ctrlImmune: e.shieldCtrlImmune || null };  // 時序重構: dur原值不補償+1(decayDurations於該單位行動輪之後遞減)
+        }
+        // 無雙CO批5新原語: ifShieldSurvives —— 延遲條件傷害(伏盾反攻「下回合行動前若自身
+        // 護盾仍然存在, 則對敵軍群體造成傷害」)。套用當下(主動戰法命中瞬間, 本分支執行的
+        // 當下)不立即結算, 只在u(who:"self"時即caster自己)身上掛一筆pending記錄; 真正的
+        // 條件檢查+傷害延後到u「下一次own_round行動前」才結算(對稱DoT/settle既有
+        // own_round-before-action掛點, 見resolvePendingShieldStrike()/fight()主迴圈
+        // settleTick()之後呼叫點), 一次性(檢查後無論觸發與否立即清除pending, 不重複結算)。
+        // 傷害率(coef)本文未如護盾/免疫兩句標註「受統率影響」, 不套用scale。
+        else if (k === "ifShieldSurvives") {
+          u.pendingShieldStrike = { coef: e.coef ?? 1, n: e.n || 1, nMax: e.nMax, kind: e.kind || "phys", nameZh: t.nameZh };
+          if (TRACE) lg(`　▸ ${u.nm} 註記〔${t.nameZh || "?"}〕延遲判定: 下回合行動前若護盾仍存在則反擊`);
         }
         else if (k === "dodge") { u.dodgeProb = e.prob ?? e.val ?? 0.2; u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; }  // 批G: e.dmgType限定規避類型; 英雄命世: dodge 別名 prob←val
         // 無雙CO批2新原語: untargetable(免被普攻選中) —— u.untargetableDur 剩餘回合數旗標
@@ -5017,6 +5144,9 @@
         applyOwnTurnEffects(u);
         settleTick(u, alliesOf(u));
         if (!u.alive) continue;  // settle爆發致死: 死亡不行動(與DoT致死同語意)
+        // 無雙CO批5: ifShieldSurvives延遲結算, 對稱settleTick掛點(u自己行動前), 見該函式docstring
+        resolvePendingShieldStrike(u, foesOf(u));
+        if (!u.alive) continue;  // 理論上此擊不會反彈致caster死亡(hit()只傷敵方), 比照既有慣例保留覆核
         if (u.stun || u.captured) {
           if (TRACE) lg(`【${u.side}】${u.nm} 被控制(${u.captured ? "捕獲" : "震懾"})，無法行動`);
           u.decayDurations();  // 雖跳過行動, 持續仍需遞減(否則震懾永不解除)
@@ -5311,7 +5441,8 @@
     Unit, hit, damage, pickTarget, pickTargets, pickTargetChaos, resolveLockedTarget, applyEffects, roundOk, fireExtraHits,
     hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
     resolveDur, selfAllyRankOk, doNormalAttack,
-    fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證)
+    fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf,
+    rollShieldCtrlImmune, resolvePendingShieldStrike };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

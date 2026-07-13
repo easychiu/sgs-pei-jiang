@@ -747,6 +747,11 @@ class Unit:
         self.silence = 0                              # 計窮: 無法發動主動戰法
         self.disarm = 0                                # 繳械: 無法普通攻擊(含連擊/突擊)
         self.chaos = 0                                 # 批12 ModeF: 混亂(不鎖行動, 但普攻/單體主動戰法改為敵我不分隨機選目標), 剩餘回合數
+        # 英雄命世/柳沁·杯弓蛇影: 恐懼 —— 與混亂完全不同。持有者造成傷害或施加控制時依
+        # fear_fail_base(預設20%)/潰逃|叛逃時 fear_fail_flee(預設40%) 機率失敗(本文)。
+        self.fear_dur = 0
+        self.fear_fail_base = 0.2
+        self.fear_fail_flee = 0.4
         self.insight = 0                               # 洞察: 免疫 stun/silence/disarm/chaos, 施加時同時解除
         self.first = 0                                 # 先攻: 剩餘回合數, 排序時優先於速度
         self.ambush = 0                                # 批18: 遇襲(先攻的反面, 遲緩) —— 剩餘回合數, 行動排序時與 first 一併算 eff_first
@@ -980,7 +985,11 @@ class Unit:
         self.absorb_guards = []
         self.taunt_by = None                          # 嘲諷: 被嘲諷時強制普攻/單體戰法指向 taunt_by
         self.taunt_dur = 0                             # 嘲諷剩餘回合
-        self.shield = None                            # 護盾: {amt, dur} 吸收固定量傷害, 先於兵力扣減
+        self.shield = None                            # 護盾: {amt, dur, undispellable, ctrlImmune} 吸收固定量傷害, 先於兵力扣減; ctrlImmune見k=="shield"分支/roll_shield_ctrl_immune()
+        # 無雙CO批5新原語: ifShieldSurvives 的pending記錄(伏盾反攻「下回合行動前若自身護盾仍
+        # 存在, 則對敵軍造成傷害」) —— {coef,n,nMax,kind,nameZh}或None, 見k=="ifShieldSurvives"
+        # 分支(設定)/resolve_pending_shield_strike()(消費, fight()主迴圈own_round-before-action掛點)。
+        self.pending_shield_strike = None
         self.block = []                                # 批22: 次數型格擋(抵禦/警戒同族) —— [{"val","n","src"}], 消耗順序見 hit(); val=1.0全擋/0.x部分減傷, n=剩餘次數
         self.dodge_prob = 0.0                          # 規避機率
         self.dodge_dur = 0                             # 規避剩餘回合
@@ -1582,6 +1591,7 @@ class Unit:
         self.silence = max(0, self.silence - 1)
         self.disarm = max(0, self.disarm - 1)
         self.chaos = max(0, self.chaos - 1)            # 批12 ModeF: 混亂 逐回合遞減
+        self.fear_dur = max(0, self.fear_dur - 1)      # 英雄命世: 恐懼 逐回合遞減
         self.insight = max(0, self.insight - 1)
         self.first = max(0, self.first - 1)            # 先攻: 逐回合遞減(dur=N 覆蓋前 N 回合, 如「戰鬥前3回合」)
         self.ambush = max(0, self.ambush - 1)          # 批18: 遇襲 逐回合遞減(先攻的反面, 遲緩)
@@ -1712,6 +1722,10 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
     # 批52j: 捕獲狀態無法造成傷害
     if getattr(src, "captured", 0) > 0:
         return 0.0
+    # 英雄命世: 恐懼 —— 「造成傷害…有機率失敗」(與混亂無差別選標完全不同; sgz 無 TRACE)
+    if getattr(src, "fear_dur", 0) > 0:
+        if random.random() < fear_fail_chance(src):
+            return 0.0
     total_amp = src.amp(kind, is_normal, is_active, is_charge, dot_status)  # 禁近似令-批L: dot_status(可選, 尾端新增, 向後相容既有全部呼叫點)—— 供k=="dot"分支傳入該次dot的具名狀態(才辯機捷 e["dmgFromStatus"] 過濾用)
     base *= 0.0 if total_amp <= -1 else 1 + max(-0.9, total_amp)  # 增傷(疊加/衰減/敵方減益)
     # 禁近似令-批K: force_pierce —— dot 效果級 e["pierce"]==True 專用(見 apply_effects
@@ -2070,6 +2084,34 @@ def settle_tick(u, team):
         s["left"] -= 1
 
 
+def resolve_pending_shield_strike(u, enemies):
+    """無雙CO批5: e["ifShieldSurvives"] 的延遲結算 —— 「own_round相二」(單位自己行動前)檢查
+    點, 對稱settle_tick/dot_settle既有掛點(見fight()主迴圈呼叫序: dot_settle()→tick_stack()→
+    apply_own_turn_effects()→settle_tick()→本函式), 刻意放在settle_tick()之後, 使本回合任何
+    DoT/settle對caster自身護盾的消耗都已結算完畢, 讀到的u.shield是「行動前最新」狀態。刻意
+    不受u.stun/u.captured影響(DoT/settle等既有own_round-before-action機制皆不因持有者被
+    控制而跳過, 本函式對稱比照, 故main迴圈呼叫點刻意放在stun/captured判斷之前)。一次性:
+    進入本函式後無論護盾是否仍存在都立即清除pending(不重複觸發)。模組層級函式(對稱
+    settle_tick/settle_huchen), 供fight()主迴圈直接呼叫。sgz.py無TRACE機制(見Unit.__init__
+    同款既有註解), 純結算不列印, 對稱engine.js resolvePendingShieldStrike()。"""
+    rec = u.pending_shield_strike
+    if not rec:
+        return
+    u.pending_shield_strike = None       # 一次性: 不論觸發與否, 檢查後立即清除
+    if not u.alive:
+        return
+    if not (u.shield and u.shield.get("amt", 0) > 0):
+        return
+    pool = [x for x in (enemies or []) if x.alive]
+    n = rec["n"]
+    cnt = n + random.randint(0, rec["nMax"] - n) if rec.get("nMax") else n
+    dests = pick_targets(pool, cnt)
+    if not dests:
+        return
+    for v in dests:
+        hit(u, v, rec["coef"], rec["kind"], False, _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
+
+
 def target_has(u, ctype):
     """批16: ifTargetHas —— 效果/extraHits 段條件: 只對「已有該狀態」的目標生效/結算。
     dot: dots 陣列非空(=正在持續掉血); 控制類(stun/silence/disarm/chaos/insight): 對應欄位>0。
@@ -2097,6 +2139,8 @@ def target_has(u, ctype):
         return getattr(u, "captured", 0) > 0
     if ctype in ("stun", "silence", "disarm", "chaos", "insight"):
         return getattr(u, ctype) > 0
+    if ctype in ("fear", "恐懼"):
+        return getattr(u, "fear_dur", 0) > 0
     if ctype in ("weak", "虛弱", "weakened"):
         return u.addbonus("amp") <= -1.0
     # 批C: 群攻(extra, 普通攻擊時對目標同部隊其他武將造成傷害)狀態查詢——引弦力戰「若已處於
@@ -2219,6 +2263,7 @@ def dispel_unit(u, what):
         u.stun = u.silence = u.disarm = u.chaos = u.healblock = 0
         u.fake_report_dur = 0
         u.ambush = 0
+        u.fear_dur = 0  # 英雄命世: 恐懼為負面狀態, 可被驅散
         # 批52j: captured 刻意不清除 —— 捕獲「無法被淨化」
 
 
@@ -3206,6 +3251,49 @@ def apply_control_dur(target, field, dur, ctype, allies, enemies, no_ctrl_reflec
     return True
 
 
+def roll_shield_ctrl_immune(u):
+    """無雙CO批5新原語: shieldCtrlImmune —— 護盾存在期間, 機率完全免疫被施加控制狀態(伏盾
+    反攻「護盾存在期間受到控制狀態時有80%(受統率影響)的機率免疫」)。接線: 沿用既有
+    insight(全免)/is_immune_to(單項免疫)同一組「控制施加前置檢查」(stun/silence/disarm/
+    chaos/ambush, 皆走apply_control_dur()這個「唯一+同等或更強擋新」upsert入口), 新增第
+    三道防線, 判定順序insight→is_immune_to→shield_ctrl_immune(任一命中即免疫, 短路求值;
+    未持有護盾/護盾無ctrlImmune設定時直接回傳False不消耗random(), 對既有戰法self-check的
+    random()呼叫序列零回歸)。刻意不擴及taunt(嘲諷)——engine既有規則明文「insight 不擋嘲諷」
+    (見ctrl_k定義處註解), 若讓這個機率式護盾免疫反而擋得比全免的洞察更廣, 會與既有免疫層級
+    (insight⊇is_immune_to)矛盾, 保守不擴權限。虛弱(weaken)則無獨立k分支/離散施加事件可接
+    (NAMED_STATUS「虛弱」條目: 由amp/stat累加emergent判定addbonus("amp")<=-1, 非離散施加
+    事件, 見該處註解), 現有引擎架構下無法安全掛勾, 誠實不做(此二者取捨已記錄於
+    co_wushuang.json伏盾反攻_note)。對稱engine.js rollShieldCtrlImmune()。"""
+    ci = u.shield.get("ctrlImmune") if (u.shield and u.shield.get("amt", 0) > 0) else None
+    if not ci:
+        return False
+    p = max(0.0, min(1.0, (ci.get("prob") or 0) * (scale_of(u, ci["scale"], ci.get("scaleDiv")) if ci.get("scale") else 1)))
+    return random.random() < p
+
+
+def has_flee_or_defect(u):
+    """英雄命世恐懼: 潰逃/叛逃具名 DoT 判定(dots 第4欄名稱)。"""
+    if not u or not getattr(u, "dots", None):
+        return False
+    return any(len(d) > 3 and d[3] in ("潰逃", "叛逃") for d in u.dots)
+
+
+def fear_fail_chance(u):
+    """本文: 恐懼失敗率 20%; 處於叛逃或潰逃則基礎機率 40%。"""
+    if not u or getattr(u, "fear_dur", 0) <= 0:
+        return 0.0
+    if has_flee_or_defect(u):
+        return getattr(u, "fear_fail_flee", 0.4)
+    return getattr(u, "fear_fail_base", 0.2)
+
+
+def fear_blocks_control(caster):
+    """持有恐懼者嘗試施加控制時的失敗判定(與造成傷害各自獨立擲骰)。"""
+    if not caster or getattr(caster, "fear_dur", 0) <= 0:
+        return False
+    return random.random() < fear_fail_chance(caster)
+
+
 def resolve_dur(e, caster, allies):
     """無雙CO批1新原語: extendDur(機率延長持續回合) —— e["extendDur"]={prob,min,max,scale,
     scaleDiv,leaderOverride} 效果級可選欄位。resolve_dur() 統一算出「這次要套用的最終dur」:
@@ -4148,7 +4236,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
             continue
         who = e.get("who", "ally")
-        ctrl_k = k in ("stun", "silence", "disarm", "taunt", "chaos")  # 控制/嘲諷類: 按戰法 n/nMax 選目標數(insight 不擋嘲諷, 只擋 stun/silence/disarm/chaos)
+        ctrl_k = k in ("stun", "silence", "disarm", "taunt", "chaos", "fear")  # 控制/嘲諷/恐懼; 恐懼≠混亂
         # 批23 A1: 效果級 e["n"](可配 e["nMax"]) —— 非CTRL效果(amp/mitig/stat/dot/healblock/
         # rateup/…)過去無條件把 who="enemy"/"ally" 放大成全體敵軍/我軍, 大量原文寫「單體」
         # 「目標」「我軍2人」的非控制效果被系統性高估成全體(見批23清單: 謙讓/殿後/破甲/談心/
@@ -4508,29 +4596,53 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 批16: immuneTo(單項控制免疫) —— is_immune_to(k) 只免疫清單內控制類型, 與 insight(全免) 並列判斷
             # 批52h: 成功施加後 fire_controlled 廣播(機鑑先識反彈); no_ctrl_reflect 時跳過
             elif k == "stun":
-                if not u.insight and not u.is_immune_to("stun"):
+                if fear_blocks_control(caster):
+                    pass
+                elif not u.insight and not u.is_immune_to("stun") and not roll_shield_ctrl_immune(u):
                     # 狀態疊加精修批(追加規則6): 唯一+同等或更強擋新, 見apply_control_dur()
                     apply_control_dur(u, "stun", e["dur"], "stun", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
             elif k == "silence":
-                if not u.insight and not u.is_immune_to("silence"):
+                if fear_blocks_control(caster):
+                    pass
+                elif not u.insight and not u.is_immune_to("silence") and not roll_shield_ctrl_immune(u):
                     apply_control_dur(u, "silence", e["dur"], "silence", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "disarm":
-                if not u.insight and not u.is_immune_to("disarm"):
+                if fear_blocks_control(caster):
+                    pass
+                elif not u.insight and not u.is_immune_to("disarm") and not roll_shield_ctrl_immune(u):
                     _dur_disarm = resolve_dur(e, caster, allies)
                     apply_control_dur(u, "disarm", 1 if _dur_disarm is None else _dur_disarm, "disarm", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "chaos":                        # 批12 ModeF: 混亂(敵我不分), 同 insight 免疫規則
-                if not u.insight and not u.is_immune_to("chaos"):
+                if fear_blocks_control(caster):
+                    pass
+                elif not u.insight and not u.is_immune_to("chaos") and not roll_shield_ctrl_immune(u):
                     apply_control_dur(u, "chaos", e.get("dur", 1), "chaos", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
+            # 英雄命世/柳沁: 恐懼 —— 本文「造成傷害或施加控制時有20%失敗(叛逃/潰逃40%)」, 絕非混亂
+            elif k == "fear":
+                new_dur = e.get("dur", 1)
+                if new_dur > getattr(u, "fear_dur", 0):
+                    u.fear_dur = new_dur
+                    base = e.get("failProb", 0.2)
+                    flee = e.get("failProbFlee", 0.4)
+                    sc_key = e.get("failScale") or e.get("scale")
+                    if sc_key:
+                        sc = scale_of(caster, sc_key, e.get("scaleDiv"))
+                        base = max(0.0, min(1.0, base * sc))
+                        flee = max(0.0, min(1.0, flee * sc))
+                    u.fear_fail_base = base
+                    u.fear_fail_flee = flee
             elif k == "ambush":                        # 批18: 遇襲(先攻的反面/遲緩) —— 不鎖行動, 只影響排序; insight/immuneTo可免
-                if not u.insight and not u.is_immune_to("ambush"):
+                if fear_blocks_control(caster):
+                    pass
+                elif not u.insight and not u.is_immune_to("ambush") and not roll_shield_ctrl_immune(u):
                     # 狀態疊加精修批(追加規則, coordinator訊息): 遇襲比照控制類同套
                     # unique_strongest(唯一+同等或更強擋新), 見apply_control_dur()
                     apply_control_dur(u, "ambush", e.get("dur", 1), "ambush", allies, enemies, no_ctrl_reflect)
@@ -4838,33 +4950,58 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         "kindByStat": e.get("kindByStat"),
                     })
             elif k == "taunt":                         # 嘲諷: 中招者普攻/單體戰法強制指向施放者
-                # 禁近似令-批K: e["tauntTarget"](force_attack_reverse族) —— 對稱 engine.js
-                # 同名分支(反向taunt): "leader"=強制目標改為我方主將(武鋒陣)/"select"=依
-                # targetSel從敵軍挑一個「被攻擊」的目標(定謀貴決)/"allySelect"|"ally"=從我軍
-                # 依targetSel挑(皇甫宏 maxCommand)。省略時維持既有行為(taunt_by=caster)。
-                force_target = caster
-                tt = e.get("tauntTarget")
-                if tt == "leader":
-                    force_target = allies[0] if (allies and allies[0].alive) else None
-                elif tt == "select":
-                    force_target = pick_by_criterion(enemies, e["targetSel"]) if e.get("targetSel") else None
-                elif tt in ("allySelect", "ally"):
-                    force_target = pick_by_criterion(allies, e["targetSel"]) if e.get("targetSel") else caster
-                if force_target:
-                    # 狀態疊加精修批(追加規則): 嘲諷比照unique_strongest——新dur須嚴格大於
-                    # 現有taunt_dur, taunt_by才會一併更新(改指向新施加者); 較弱的新嘲諷完全
-                    # 不生效, taunt_by/taunt_dur兩者皆維持原值不變。
-                    _new_taunt_dur = e.get("dur", 1)
-                    if _new_taunt_dur > u.taunt_dur:
-                        u.taunt_by = force_target
-                        u.taunt_dur = _new_taunt_dur
+                if fear_blocks_control(caster):
+                    pass
+                else:
+                    # 禁近似令-批K: e["tauntTarget"](force_attack_reverse族) —— 對稱 engine.js
+                    # 同名分支(反向taunt): "leader"=強制目標改為我方主將(武鋒陣)/"select"=依
+                    # targetSel從敵軍挑一個「被攻擊」的目標(定謀貴決)/"allySelect"|"ally"=從我軍
+                    # 依targetSel挑(皇甫宏 maxCommand)。省略時維持既有行為(taunt_by=caster)。
+                    force_target = caster
+                    tt = e.get("tauntTarget")
+                    if tt == "leader":
+                        force_target = allies[0] if (allies and allies[0].alive) else None
+                    elif tt == "select":
+                        force_target = pick_by_criterion(enemies, e["targetSel"]) if e.get("targetSel") else None
+                    elif tt in ("allySelect", "ally"):
+                        force_target = pick_by_criterion(allies, e["targetSel"]) if e.get("targetSel") else caster
+                    if force_target:
+                        # 狀態疊加精修批(追加規則): 嘲諷比照unique_strongest——新dur須嚴格大於
+                        # 現有taunt_dur, taunt_by才會一併更新(改指向新施加者); 較弱的新嘲諷完全
+                        # 不生效, taunt_by/taunt_dur兩者皆維持原值不變。
+                        _new_taunt_dur = e.get("dur", 1)
+                        if _new_taunt_dur > u.taunt_dur:
+                            u.taunt_by = force_target
+                            u.taunt_dur = _new_taunt_dur
             elif k == "shield":                        # 護盾: 固定量+按施放者兵力係數, 吸滿或到期為止
                 # 英雄命世: shield 別名 pct←val(若 val 像比例 <2, 蕭芷俘兵盾)
                 _sh_pct = e.get("pct") if e.get("pct") is not None else (
                     e.get("val") if isinstance(e.get("val"), (int, float)) and e.get("val") < 2 else None)
-                amt = e.get("amt", 0) + (_sh_pct * caster.troop if _sh_pct else 0)
+                # 無雙CO批5新原語: e["scale"]/e["scaleDiv"] —— pct(兵力比例)受屬性縮放, 對稱
+                # engine.js同名分支/heal既有「基礎值×(scale?scale_of(...):1)」消費慣例(伏盾
+                # 反攻護盾10%「受統率影響」, 過去因k=="shield"分支無scale參數只能套用文本
+                # 基礎值, 見co_wushuang.json該戰法_note)。amt(固定量)維持原樣不受scale影響。
+                _sh_pct_scaled = (_sh_pct * scale_of(caster, e["scale"], e.get("scaleDiv"))
+                                  if (_sh_pct is not None and e.get("scale")) else _sh_pct)
+                amt = e.get("amt", 0) + (_sh_pct_scaled * caster.troop if _sh_pct_scaled else 0)
                 prev = u.shield["amt"] if u.shield else 0
-                u.shield = {"amt": prev + amt, "dur": e.get("dur", 99), "undispellable": bool(e.get("undispellable"))}  # 時序重構: dur原值不補償+1(decay_durations於該單位行動輪之後遞減)
+                # 無雙CO批5新原語: e["shieldCtrlImmune"]:{prob,scale,scaleDiv} —— 護盾存在期間
+                # 機率完全免疫控制狀態施加, 對稱engine.js同名分支, 掛在shield物件本身(ctrlImmune
+                # 鍵)使生命週期隨護盾存續(打破/到期/驅散即一併清除), 見roll_shield_ctrl_immune()/
+                # stun|silence|disarm|chaos|ambush五個apply_control_dur()前置閘門。
+                u.shield = {"amt": prev + amt, "dur": e.get("dur", 99), "undispellable": bool(e.get("undispellable")),
+                            "ctrlImmune": e.get("shieldCtrlImmune")}  # 時序重構: dur原值不補償+1(decay_durations於該單位行動輪之後遞減)
+            # 無雙CO批5新原語: ifShieldSurvives —— 延遲條件傷害(伏盾反攻「下回合行動前若自身
+            # 護盾仍然存在, 則對敵軍群體造成傷害」)。套用當下(主動戰法命中瞬間, 本分支執行的
+            # 當下)不立即結算, 只在u(who=="self"時即caster自己)身上掛一筆pending記錄; 真正的
+            # 條件檢查+傷害延後到u「下一次own_round行動前」才結算(對稱DoT/settle既有
+            # own_round-before-action掛點, 見resolve_pending_shield_strike()/fight()主迴圈
+            # settle_tick()之後呼叫點), 一次性(檢查後無論觸發與否立即清除pending, 不重複結算)。
+            # 傷害率(coef)本文未如護盾/免疫兩句標註「受統率影響」, 不套用scale。
+            elif k == "ifShieldSurvives":
+                u.pending_shield_strike = {"coef": e.get("coef", 1), "n": e.get("n") or 1,
+                                            "nMax": e.get("nMax"), "kind": e.get("kind", "phys"),
+                                            "nameZh": t.get("nameZh")}
             elif k == "dodge":                         # 規避: 機率完全迴避一次傷害
                 # 英雄命世: dodge 別名 prob←val
                 u.dodge_prob = e["prob"] if e.get("prob") is not None else e.get("val", 0.2)
@@ -5741,6 +5878,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
             settle_tick(u, allies_of(u))
             if not u.alive:
                 continue  # settle爆發致死: 死亡不行動(與DoT致死同語意)
+            # 無雙CO批5: ifShieldSurvives延遲結算, 對稱settle_tick掛點(u自己行動前), 見該函式docstring
+            resolve_pending_shield_strike(u, foes_of(u))
+            if not u.alive:
+                continue  # 理論上此擊不會反彈致caster死亡(hit()只傷敵方), 比照既有慣例保留覆核
             if u.stun or getattr(u, "captured", 0):
                 u.decay_durations()  # 批52j: 捕獲同震懾無法行動, 但持續仍需遞減(否則永不解除)
                 continue
@@ -12844,6 +12985,187 @@ def demo():
           "(pick_random_n抽樣/fire_contest_pre動態衰減機率+新回合重置/持有者陣亡與空隊伍防護/"
           "amp+角力真實扣血+防遞迴/勝方隨機2~3種效果+敗方治療+平手不誤觸發/"
           "co_wushuang.json真實資料結構與端到端行為)")
+
+    # ===== 無雙CO批5(收尾): 伏盾反攻剩餘兩段 —— 護盾受統率縮放(k=="shield"新增scale/scaleDiv)/
+    # 護盾期間控制免疫(shieldCtrlImmune, 接線stun/silence/disarm/chaos/ambush五個既有
+    # apply_control_dur()前置閘門)/延遲條件傷害(ifShieldSurvives新k, own_round相二單位自己
+    # 行動前結算, 對稱settle_tick/dot_settle掛點) demo自檢 =====
+
+    # 263) co_wushuang.json 真實資料驗證: 伏盾反攻(CO星彩) 3 effects已落地(shield×2含scale+
+    # shieldCtrlImmune/ifShieldSurvives延遲反擊), 對應_todo已移除。
+    _fdfg263 = _cowu_tacs["伏盾反攻"]
+    assert "_todo" not in _fdfg263, "263: 伏盾反攻_todo應已全數建模完畢並移除(無雙CO批5)"
+    assert len(_fdfg263["effects"]) == 3, f"263: 伏盾反攻effects應有3段(shield×2+ifShieldSurvives), 實得{len(_fdfg263['effects'])}段"
+    _fdfg263_self = next(e for e in _fdfg263["effects"] if e["k"] == "shield" and e.get("who") == "self")
+    _fdfg263_leader = next(e for e in _fdfg263["effects"] if e["k"] == "shield" and e.get("who") == "leader")
+    _fdfg263_iss = next(e for e in _fdfg263["effects"] if e["k"] == "ifShieldSurvives")
+    for _seg263, _label263 in ((_fdfg263_self, "self"), (_fdfg263_leader, "leader")):
+        assert abs(_seg263.get("pct", 0) - 0.1) < 1e-9, f"263: 伏盾反攻shield({_label263})pct應為0.1, 實得{_seg263.get('pct')}"
+        assert _seg263.get("scale") == "command", f"263: 伏盾反攻shield({_label263})scale應為command, 實得{_seg263.get('scale')}"
+        assert _seg263.get("dur") == 1, f"263: 伏盾反攻shield({_label263})dur應為1, 實得{_seg263.get('dur')}"
+        _ci263 = _seg263.get("shieldCtrlImmune") or {}
+        assert abs(_ci263.get("prob", 0) - 0.8) < 1e-9 and _ci263.get("scale") == "command", \
+            f"263: 伏盾反攻shield({_label263})shieldCtrlImmune應為prob:0.8,scale:command, 實得{_ci263}"
+    assert abs(_fdfg263_iss.get("coef", 0) - 1.54) < 1e-9, f"263: 伏盾反攻ifShieldSurvives coef應為1.54, 實得{_fdfg263_iss.get('coef')}"
+    assert _fdfg263_iss.get("n") == 2, f"263: 伏盾反攻ifShieldSurvives n應為2, 實得{_fdfg263_iss.get('n')}"
+    assert _fdfg263_iss.get("kind") == "phys", f"263: 伏盾反攻ifShieldSurvives kind應為phys, 實得{_fdfg263_iss.get('kind')}"
+    assert "scale" not in _fdfg263_iss, "263: 伏盾反攻ifShieldSurvives不應有scale(本文傷害率未標受統率影響)"
+    print("    [無雙CO批5 263] co_wushuang.json真實資料結構驗證: 伏盾反攻(3 effects: shield×2含scale+"
+          "shieldCtrlImmune/ifShieldSurvives) _todo已清空, 各欄位精確吻合 驗證通過")
+
+    # 264) 無雙CO批5新原語: k=="shield" 新增 scale/scaleDiv 支援 —— pct(兵力比例) 應受
+    # caster統率縮放(scale_of(caster,"command")), 直接用伏盾反攻真實self段效果驗證兩種不同
+    # 統率下護盾量精確吻合公式 pct*scale_of(caster,"command")*caster.troop(取代過去只套用
+    # 裸pct的近似)。
+    _foe264 = Unit(POOL["張飛"], "盾")
+    _lo264 = Unit(POOL["張飛"], "盾")
+    _lo264.command = 100  # 基準值, scale_of=1.0(無縮放)
+    _hi264 = Unit(POOL["張飛"], "盾")
+    _hi264.command = 450  # +350, scale_of=2.0(理論翻倍)
+    for _u264 in (_lo264, _hi264):
+        apply_effects(_u264, None, {"effects": [_fdfg263_self], "kind": "phys"}, [_u264], [_foe264], rate_checked=True)
+    _lo_expect264 = 0.1 * scale_of(_lo264, "command") * _lo264.troop
+    _hi_expect264 = 0.1 * scale_of(_hi264, "command") * _hi264.troop
+    assert abs(_lo264.shield["amt"] - _lo_expect264) < 1e-6, f"264: 統率100(scale=1.0)護盾量應為{_lo_expect264}, 實得{_lo264.shield['amt']}"
+    assert abs(_hi264.shield["amt"] - _hi_expect264) < 1e-6, f"264: 統率450(scale=2.0)護盾量應為{_hi_expect264}, 實得{_hi264.shield['amt']}"
+    assert abs(_hi264.shield["amt"] / _lo264.shield["amt"] - 2.0) < 1e-6, \
+        f"264: 統率450 vs 100護盾量應精確2倍(scale翻倍), 實得比值{_hi264.shield['amt'] / _lo264.shield['amt']}"
+    print(f"    [無雙CO批5 264] k==\"shield\"新原語scale/scaleDiv: 統率100(scale=1.0)護盾={_lo264.shield['amt']:.1f}/"
+          f"統率450(scale=2.0)護盾={_hi264.shield['amt']:.1f}, 精確2倍(伏盾反攻真實self段效果) 驗證通過")
+
+    # 265) 無雙CO批5新原語: shieldCtrlImmune —— 護盾期間機率完全免疫控制狀態施加。
+    # (a) 無護盾/護盾無ctrlImmune設定/護盾已破(amt<=0)時roll_shield_ctrl_immune()恆為False
+    #     (不消耗機率, 不誤免疫); (b) 持有生效中的護盾+ctrlImmune時, 統計機率應吻合
+    #     prob*scale_of(u,"command")(以伏盾反攻真實prob:0.8,scale:command段驗證);
+    # (c) 端到端: k=="stun"施加時, 持有有效護盾+ctrlImmune的單位應統計上部分震懾被免疫
+    #     (u.stun維持0), 對照組(無護盾)恆被震懾。
+    _noshield265 = Unit(POOL["張飛"], "盾")
+    assert roll_shield_ctrl_immune(_noshield265) is False, "265a: 無護盾時應恆回傳False"
+    _noci265 = Unit(POOL["張飛"], "盾")
+    _noci265.shield = {"amt": 500, "dur": 1, "undispellable": False, "ctrlImmune": None}
+    assert roll_shield_ctrl_immune(_noci265) is False, "265a: 護盾存在但無ctrlImmune設定時應恆回傳False"
+    _broken265 = Unit(POOL["張飛"], "盾")
+    _broken265.shield = {"amt": 0, "dur": 1, "undispellable": False, "ctrlImmune": {"prob": 1.0, "scale": "command"}}
+    assert roll_shield_ctrl_immune(_broken265) is False, "265a: 護盾已破(amt<=0)時即使有ctrlImmune設定也應恆回傳False"
+
+    random.seed(20260713265)
+    _ciu265 = Unit(POOL["張飛"], "盾")
+    _ciu265.command = 100
+    apply_effects(_ciu265, None, {"effects": [_fdfg263_self], "kind": "phys"}, [_ciu265], [_noshield265], rate_checked=True)
+    assert _ciu265.shield and _ciu265.shield.get("ctrlImmune"), "265b前置: 套用伏盾反攻self段後應持有帶ctrlImmune的護盾"
+    _n265 = 3000
+    _immune_hits265 = sum(1 for _ in range(_n265) if roll_shield_ctrl_immune(_ciu265))
+    _rate265 = _immune_hits265 / _n265
+    assert abs(_rate265 - 0.8) < 0.03, f"265b: 統率100(scale=1.0)下, prob:0.8的shieldCtrlImmune統計機率應≈0.8, 實得{_rate265:.3f}(N={_n265})"
+
+    _atk265 = Unit(POOL["曹操"], "騎")
+    _ctrl265 = Unit(POOL["張飛"], "盾")  # 對照組: 無護盾
+    _blocked265 = 0
+    for _ in range(500):
+        _ciu265.stun = 0
+        apply_effects(_atk265, _ciu265, {"effects": [{"k": "stun", "who": "enemy", "dur": 1}], "nameZh": "測試265"},
+                      [_atk265], [_ciu265])
+        if _ciu265.stun == 0:
+            _blocked265 += 1
+        _ctrl265.stun = 0
+        apply_effects(_atk265, _ctrl265, {"effects": [{"k": "stun", "who": "enemy", "dur": 1}], "nameZh": "測試265"},
+                      [_atk265], [_ctrl265])
+    assert _blocked265 > 0, "265c: 持有shieldCtrlImmune護盾的單位應統計上有部分震懾被免疫, 實得0/500次全部震懾成功"
+    assert _ctrl265.stun > 0, "265c: 對照組(無護盾)最終應仍處於震懾狀態(必然施加成功)"
+    print(f"    [無雙CO批5 265] shieldCtrlImmune: 無護盾/無ctrlImmune/護盾已破恆不免疫(a)/"
+          f"統率100下統計機率{_rate265:.3f}≈0.8(b)/端到端k==\"stun\"下{_blocked265}/500次被免疫、"
+          f"對照組必然震懾(c) 驗證通過")
+
+    # 266) 無雙CO批5新原語: resolve_pending_shield_strike() —— e["ifShieldSurvives"]的延遲
+    # 結算。(a) 護盾仍存在(amt>0)時應觸發, 對n=2名存活敵軍造成傷害, 且觸發後pending立即
+    # 清除; (b) 護盾已破(amt<=0或None)時不應觸發(敵軍兵力不變), pending仍會被清除;
+    # (c) 無pending記錄時應為no-op, 不crash; (d) 一次性: 觸發一次後即使護盾之後又恢復,
+    # 也不會重複觸發(pending已在(a)清除)。
+    _iss266 = _fdfg263_iss  # 真實伏盾反攻 ifShieldSurvives 段
+    _foe1_266 = Unit(POOL["張飛"], "盾")
+    _foe2_266 = Unit(POOL["張飛"], "盾")
+    _foe3_266 = Unit(POOL["張飛"], "盾")
+    _troop_before266 = _foe1_266.troop + _foe2_266.troop + _foe3_266.troop
+
+    # (c) 無pending: no-op, 不crash
+    _u266_noop = Unit(POOL["張飛"], "盾")
+    resolve_pending_shield_strike(_u266_noop, [_foe1_266, _foe2_266, _foe3_266])
+    assert abs((_foe1_266.troop + _foe2_266.troop + _foe3_266.troop) - _troop_before266) < 1e-6, "266c: 無pending時不應造成任何傷害"
+
+    # (a) 護盾存在: 觸發傷害
+    _u266_alive = Unit(POOL["張飛"], "盾")
+    _u266_alive.shield = {"amt": 500, "dur": 1, "undispellable": False, "ctrlImmune": None}
+    apply_effects(_u266_alive, None, {"effects": [_iss266], "kind": "phys"}, [_u266_alive],
+                  [_foe1_266, _foe2_266, _foe3_266], rate_checked=True)
+    assert _u266_alive.pending_shield_strike is not None, "266前置: 套用ifShieldSurvives效果後應掛上pending記錄"
+    _troop_before_a266 = _foe1_266.troop + _foe2_266.troop + _foe3_266.troop
+    resolve_pending_shield_strike(_u266_alive, [_foe1_266, _foe2_266, _foe3_266])
+    assert _u266_alive.pending_shield_strike is None, "266a: 觸發判定後pending應立即清除"
+    assert (_foe1_266.troop + _foe2_266.troop + _foe3_266.troop) < _troop_before_a266 - 1e-6, \
+        "266a: 護盾仍存在(amt>0)時應對敵軍造成延遲反擊傷害"
+
+    # (d) 一次性: pending已清除, 護盾之後恢復也不會重複觸發
+    _u266_alive.shield = {"amt": 500, "dur": 1, "undispellable": False, "ctrlImmune": None}
+    _troop_before_d266 = _foe1_266.troop + _foe2_266.troop + _foe3_266.troop
+    resolve_pending_shield_strike(_u266_alive, [_foe1_266, _foe2_266, _foe3_266])
+    assert abs((_foe1_266.troop + _foe2_266.troop + _foe3_266.troop) - _troop_before_d266) < 1e-6, \
+        "266d: pending已清除後即使護盾恢復也不應重複觸發"
+
+    # (b) 護盾被打破(amt<=0)不觸發
+    _u266_broken = Unit(POOL["張飛"], "盾")
+    apply_effects(_u266_broken, None, {"effects": [_iss266], "kind": "phys"}, [_u266_broken],
+                  [_foe1_266, _foe2_266, _foe3_266], rate_checked=True)
+    assert _u266_broken.pending_shield_strike is not None, "266前置: 套用ifShieldSurvives效果後應掛上pending記錄"
+    _u266_broken.shield = None  # 模擬護盾已被擊破(amt歸零後既有hit()邏輯會將shield設為None)
+    _troop_before_b266 = _foe1_266.troop + _foe2_266.troop + _foe3_266.troop
+    resolve_pending_shield_strike(_u266_broken, [_foe1_266, _foe2_266, _foe3_266])
+    assert _u266_broken.pending_shield_strike is None, "266b: 檢查後pending應清除(不論觸發與否)"
+    assert abs((_foe1_266.troop + _foe2_266.troop + _foe3_266.troop) - _troop_before_b266) < 1e-6, \
+        "266b: 護盾已破時不應對敵軍造成任何延遲反擊傷害"
+    print("    [無雙CO批5 266] resolve_pending_shield_strike(): 護盾仍存在時觸發延遲反擊傷害且立即"
+          "清除pending(a)/無pending時no-op(c)/一次性不重複觸發(d)/護盾被打破則不觸發(b) 驗證通過")
+
+    # 267) 無雙CO批5: 伏盾反攻(CO星彩)真實資料端到端(透過fight(), 三個新機制共同運作於完整
+    # 對局): N場零崩潰。機制本身已在263-266逐一精確驗證, 此處只確認真實JSON資料完整流過
+    # fight()主迴圈(含shield scale/shieldCtrlImmune/ifShieldSurvives三者共同接線)不崩潰。
+    TACTICS["_test_fdfg_267"] = _fdfg263
+    _raw_fdfg_c267 = {"name": "_test_fdfg_c267", "faction": "test", "gender": "Female", "cost": 7,
+                       "affinity": {"騎": "S", "盾": "A", "弓": "C", "槍": "S", "器": "C"},
+                       "stats": {"武力": 78, "統率": 84, "政治": 40, "智力": 62, "速度": 68, "魅力": 66}}
+    _raw_fdfg_ally1_267 = dict(_raw_fdfg_c267, name="_test_fdfg_ally1_267")
+    _raw_fdfg_ally2_267 = dict(_raw_fdfg_c267, name="_test_fdfg_ally2_267")
+    _raw_fdfg_foe1_267 = {"name": "_test_fdfg_foe1_267", "faction": "test", "gender": "Male",
+                           "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                           "stats": {"武力": 90, "智力": 90, "統率": 90, "速度": 70, "魅力": 60}}
+    _raw_fdfg_foe2_267 = dict(_raw_fdfg_foe1_267, name="_test_fdfg_foe2_267")
+    _raw_fdfg_foe3_267 = dict(_raw_fdfg_foe1_267, name="_test_fdfg_foe3_267")
+    for _raw in (_raw_fdfg_c267, _raw_fdfg_ally1_267, _raw_fdfg_ally2_267,
+                 _raw_fdfg_foe1_267, _raw_fdfg_foe2_267, _raw_fdfg_foe3_267):
+        POOL[_raw["name"]] = General(_raw)
+    random.seed(20260713267)
+    _N267, _crash267 = 200, 0
+    for _ in range(_N267):
+        _expose267 = []
+        try:
+            fight(["_test_fdfg_c267", "_test_fdfg_ally1_267", "_test_fdfg_ally2_267"],
+                  ["_test_fdfg_foe1_267", "_test_fdfg_foe2_267", "_test_fdfg_foe3_267"],
+                  inhA=[["_test_fdfg_267"], None, None], inhB=[None, None, None], expose=_expose267)
+        except Exception:  # noqa: BLE001
+            _crash267 += 1
+            continue
+    assert _crash267 == 0, f"267: 伏盾反攻端到端fight()應零崩潰, 實測{_crash267}/{_N267}次崩潰"
+    for _k in ("_test_fdfg_267",):
+        TACTICS.pop(_k, None)
+    for _k in ("_test_fdfg_c267", "_test_fdfg_ally1_267", "_test_fdfg_ally2_267",
+               "_test_fdfg_foe1_267", "_test_fdfg_foe2_267", "_test_fdfg_foe3_267"):
+        POOL.pop(_k, None)
+    print(f"    [無雙CO批5 267] 伏盾反攻(CO星彩)端到端: {_N267}場零崩潰(護盾scale/shieldCtrlImmune/"
+          "ifShieldSurvives三機制共同接線於完整fight()對局) 驗證通過")
+
+    print("\n無雙CO批5(收尾) demo自檢: 263-267全數通過"
+          "(k==\"shield\"新增scale/scaleDiv縮放/shieldCtrlImmune護盾期間機率免疫控制(接線既有5個"
+          "控制施加前置閘門)/ifShieldSurvives延遲條件傷害新k(own_round相二單位行動前結算,對稱"
+          "settle_tick/dot_settle)/co_wushuang.json伏盾反攻真實資料結構與端到端行為)")
 
     # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
     # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。

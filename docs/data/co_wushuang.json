@@ -420,15 +420,27 @@
      "k": "shield",
      "who": "self",
      "pct": 0.1,
+     "scale": "command",
      "dur": 1,
-     "_note": "Lv1基礎值10%(受統率影響——k:\"shield\"原語的pct無scale參數, 現無法疊加統率縮放, 已如實只套用文本基礎值, 詳見_todo)。"
+     "shieldCtrlImmune": { "prob": 0.8, "scale": "command" },
+     "_note": "無雙CO批5: 護盾10%現已受統率縮放(k:\"shield\"新增scale/scaleDiv支援, 見engine.js/sgz.py k===\"shield\"分支)。shieldCtrlImmune: 護盾存在期間受到控制狀態時有80%(受統率影響)機率免疫, 掛在u.shield.ctrlImmune隨護盾生命週期存續(打破/到期/驅散即一併消失), 見rollShieldCtrlImmune()/roll_shield_ctrl_immune()(接線: stun/silence/disarm/chaos/ambush五個既有insight/isImmuneTo控制施加前置閘門, 新增第三道防線; 不擴及嘲諷/虛弱, 理由見該函式docstring)。自身(星彩本人)持有此護盾, 獨立享有此免疫判定。護盾10%/機率50→80%皆未見Lv1→Lv2箭頭雙值(本文僅單一數字呈現, 與其餘欄位慣例不同)——可能為不隨等級變動的固定值, 亦可能是截圖擷取時Lv2值缺漏, 待user核對(structured已依user裁決採Lv10滿級值10%/80%)。"
     },
     {
      "k": "shield",
      "who": "leader",
      "pct": 0.1,
+     "scale": "command",
      "dur": 1,
-     "_note": "我軍主將。護盾額度沿用引擎既有實作(k===\"shield\"固定讀caster.troop, 非u.troop), 恰與原文『獲得自身(星彩)兵力10%』語意一致——兩名受益人的護盾量都以星彩自己的兵力為基準, 非各自本身兵力。"
+     "shieldCtrlImmune": { "prob": 0.8, "scale": "command" },
+     "_note": "我軍主將。護盾額度沿用引擎既有實作(k===\"shield\"固定讀caster.troop, 非u.troop), 恰與原文『獲得自身(星彩)兵力10%』語意一致——兩名受益人的護盾量都以星彩自己的兵力為基準, 非各自本身兵力; scale同樣讀caster(星彩)的統率, 非我軍主將自己的統率(『受統率影響』修飾的是星彩施放的護盾效果本身, 非主將素質)。shieldCtrlImmune比照self段: 主將持有此護盾期間, 獨立於星彩自身享有80%(受星彩統率影響)機率免疫控制——兩位受益人各自持盾各自判定, 互不影響(自身護盾被打破不影響主將的免疫, 反之亦然; 判讀: 本文『護盾存在期間』對兩位受益人分別成立)。"
+    },
+    {
+     "k": "ifShieldSurvives",
+     "who": "self",
+     "coef": 1.54,
+     "n": 2,
+     "kind": "phys",
+     "_note": "無雙CO批5新原語: 下回合(星彩自己下一次own_round)行動前檢查星彩自身護盾(上面self段, 非主將那份)是否仍存在(shieldHp>0), 存在則對敵軍群體(2人)造成154%兵刃傷害, 見resolvePendingShieldStrike()/resolve_pending_shield_strike()(接線: own_round相二單位自己行動前檢查點, 對稱settleTick/dotSettle既有掛點, fight()主迴圈settleTick()之後呼叫; 一次性, 觸發或未觸發後即清除pending)。傷害率本文未標『受統率影響』(該標註只出現在護盾/免疫兩句), 不套用scale。本段固定掛在星彩自己身上(who:self)——本文『下回合行動前若自身護盾仍然存在』的『自身』明確指施放者本人, 與主將那份護盾是否存在無關(即使主將護盾仍在、星彩自身護盾已破, 本段仍不觸發)。"
     }
    ],
    "quality": "S",
@@ -441,8 +453,7 @@
     "BOW",
     "SPEAR",
     "SIEGE"
-   ],
-   "_todo": "1) 護盾10%未見Lv2箭頭值(本文僅單一數字, 其餘Lv1→Lv2值多以箭頭雙值呈現)——可能為不隨等級變動的固定值, 亦可能是截圖擷取時Lv2值缺漏, 待user核對。護盾的『受統率影響』縮放亦未建模(k:\"shield\"無scale參數)。 2) 「護盾存在期間受到控制狀態時有50→80%(受統率影響)機率免疫」未建模: 現無「持有特定buff(護盾)期間機率抵抗控制」原語(dodge的dmgType僅分兵刃/謀略傷害類型, 非『是否處於控制』的另一維度)。Lv1機率50%, scale:command。 3) 「下回合行動前若自身護盾仍存在, 則對敵軍群體(2人)造成兵刃傷害(傷害率77→154%)」未建模: 現無『以buff存續與否為觸發閘門』的延遲條件攻擊原語(與everyRound/when.until等既有回合窗機制性質不同)。Lv1傷害率77%; 本句原文未重複標註『受統率影響』(該標註只出現在護盾/免疫兩句), 暫不預設此傷害率亦受統率縮放。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
+   ]
   },
   {
    "nameZh": "鬼神之女",

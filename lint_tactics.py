@@ -818,7 +818,18 @@ PER_KIND_FIELDS = {
     # apply_effects呼叫, sameTargets機制無法跨越銜接, 故不用另一個k=="amp"效果表達, 見k==
     # "strike"實作註解thenAmp區段), 純潔之花(CO小喬)「並使其造成的傷害降低30%」首次使用。
     # 本批同時修復strike隨機選標分支為filter-then-pick(見k=="strike"實作, 純bugfix非新欄位)。
-    "shield": {"amt", "pct"}, "dodge": {"prob"}, "surehit": set(),
+    "shield": {"amt", "pct", "shieldCtrlImmune"}, "dodge": {"prob"}, "surehit": set(),
+    # 無雙CO批5: shieldCtrlImmune({prob,scale,scaleDiv}) —— 護盾存在期間, 被施加控制狀態時
+    # 以機率(可受scale縮放)完全免疫該次施加, 掛在shield物件本身(u.shield.ctrlImmune)隨護盾
+    # 生命週期存續。scale/scaleDiv本身已是KNOWN_EFFECT_FIELDS全域欄位(shield的pct亦受其
+    # 縮放, 見k=="shield"分支), 不重複於此列出。伏盾反攻(CO星彩)首次落地。
+    "ifShieldSurvives": {"coef", "kind"},
+    # 無雙CO批5新原語: ifShieldSurvives(延遲條件傷害) —— 施放下一個own_round(持有者自己
+    # 行動前)檢查施放者自身護盾是否仍存在(shieldHp>0), 存在則造成一次性延遲傷害, 見engine.js/
+    # sgz.py resolvePendingShieldStrike()/resolve_pending_shield_strike()(對稱settleTick/
+    # dotSettle既有own_round-before-action掛點)。coef/kind為本k實際使用的傷害參數(對稱dot/
+    # counter/strike等其他k各自登記coef/kind的既有慣例, 非全域欄位); who/n/nMax屬既有全域
+    # 欄位, 不重複列出。伏盾反攻(CO星彩)首次落地。
     "untargetable": set(),  # 無雙CO批2新原語: 免被普攻選中(dur/who皆屬既有全域欄位, 本k無
     # 額外專屬欄位)。u.untargetableDur/untargetable_dur剩餘回合數旗標, 消費端見
     # doNormalAttack()/do_normal_attack()「排除出普攻隨機目標池」過濾。純潔之花(CO小喬)
@@ -2619,6 +2630,53 @@ ENGINE_CAPABILITY_ALIASES = {
     "受到普通攻擊時觸發角力並可能獲得連擊破陣反擊先攻必中": "見上方「機率每次觸發後遞減」/"
                 "「雙方模擬對打」/「隨機選N種效果」三則別名合併說明, 堅強之花(CO大喬)"
                 "完整落地(無雙CO批4, 最終批), effects已建模、_todo已清空。",
+    "護盾受統率影響": "k:\"shield\"新增scale/scaleDiv支援(無雙CO批5)——pct(兵力比例)可受"
+                "屬性縮放(如scale:\"command\"), 見engine.js/sgz.py k===\"shield\"分支「基礎值×"
+                "(e.scale?scale_of(caster,e.scale,e.scaleDiv):1)」消費, 對稱heal wantEach/"
+                "stealStat等既有scale消費慣例。「k:shield原語的pct無scale參數, 現無法疊加"
+                "縮放」這類措辭是此支援落地前的舊近似說明, 落地後應改寫並補上 e.scale。"
+                "伏盾反攻(CO星彩)護盾10%受統率影響首次落地。",
+    "持有特定buff期間機率抵抗控制": "shieldCtrlImmune(無雙CO批5新增, k===\"shield\"效果級"
+                "可選欄位{prob,scale,scaleDiv}, 掛在u.shield.ctrlImmune隨護盾生命週期存續)——"
+                "護盾存在期間, 被施加控制狀態時以機率(可受scale縮放)完全免疫該次施加, 見"
+                "engine.js/sgz.py rollShieldCtrlImmune()/roll_shield_ctrl_immune(), 接線"
+                "stun/silence/disarm/chaos/ambush五個既有insight/isImmuneTo控制施加前置閘門"
+                "(applyControlDur()「唯一+同等或更強擋新」upsert入口)。不含taunt(嘲諷,"
+                "engine既有規則insight本就不擋嘲諷, 不擴權限)/weaken(虛弱, 現無獨立k分支/"
+                "離散施加事件可接, 由amp/stat累加emergent判定, 見rollShieldCtrlImmune()"
+                "docstring)。「現無持有特定buff(護盾)期間機率抵抗控制的原語」這類措辭是"
+                "shieldCtrlImmune落地前的舊近似說明, 落地後應改寫並補上。伏盾反攻(CO星彩)"
+                "「護盾存在期間受到控制狀態時有機率免疫」首次落地。",
+    "護盾期間免疫控制": "shieldCtrlImmune(同上「持有特定buff期間機率抵抗控制」條目)",
+    "以buff存續與否為觸發閘門的延遲條件攻擊": "ifShieldSurvives(無雙CO批5新增k, {coef,n,"
+                "nMax,kind})——施放下一個own_round(持有者自己行動前)檢查施放者自身護盾是否"
+                "仍存在(shieldHp>0), 存在則對敵軍造成一次性延遲傷害, 見engine.js/sgz.py"
+                "resolvePendingShieldStrike()/resolve_pending_shield_strike()(對稱settleTick/"
+                "settle_tick、dotSettle/dot_settle既有own_round-before-action掛點, 於fight()"
+                "主迴圈settleTick()之後呼叫, 一次性: 檢查後無論觸發與否立即清除pending)。"
+                "「現無以buff存續與否為觸發閘門的延遲條件攻擊原語, 與everyRound/when.until等"
+                "既有回合窗機制性質不同」這類措辭是ifShieldSurvives落地前的舊近似說明, 落地後"
+                "應改寫並補上。伏盾反攻(CO星彩)「下回合行動前若自身護盾仍然存在,則對敵軍造成"
+                "傷害」首次落地。",
+    "護盾仍然存在則觸發延遲傷害": "ifShieldSurvives(同上「以buff存續與否為觸發閘門的延遲"
+                "條件攻擊」條目)",
+    # 英雄命世/柳沁「恐懼」機制別名登記(協作方並行開發中新增, 非無雙CO批5/伏盾反攻範圍——
+    # R20漂移偵測(--selftest)掃描到engine.js已實作這些token但別名表尚未登記, 純粹補齊登記
+    # 避免--selftest因不相關功能未登記而報紅, 未改動engine.js/sgz.py任何邏輯本身, 僅此處
+    # 新增描述文字, 供未來若有戰法stale措辭誤稱「引擎不支援恐懼機制」時能被正確攔截):
+    "造成傷害或施加控制有機率失敗": "k:\"fear\"(英雄命世/柳沁新增)+effect欄位failProb/"
+                "failProbFlee/failScale——施加恐懼狀態, 持有者之後造成傷害或施加控制時有"
+                "機率(failProb, 預設20%)失敗, 若處於潰逃/叛逃則改用更高機率(failProbFlee,"
+                "預設40%), 見engine.js/sgz.py fearFailChance()/fear_fail_chance()(讀"
+                "u.fearFailBase/fearFailFlee)+fearBlocksControl()/fear_blocks_control()"
+                "(施加控制前置閘門, 接線stun/silence/disarm/chaos)+hasFleeOrDefect()/"
+                "has_flee_or_defect()(偵測潰逃/叛逃具名DoT)。",
+    "潰逃或叛逃時失敗率提高": "failProbFlee(同上「造成傷害或施加控制有機率失敗」條目)",
+    "我軍統率最高處於控制時": "ifAllyMaxCommandControlled(英雄命世/劍拔弩張新增, extraHits段級"
+                "/效果級條件閘門)——我軍統率最高的單位須處於控制狀態(stun/silence/disarm/"
+                "chaos任一)才套用此段, 見engine.js/sgz.py applyEffects/fireExtraHits對"
+                "e.ifAllyMaxCommandControlled/eh.ifAllyMaxCommandControlled的判斷式"
+                "(pickByCriterion(allies,\"maxCommand\")+targetHas()複合判斷)。",
 }
 
 # =============================================================================
