@@ -986,6 +986,25 @@ class Unit:
         self.dodge_dur = 0                             # 規避剩餘回合
         self.dodge_dmg_type = None                     # 批G: 規避限定的傷害類型(phys/intel), None=不分類型(向後相容既有全域規避)
         self.untargetable_dur = 0                      # 無雙CO批2新原語 k=="untargetable" —— 剩餘回合數, >0時do_normal_attack()的普攻隨機選標池排除此單位(純潔之花「不會被選定為普通攻擊目標」), 對稱既有dodge_dur簡單duration旗標慣例
+        # 無雙CO批3新原語 k=="noBasicAttack" —— 永久旗標(prep套用一次, 無dur/不衰減), 不進
+        # adds/mods等dispel_unit()會掃描的清單, 天然「不可被淨化」(原文明確要求)。消費端見
+        # do_normal_attack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
+        # 突擊(charge)/主動/反擊不受影響(坐釣鯨鰲「戰鬥中無法發動普通攻擊(無法被淨化)」)。
+        self.no_basic_attack = False
+        # 無雙CO批3新原語: block_consumed_count(全戰鬥單調遞增, 不因block補充/到期而歸零) ——
+        # 「累計消耗抵禦次數」計數器, 每次hit()內consume_block()真正消耗到一層(非no-op)時+1,
+        # 供k=="blockConsumeReact"掛鉤讀取算傷害率(坐釣鯨鰲「傷害率為累計消耗抵禦次數×52%」)。
+        # block_consume_hooks: 「自身抵禦/警戒被消耗時」反應式清單(對稱pre_dmg_hooks/
+        # pre_attack_hooks既有掛鉤陣列慣例), 每筆{"ifEnemyHasStatus","coefPerConsume","kind"},
+        # 見hit()內consume_block()消費端與k=="blockConsumeReact"施放端(apply_effects)。
+        self.block_consumed_count = 0
+        self.block_consume_hooks = []
+        # 無雙CO批3新原語: shanrang_count(「受禪」累計次數, 達e["threshold"]即觸發質變後歸零
+        # 重新累積, 見k=="shanrang"消費端/co_wushuang.json受禪稱帝_note詮釋揭露) /
+        # li_wei_chengdi_count(「立魏稱帝」質變觸發總次數, 含擊殺retrigger, 純供verification/
+        # 統計觀察用, 不影響戰鬥數學), 見fire_li_wei_chengdi()。
+        self.shanrang_count = 0
+        self.li_wei_chengdi_count = 0
         self.surehit_dur = 0                           # 必中: 無視對方 dodge, 剩餘回合
         self.healblock = 0                             # 批8: 禁療(healblock) 剩餘回合, >0 時 heal 效果對其無效
         # 批52d: 虎嗔(huchen) —— 將門虎女負面狀態; 可被草船/刮骨等 dispel(debuffs)清除。
@@ -1372,7 +1391,7 @@ class Unit:
                 self.stat_adds = [a for a in self.stat_adds if not (a[0] == stat and a[3] == src)]
         self.stat_adds.append([stat, add, dur, src, flags])
 
-    def push_block(self, val, n, src=None, dmg_type=None):
+    def push_block(self, val, n, src=None, dmg_type=None, round_expire_at=None):
         """批22: block(次數型格擋, 抵禦/警戒同族) —— 與 shield/mitig 語意不同: 不是持續減傷/
         固定量吸收池, 而是「剩餘次數」計次器, 每次受擊消耗1次(而非按傷害量扣減), val=1.0時
         完全格擋該次傷害、val=0.x時該次傷害打折(如警戒 -75.35%≈val=0.7535)。
@@ -1396,7 +1415,13 @@ class Unit:
         dmgType 過濾慣例(批24 D2), 限定此格擋只對該類型(phys/intel)傷害生效, 省略時維持
         原行為(不分類型, 任何傷害皆可消耗, 如「抵禦」「警戒」既有全域格擋)。榮光「受到謀略
         傷害時, 有4%機率完全免疫此次傷害」需要限定只對intel傷害生效, 過去block無此過濾維度,
-        只能改用大幅降權的mitig近似(見equips_parsed.json _note 歷史記錄)。"""
+        只能改用大幅降權的mitig近似(見equips_parsed.json _note 歷史記錄)。
+
+        無雙CO批3新原語: round_expire_at(可選, 尾端新增, 向後相容既有全部呼叫點) —— 「持續N
+        回合, 過期未消耗則作廢」的計時型格擋(坐釣鯨鰲「獲得1次抵禦, 持續1回合」)。與既有block
+        預設「不限時, 持續到被消耗為止」(機鑑先識等全庫既有資料)語意並存不衝突: 只有帶此欄位
+        的entry才受 expire_timed_blocks() 清理(見其定義處docstring技術理由), 省略(None)時
+        完全維持原行為。"""
         is_deflect = val >= 0.999                      # 抵禦(全擋) vs 警戒(部分減傷), 對稱既有 TRACE/describe 顯示判準
         if is_deflect and self.rigorous <= 0:
             # 抵禦, 非嚴密: 有剩餘(同dmgType既有格擋層總次數>0)時新施加完全忽略; 歸零時才
@@ -1405,15 +1430,17 @@ class Unit:
                              if b["val"] >= 0.999 and b.get("dmgType") == dmg_type)
             if existing_n > 0:
                 return                                  # 仍有剩餘: 新施加的抵禦不補不刷, 忽略
-            self.block.append({"val": val, "n": n, "src": src, "dmgType": dmg_type})
+            self.block.append({"val": val, "n": n, "src": src, "dmgType": dmg_type, "roundExpireAt": round_expire_at})
             return
         # 警戒(恆累積), 或 抵禦+嚴密(例外改累積): 同源同值合併次數(貼合原文「總次數」疊次
         # 語意), 不同來源/不同值各自新增一筆並存(consume_block 逐筆消耗, 總可用次數仍是加總)
         for b in self.block:
             if src and b.get("src") == src and abs(b["val"] - val) < 1e-9 and b.get("dmgType") == dmg_type:
                 b["n"] += n
+                if round_expire_at is not None:
+                    b["roundExpireAt"] = round_expire_at if b.get("roundExpireAt") is None else max(b["roundExpireAt"], round_expire_at)
                 return
-        self.block.append({"val": val, "n": n, "src": src, "dmgType": dmg_type})
+        self.block.append({"val": val, "n": n, "src": src, "dmgType": dmg_type, "roundExpireAt": round_expire_at})
 
     def consume_block(self, dmg_type=None):
         """消耗一次格擋(若有, 且該格擋層未限定類型或類型與本次傷害相符): 從陣列中第一筆符合
@@ -1729,8 +1756,34 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
     # 最大兵力的6%時(最低100兵力)」才消耗1次警戒並減傷。未達門檻的傷害不消耗、不減傷,
     # 照常全額打進去(見 engine.js 同段註解/engine_limitations.md 第30節)。
     if dst.block and dmg > BLOCK_CONSUME_THRESHOLD:
+        # 無雙CO批3新原語: 消耗前先找出「這次真的會被消耗到的那一筆」(對稱engine.js
+        # matchIdx/b既有寫法) —— 用於下方block_consume_hooks消費端判斷「是否真的消耗到
+        # 一層」(而非consume_block()回傳的block_val==0這個數值本身, 因val本可能因scale
+        # 縮放至極端情形恰好算出0.0, 與「無格擋可消耗」的0在數值上無法區分, 見consume_block
+        # docstring「0=無格擋可消耗」的既有措辭)。
+        _match = next((bb for bb in dst.block if bb.get("dmgType") is None or bb.get("dmgType") == kind), None)
         block_val = dst.consume_block(dmg_type=kind)  # 批G: 傳入本次傷害類型(phys/intel), 只消耗未限定類型或類型相符的格擋層(見consume_block docstring)
         dmg *= max(0.0, 1 - block_val)
+        # 無雙CO批3新原語: block_consume_hooks 消費端(坐釣鯨鰲「每當自身抵禦被消耗時...」,
+        # 對稱engine.js同名段落) —— _match非None(真的消耗到一層)才觸發。累計消耗次數計數器
+        # (block_consumed_count)不論本次消耗的是抵禦或警戒、也不論下方hook條件是否命中都要
+        # +1(對應原文「自身抵禦被消耗時」事件本身, 非「觸發傷害次數」), 持續整場單調遞增。
+        # 非遞迴設計: 直接扣troop(對稱既有counter反擊/counter_guards「不經hit(), 不遞迴」
+        # 慣例), 避免雙方皆持有此機制時(如鏡像對局)透過hit()互相消耗對方block造成無窮遞迴。
+        if _match is not None:
+            dst.block_consumed_count = (dst.block_consumed_count or 0) + 1
+            if dst.block_consume_hooks and _FIGHT_CTX.get("foes_of"):
+                wr_bc = wounded_rate(CUR_ROUND)
+                for h in dst.block_consume_hooks:
+                    victims = [x for x in _FIGHT_CTX["foes_of"](dst) if x.alive and target_has(x, h.get("ifEnemyHasStatus"))]
+                    for v in victims:
+                        r_coef = (h.get("coefPerConsume") or 0) * dst.block_consumed_count
+                        rdmg = damage(dst, v, r_coef, h.get("kind", "phys"))
+                        v.troop -= rdmg
+                        v.wounded += rdmg * wr_bc
+                        fire_self_reactive(v, "dmgThreshold", bump_dmg_accum(v, rdmg))  # 禁近似令-批L
+                        if on_deal and dst.alive:
+                            on_deal(dst, v, False, h.get("kind", "phys"), rdmg)
     if dst.shield and dst.shield["amt"] > 0:          # 護盾: 先於兵力扣減吸收傷害
         absorb = min(dst.shield["amt"], dmg)
         dst.shield["amt"] -= absorb
@@ -2127,6 +2180,76 @@ def dispel_unit(u, what):
         u.fake_report_dur = 0
         u.ambush = 0
         # 批52j: captured 刻意不清除 —— 捕獲「無法被淨化」
+
+
+def expire_timed_blocks(units):
+    """無雙CO批3新原語: 對稱 engine.js expireTimedBlocks() —— 「持續N回合, 過期未消耗則
+    作廢」的計時型格擋(block/抵禦, 見 push_block() round_expire_at 參數)相一全局round-start
+    清理, 對稱既有 e["broadcast"]「回合開頭、任何單位行動前, 全體批次」慣例(見 fight() 主
+    迴圈 apply_passives(broadcast_only=True) 呼叫點旁的新增呼叫), 但方向是清理而非施加。與
+    既有block預設「不限時, 持續到被消耗為止」(機鑑先識等全庫既有資料, 未帶round_expire_at)
+    並存不衝突, 完全不受影響(零回歸)。
+
+    為何不沿用既有 decay_durations()(該持有者自己行動後逐回合遞減)掛點, 以及為何改用
+    「相一全局round-start」掃描的完整時序推導, 見 engine.js expireTimedBlocks() 同名函式
+    docstring(對稱雙引擎設計理由不重複抄錄)。效果: 「這一回合獲得、未被消耗」的資源能存活
+    到「下一次全局round-start」才被清除。
+
+    誠實揭露(禁近似令, 實測驗證發現的時序邊界, 對稱engine.js同名函式同段揭露): 「該回合內
+    所有單位皆有機會消耗」並非嚴格成立——本引擎回合內行動順序依速度排序(見fight()主迴圈
+    order排序), 持有者在其own_round的行動前才透過apply_own_turn_effects授予本回合的抵禦,
+    故只有「本回合出手順序排在持有者之後」(=速度比持有者慢)的攻擊者才有機會消耗到「這一
+    回合」授予的那一份; 速度比持有者快的攻擊者在本回合稍早已出手完畢(那時尚未取得本回合
+    抵禦), 只能消耗到「上一回合遺留、尚未被本回合開頭expire_timed_blocks清除」的舊抵禦
+    (若有)。此為「持續1回合」概念套進本引擎既有「相二逐單位own_round速度排序」時序模型後
+    的真實副作用(非bug, 是時序模型與game design語意映射的必然取捨), 已誠實揭露, 非隱藏性
+    能落差(見demo() 256號測試的roster速度設計說明)。"""
+    for u in units:
+        if not u.block:
+            continue
+        u.block = [b for b in u.block if b.get("roundExpireAt") is None or CUR_ROUND < b["roundExpireAt"]]
+
+
+def fire_li_wei_chengdi(caster, enemies, opt=None):
+    """無雙CO批3新原語: 對稱 engine.js fireLiWeiChengdi() —— 「立魏稱帝」質變結算(受禪稱帝),
+    獨立模組層函式(比照 dispel_unit/settle_huchen 等既有慣例), 供 k=="shanrang" 達門檻時
+    呼叫, 亦可供未來其他「事件計數→質變爆發」戰法沿用(通用可重用, 只要能提供 caster/
+    enemies/opt裡的{"hits","coef","maxChain"}三組參數)。清除自身負面狀態(dispel_unit, 既有
+    debuffs通道, 不可淨化的旗標(undispellable)本就不受影響)+隨機 hits 次(預設3)兵刃或謀略
+    攻擊, 每次獨立隨機目標(對稱既有hitsRepeat慣例, 允許重複命中同一目標)、每次獨立擲骰決定
+    兵刃/謀略(本文「兵刃或謀略攻擊」的選擇規則不明, 禁近似令採「每次獨立50/50」並在
+    co_wushuang.json受禪稱帝條目_note誠實揭露此詮釋)。
+
+    擊殺retrigger: 若這 hits 次攻擊中任一次把目標由存活打至陣亡(was_alive模式, 對稱 hit()
+    內既有 on_kill_grants 判斷式「這一下才是致命一擊」), 整套「立魏稱帝」(清負面+重新hits次
+    攻擊)再執行一次, 直到本輪無擊殺發生或達 max_chain 上限(預設5)為止。禁近似令詮釋(對稱
+    engine.js同名函式docstring, 詳見co_wushuang.json受禪稱帝條目_note誠實揭露): (a)「再次
+    發動」解讀為重新執行整套(清負面+3次攻擊), 非僅追加一次攻擊; (b)同一波內只要至少一次
+    擊殺即整套再觸發一次(不逐一擊殺各自疊加); (c)max_chain=5防死循環的保守值。非遞迴
+    (while迴圈), 避免極端連續擊殺情境下的呼叫堆疊風險。"""
+    opt = opt or {}
+    hits = opt.get("hits", 3)
+    coef = opt.get("coef", 2.08)
+    max_chain = opt.get("maxChain", 5)
+    chain = 0
+    again = True
+    while again and chain < max_chain and caster.alive:
+        again = False
+        chain += 1
+        caster.li_wei_chengdi_count = (caster.li_wei_chengdi_count or 0) + 1
+        dispel_unit(caster, "debuffs")
+        for _ in range(hits):
+            if not caster.alive:
+                break
+            pool = [x for x in enemies if x.alive]
+            if not pool:
+                break
+            v = random.choice(pool)
+            was_alive = v.alive
+            kind = "phys" if random.random() < 0.5 else "intel"
+            hit(caster, v, coef, kind, False, _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), is_active=True)
+            if was_alive and not v.alive:
+                again = True
 
 
 def collect_debuff_tokens(pool):
@@ -2656,51 +2779,59 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
     tgt = pick_target_chaos(u, al, fo_atk)
     if not tgt:
         return None
-    # 禁近似令-批K: pre_attack_hooks(pre_damage_intercept鄰居, engine_wiring_gaps_misc族,
-    # 對稱engine.js同名分支) —— 「自身即將受到普通攻擊時」真反應式掛鉤點, 取代redirect/heal
-    # 過去只能「prep一次性擲骰決定整場有無」的EV折算, 改為每次真正要挨打前才擲骰判定(見
-    # 雲聚影從 redirectPre/益其金鼓 healAllyPre)。掛在tgt身上(即將受擊的那一方)。
-    if tgt.pre_attack_hooks:
-        tgt_mates = [x for x in fo if x.alive and x is not tgt]
-        for h in tgt.pre_attack_hooks:
-            if random.random() >= h.get("rate", 1.0):
-                continue
-            if h.get("hook_kind") == "redirectPre" and tgt_mates:
-                guard = tgt_mates[0]
-                if h.get("guard") == "max_force":
-                    for a in tgt_mates:
-                        if a.eff("force") > guard.eff("force"):
-                            guard = a
-                tgt = guard
-            elif h.get("hook_kind") == "healAllyPre" and tgt_mates:
-                recv = random.choice(tgt_mates)
-                if recv.alive and not recv.healblock:
-                    hcoef_h = (h.get("coef") or 0.5) * (scale_of(tgt, h["scale"]) if h.get("scale") else 1)
-                    want = hcoef_h * (tgt.troop * HEAL_TROOP_C)
-                    actual = max(0.0, min(want, recv.wounded, START_TROOP - recv.troop))
-                    recv.troop += actual
-                    recv.wounded -= actual
-    hit(u, tgt, 1.0, "phys", True, on_hit, on_deal)
-    # 禁近似令-批K: splash(splash_aoe_primitive族) —— 對稱 engine.js 同名分支, 普攻命中tgt
-    # 後若u持有splash加成, 同時對tgt「同部隊其他武將」(fo中除tgt外的存活成員)造成splashRatio
-    # 倍率的兵刃傷害(瞋目橫矛/象兵), 與extra(重新隨機挑全新目標)語意不同。
-    splash_ratio = u.addbonus("splash")
-    if splash_ratio > 0:
-        for mate in fo:
-            if mate is not tgt and mate.alive:
-                hit(u, mate, splash_ratio, "phys", True, on_hit, on_deal)
-    if allow_extra:
-        for _ in range(extra_count(u.addbonus("extra"))):
-            nt = pick_target_chaos(u, al, fo_atk)  # 無雙CO批2: 連擊/追擊(extra)本質仍是普通攻擊的延伸, 同樣套用untargetable過濾(見fo_atk定義處)
-            if nt:
-                hit(u, nt, 1.0, "phys", True, on_hit, on_deal)
-    for t in u.tactics:
-        if t.get("everyN") and t["everyN"].get("on") == "attack" and u.tick_every_n(t):
-            if t.get("extraHits"):
-                fire_extra_hits(u, t, tgt, allies_of if callable(allies_of) else (lambda x: al),
-                                foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
-            if t.get("effects"):
-                apply_effects(u, tgt, t, al, fo)
+    # 無雙CO批3新原語: no_basic_attack —— 「戰鬥中無法發動普通攻擊」(坐釣鯨鰲)消費端, 對稱
+    # engine.js同名分支。True 時完全跳過「普通攻擊本身」(pre_attack_hooks反應/主攻擊hit()/
+    # splash濺射/extra連擊/everyN, 皆為普攻的直接延伸——本文限定「普通攻擊」), 但 tgt 已在
+    # 上方解析完成, 供下方charge/突擊沿用同一目標語意(既有cnt<=1突擊沿用tgt慣例不變)。主動
+    # 戰法(u.tactics的active/command擲骰派發, 在 fight() 主迴圈呼叫本函式之前就已各自獨立
+    # 結算完畢)與反擊(hit()內dst.counters迴圈, 由「受到攻擊」觸發, 與本函式是否執行完全無關)
+    # 皆不受影響, 對應原文「僅普通攻擊」的限定範圍(禁近似令: 保守不擴大排除範圍)。
+    if not u.no_basic_attack:
+        # 禁近似令-批K: pre_attack_hooks(pre_damage_intercept鄰居, engine_wiring_gaps_misc族,
+        # 對稱engine.js同名分支) —— 「自身即將受到普通攻擊時」真反應式掛鉤點, 取代redirect/heal
+        # 過去只能「prep一次性擲骰決定整場有無」的EV折算, 改為每次真正要挨打前才擲骰判定(見
+        # 雲聚影從 redirectPre/益其金鼓 healAllyPre)。掛在tgt身上(即將受擊的那一方)。
+        if tgt.pre_attack_hooks:
+            tgt_mates = [x for x in fo if x.alive and x is not tgt]
+            for h in tgt.pre_attack_hooks:
+                if random.random() >= h.get("rate", 1.0):
+                    continue
+                if h.get("hook_kind") == "redirectPre" and tgt_mates:
+                    guard = tgt_mates[0]
+                    if h.get("guard") == "max_force":
+                        for a in tgt_mates:
+                            if a.eff("force") > guard.eff("force"):
+                                guard = a
+                    tgt = guard
+                elif h.get("hook_kind") == "healAllyPre" and tgt_mates:
+                    recv = random.choice(tgt_mates)
+                    if recv.alive and not recv.healblock:
+                        hcoef_h = (h.get("coef") or 0.5) * (scale_of(tgt, h["scale"]) if h.get("scale") else 1)
+                        want = hcoef_h * (tgt.troop * HEAL_TROOP_C)
+                        actual = max(0.0, min(want, recv.wounded, START_TROOP - recv.troop))
+                        recv.troop += actual
+                        recv.wounded -= actual
+        hit(u, tgt, 1.0, "phys", True, on_hit, on_deal)
+        # 禁近似令-批K: splash(splash_aoe_primitive族) —— 對稱 engine.js 同名分支, 普攻命中tgt
+        # 後若u持有splash加成, 同時對tgt「同部隊其他武將」(fo中除tgt外的存活成員)造成splashRatio
+        # 倍率的兵刃傷害(瞋目橫矛/象兵), 與extra(重新隨機挑全新目標)語意不同。
+        splash_ratio = u.addbonus("splash")
+        if splash_ratio > 0:
+            for mate in fo:
+                if mate is not tgt and mate.alive:
+                    hit(u, mate, splash_ratio, "phys", True, on_hit, on_deal)
+        if allow_extra:
+            for _ in range(extra_count(u.addbonus("extra"))):
+                nt = pick_target_chaos(u, al, fo_atk)  # 無雙CO批2: 連擊/追擊(extra)本質仍是普通攻擊的延伸, 同樣套用untargetable過濾(見fo_atk定義處)
+                if nt:
+                    hit(u, nt, 1.0, "phys", True, on_hit, on_deal)
+        for t in u.tactics:
+            if t.get("everyN") and t["everyN"].get("on") == "attack" and u.tick_every_n(t):
+                if t.get("extraHits"):
+                    fire_extra_hits(u, t, tgt, allies_of if callable(allies_of) else (lambda x: al),
+                                    foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
+                if t.get("effects"):
+                    apply_effects(u, tgt, t, al, fo)
     if allow_charge:
         for t in u.tactics:
             up = 0 if t.get("proc") else u.addbonus_for("chargeup", t)
@@ -3153,6 +3284,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 禁近似令-批K: e["ifEnemyTroop"](engine_wiring_gaps_misc族) —— 對稱 engine.js
         # 同名分支(左右開弓「如果目標為騎兵則額外造成潰逃狀態」, 兵種由隊伍決定)。
         if e.get("ifEnemyTroop") and not (enemies and enemies[0].ttype == e["ifEnemyTroop"]):
+            continue
+        # 無雙CO批3新原語: e["ifNoEnemyHasStatus"] —— 對稱 engine.js 同名分支。caster視角
+        # 「敵軍全體」聚合條件閘門(與既有 e["ifTargetHas"]「已選定的單一目標是否有該狀態」
+        # 不同層級: 那是對「這個目標」查詢, 這裡是「整個敵方陣營裡, 有沒有任何一個存活的人」
+        # 查詢), 只在敵軍全體皆不持有指定具名狀態時才放行本效果段(target_has 對陣列引數天然
+        # 支援OR語意)。坐釣鯨鰲(CO朱然)「每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦」首次
+        # 落地。
+        if e.get("ifNoEnemyHasStatus") and enemies and any(x.alive and target_has(x, e["ifNoEnemyHasStatus"]) for x in enemies):
             continue
         # 禁近似令-批K: e["ifArmed"](once_consumable族) —— 對稱 engine.js 同名分支
         # (十二奇策 k=="armConsume"/"strike" 配對, 見 Unit.__init__ armed_consume 註解)。
@@ -3724,6 +3863,83 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     hit(caster, v, e.get("coef", 1), e.get("kind") or t.get("kind", "phys"), False,
                         _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), is_active=True)
                 cur_rate -= decay_per
+            continue
+        # 無雙CO批3新原語: shanrang(受禪) —— 「事件計數器+閾值質變」複合原語(受禪稱帝, 對稱
+        # engine.js同名分支), 掛在 when={"on":"activeFired","who":"ally"} 反應式(友軍發動主動
+        # 戰法時觸發, 沿用既有activeFired廣播管線; e["rate"]=0.48 已由 active_fired_for() 效果
+        # 級派發擲過骰(見其呼叫端rate_checked=True), 這裡不重擲)。evt_target = 本次事件實際
+        # 發動主動戰法的那個友軍(見 active_fired_for() 效果級派發新增的 evt_target 補傳, 對稱
+        # 既有 on_hit/dealt_damage 的 eventTarget 慣例)。「友軍」語意排除自身觸發自己(who=
+        # "ally"廣播天然含持有者自己, 見 active_fired_for() 既有 allies_of(u) 含u本身慣例——
+        # 但本戰法「友軍(2人)」明確指其他隊友, 非自身, 故在此另加 evt_target is caster 的
+        # 排除判斷, 範圍收斂在本k專屬, 不新增全域when欄位)。
+        if k == "shanrang":
+            firer = evt_target
+            if not firer or firer is caster or not firer.alive or not caster.alive:
+                continue
+            # user權威裁決(2026-07-13, 取代原「稱帝後重新累積可再稱帝」的擇一詮釋, 對稱
+            # engine.js同名段落): 「稱帝之後就不會再稱帝了, 意思是只稱帝一次」——立魏稱帝
+            # 整場最多觸發一次(非週期制)。稱帝後(caster.li_wei_chengdi_count>0, 即已呼叫過
+            # fire_li_wei_chengdi至少一次)受禪完全停止觸發: 不再累積計數、不再複製屬性、
+            # 主將leaderMitig亦隨之自然停止(leaderMitig只在受禪實際觸發時才套用, 受禪不再
+            # 觸發, mitig自然不再重新套用, 不需要另外的停止開關)。與擊殺retrigger(見
+            # fire_li_wei_chengdi內部while迴圈)不衝突——那是「同一次」稱帝事件內的連鎖
+            # (擊殺→整套再執行一次, 仍在同一次fire_li_wei_chengdi()呼叫內完成, 不會被此處
+            # 的一次性閘門攔下), 不是開啟第二輪受禪累積週期。
+            if caster.li_wei_chengdi_count > 0:
+                continue
+            caster.shanrang_count = (caster.shanrang_count or 0) + 1
+            # 「獲得友軍單體16%的屬性」——複製(非偷取: firer 自身數值不扣減, 與既有
+            # k=="stealStat"的「一方扣多少另一方就恰好收多少」語意不同, 這裡是單純複製一份
+            # 百分比快照)firer 當下四維(force/intel/command/speed, 對齊既有stat:"all"的四維
+            # 定義, 不含魅力)的 e["pct"](預設0.16), 累加(push_stat_add同src+max_stack封頂,
+            # 對稱既有「同一戰法名同來源疊N層」慣例)到 caster 自身, 持續到戰鬥結束(dur=99),
+            # 每次「受禪」皆疊加一份(不刷新覆蓋前一份, 因每次呼叫皆用同一個src「累加」語意,
+            # 貼合本文「累加, 持續到戰鬥結束」)。max_stack上限(預設20)為技術性防禦值——48%
+            # 機率×最多2名隊友×8回合理論觸發次數遠低於此, 純防禦, 非文本規則, 已誠實揭露。
+            pct = e.get("pct", 0.16)
+            stat_fields = e.get("stats") or ["force", "intel", "command", "speed"]
+            for st_f in stat_fields:
+                amt = firer.eff(st_f) * pct
+                if amt > 0:
+                    caster.push_stat_add(st_f, amt, 99, src or "受禪", max_stack=e.get("maxStack", 20))
+            # 「自身為主將時, 觸發受禪時, 我方全體受到的傷害降低12%(受智力影響), 持續2回合」——
+            # 每次受禪皆套用(含第3次「同時」達門檻觸發稱帝的那一次, 兩者不互斥, 皆是「受禪」),
+            # dur=2覆蓋刷新(同源push_add預設語意, 每次受禪重新刷新成2回合, 非疊加)。
+            is_leader_now = bool(allies and allies[0] is caster)
+            if is_leader_now and e.get("leaderMitig"):
+                lm = e["leaderMitig"]
+                raw_mv = lm.get("val", 0.12)
+                mv = max(-SCALE_CLAMP, min(SCALE_CLAMP, raw_mv * scale_of(caster, lm["scale"], lm.get("scaleDiv")))) if lm.get("scale") else raw_mv
+                for a in allies:
+                    if a.alive:
+                        a.push_add("mitig", mv, lm.get("dur", 2), (src or "受禪") + ":主將減傷")
+            # 「第三次「受禪」時, 觸發「立魏稱帝」效果」——達 e["threshold"](預設3)即質變。
+            # user權威裁決: 整場僅此一次, 不歸零計數器重新開始(counter維持在threshold或
+            # 以上, 純供debug/驗證觀察「曾經累積到多少」, 不影響任何後續行為——後續受禪已被
+            # 本效果最頂端的li_wei_chengdi_count>0閘門永久擋下)。
+            threshold = e.get("threshold", 3)
+            if caster.shanrang_count >= threshold:
+                fire_li_wei_chengdi(caster, enemies, e.get("ascend") or {})
+            continue
+        # 無雙CO批3新原語: noBasicAttack(坐釣鯨鰲「戰鬥中無法發動普通攻擊(無法被淨化)」, 對稱
+        # engine.js同名分支) —— 永久旗標, 無dur(prep套用一次, 不進adds/mods/stat_adds等
+        # dispel_unit()會掃描的清單, 天然「不可被淨化」)。消費端見 do_normal_attack() 頂端。
+        if k == "noBasicAttack":
+            if caster.alive:
+                caster.no_basic_attack = True
+            continue
+        # 無雙CO批3新原語: blockConsumeReact(坐釣鯨鰲「每當自身抵禦被消耗時...」, 對稱
+        # engine.js同名分支) —— 登記一份反應式掛鉤到 caster.block_consume_hooks(對稱既有
+        # pre_dmg_hooks/pre_attack_hooks掛鉤陣列慣例), 由 hit() 內 consume_block() 真正消耗
+        # 到一層時消費(見該處實作)。永久掛鉤, 無dur(prep套用一次)。
+        if k == "blockConsumeReact":
+            if caster.alive:
+                caster.block_consume_hooks.append({
+                    "ifEnemyHasStatus": e.get("ifEnemyHasStatus"),
+                    "coefPerConsume": e.get("coefPerConsume", 0),
+                    "kind": e.get("kind", "phys"),
+                })
             continue
         # 批52i: proxyNormal/proxyHit 不走 dests 迴圈(一次性條件代打/直傷)
         if k == "proxyNormal":
@@ -4451,7 +4667,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 倍率都固定用第一次掃描到該效果時(prep 階段)算出的值。
                 # 批35 A: cap_val_of 套用 e["capVal"](值上限), 在既有 0~1 clamp 之前先夾一次。
                 b_val = max(0.0, min(1.0, cap_val_of(e.get("val", 1.0) * locked_scale_of(caster, e), e.get("capVal")))) if e.get("scale") else e.get("val", 1.0)
-                u.push_block(b_val, e.get("times", 1), src, dmg_type=e.get("dmgType"))  # 批G: e["dmgType"]限定格擋類型(榮光「受謀略傷害時完全免疫」等), 省略時向後相容(不分類型)
+                # 無雙CO批3新原語: e["expireRounds"] —— 「持續N回合, 過期未消耗則作廢」的計時型
+                # 格擋(見 push_block() round_expire_at 參數/expire_timed_blocks() docstring
+                # 技術理由), 省略時 round_expire_at 為 None, 完全維持既有「不限時, 持續到被
+                # 消耗為止」行為(向後相容全庫既有block資料零回歸)。
+                round_expire_at = (CUR_ROUND + e["expireRounds"]) if e.get("expireRounds") is not None else None
+                u.push_block(b_val, e.get("times", 1), src, dmg_type=e.get("dmgType"), round_expire_at=round_expire_at)  # 批G: e["dmgType"]限定格擋類型(榮光「受謀略傷害時完全免疫」等), 省略時向後相容(不分類型)
             elif k == "surehit":                       # 必中: 無視對方 dodge
                 u.surehit_dur = max(u.surehit_dur, e.get("dur", 1))
             elif k == "healblock":                     # 批8: 禁療 —— heal 套用處(apply_effects 開頭)已排除 healblock 中的目標
@@ -5148,8 +5369,12 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         main_hit_tgt = vs[0]
                 if t.get("extraHits"):
                     fire_extra_hits(holder, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage)
+                # 無雙CO批3: evt_target=u —— 補傳「本次事件實際發動主動戰法的那個單位」(對稱
+                # 既有 on_hit/dealt_damage 的 evt_target 慣例), 供 who=="eventTarget" 或本批
+                # 新原語 k=="shanrang" 精確鎖定觸發者本人。純新增引數, 過去無任何消費端讀取
+                # 此路徑的evt_target, 對既有資料零回歸。
                 if t["effects"]:
-                    apply_effects(holder, main_hit_tgt, t, allies_of(holder), foes_of(holder), reactive=True)
+                    apply_effects(holder, main_hit_tgt, t, allies_of(holder), foes_of(holder), reactive=True, evt_target=u)
             # 效果級: 戰法本身有其他常駐效果, 只有部分效果段是「(自身/我軍/敵軍)成功發動主動戰法時」反應式
             for t in holder.active_fired_effect_tacs:
                 for e in t["effects"]:
@@ -5179,8 +5404,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     if random.random() >= ev_rate:
                         continue
                     holder.hit_flags.add(id(e))
+                    # 無雙CO批3: evt_target=u(對稱上方戰法級路徑新增同款, 見其註解) —— 受禪
+                    # 稱帝(CO曹丕)「友軍成功發動主動戰法後...」首次需要精確鎖定「哪一位友軍」
+                    # 的驅動來源。
                     apply_effects(holder, None, {"effects": [e], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
-                                 allies_of(holder), foes_of(holder), rate_checked=True, reactive=True)  # 已擲過 e["rate"], 避免重複擲骰; reactive供e.when.on閘門放行
+                                 allies_of(holder), foes_of(holder), rate_checked=True, reactive=True, evt_target=u)  # 已擲過 e["rate"], 避免重複擲骰; reactive供e.when.on閘門放行
             # 禁近似令-批K: 兵書效果級e.when.on=="activeFired"(見active_fired_bs註解) —— 對稱
             # engine.js同款段落, 對稱on_hit_bs(受擊方向)的既有兵書級消費端。
             for e in holder.active_fired_bs:
@@ -5202,8 +5430,9 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
+                # 無雙CO批3: evt_target=u(對稱上方兩處新增同款)。
                 apply_effects(holder, None, {"effects": [e], "kind": "phys"},
-                             allies_of(holder), foes_of(holder), rate_checked=True, reactive=True)
+                             allies_of(holder), foes_of(holder), rate_checked=True, reactive=True, evt_target=u)
 
         if not u.alive:
             return
@@ -5245,6 +5474,12 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # 相一全局round-start廣播(e["broadcast"]標記): 回合開頭、任何單位行動前, 全體批次用
         # 全局CUR_ROUND處理, 不隨個別持有者own_round結算(user權威規則的唯一例外)。
         apply_passives(broadcast_only=True)
+        # 無雙CO批3新原語: expire_timed_blocks —— 對稱上方同一「相一」cadence, 清理計時型
+        # 格擋(e["expireRounds"], 見 push_block()/該函式docstring技術理由), 坐釣鯨鰲「持續1
+        # 回合」首次使用。放在 apply_passives(broadcast_only=True) 之後、行動順序排序之前
+        # (任何單位行動前), 使本回合稍早(其實是「上一輪」, 因本呼叫在round迴圈頂端)授予、
+        # 未被消耗的計時格擋在此清理, 不影響本回合稍後才要新授予的全新格擋。
+        expire_timed_blocks(A + B)
 
         # 行動順序: 先攻(first)優先於速度; 同速平手隨機(先打亂再穩定排序, 修 A 隊固定先手偏差)
         # 批18: 遇襲(ambush, 先攻的反面/遲緩) —— 三檔 eff_first: 只有先攻→最先(1); 先攻+遇襲同時
@@ -11624,6 +11859,421 @@ def demo():
     print("    [無雙CO批2 248] 純潔之花(CO小喬)真實資料端到端: 適性最低+其他友軍在場時全屬性+15%與"
           "untargetable同步觸發(a)/適性非最低時不觸發(b)/僅自己一人時不觸發(c)/"
           "cost值最高觸發+strike+thenAmp完整fight()150場零崩潰(d) 驗證通過")
+
+    # 249) co_wushuang.json 真實資料驗證: 受禪稱帝(CO曹丕)/坐釣鯨鰲(CO朱然) 2戰法structured
+    # effects已落地(無雙CO批3), 對應_todo已移除(對稱238/246既有手法)。
+    _srcd249 = _cowu_tacs["受禪稱帝"]
+    _zdje249 = _cowu_tacs["坐釣鯨鰲"]
+    assert "_todo" not in _srcd249, "249: 受禪稱帝_todo應已全數建模完畢並移除(無雙CO批3)"
+    assert "_todo" not in _zdje249, "249: 坐釣鯨鰲_todo應已全數建模完畢並移除(無雙CO批3)"
+    assert len(_srcd249["effects"]) == 1, f"249: 受禪稱帝effects應有1段(shanrang複合原語), 實得{len(_srcd249['effects'])}段"
+    _srcd249_e = _srcd249["effects"][0]
+    assert _srcd249_e["k"] == "shanrang", f"249: 受禪稱帝effects[0].k應為shanrang, 實得{_srcd249_e['k']}"
+    assert (_srcd249_e.get("when") or {}).get("on") == "activeFired" and _srcd249_e["when"].get("who") == "ally", \
+        f"249: 受禪稱帝shanrang段when應為{{on:activeFired,who:ally}}, 實得{_srcd249_e.get('when')}"
+    assert abs(_srcd249_e.get("rate", 0) - 0.48) < 1e-9, f"249: 受禪稱帝rate應為0.48, 實得{_srcd249_e.get('rate')}"
+    assert abs(_srcd249_e.get("pct", 0) - 0.16) < 1e-9, f"249: 受禪稱帝pct應為0.16, 實得{_srcd249_e.get('pct')}"
+    assert _srcd249_e.get("stats") == ["force", "intel", "command", "speed"], f"249: 受禪稱帝stats應為四維, 實得{_srcd249_e.get('stats')}"
+    assert _srcd249_e.get("threshold") == 3, f"249: 受禪稱帝threshold應為3, 實得{_srcd249_e.get('threshold')}"
+    _srcd249_lm = _srcd249_e.get("leaderMitig") or {}
+    assert abs(_srcd249_lm.get("val", 0) - 0.12) < 1e-9 and _srcd249_lm.get("scale") == "intel" and _srcd249_lm.get("dur") == 2, \
+        f"249: 受禪稱帝leaderMitig應為val:0.12,scale:intel,dur:2, 實得{_srcd249_lm}"
+    _srcd249_asc = _srcd249_e.get("ascend") or {}
+    assert _srcd249_asc.get("hits") == 3 and abs(_srcd249_asc.get("coef", 0) - 2.08) < 1e-9, \
+        f"249: 受禪稱帝ascend應為hits:3,coef:2.08, 實得{_srcd249_asc}"
+
+    assert len(_zdje249["effects"]) == 3, f"249: 坐釣鯨鰲effects應有3段(noBasicAttack/block/blockConsumeReact), 實得{len(_zdje249['effects'])}段"
+    _zdje249_nba = next(e for e in _zdje249["effects"] if e["k"] == "noBasicAttack")
+    _zdje249_blk = next(e for e in _zdje249["effects"] if e["k"] == "block")
+    _zdje249_bcr = next(e for e in _zdje249["effects"] if e["k"] == "blockConsumeReact")
+    assert _zdje249_nba["k"] == "noBasicAttack"
+    assert abs(_zdje249_blk.get("val", 0) - 1.0) < 1e-9 and _zdje249_blk.get("times") == 1, \
+        f"249: 坐釣鯨鰲block段應為val:1.0,times:1, 實得{_zdje249_blk}"
+    assert _zdje249_blk.get("everyRound") is True and abs(_zdje249_blk.get("rate", 0) - 1.0) < 1e-9, \
+        f"249: 坐釣鯨鰲block段應everyRound:true,rate:1, 實得{_zdje249_blk}"
+    assert _zdje249_blk.get("ifNoEnemyHasStatus") == "灼燒", f"249: 坐釣鯨鰲block段ifNoEnemyHasStatus應為灼燒, 實得{_zdje249_blk.get('ifNoEnemyHasStatus')}"
+    assert _zdje249_blk.get("expireRounds") == 1, f"249: 坐釣鯨鰲block段expireRounds應為1, 實得{_zdje249_blk.get('expireRounds')}"
+    assert _zdje249_bcr.get("ifEnemyHasStatus") == "灼燒" and abs(_zdje249_bcr.get("coefPerConsume", 0) - 0.52) < 1e-9, \
+        f"249: 坐釣鯨鰲blockConsumeReact段應為ifEnemyHasStatus:灼燒,coefPerConsume:0.52, 實得{_zdje249_bcr}"
+    assert _zdje249_bcr.get("kind") == "phys", f"249: 坐釣鯨鰲blockConsumeReact段kind應為phys, 實得{_zdje249_bcr.get('kind')}"
+    print("    [無雙CO批3 249] co_wushuang.json真實資料結構驗證: 受禪稱帝(1 effect: shanrang複合原語)/"
+          "坐釣鯨鰲(3 effects: noBasicAttack/block/blockConsumeReact) _todo已清空, 各欄位精確吻合 驗證通過")
+
+    # 250) k=="shanrang" 單元行為(直接呼叫apply_effects, reactive=True繞過when.on閘門+
+    # rate_checked=True繞過48%機率骰使結果確定性可驗算, 對稱既有237/246測試手法): (a)受禪
+    # 計數器逐次遞增+複製當下觸發者(evt_target)四維屬性的16%, 累加(非覆蓋)到caster自身;
+    # (b)evt_target為caster自己(自身觸發自己)不應計入; (c)非主將時leaderMitig不套用;
+    # (d)主將時leaderMitig每次觸發皆套用(受智力scale, dur覆蓋刷新非疊加); (e)第3次觸發
+    # 達threshold, 計數器歸零並觸發立魏稱帝(委派fire_li_wei_chengdi, 見caster.li_wei_
+    # chengdi_count遞增+敵軍受到傷害+自身負面狀態清除)。
+    _srcd250 = _cowu_tacs["受禪稱帝"]
+    _c250 = Unit(POOL["曹操"], "騎")
+    _c250.own_round = 1
+    _ally1_250 = Unit(POOL["張遼"], "騎")
+    _ally1_250.force, _ally1_250.intel, _ally1_250.command, _ally1_250.speed = 100, 80, 90, 70
+    _ally2_250 = Unit(POOL["夏侯惇"], "騎")
+    _ally2_250.force, _ally2_250.intel, _ally2_250.command, _ally2_250.speed = 60, 40, 50, 30
+    _foe1_250, _foe2_250 = Unit(POOL["劉備"], "槍"), Unit(POOL["孫權"], "槍")
+    # (b) 自身觸發自己: evt_target is caster, 不應計入受禪
+    apply_effects(_c250, None, _srcd250, [_c250, _ally1_250, _ally2_250], [_foe1_250, _foe2_250],
+                 reactive=True, rate_checked=True, evt_target=_c250)
+    assert _c250.shanrang_count == 0, "250b: evt_target為caster自己(自身觸發自己)不應計入受禪計數"
+    assert not _c250.stat_adds, "250b: 自身觸發自己不應獲得任何屬性"
+    # (a)(c) 非主將(allies[0]非caster), 第1次受禪: 複製ally1當下四維的16%, leaderMitig不套用
+    apply_effects(_c250, None, _srcd250, [_ally1_250, _c250, _ally2_250], [_foe1_250, _foe2_250],
+                 reactive=True, rate_checked=True, evt_target=_ally1_250)
+    assert _c250.shanrang_count == 1, f"250a: 第1次友軍觸發後受禪計數應為1, 實得{_c250.shanrang_count}"
+    _got250 = {a[0]: a[1] for a in _c250.stat_adds if a[3] == "受禪稱帝"}
+    assert abs(_got250.get("force", 0) - 100 * 0.16) < 1e-6, f"250a: 應複製ally1武力的16%(={100*0.16}), 實得{_got250.get('force')}"
+    assert abs(_got250.get("intel", 0) - 80 * 0.16) < 1e-6, f"250a: 應複製ally1智力的16%(={80*0.16}), 實得{_got250.get('intel')}"
+    assert not any(x[0] == "mitig" for x in _c250.adds), "250c: 非主將時受禪不應套用leaderMitig"
+    # (a) 第2次受禪(不同來源ally2): 累加, 非覆蓋前一份
+    apply_effects(_c250, None, _srcd250, [_ally1_250, _c250, _ally2_250], [_foe1_250, _foe2_250],
+                 reactive=True, rate_checked=True, evt_target=_ally2_250)
+    assert _c250.shanrang_count == 2, f"250a: 第2次受禪後計數應為2, 實得{_c250.shanrang_count}"
+    _force_entries250 = [a for a in _c250.stat_adds if a[0] == "force" and a[3] == "受禪稱帝"]
+    assert len(_force_entries250) == 2, f"250a: 兩次受禪應累加成2筆獨立force stat_adds條目(同src但maxStack允許並存), 實得{len(_force_entries250)}筆"
+    assert abs(_force_entries250[1][1] - 60 * 0.16) < 1e-6, f"250a: 第2筆應為ally2武力的16%(={60*0.16}), 實得{_force_entries250[1][1]}"
+    # (d)(e) 主將(allies[0]是caster)時, 第3次受禪同時達threshold: leaderMitig套用+觸發立魏
+    #     稱帝(li_wei_chengdi_count遞增, 敵軍受傷, 自身負面清除)。user權威裁決(2026-07-13):
+    #     稱帝整場僅一次, 計數器不歸零(維持在threshold, 純供debug觀察, 不影響行為)。
+    _c250.stun = 2  # 施加負面狀態(震懾), 供驗證立魏稱帝清除
+    _before_troop250 = _foe1_250.troop + _foe2_250.troop
+    apply_effects(_c250, None, _srcd250, [_c250, _ally1_250, _ally2_250], [_foe1_250, _foe2_250],
+                 reactive=True, rate_checked=True, evt_target=_ally1_250)
+    assert _c250.shanrang_count == 3, f"250e: 第3次(達threshold)觸發立魏稱帝後計數器不應歸零(user裁決: 整場僅一次稱帝, 計數器僅供觀察), 實得{_c250.shanrang_count}"
+    assert _c250.li_wei_chengdi_count >= 1, "250e: 應觸發至少1次立魏稱帝"
+    assert _c250.stun == 0, "250e: 立魏稱帝應清除自身負面狀態(震懾)"
+    assert _foe1_250.troop + _foe2_250.troop < _before_troop250 - 1e-6, "250e: 立魏稱帝應對敵軍造成傷害"
+    assert any(x[0] == "mitig" for x in _c250.adds) or any(x[0] == "mitig" for x in _ally1_250.adds), \
+        "250d: 主將時第3次受禪應套用leaderMitig(我方全體, 含自己與隊友)"
+    # (f) user權威裁決驗證: 稱帝後(li_wei_chengdi_count>0)受禪應完全停止觸發——第4次友軍
+    #     觸發不應再累積計數/複製屬性(整場僅稱帝一次, 非週期制)。
+    _shanrang_count_after_ascend250 = _c250.shanrang_count
+    _force_entries_after_ascend250 = len([a for a in _c250.stat_adds if a[0] == "force" and a[3] == "受禪稱帝"])
+    apply_effects(_c250, None, _srcd250, [_c250, _ally1_250, _ally2_250], [_foe1_250, _foe2_250],
+                 reactive=True, rate_checked=True, evt_target=_ally2_250)
+    assert _c250.shanrang_count == _shanrang_count_after_ascend250, \
+        f"250f: 稱帝後(user裁決: 整場僅一次)受禪計數器不應再遞增, 稱帝前{_shanrang_count_after_ascend250}稱帝後{_c250.shanrang_count}"
+    assert len([a for a in _c250.stat_adds if a[0] == "force" and a[3] == "受禪稱帝"]) == _force_entries_after_ascend250, \
+        "250f: 稱帝後受禪不應再複製屬性(stat_adds不應增加新條目)"
+    print(f"    [無雙CO批3 250] k==\"shanrang\"單元行為: 自身觸發自己不計入(b)/複製友軍當下四維16%且逐次累加(a)/"
+          f"非主將不套用leaderMitig(c)/第3次達threshold觸發立魏稱帝(清負面+敵軍受傷+主將mitig, 計數器不歸零)(d)(e)/"
+          f"稱帝後受禪永久停止觸發(整場僅一次, user權威裁決)(f) 驗證通過")
+
+    # 251) fire_li_wei_chengdi() 直接呼叫行為: (a)清除自身負面狀態(dispel_unit debuffs通道);
+    # (b)每次觸發hits次攻擊, 兵刃/謀略各自獨立擲骰約各半(用damage()精算期望值分兩群統計,
+    # 避免猜測門檻的脆弱寫法); (c)敵軍數量有限時應在耗盡時自然停止, 不觸及maxChain上限;
+    # (d)敵軍數量充足時maxChain確實封頂立魏稱帝波數(防死循環)。
+    random.seed(20260714)
+    _c251 = Unit(POOL["曹操"], "騎")
+    _c251.force, _c251.intel = 500, 500
+    _c251.disarm = 3
+    _c251.silence = 2
+    _c251.chaos = 1
+    _foes251 = [Unit(POOL["劉備"], "槍") for _ in range(5)]
+    for _f in _foes251:
+        _f.troop = 1  # 極低兵力, 任一命中必秒殺
+    fire_li_wei_chengdi(_c251, _foes251, {"hits": 3, "coef": 2.08, "maxChain": 5})
+    assert _c251.disarm == 0 and _c251.silence == 0 and _c251.chaos == 0, \
+        "251a: fire_li_wei_chengdi應清除自身負面狀態(繳械/計窮/混亂)"
+    assert _c251.li_wei_chengdi_count >= 1, "251: 應至少觸發1波立魏稱帝"
+
+    # (b) 兵刃/謀略各自獨立50/50: 用damage()精算phys/intel兩種期望傷害值, 統計300次單發
+    # (maxChain=1,hits=1, 敵軍兵力極高避免死亡干擾)落在哪個期望值附近, 兩群應各自佔顯著比例。
+    random.seed(20260715)
+    _c251b = Unit(POOL["曹操"], "騎")
+    _c251b.force, _c251b.intel = 1000, 50
+    _foe_ref251b = Unit(POOL["劉備"], "槍")
+    _phys_dmg251b = damage(_c251b, _foe_ref251b, 2.08, "phys")
+    _intel_dmg251b = damage(_c251b, _foe_ref251b, 2.08, "intel")
+    assert _phys_dmg251b > _intel_dmg251b * 2, "251b前置條件: 測試需兵刃/謀略傷害有顯著差異才能分辨kind"
+    _near_phys251b, _near_intel251b = 0, 0
+    for _ in range(300):
+        _foe251b = Unit(POOL["劉備"], "槍")
+        _foe251b.troop = 10 ** 9
+        _before251b = _foe251b.troop
+        fire_li_wei_chengdi(_c251b, [_foe251b], {"hits": 1, "coef": 2.08, "maxChain": 1})
+        _d251b = _before251b - _foe251b.troop
+        if abs(_d251b - _phys_dmg251b) < 1:
+            _near_phys251b += 1
+        elif abs(_d251b - _intel_dmg251b) < 1:
+            _near_intel251b += 1
+    assert _near_phys251b > 90 and _near_intel251b > 90, \
+        f"251b: 兵刃/謀略應各自獨立約50%機率觸發(N=300,期望各≈150), 實測兵刃{_near_phys251b}/謀略{_near_intel251b}"
+
+    # (c) 敵軍數量少於連鎖所需(5人, 每波至多殲滅3人): 應在耗盡時自然停止, 不觸及maxChain=5上限
+    random.seed(20260716)
+    _c251c = Unit(POOL["曹操"], "騎")
+    _c251c.force, _c251c.intel = 500, 500
+    _foes251c = [Unit(POOL["劉備"], "槍") for _ in range(5)]
+    for _f in _foes251c:
+        _f.troop = 1
+    fire_li_wei_chengdi(_c251c, _foes251c, {"hits": 3, "coef": 2.08, "maxChain": 5})
+    assert not any(_f.alive for _f in _foes251c), "251c: 5個troop=1敵軍應被連續retrigger全數殲滅"
+    assert _c251c.li_wei_chengdi_count < 5, \
+        f"251c: 敵軍數量有限(5人,每波至多殲滅3人)應在耗盡時(第3波)自然停止,不應觸及maxChain=5上限,實得{_c251c.li_wei_chengdi_count}"
+
+    # (d) 敵軍數量充足(20人, 遠超5波×3人=15人殺傷力上限): maxChain確實封頂立魏稱帝波數
+    random.seed(20260716)
+    _c251d = Unit(POOL["曹操"], "騎")
+    _c251d.force, _c251d.intel = 500, 500
+    _foes251d = [Unit(POOL["劉備"], "槍") for _ in range(20)]
+    for _f in _foes251d:
+        _f.troop = 1
+    fire_li_wei_chengdi(_c251d, _foes251d, {"hits": 3, "coef": 2.08, "maxChain": 5})
+    assert _c251d.li_wei_chengdi_count == 5, \
+        f"251d: 敵軍數量充足(20人)時maxChain=5應確實封頂波數(每波必殺滿3人觸發再次retrigger), 實得{_c251d.li_wei_chengdi_count}"
+    assert sum(1 for _f in _foes251d if _f.alive) == 5, \
+        f"251d: 5波×3人=15人應被殲滅,20-15=5人存活,實得存活{sum(1 for _f in _foes251d if _f.alive)}人"
+    print(f"    [無雙CO批3 251] fire_li_wei_chengdi()直接呼叫: 清除自身負面狀態(a)/"
+          f"兵刃謀略各自獨立擲骰(N=300,兵刃{_near_phys251b}/謀略{_near_intel251b})(b)/"
+          f"敵軍有限時耗盡自然停止(c)/敵軍充足時maxChain=5確實封頂波數(d) 驗證通過")
+
+    # 252) 受禪稱帝(CO曹丕)真實資料端到端行為(透過fight()+expose鉤子, 對稱237/248d既有手法):
+    # (a)N場零崩潰; (b)受禪應在多數場次至少觸發1次(2友軍×最多8own_round×48%機率, 期望
+    # 觸發率極高); (c)立魏稱帝應在部分場次觸發過; (d)主將時應在部分場次觀察到leaderMitig。
+    TACTICS["_test_srcd_252"] = _cowu_tacs["受禪稱帝"]
+    # 對稱既有_test_recast_active_237既有手法: fire-dispatch判定式要求coef或effects.length其一
+    # 為真(見fight()主迴圈t0.type=="active"分支), coef=0+effects=[]兩者皆假則永遠不會fire、
+    # 永遠不會廣播activeFired——用無害的add:0佔位效果(不影響任何戰鬥數值)使其確實能fire。
+    TACTICS["_test_ally_active_252"] = {
+        "type": "active", "kind": "phys", "coef": 0, "rate": 1.0, "n": 1, "prep": 0,
+        "effects": [{"k": "stat", "who": "self", "stat": "speed", "add": 0, "dur": 99}],
+    }
+    _raw_caster252 = {"name": "_test_srcd_caster252", "faction": "test", "gender": "Male", "cost": 7,
+                       "affinity": {"騎": "S", "盾": "A", "弓": "S", "槍": "C", "器": "C"},
+                       "stats": {"武力": 86, "智力": 86, "統率": 80, "速度": 56, "魅力": 82}}
+    _raw_ally1_252 = {"name": "_test_srcd_ally1_252", "faction": "test", "gender": "Male", "cost": 5,
+                       "affinity": {"騎": "S", "盾": "A", "弓": "S", "槍": "C", "器": "C"},
+                       "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 60, "魅力": 60}}
+    _raw_ally2_252 = {"name": "_test_srcd_ally2_252", "faction": "test", "gender": "Male", "cost": 5,
+                       "affinity": {"騎": "S", "盾": "A", "弓": "S", "槍": "C", "器": "C"},
+                       "stats": {"武力": 75, "智力": 75, "統率": 75, "速度": 50, "魅力": 60}}
+    _raw_foe1_252 = {"name": "_test_srcd_foe1_252", "faction": "test", "gender": "Male",
+                      "affinity": {"騎": "S", "盾": "A", "弓": "S", "槍": "C", "器": "C"},
+                      "stats": {"武力": 70, "智力": 70, "統率": 70, "速度": 50, "魅力": 60}}
+    _raw_foe2_252 = dict(_raw_foe1_252, name="_test_srcd_foe2_252")
+    _raw_foe3_252 = dict(_raw_foe1_252, name="_test_srcd_foe3_252")
+    for _raw in (_raw_caster252, _raw_ally1_252, _raw_ally2_252, _raw_foe1_252, _raw_foe2_252, _raw_foe3_252):
+        POOL[_raw["name"]] = General(_raw)
+    random.seed(20260717)
+    _N252 = 300
+    _crash252 = 0
+    _any_shanrang252 = 0
+    _any_ascend252 = 0
+    _any_leader_mitig252 = 0
+    for _ in range(_N252):
+        _expose252 = []
+        try:
+            fight(["_test_srcd_caster252", "_test_srcd_ally1_252", "_test_srcd_ally2_252"],
+                  ["_test_srcd_foe1_252", "_test_srcd_foe2_252", "_test_srcd_foe3_252"],
+                  inhA=[["_test_srcd_252"], ["_test_ally_active_252"], ["_test_ally_active_252"]],
+                  inhB=[None, None, None], expose=_expose252)
+        except Exception:  # noqa: BLE001
+            _crash252 += 1
+            continue
+        _caster252 = _expose252[0][0]
+        if any(a[3] == "受禪稱帝" for a in _caster252.stat_adds):
+            _any_shanrang252 += 1
+        if _caster252.li_wei_chengdi_count > 0:
+            _any_ascend252 += 1
+        if any(a[0] == "mitig" and a[3] and "受禪稱帝" in a[3] for u252 in _expose252[0] for a in u252.adds):
+            _any_leader_mitig252 += 1
+    assert _crash252 == 0, f"252a: 受禪稱帝端到端fight()應零崩潰, 實測{_crash252}/{_N252}次崩潰"
+    assert _any_shanrang252 > _N252 * 0.5, \
+        f"252b: 受禪應在多數場次(N={_N252})中至少觸發1次, 實測{_any_shanrang252}"
+    assert _any_ascend252 > 0, f"252c: {_N252}場中應至少有部分場次觸發立魏稱帝(受禪≥3次), 實測{_any_ascend252}場"
+    assert _any_leader_mitig252 > 0, f"252d: 主將時應至少有部分場次觀察到leaderMitig套用, 實測{_any_leader_mitig252}場"
+    for _k in ("_test_srcd_252", "_test_ally_active_252"):
+        TACTICS.pop(_k, None)
+    for _k in ("_test_srcd_caster252", "_test_srcd_ally1_252", "_test_srcd_ally2_252",
+               "_test_srcd_foe1_252", "_test_srcd_foe2_252", "_test_srcd_foe3_252"):
+        POOL.pop(_k, None)
+    print(f"    [無雙CO批3 252] 受禪稱帝(CO曹丕)端到端: {_N252}場零崩潰(a)/受禪觸發{_any_shanrang252}場(b)/"
+          f"立魏稱帝觸發{_any_ascend252}場(c)/主將mitig{_any_leader_mitig252}場(d) 驗證通過")
+
+    # 253) k=="noBasicAttack" + do_normal_attack() 消費端: (a)旗標設置後不可被dispel_unit()
+    # 清除(不進adds/mods清單, 天然不可淨化); (b)do_normal_attack()完全跳過普通攻擊本身(目標
+    # 兵力不減損); (c)但突擊(charge)戰法仍照常發動不受影響。
+    # 前置清理: 252) fight()端到端測試結束後, _FIGHT_CTX["foes_of"]/["allies_of"]仍是指向
+    # 該次fight()最後一場A/B隊伍的閉包(fight()本身不負責結束時清空, 只在下次呼叫fight()時
+    # 整個重新賦值), 若不重置, 底下直接呼叫do_normal_attack()(不經fight())時, foes_of(u)對
+    # 陌生單位u(不在該閉包setA/A/B任何一邊)會落回預設分支回傳stale的A隊伍, 而非本測試想要
+    # 的[_foe253]——導致目標池錯置(對稱既有243/248等測試在直接呼叫前重置_FIGHT_CTX的既有
+    # 慣例, 見下方finally區塊亦有相同重置)。
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _zdje253 = _cowu_tacs["坐釣鯨鰲"]
+    _c253 = Unit(POOL["曹操"], "騎")
+    apply_effects(_c253, None, _zdje253, [_c253], [])
+    assert _c253.no_basic_attack is True, "253a: k==noBasicAttack套用後應設定no_basic_attack旗標"
+    dispel_unit(_c253, "debuffs")
+    dispel_unit(_c253, "buffs")
+    assert _c253.no_basic_attack is True, "253a: no_basic_attack不應被dispel_unit()(buffs或debuffs方向)清除, 對應原文「無法被淨化」"
+    _foe253 = Unit(POOL["張飛"], "槍")
+    _before253 = _foe253.troop
+    random.seed(20260718)
+    for _ in range(30):
+        do_normal_attack(_c253, [_c253], [_foe253])
+    assert abs(_foe253.troop - _before253) < 1e-6, "253b: no_basic_attack=True時do_normal_attack()不應造成任何普攻傷害"
+    TACTICS["_test_charge_253"] = {"type": "charge", "kind": "phys", "coef": 1.0, "rate": 1.0, "n": 1, "nMax": 0, "effects": []}
+    _c253c = Unit(POOL["曹操"], "騎", inherit=["_test_charge_253"])
+    _c253c.no_basic_attack = True
+    _foe253c = Unit(POOL["張飛"], "槍")
+    _before253c = _foe253c.troop
+    random.seed(20260718)
+    do_normal_attack(_c253c, [_c253c], [_foe253c])
+    assert _foe253c.troop < _before253c - 1e-6, "253c: no_basic_attack=True時突擊(charge)戰法仍應照常發動造成傷害"
+    TACTICS.pop("_test_charge_253", None)
+    print("    [無雙CO批3 253] k==\"noBasicAttack\": 旗標不可被dispel_unit()清除(a)/"
+          "do_normal_attack()完全跳過普攻傷害(b)/突擊(charge)戰法照常發動不受影響(c) 驗證通過")
+
+    # 254) k=="block"+ifNoEnemyHasStatus+expireRounds(坐釣鯨鰲條件抵禦): (a)敵軍皆無灼燒時
+    # 獲得1次抵禦; (b)敵軍有人灼燒時不獲得; (c)expire_timed_blocks(): 過期(下一輪round-start)
+    # 未消耗的抵禦應被清除, 同一輪內不受影響。
+    _zdje254 = _cowu_tacs["坐釣鯨鰲"]
+    _blk254 = next(e for e in _zdje254["effects"] if e["k"] == "block")
+    _c254a = Unit(POOL["曹操"], "騎")
+    _c254a.own_round = 1
+    _foe254a = Unit(POOL["張飛"], "槍")
+    apply_effects(_c254a, None, {"nameZh": "坐釣鯨鰲", "effects": [_blk254]}, [_c254a], [_foe254a], own_turn=True)
+    assert len(_c254a.block) == 1 and _c254a.block[0]["val"] >= 0.999, \
+        f"254a: 敵軍皆無灼燒時應獲得1次抵禦, 實得block={_c254a.block}"
+    _c254b = Unit(POOL["曹操"], "騎")
+    _c254b.own_round = 1
+    _foe254b = Unit(POOL["張飛"], "槍")
+    _foe254b.dots.append([100, 2, False, "灼燒", "test"])
+    apply_effects(_c254b, None, {"nameZh": "坐釣鯨鰲", "effects": [_blk254]}, [_c254b], [_foe254b], own_turn=True)
+    assert len(_c254b.block) == 0, f"254b: 敵軍有人處於灼燒狀態時不應獲得抵禦, 實得block={_c254b.block}"
+    # CUR_ROUND已在本函式較早處(批15新增, 見「批15: 指揮/被動 heal 語意修正」段落)宣告過
+    # global CUR_ROUND, 此處直接讀寫沿用同一份全域繫結即可(Python規則: 同一函式內若在兩次
+    # global宣告之間已有其他使用, 重複宣告global會觸發SyntaxError「used prior to global
+    # declaration」, 故不重複宣告)。
+    _save_cur_round254 = CUR_ROUND
+    CUR_ROUND = 5
+    _c254c = Unit(POOL["曹操"], "騎")
+    _c254c.own_round = 1
+    apply_effects(_c254c, None, {"nameZh": "坐釣鯨鰲", "effects": [_blk254]}, [_c254c], [Unit(POOL["張飛"], "槍")], own_turn=True)
+    assert len(_c254c.block) == 1, "254c前置條件: 應先取得1次抵禦"
+    _round_expire_at254c = _c254c.block[0]["roundExpireAt"]
+    assert _round_expire_at254c == 6, f"254c: expireRounds:1應設roundExpireAt=CUR_ROUND(5)+1=6, 實得{_round_expire_at254c}"
+    expire_timed_blocks([_c254c])
+    assert len(_c254c.block) == 1, "254c: 同一輪(CUR_ROUND仍<roundExpireAt)內不應被expire_timed_blocks()清除"
+    CUR_ROUND = 6
+    expire_timed_blocks([_c254c])
+    assert len(_c254c.block) == 0, "254c: 下一輪round-start(CUR_ROUND達roundExpireAt)未消耗的抵禦應被作廢清除"
+    CUR_ROUND = _save_cur_round254
+    print("    [無雙CO批3 254] k==\"block\"+ifNoEnemyHasStatus(坐釣鯨鰲條件抵禦): 敵軍皆無灼燒時獲得1次抵禦(a)/"
+          "有人灼燒時不獲得(b)/expireRounds:1於下一輪round-start正確作廢過期未消耗的抵禦,同輪內不受影響(c) 驗證通過")
+
+    # 255) k=="blockConsumeReact"(坐釣鯨鰲抵禦消耗反擊): (a)block真正被消耗到時觸發, 對「全部」
+    # 處於灼燒的敵軍各造成一次傷害(未灼燒者不受波及); (b)傷害率=coefPerConsume×累計消耗次數
+    # (逐次遞增); (c)無灼燒目標時仍消耗block但不觸發傷害; (d)無block可消耗時計數器不遞增。
+    _zdje255 = _cowu_tacs["坐釣鯨鰲"]
+    _bcr255 = next(e for e in _zdje255["effects"] if e["k"] == "blockConsumeReact")
+    _dst255 = Unit(POOL["曹操"], "騎")
+    apply_effects(_dst255, None, {"nameZh": "坐釣鯨鰲", "effects": [_bcr255]}, [_dst255], [])
+    assert len(_dst255.block_consume_hooks) == 1, "255前置條件: 應成功登記1筆blockConsumeHook"
+    _atk255 = Unit(POOL["張飛"], "槍")
+    _atk255.force = 600
+    _dst255.command = 50  # 直接鎖定防禦方統率(而非依賴pipe()適性換算後的不可預測值), 確保攻防差夠大足以跨越BLOCK_CONSUME_THRESHOLD(600)
+    _foe_burn1_255 = Unit(POOL["劉備"], "槍")
+    _foe_burn1_255.dots.append([50, 3, False, "灼燒", "test1"])
+    _foe_burn2_255 = Unit(POOL["孫權"], "槍")
+    _foe_burn2_255.dots.append([50, 3, False, "灼燒", "test2"])
+    _foe_clean_255 = Unit(POOL["關羽"], "槍")
+    _FIGHT_CTX["foes_of"] = lambda u: [_foe_burn1_255, _foe_burn2_255, _foe_clean_255]
+    try:
+        _dst255.push_block(1.0, 1, src="測試255")
+        _before255 = {id(_foe_burn1_255): _foe_burn1_255.troop, id(_foe_burn2_255): _foe_burn2_255.troop,
+                       id(_foe_clean_255): _foe_clean_255.troop}
+        hit(_atk255, _dst255, 1.0, "phys", True)
+        assert _dst255.block_consumed_count == 1, f"255: 第1次消耗後block_consumed_count應為1, 實得{_dst255.block_consumed_count}"
+        assert not _dst255.block, "255: 抵禦(times:1)應已用盡"
+        assert _foe_burn1_255.troop < _before255[id(_foe_burn1_255)] - 1e-6, "255a: 灼燒中的敵軍1應受到反擊傷害"
+        assert _foe_burn2_255.troop < _before255[id(_foe_burn2_255)] - 1e-6, "255a: 灼燒中的敵軍2應受到反擊傷害"
+        assert abs(_foe_clean_255.troop - _before255[id(_foe_clean_255)]) < 1e-6, "255a: 未灼燒的敵軍不應被波及"
+        _dmg1_255 = _before255[id(_foe_burn1_255)] - _foe_burn1_255.troop
+        _expected_dmg1_255 = damage(_dst255, _foe_burn1_255, 0.52 * 1, "phys")
+        assert abs(_dmg1_255 - _expected_dmg1_255) < 1.0, \
+            f"255b: 第1次消耗傷害率應為coefPerConsume(0.52)×1, 期望傷害{_expected_dmg1_255:.1f}, 實得{_dmg1_255:.1f}"
+        _dst255.push_block(1.0, 1, src="測試255")
+        _before2_255 = _foe_burn1_255.troop
+        hit(_atk255, _dst255, 1.0, "phys", True)
+        assert _dst255.block_consumed_count == 2, f"255: 第2次消耗後block_consumed_count應為2, 實得{_dst255.block_consumed_count}"
+        _dmg2_255 = _before2_255 - _foe_burn1_255.troop
+        _expected_dmg2_255 = damage(_dst255, _foe_burn1_255, 0.52 * 2, "phys")
+        assert abs(_dmg2_255 - _expected_dmg2_255) < 1.0, \
+            f"255b: 第2次消耗傷害率應為coefPerConsume(0.52)×2(遞增), 期望傷害{_expected_dmg2_255:.1f}, 實得{_dmg2_255:.1f}"
+        assert _dmg2_255 > _dmg1_255 * 1.5, "255b: 第2次消耗的反擊傷害應明顯高於第1次(傷害率隨累計次數遞增)"
+        _foe_burn1_255.dots.clear()
+        _foe_burn2_255.dots.clear()
+        _dst255.push_block(1.0, 1, src="測試255")
+        _before3_255 = (_foe_burn1_255.troop, _foe_burn2_255.troop, _foe_clean_255.troop)
+        hit(_atk255, _dst255, 1.0, "phys", True)
+        assert _dst255.block_consumed_count == 3, "255c: block真正消耗時計數器仍應遞增(不論是否有灼燒目標)"
+        assert (_foe_burn1_255.troop, _foe_burn2_255.troop, _foe_clean_255.troop) == _before3_255, \
+            "255c: 敵軍皆無灼燒狀態時不應觸發任何反擊傷害"
+        _cnt_before255d = _dst255.block_consumed_count
+        hit(_atk255, _dst255, 1.0, "phys", True)
+        assert _dst255.block_consumed_count == _cnt_before255d, "255d: 無block可消耗時block_consumed_count不應遞增"
+    finally:
+        _FIGHT_CTX["foes_of"] = None
+        _FIGHT_CTX["allies_of"] = None
+    print(f"    [無雙CO批3 255] k==\"blockConsumeReact\"(坐釣鯨鰲抵禦消耗反擊): 消耗時對全部灼燒敵軍各造成一次傷害"
+          f"(未灼燒者不受波及)(a)/傷害率隨累計消耗次數遞增({_dmg1_255:.0f}→{_dmg2_255:.0f})(b)/"
+          f"無灼燒目標時仍消耗block但不觸發傷害(c)/無block可消耗時不遞增計數器(d) 驗證通過")
+
+    # 256) 坐釣鯨鰲(CO朱然)真實資料端到端行為(透過fight()+expose鉤子): (a)N場零崩潰;
+    # (b)no_basic_attack恆為True; (c)抵禦確實在統計上有被消耗過(機制非死代碼)。
+    TACTICS["_test_zdje_256"] = _cowu_tacs["坐釣鯨鰲"]
+    _raw_zdje_c256 = {"name": "_test_zdje_c256", "faction": "test", "gender": "Male", "cost": 6,
+                       "affinity": {"騎": "B", "盾": "B", "弓": "S", "槍": "A", "器": "B"},
+                       "stats": {"武力": 69, "統率": 79, "政治": 60, "智力": 71, "速度": 55, "魅力": 75}}
+    _raw_zdje_ally1_256 = dict(_raw_zdje_c256, name="_test_zdje_ally1_256")
+    _raw_zdje_ally2_256 = dict(_raw_zdje_c256, name="_test_zdje_ally2_256")
+    # 速度刻意設為20(低於坐釣鯨鰲自身速度55) —— expire_timed_blocks()於「相一」round-start
+    # 清理計時型抵禦(見該函式docstring), 使「這一回合獲得的抵禦」只對「本回合內, 出手順序
+    # 排在坐釣鯨鰲自己回合之後(即速度比坐釣鯨鰲慢)的攻擊者」有機會消耗(速度比坐釣鯨鰲快的
+    # 攻擊者在本回合稍早已出手完畢, 那時坐釣鯨鰲尚未取得本回合的抵禦; 等下一回合清理掃描
+    # 執行後, 上回合的抵禦已作廢)——這是「持續1回合」概念套進本引擎既有「相二逐單位own_round
+    # 速度排序」時序模型後的真實副作用, 已誠實揭露(見push_block()/expire_timed_blocks()
+    # docstring), 測試需至少一名速度慢於坐釣鯨鰲的敵軍才能觀測到抵禦消耗確實發生。
+    _raw_zdje_foe1_256 = {"name": "_test_zdje_foe1_256", "faction": "test", "gender": "Male",
+                           "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                           "stats": {"武力": 400, "智力": 80, "統率": 80, "速度": 20, "魅力": 60}}
+    _raw_zdje_foe2_256 = dict(_raw_zdje_foe1_256, name="_test_zdje_foe2_256")
+    _raw_zdje_foe3_256 = dict(_raw_zdje_foe1_256, name="_test_zdje_foe3_256")
+    for _raw in (_raw_zdje_c256, _raw_zdje_ally1_256, _raw_zdje_ally2_256,
+                 _raw_zdje_foe1_256, _raw_zdje_foe2_256, _raw_zdje_foe3_256):
+        POOL[_raw["name"]] = General(_raw)
+    random.seed(20260719)
+    _N256 = 300
+    _crash256 = 0
+    _any_block_consumed256 = 0
+    for _ in range(_N256):
+        _expose256 = []
+        try:
+            fight(["_test_zdje_c256", "_test_zdje_ally1_256", "_test_zdje_ally2_256"],
+                  ["_test_zdje_foe1_256", "_test_zdje_foe2_256", "_test_zdje_foe3_256"],
+                  inhA=[["_test_zdje_256"], None, None], inhB=[None, None, None], expose=_expose256)
+        except Exception:  # noqa: BLE001
+            _crash256 += 1
+            continue
+        _zdje_u256 = _expose256[0][0]
+        assert _zdje_u256.no_basic_attack is True, "256b: 坐釣鯨鰲單位no_basic_attack應恆為True"
+        if _zdje_u256.block_consumed_count > 0:
+            _any_block_consumed256 += 1
+    assert _crash256 == 0, f"256a: 坐釣鯨鰲端到端fight()應零崩潰, 實測{_crash256}/{_N256}次崩潰"
+    assert _any_block_consumed256 > 0, f"256c: {_N256}場中應至少有部分場次觀察到抵禦被消耗過(block_consumed_count>0), 實測{_any_block_consumed256}場"
+    for _k in ("_test_zdje_256",):
+        TACTICS.pop(_k, None)
+    for _k in ("_test_zdje_c256", "_test_zdje_ally1_256", "_test_zdje_ally2_256",
+               "_test_zdje_foe1_256", "_test_zdje_foe2_256", "_test_zdje_foe3_256"):
+        POOL.pop(_k, None)
+    print(f"    [無雙CO批3 256] 坐釣鯨鰲(CO朱然)端到端: {_N256}場零崩潰(a)/no_basic_attack恆為True(b)/"
+          f"抵禦消耗確實發生於{_any_block_consumed256}場(c) 驗證通過")
 
     # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
     # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。

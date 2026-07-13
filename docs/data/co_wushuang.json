@@ -331,7 +331,20 @@
    "prep": 0,
    "target": "自己",
    "effectText": "稱帝前, 友軍(2人)成功發動主動戰法後, 自身有24→48%概率「受禪」一次(獲得友軍單體8→16%的屬性), 第三次「受禪」時, 觸發「立魏稱帝」效果: 清除自身負面狀態, 並隨機對敵軍武將造成3次兵刃或謀略攻擊(傷害率104→208%, 受武力影響), 若通過稱帝效果擊殺敵方武將, 將再次發動稱帝效果。自身為主將時, 觸發受禪時, 我方全體受到的傷害降低6→12%(受智力影響), 持續2回合",
-   "effects": [],
+   "effects": [
+    {
+     "k": "shanrang",
+     "when": {"on": "activeFired", "who": "ally"},
+     "rate": 0.48,
+     "pct": 0.16,
+     "stats": ["force", "intel", "command", "speed"],
+     "threshold": 3,
+     "maxStack": 20,
+     "leaderMitig": {"val": 0.12, "scale": "intel", "dur": 2},
+     "ascend": {"hits": 3, "coef": 2.08, "maxChain": 5},
+     "_note": "無雙CO批3落地: 「事件計數器+閾值質變」複合新原語k:\"shanrang\"(命名見docs/engine.js/sgz.py同名分支docstring), 掛在既有activeFired廣播管線(when.on:\"activeFired\", who:\"ally\", 沿用批38新增的跨單位廣播——who:\"ally\"廣播天然含持有者自己觸發自己的情形, 本效果另以opt.evtTarget===caster/evt_target is caster排除自我觸發, 精確對應「友軍(2人)」=其他兩名隊友、非自身)。rate:0.48由既有通用機率閘門(activeFiredFor()/active_fired_for()效果級派發, 見其evRate/ev_rate)擲骰決定是否命中。命中時: 1) 受禪計數器(caster.shanrangCount/shanrang_count)+1, 複製(非偷取, firer自身數值不扣減, 與既有k:\"stealStat\"「一方扣多少另一方就恰好收多少」不同語意)發動主動戰法的那位友軍(opt.evtTarget, 由activeFiredFor()/active_fired_for()效果級派發新增的evtTarget/evt_target補傳, 對稱既有onHit/dealtDamage的eventTarget慣例)當下四維(stats, 力智統速, 不含魅力, 對齊既有stat:\"all\"定義)各pct(16%), 累加(pushStatAdd/push_stat_add同src+maxStack:20技術性防禦封頂(非文本規則, 48%機率×至多2隊友×8回合理論觸發次數遠低於此))到自身, 持續到戰鬥結束(dur:99)。2) 自身為主將時, 每次受禪(含第3次同時觸發稱帝的那一次, 兩者不互斥皆是「受禪」)套用leaderMitig: 我方全體mitig 12%(scale:intel)持續2回合(覆蓋刷新, 非疊加)。3) 達threshold(3)即觸發ascend(「立魏稱帝」, 委派模組層級函式fireLiWeiChengdi()/fire_li_wei_chengdi(), 對稱既有dispelUnit/settleHuchen慣例): 清自身負面狀態(dispelUnit debuffs通道)+隨機hits次(3)兵刃或謀略攻擊(傷害率coef=208%, 兵刃/謀略透過damage()公式inherent受武力/智力影響, 不重複疊加scale倍率, 對稱全庫既有純打擊段慣例), 每次獨立50/50擲骰決定兵刃或謀略, 觸發後計數器歸零。禁近似令詮釋揭露(本文未明處逐一裁決): (a)本文「兵刃或謀略攻擊」的選擇規則不明, 採每次獨立50/50(非固定配比或依屬性高低決定, 待user有更明確依據時再校正)。(b)user權威裁決(2026-07-13, 取代原「稱帝後重新累積可再稱帝」的擇一詮釋): 「稱帝之後就不會再稱帝了, 意思是只稱帝一次」——立魏稱帝整場最多觸發一次(非週期制), 消費端見caster.shanrangCount/shanrang_count最頂端新增的caster.liWeiChengdiCount>0/li_wei_chengdi_count>0一次性閘門(已呼叫過fireLiWeiChengdi/fire_li_wei_chengdi至少一次即永久擋下後續所有受禪, 不再累積計數/不再複製屬性, 主將leaderMitig因僅在受禪實際觸發時才套用而隨之自然停止, 不需另立停止開關); 與擊殺retrigger(見(c))不衝突——retrigger是「同一次」稱帝事件內的連鎖, 仍在同一次fireLiWeiChengdi()呼叫內完成, 不會被此一次性閘門攔下, 不是開啟第二輪受禪累積週期。(c)「若通過稱帝效果擊殺敵方武將, 將再次發動稱帝效果」解讀為重新執行整套立魏稱帝(清負面+3次攻擊), 非僅追加一次攻擊; 同一波3次攻擊內若有多次擊殺只算「至少一次擊殺→整套再觸發一次」(不逐一擊殺各自疊加鏈長); retrigger鏈式上限maxChain:5為防死循環的保守技術值, 非文本規則。(d)「友軍(2人)」=其他兩名隊友(非自身), 自身發動主動戰法不計入受禪判定。(e)「屬性」解讀為既有stat:\"all\"定義的戰鬥四維(力智統速), 不含魅力/政治(政治非戰鬥屬性, 引擎全域無此欄位)。"
+    }
+   ],
    "quality": "S",
    "cat": "COMMAND",
    "src": "INNATE",
@@ -342,8 +355,7 @@
     "BOW",
     "SPEAR",
     "SIEGE"
-   ],
-   "_todo": "極高複雜度, 全段未建模(禁近似令: 逐一誠實揭露, 不臆造機制): 1) 「受禪」觸發計數器(每次友軍成功發動主動戰法後24→48%機率+1次)未建模: 引擎無「累計事件計數達3次觸發質變效果」的原語。 2) 「獲得友軍單體8→16%的屬性」(屬性偷取accumulate)未建模: 引擎無「複製/疊加他人屬性百分比」的原語。 3) 第3次「立魏稱帝」: 清除自身負面狀態+隨機3次兵刃或謀略攻擊(傷害率104→208%, scale:force)+擊殺後再次發動——均未建模, 引擎無「擊殺後重新發動同一戰法」的retrigger原語。 4) 「自身為主將時, 觸發受禪時我方全體減傷6→12%(受智力影響)持續2回合」: ifLeader:true原語雖存在(見一騎當千 extraHits precedent), 但此效果掛在無法表達的「觸發受禪時」事件下, 無法獨立套用。以上4組機制多數需要engine新增原語, 現全部留空避免臆造, 待與user/engine維護方確認可行的最小建模範圍。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
+   ]
   },
   {
    "nameZh": "坐釣鯨鰲",
@@ -356,7 +368,30 @@
    "prep": 0,
    "target": "敵軍群體(3人)",
    "effectText": "戰鬥中無法發動普通攻擊(無法被淨化), 每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦, 持續1回合; 每當自身抵禦被消耗時, 若有敵軍處於灼燒狀態, 則對處於灼燒狀態的敵軍造成一次兵刃傷害(傷害率為累計消耗抵禦次數×25→52%)",
-   "effects": [],
+   "effects": [
+    {
+     "k": "noBasicAttack",
+     "_note": "無雙CO批3落地: 「戰鬥中無法發動普通攻擊(無法被淨化)」——k:\"noBasicAttack\"(新原語)永久旗標(prep套用一次, 不進adds/mods/statAdds等dispelUnit()/dispel_unit()會掃描的清單, 天然不可被淨化, 對應本文明確括注)。消費端doNormalAttack()/do_normal_attack()只跳過「普通攻擊本身」(含連擊/濺射/everyN觸發, 皆普攻直接延伸), 突擊(charge)/主動戰法/反擊不受影響(本文限定「普通攻擊」, 禁近似令: 保守不擴大排除範圍)。不帶who(全域欄位但本k恆定作用於caster自身, 不經dests選標管線, 寫上who會是未被讀取的裝飾性欄位, 誠實省略)。"
+    },
+    {
+     "k": "block",
+     "who": "self",
+     "val": 1.0,
+     "times": 1,
+     "everyRound": true,
+     "rate": 1,
+     "ifNoEnemyHasStatus": "灼燒",
+     "expireRounds": 1,
+     "_note": "無雙CO批3落地: 「每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦, 持續1回合」——ifNoEnemyHasStatus(新原語)為caster視角「敵軍全體」聚合條件閘門(全體存活敵軍皆不持有指定具名狀態才放行, 與既有ifTargetHas單一目標查詢不同層級)。everyRound+rate:1(own_round相二, 自己回合逐回合判定, 條件本身即決定觸發與否, 非機率語意, rate:1顯式標明避免落回t.rate的無關fallback)。expireRounds:1(新原語)賦予block「持續N回合, 過期未消耗則作廢」的計時機制(對稱既有e.broadcast「相一全局round-start」慣例但方向是清理, 詳細時序推導見engine.js/sgz.py expireTimedBlocks()/expire_timed_blocks()docstring), 與既有block「不限時, 持續到被消耗為止」(機鑑先識等全庫既有資料)並存不衝突, 只有帶此欄位的entry受該函式清理。val:1.0=「抵禦」(全擋), 沿用既有pushBlock()/push_block()「有剩餘不補不刷」語意——身上已有未消耗的抵禦時新回合條件成立也不會疊加, 但expireRounds機制會在下一輪round-start清空未消耗的舊抵禦, 實務上每輪最多維持1層, 符合本文「1次」的單數語意。誠實揭露(禁近似令, 實測驗證發現的時序邊界): 本引擎回合內行動順序依速度排序, 持有者於own_round行動前才取得本回合抵禦, 故僅「本回合出手順序排在持有者之後」(速度比持有者慢)的敵軍才能消耗到當回合這一份, 速度較快的敵軍需等到「上一回合遺留、尚未被本回合開頭清除」的舊抵禦——此為「持續1回合」映射進本引擎既有速度排序時序模型的真實副作用(非bug), 見engine.js/sgz.py expireTimedBlocks()/expire_timed_blocks()詳細揭露。"
+    },
+    {
+     "k": "blockConsumeReact",
+     "ifEnemyHasStatus": "灼燒",
+     "coefPerConsume": 0.52,
+     "kind": "phys",
+     "_note": "無雙CO批3落地: 「每當自身抵禦被消耗時, 若有敵軍處於灼燒狀態, 則對處於灼燒狀態的敵軍造成一次兵刃傷害(傷害率為累計消耗抵禦次數×52%)」——k:\"blockConsumeReact\"(新原語)登記反應式掛鉤(caster.blockConsumeHooks/block_consume_hooks, 對稱既有preDmgHooks/preAttackHooks陣列慣例), 由hit()內consumeBlock()/consume_block()真正消耗到一層block時觸發(見該處實作), 非遞迴設計(直接扣troop, 對稱既有counter反擊「不經hit(), 不遞迴」慣例, 避免鏡像對局雙方皆持有此機制時的無窮遞迴風險)。blockConsumedCount/block_consumed_count(全戰鬥單調遞增計數器)每次真正消耗(不論命中hook條件與否)+1, 傷害率=coefPerConsume(0.52)×該次觸發時的累計消耗次數(對應本文「累計消耗抵禦次數×52%」)。禁近似令詮釋揭露: 「對處於灼燒狀態的敵軍」解讀為對『全部』符合條件的敵軍各造成一次(而非如純潔之花thenAmp/strike precedent的單一隨機挑選), 與同批純潔之花「對處於混亂,計窮,灼燒狀態的敵軍」單一隨機選標的既有precedent不同讀法——因本文語境(自身抵禦被消耗這一單一事件觸發「反擊灼燒目標」)與坐釣鯨鰲「一次性掃射所有灼燒目標」的意象更貼合, 已誠實揭露此詮釋選擇, 非照搬既有precedent。傷害率未額外掛scale(兵刃傷害透過damage()公式inherent受攻擊者武力影響, 全庫既有純粹瞬間打擊段對此措辭一貫不重複疊加scale倍率)。不帶who(理由同noBasicAttack段, 本k恆定作用於caster自身)。"
+    }
+   ],
    "quality": "S",
    "cat": "PASSIVE",
    "src": "INNATE",
@@ -367,8 +402,7 @@
     "BOW",
     "SPEAR",
     "SIEGE"
-   ],
-   "_todo": "全段未建模: 1) 「戰鬥中無法發動普通攻擊(無法被淨化)」——引擎無「永久禁止自己普攻且不可被dispel」的原語(disarm是對敵方施加的控制, 非自我永久限定)。 2) 「每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦」——block(抵禦/警戒同族)原語存在, 但觸發條件「敵軍全體皆不處於灼燒」是跨敵方單位的聚合條件, 非既有ifTargetHas(檢查『這個目標』有無狀態)可表達。 3) 「每當自身抵禦被消耗時...對處於灼燒狀態的敵軍造成一次兵刃傷害(傷害率=累計消耗抵禦次數×25→52%)」——無「抵禦消耗」事件反應鉤可掛載, 且傷害率隨『累計消耗次數』動態線性增長亦無對應原語(與既有e.coefFromStack的『疊層計數器』來源不同, 這裡計數源頭是『格擋觸發次數』, 未確認是否可共用)。傷害率係數Lv1=25%(每消耗1次抵禦)。以上3項均為結構性新機制, 現不建模, 待engine擴充。【user校正2026-07-13: effectText的X→Y中Y即Lv10滿級值, structured已採滿級; _todo內Lv1註記僅為範圍下端點參考】"
+   ]
   },
   {
    "nameZh": "伏盾反攻",

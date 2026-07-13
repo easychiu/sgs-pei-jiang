@@ -754,6 +754,25 @@
       this.dodgeDmgType = null;                     // 批G: 規避限定的傷害類型(phys/intel), null=不分類型(向後相容既有全域規避)
       this.surehitDur = 0;                          // 必中: 無視對方 dodge
       this.untargetableDur = 0;                     // 無雙CO批2新原語 k:"untargetable" —— 剩餘回合數, >0時doNormalAttack()的普攻隨機選標池排除此單位(純潔之花「不會被選定為普通攻擊目標」), 對稱既有dodgeDur簡單duration旗標慣例(見k=="untargetable"施放端/decayDurations()到期遞減/doNormalAttack()消費端三處)
+      // 無雙CO批3新原語 k:"noBasicAttack" —— 永久旗標(prep套用一次, 無dur/不衰減), 不進
+      // adds/mods等dispelUnit()會掃描的清單, 天然「不可被淨化」(原文明確要求)。消費端見
+      // doNormalAttack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
+      // 突擊(charge)/主動/反擊不受影響(坐釣鯨鰲「戰鬥中無法發動普通攻擊(無法被淨化)」)。
+      this.noBasicAttack = false;
+      // 無雙CO批3新原語: blockConsumedCount(全戰鬥單調遞增, 不因block補充/到期而歸零) ——
+      // 「累計消耗抵禦次數」計數器, 每次hit()內dst.consumeBlock()真正消耗到一層(非no-op)時
+      // +1, 供k=="blockConsumeReact"掛鉤讀取算傷害率(坐釣鯨鰲「傷害率為累計消耗抵禦次數
+      // ×52%」)。blockConsumeHooks: 「自身抵禦/警戒被消耗時」反應式清單(對稱preDmgHooks/
+      // preAttackHooks既有掛鉤陣列慣例), 每筆{ifEnemyHasStatus, coefPerConsume, kind},
+      // 見hit()內consumeBlock()消費端與k=="blockConsumeReact"施放端(applyEffects)。
+      this.blockConsumedCount = 0;
+      this.blockConsumeHooks = [];
+      // 無雙CO批3新原語: shanrangCount(「受禪」累計次數, 達e.threshold即觸發質變後歸零重新
+      // 累積, 見k=="shanrang"消費端/co_wushuang.json受禪稱帝_note詮釋揭露) /
+      // liWeiChengdiCount(「立魏稱帝」質變觸發總次數, 含擊殺retrigger, 純供verification/
+      // 統計觀察用, 不影響戰鬥數學), 見fireLiWeiChengdi()。
+      this.shanrangCount = 0;
+      this.liWeiChengdiCount = 0;
       this.healblock = 0;                           // 批8: 禁療(healblock) 剩餘回合, >0 時 heal 效果對其無效
       this.huchen = null;                           // 批52d: 虎嗔(將門虎女負面狀態, 可被 dispel debuffs 清除)
       this.whenFired = new Set();                   // 條件觸發(when.rounds/from/until) 已套用效果的戰法(一次性), 依戰法物件去重; 批8: delayedEq(裝備效果級when)共用同一個 Set(效果物件本身去重, 不與戰法物件撞)
@@ -1054,20 +1073,28 @@
     // 過濾慣例(批24 D2), 限定此格擋只對該類型(phys/intel)傷害生效, 省略時維持原行為(不分
     // 類型, 任何傷害皆可消耗, 如「抵禦」「警戒」既有全域格擋)。榮光「受到謀略傷害時, 有4%
     // 機率完全免疫此次傷害」需要限定只對 intel 傷害生效, 過去 block 無此過濾維度。
-    pushBlock(val, n, src, dmgType) {
+    // 無雙CO批3新原語: roundExpireAt(可選, 尾端新增, 向後相容既有全部呼叫點) —— 「持續N回合,
+    // 過期未消耗則作廢」的計時型格擋(坐釣鯨鰲「獲得1次抵禦, 持續1回合」)。與既有block預設
+    // 「不限時, 持續到被消耗為止」(機鑑先識等全庫既有資料)語意並存不衝突: 只有帶此欄位的
+    // entry才受 expireTimedBlocks() 清理(見其定義處docstring技術理由: 為何用「相一全局
+    // round-start」而非既有decayDurations()逐單位掛點), 省略(undefined)時完全維持原行為。
+    pushBlock(val, n, src, dmgType, roundExpireAt) {
       const isDeflect = val >= 0.999;  // 抵禦(全擋) vs 警戒(部分減傷), 對稱既有 TRACE/describeEffect 顯示判準
       if (isDeflect && this.rigorous <= 0) {
         // 抵禦, 非嚴密: 有剩餘(同dmgType既有格擋層總次數>0)時新施加完全忽略; 歸零時才
         // 真正套用新來源的次數。
         const existingN = this.block.reduce((s, b) => s + (b.val >= 0.999 && b.dmgType === dmgType ? b.n : 0), 0);
         if (existingN > 0) return;               // 仍有剩餘: 新施加的抵禦不補不刷, 忽略
-        this.block.push({ val, n, src, dmgType });
+        this.block.push({ val, n, src, dmgType, roundExpireAt });
         return;
       }
       // 警戒(恆累積), 或 抵禦+嚴密(例外改累積): 同源同值合併次數(貼合原文「總次數」疊次
       // 語意), 不同來源/不同值各自新增一筆並存(consumeBlock 逐筆消耗, 總可用次數仍是加總)
       const existed = src && this.block.find(b => b.src === src && Math.abs(b.val - val) < 1e-9 && b.dmgType === dmgType);
-      if (existed) existed.n += n; else this.block.push({ val, n, src, dmgType });
+      if (existed) {
+        existed.n += n;
+        if (roundExpireAt != null) existed.roundExpireAt = existed.roundExpireAt == null ? roundExpireAt : Math.max(existed.roundExpireAt, roundExpireAt);
+      } else this.block.push({ val, n, src, dmgType, roundExpireAt });
     }
     // 狀態疊加精修批(user追加規則, coordinator訊息): 攻心/倒戈(multi可共存具名狀態) 便利
     // 方法, 對稱 pushBlock/pushAdd —— 供 applyEffects k==="lifesteal" 分支與測試harness
@@ -1405,6 +1432,29 @@
       const blockVal = dst.consumeBlock(kind);
       dmg *= Math.max(0, 1 - blockVal);
       if (TRACE && b) lg(`　▸ ${dst.nm} ${blockVal >= 1 ? "抵禦" : "警戒"}生效` + (blockVal < 1 ? `（減傷${Math.round(blockVal * 100)}%）` : "") + `（剩餘${b.n > 0 ? b.n : 0}層）`);
+      // 無雙CO批3新原語: blockConsumeHooks 消費端(坐釣鯨鰲「每當自身抵禦被消耗時...」) ——
+      // b非null(真的消耗到一層, 非「無格擋可消耗」的no-op)才觸發。累計消耗次數計數器
+      // (blockConsumedCount)不論本次消耗的是抵禦或警戒、也不論下方hook條件是否命中都要+1
+      // (對應原文「自身抵禦被消耗時」事件本身, 非「觸發傷害次數」), 累計次數持續整場單調
+      // 遞增。非遞迴設計: 直接扣troop(對稱既有counter反擊/counterGuards「不經hit(), 不遞迴」
+      // 慣例), 避免雙方皆持有此機制時(如鏡像對局)透過hit()互相消耗對方block造成無窮遞迴。
+      if (b) {
+        dst.blockConsumedCount = (dst.blockConsumedCount || 0) + 1;
+        if (dst.blockConsumeHooks && dst.blockConsumeHooks.length && _FIGHT_CTX.foesOf) {
+          const wrBC = woundedRate(CUR_R);
+          for (const h of dst.blockConsumeHooks) {
+            const victims = _FIGHT_CTX.foesOf(dst).filter(x => x.alive && targetHas(x, h.ifEnemyHasStatus));
+            for (const v of victims) {
+              const rCoef = (h.coefPerConsume || 0) * dst.blockConsumedCount;
+              const rdmg = damage(dst, v, rCoef, h.kind || "phys");
+              v.troop -= rdmg; v.wounded += rdmg * wrBC;
+              fireSelfReactive(v, "dmgThreshold", bumpDmgAccum(v, rdmg));
+              if (onDeal && dst.alive) onDeal(dst, v, false, h.kind || "phys", rdmg);
+              if (TRACE) lg(`　▸ ${dst.nm} 抵禦被消耗(累計第${dst.blockConsumedCount}次) → ${v.nm} 兵刃傷害 ${Math.round(rdmg)}（傷害率${Math.round(rCoef * 100)}%）`);
+            }
+          }
+        }
+      }
     }
     if (dst.shield && dst.shield.amt > 0) {                        // 護盾: 先於兵力扣減吸收傷害
       const absorb = Math.min(dst.shield.amt, dmg);
@@ -1743,6 +1793,90 @@
     }
     if (TRACE) lg(`　▸ ${u.nm} 被驅散〔${what === "buffs" ? "增益" : "減益"}〕`);
   }
+  // 無雙CO批3新原語: expireTimedBlocks —— 「持續N回合, 過期未消耗則作廢」的計時型格擋
+  // (block/抵禦, 見 pushBlock() roundExpireAt 參數)相一全局round-start清理, 對稱既有
+  // e.broadcast「回合開頭、任何單位行動前, 全體批次」慣例(見 fight() 主迴圈
+  // applyPassives({broadcastOnly:true}) 呼叫點旁的新增呼叫), 但方向是清理而非施加。與既有
+  // block預設「不限時, 持續到被消耗為止」(機鑑先識等全庫既有資料, 未帶 roundExpireAt)並存
+  // 不衝突, 完全不受影響(零回歸)。
+  //
+  // 為何不沿用既有 decayDurations()(該持有者自己行動後逐回合遞減)掛點: 該掛點對「自我授予、
+  // 需要在『其他人』回合被消耗」的防禦性資源有時序死角——授予(applyOwnTurnEffects, 該持有者
+  // 行動前)與遞減(decayDurations, 該持有者行動後)在同一次主迴圈疊代內緊鄰, 中間只夾著持有者
+  // 「自己」的行動, 若沿用該掛點, dur:1 的資源會在授予的同一輪內、其他單位(含之後才輪到的
+  // 敵軍)真正有機會消耗它之前就被清除, 等同從未存在過(untargetable/block等「自我授予的防禦
+  // 性資源」皆有此結構性時序死角, 非本次新發現, 但既有untargetable尚未有實測樣本佐證此細節,
+  // 本批選擇用新的「相一」掛點迴避而非沿用可能有缺口的舊掛點, 已誠實揭露設計理由)。改用
+  // 「相一全局round-start」掃描(在*任何人*行動前、包含新一輪開始時才清理), 使「這一回合
+  // 獲得、未被消耗」的資源能存活到「下一次全局round-start」才被清除。
+  //
+  // 誠實揭露(禁近似令, 實測驗證發現的時序邊界, 對稱sgz.py expire_timed_blocks()同段揭露):
+  // 「該回合內所有單位皆有機會消耗」並非嚴格成立——本引擎回合內行動順序依速度排序(見 fight()
+  // 主迴圈 order 排序), 持有者(如坐釣鯨鰲)在其own_round的行動前才透過 applyOwnTurnEffects
+  // 授予本回合的抵禦, 故只有「本回合出手順序排在持有者之後」(=速度比持有者慢, 在同一全局
+  // 回合 order 陣列中排在持有者後面)的攻擊者才有機會消耗到「這一回合」授予的那一份; 速度比
+  // 持有者快的攻擊者在本回合稍早已出手完畢(那時尚未取得本回合抵禦), 只能消耗到「上一回合
+  // 遺留、尚未被本回合開頭 expireTimedBlocks 清除」的舊抵禦(若有)。實測驗證(N=1場全速較慢
+  // 單一敵軍): 8回合全部成功消耗(block_consumed_count=8, 自身零損兵); 對速度比持有者快的
+  // 敵軍則需要至少一名較慢隊友才能觀測到消耗(見 sgz.py demo() 256號測試設計)。此為「持續1
+  // 回合」概念套進本引擎既有「相二逐單位own_round速度排序」時序模型後的真實副作用(非bug,
+  // 是時序模型與game design語意映射的必然取捨), 已誠實揭露, 非隱藏性能落差。
+  function expireTimedBlocks(units) {
+    for (const u of units) {
+      if (!u.block || !u.block.length) continue;
+      u.block = u.block.filter(b => {
+        if (b.roundExpireAt == null) return true;
+        const keep = CUR_R < b.roundExpireAt;
+        if (!keep && TRACE) lg(`　▸ ${u.nm}【${b.val >= 1 ? "抵禦" : "警戒"}】(來源:${b.src || "?"})過期未使用, 作廢`);
+        return keep;
+      });
+    }
+  }
+  // 無雙CO批3新原語: fireLiWeiChengdi —— 「立魏稱帝」質變結算(受禪稱帝), 獨立模組層函式
+  // (比照 dispelUnit/settleHuchen 等既有慣例), 供 k==="shanrang" 達門檻時呼叫, 亦可供未來
+  // 其他「事件計數→質變爆發」戰法沿用(通用可重用, 只要能提供 caster/enemies/opt.{hits,coef,
+  // maxChain} 三組參數)。清除自身負面狀態(dispelUnit, 既有debuffs通道, 不可淨化的旗標
+  // (undispellable)本就不受影響)+隨機 hits 次(預設3)兵刃或謀略攻擊, 每次獨立隨機目標
+  // (對稱既有hitsRepeat慣例, 允許重複命中同一目標)、每次獨立擲骰決定兵刃/謀略(本文「兵刃
+  // 或謀略攻擊」的選擇規則不明, 禁近似令採「每次獨立50/50」並在co_wushuang.json受禪稱帝
+  // 條目_note誠實揭露此詮釋)。
+  //
+  // 擊殺retrigger: 若這 hits 次攻擊中任一次把目標由存活打至陣亡(wasAlive模式, 對稱 hit()
+  // 內既有 onKillGrants 判斷式「這一下才是致命一擊」), 整套「立魏稱帝」(清負面+重新hits次
+  // 攻擊)再執行一次, 直到本輪無擊殺發生或達 maxChain 上限(預設5)為止——本文「若通過稱帝
+  // 效果擊殺敵方武將, 將再次發動稱帝效果」未言明: (a)「再次發動」是指僅補一次攻擊還是重新
+  // 執行整套(清負面+3次攻擊); (b)同一波3次攻擊內若有多次擊殺是否疊加觸發多次retrigger;
+  // (c)retrigger鏈式上限。禁近似令詮釋(見co_wushuang.json受禪稱帝條目_note誠實揭露):
+  // (a)重新執行整套(更貼合「發動稱帝效果」字面, 非「追加一次攻擊」); (b)同一波內只要至少
+  // 一次擊殺即整套再觸發一次(不逐一擊殺各自疊加, 避免單波多殺時鏈長暴衝); (c)maxChain=5
+  // 防死循環的保守值。非遞迴(while迴圈), 避免極端連續擊殺情境下的呼叫堆疊風險。
+  function fireLiWeiChengdi(caster, enemies, opt) {
+    opt = opt || {};
+    const hits = opt.hits ?? 3;
+    const coef = opt.coef ?? 2.08;
+    const maxChain = opt.maxChain ?? 5;
+    let chain = 0, again = true;
+    while (again && chain < maxChain && caster.alive) {
+      again = false;
+      chain += 1;
+      caster.liWeiChengdiCount = (caster.liWeiChengdiCount || 0) + 1;
+      dispelUnit(caster, "debuffs");
+      if (TRACE) lg(`　▸ ${caster.nm} 觸發【立魏稱帝】(第${chain}波): 清除自身負面狀態`);
+      for (let i = 0; i < hits; i++) {
+        if (!caster.alive) break;
+        const pool = enemies.filter(x => x.alive);
+        if (!pool.length) break;
+        const v = pool[Math.floor(rnd() * pool.length)];
+        const wasAlive = v.alive;
+        const kind = rnd() < 0.5 ? "phys" : "intel";
+        hit(caster, v, coef, kind, false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, true);
+        if (wasAlive && !v.alive) {
+          again = true;
+          if (TRACE) lg(`　▸ ${caster.nm} 稱帝攻擊擊殺${v.nm}, 將再次發動稱帝效果`);
+        }
+      }
+    }
+  }
   // 批J(禁近似令-transfer轉移族): collectDebuffTokens —— 供 k:"transferDebuff" 使用, 掃描
   // pool(存活單位陣列)內每個單位當下持有的「負面狀態」具體實例, 回傳 token 陣列, 每個 token
   // = {kind(供依種類分組挑選), unit(持有者), move(dest,dur)=>把這個實例從unit搬到dest}。
@@ -1939,6 +2073,14 @@
     const foAtk = foFilt.some(x => x.alive) ? foFilt : fo;
     let tgt = pickTargetChaos(u, al, foAtk);
     if (!tgt) return null;
+    // 無雙CO批3新原語: noBasicAttack —— 「戰鬥中無法發動普通攻擊」(坐釣鯨鰲)消費端。true 時
+    // 完全跳過「普通攻擊本身」(preAttackHooks反應/主攻擊hit()/splash濺射/extra連擊/everyN,
+    // 皆為普攻的直接延伸——本文限定「普通攻擊」), 但 tgt 已在上方解析完成, 供下方charge/突擊
+    // 沿用同一目標語意(既有cnt<=1突擊沿用tgt慣例不變)。主動戰法(u.tactics的active/command
+    // 擲骰派發, 在 fight() 主迴圈呼叫本函式之前就已各自獨立結算完畢)與反擊(hit()內dst.counters
+    // 迴圈, 由「受到攻擊」觸發, 與本函式是否執行完全無關)皆不受影響, 對應原文「僅普通攻擊」的
+    // 限定範圍(禁近似令: 保守不擴大排除範圍)。
+    if (!u.noBasicAttack) {
     // 禁近似令-批K: preAttackHooks(pre_damage_intercept鄰居, engine_wiring_gaps_misc族) ——
     // 「自身即將受到普通攻擊時」的真反應式掛鉤點(區別於existing preDmgHooks, 那是攻擊/防禦方
     // 傷害已確定要發生後的修正; 這裡是「即將被打」這件事本身觸發, 傷害是否照常落在tgt身上都
@@ -1988,6 +2130,7 @@
         if (t.effects && t.effects.length) applyEffects(u, tgt, t, al, fo);
       }
     }
+    }  // 無雙CO批3: end if (!u.noBasicAttack)
     if (allowCharge !== false) {
       for (const t of u.tactics) {
         const up = t.proc ? 0 : u.addbonusFor("chargeup", t);
@@ -2636,6 +2779,12 @@
       // 值時本效果才生效(左右開弓「如果目標為騎兵則額外造成潰逃狀態」, engine_wiring_gaps_misc
       // 族「依隊伍兵種類型」分支, 過去引擎完全無法區分兵種, 只能對全體目標近似套用)。
       if (e.ifEnemyTroop && !(enemies && enemies.length && enemies[0].ttype === e.ifEnemyTroop)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限敵隊為${e.ifEnemyTroop}兵〕敵隊為${enemies && enemies[0] ? enemies[0].ttype : "?"}, 未觸發`); continue; }
+      // 無雙CO批3新原語: e.ifNoEnemyHasStatus —— caster視角「敵軍全體」聚合條件閘門(與既有
+      // e.ifTargetHas「已選定的單一目標是否有該狀態」不同層級: 那是對「這個目標」查詢, 這裡是
+      // 「整個敵方陣營裡, 有沒有任何一個存活的人」查詢), 只在敵軍全體皆不持有指定具名狀態時
+      // 才放行本效果段(targetHas 對陣列引數天然支援OR語意, 見其定義)。坐釣鯨鰲(CO朱然)
+      // 「每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦」首次落地。
+      if (e.ifNoEnemyHasStatus && enemies && enemies.some(x => x.alive && targetHas(x, e.ifNoEnemyHasStatus))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限敵軍皆無${e.ifNoEnemyHasStatus}〕敵軍已有人持有此狀態, 未觸發`); continue; }
       // 禁近似令-批K: e.once(通用版) —— 對稱既有 everyRound/onHit 等個別路徑各自的 e.once
       // 檢查(見 onHitFor 等), 這裡補上「不論從哪條路徑呼叫都成立」的通用一次性消耗閘門, 用
       // caster.whenFired(不隨回合重置的持久化去重狀態)以效果物件本身為鍵。淵然難測「首回合
@@ -3201,6 +3350,77 @@
           }
           curRate -= decayPer;
         }
+        continue;
+      }
+      // 無雙CO批3新原語: shanrang(受禪) —— 「事件計數器+閾值質變」複合原語(受禪稱帝), 掛在
+      // when:{on:"activeFired", who:"ally"} 反應式(友軍發動主動戰法時觸發, 沿用既有
+      // activeFired 廣播管線; e.rate=0.48 已由 activeFiredFor() 效果級派發擲過骰(見其呼叫端
+      // rateChecked:true), 這裡不重擲)。opt.evtTarget = 本次事件實際發動主動戰法的那個友軍
+      // (見 activeFiredFor() 效果級派發新增的 evtTarget 補傳, 對稱既有 onHit/dealtDamage 的
+      // eventTarget 慣例)。「友軍」語意排除自身觸發自己(who:"ally"廣播天然含持有者自己, 見
+      // activeFiredFor() 既有 alliesOf(u) 含u本身慣例——但本戰法「友軍(2人)」明確指其他隊友,
+      // 非自身, 故在此另加 opt.evtTarget===caster 的排除判斷, 範圍收斂在本k專屬, 不新增全域
+      // when欄位)。
+      if (k === "shanrang") {
+        const firer = opt.evtTarget;
+        if (!firer || firer === caster || !firer.alive || !caster.alive) continue;
+        // user權威裁決(2026-07-13, 取代原「稱帝後重新累積可再稱帝」的擇一詮釋): 「稱帝之後
+        // 就不會再稱帝了, 意思是只稱帝一次」——立魏稱帝整場最多觸發一次(非週期制)。稱帝後
+        // (caster.liWeiChengdiCount>0, 即已呼叫過 fireLiWeiChengdi 至少一次)受禪完全停止
+        // 觸發: 不再累積計數、不再複製屬性、主將 leaderMitig 亦隨之自然停止(因 leaderMitig
+        // 只在受禪實際觸發時才套用, 受禪不再觸發, mitig 自然不再重新套用, 不需要另外的停止
+        // 開關)。與擊殺retrigger(見 fireLiWeiChengdi 內部 while 迴圈)不衝突——那是「同一次」
+        // 稱帝事件內的連鎖(擊殺→整套再執行一次, 仍在同一次 fireLiWeiChengdi() 呼叫內完成,
+        // 不會被此處的一次性閘門攔下), 不是開啟第二輪受禪累積週期。
+        if (caster.liWeiChengdiCount > 0) continue;
+        caster.shanrangCount = (caster.shanrangCount || 0) + 1;
+        // 「獲得友軍單體16%的屬性」——複製(非偷取: firer 自身數值不扣減, 與既有 k=="stealStat"
+        // 的「一方扣多少另一方就恰好收多少」語意不同, 這裡是單純複製一份百分比快照)firer 當下
+        // 四維(force/intel/command/speed, 對齊既有 stat:"all" 的四維定義, 不含魅力)的 e.pct
+        // (預設0.16), 累加(pushStatAdd 同 src+maxStack封頂, 對稱既有「同一戰法名同來源疊N層」
+        // 慣例)到 caster 自身, 持續到戰鬥結束(dur:99), 每次「受禪」皆疊加一份(不刷新覆蓋前
+        // 一份, 因每次呼叫皆用同一個src「累加」語意, 貼合本文「累加, 持續到戰鬥結束」)。
+        // maxStack 上限(預設20)為技術性防禦值——48%機率×最多2名隊友×8回合理論觸發次數遠低於
+        // 此, 純防禦, 非文本規則, 已誠實揭露。
+        const pct = e.pct ?? 0.16;
+        const statFields = e.stats || ["force", "intel", "command", "speed"];
+        for (const stF of statFields) {
+          const amt = firer.eff(stF) * pct;
+          if (amt > 0) caster.pushStatAdd(stF, amt, 99, src || "受禪", undefined, e.maxStack ?? 20);
+        }
+        if (TRACE) lg(`　▸ ${caster.nm}「受禪」第${caster.shanrangCount}次(來自${firer.nm}, 獲得其單體${Math.round(pct * 100)}%屬性)`);
+        // 「自身為主將時, 觸發受禪時, 我方全體受到的傷害降低12%(受智力影響), 持續2回合」——
+        // 每次受禪皆套用(含第3次「同時」達門檻觸發稱帝的那一次, 兩者不互斥, 皆是「受禪」),
+        // dur:2覆蓋刷新(同源pushAdd預設語意, 每次受禪重新刷新成2回合, 非疊加)。
+        const isLeaderNow = !!(allies && allies[0] === caster);
+        if (isLeaderNow && e.leaderMitig) {
+          const lm = e.leaderMitig;
+          const rawMv = lm.val ?? 0.12;
+          const mv = lm.scale ? Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, rawMv * scaleOf(caster, lm.scale, lm.scaleDiv))) : rawMv;
+          for (const a of allies) if (a.alive) a.pushAdd("mitig", mv, lm.dur ?? 2, (src || "受禪") + ":主將減傷");
+          if (TRACE) lg(`　▸ ${caster.nm}為主將, 觸發受禪 → 我方全體減傷${Math.round(mv * 100)}%(${lm.dur ?? 2}回合)`);
+        }
+        // 「第三次「受禪」時, 觸發「立魏稱帝」效果」——達 e.threshold(預設3)即質變。user權威
+        // 裁決: 整場僅此一次, 不歸零計數器重新開始(counter 維持在 threshold 或以上, 純供
+        // debug/驗證觀察「曾經累積到多少」, 不影響任何後續行為——後續受禪已被本效果最頂端
+        // 的 liWeiChengdiCount>0 閘門永久擋下)。
+        const threshold = e.threshold ?? 3;
+        if (caster.shanrangCount >= threshold) fireLiWeiChengdi(caster, enemies, e.ascend || {});
+        continue;
+      }
+      // 無雙CO批3新原語: noBasicAttack(坐釣鯨鰲「戰鬥中無法發動普通攻擊(無法被淨化)」) ——
+      // 永久旗標, 無dur(prep套用一次, 不進adds/mods/statAdds等dispelUnit()會掃描的清單,
+      // 天然「不可被淨化」)。消費端見 doNormalAttack() 頂端。
+      if (k === "noBasicAttack") {
+        if (caster.alive) caster.noBasicAttack = true;
+        continue;
+      }
+      // 無雙CO批3新原語: blockConsumeReact(坐釣鯨鰲「每當自身抵禦被消耗時...」) —— 登記一份
+      // 反應式掛鉤到 caster.blockConsumeHooks(對稱既有 preDmgHooks/preAttackHooks 掛鉤陣列
+      // 慣例), 由 hit() 內 dst.consumeBlock() 真正消耗到一層時消費(見該處實作)。永久掛鉤,
+      // 無dur(prep套用一次)。
+      if (k === "blockConsumeReact") {
+        if (caster.alive) caster.blockConsumeHooks.push({ ifEnemyHasStatus: e.ifEnemyHasStatus, coefPerConsume: e.coefPerConsume ?? 0, kind: e.kind || "phys" });
         continue;
       }
       // 批52i: proxyNormal/proxyHit(垂心萬物代打完整普攻/連擊謀略)
@@ -3864,8 +4084,13 @@
           // 批35 A: capValOf 套用 e.capVal(值上限, 縮放後 clamp), 在既有 0~1 clamp 之前先夾一次
           // (機鑑先識 val:0.4 capVal:0.8 → 最終仍受 min(1) 保護, 但 capVal 通常更嚴格先生效)。
           const bVal = e.scale ? Math.max(0, Math.min(1, capValOf((e.val ?? 1.0) * lockedScaleOf(caster, e), e.capVal))) : (e.val ?? 1.0);
-          u.pushBlock(bVal, e.times ?? 1, src, e.dmgType);  // 批G: e.dmgType 限定格擋類型(榮光「受謀略傷害時完全免疫」等), 省略時向後相容(不分類型)
-          if (TRACE) lg(`　▸ ${u.nm} 獲得${bVal >= 1 ? "抵禦" : `警戒(減傷${Math.round(bVal * 100)}%)`}(${e.times ?? 1}次)`);
+          // 無雙CO批3新原語: e.expireRounds —— 「持續N回合, 過期未消耗則作廢」的計時型格擋
+          // (見 pushBlock() roundExpireAt 參數/expireTimedBlocks() docstring技術理由), 省略
+          // 時 roundExpireAt 為 undefined, 完全維持既有「不限時, 持續到被消耗為止」行為
+          // (向後相容全庫既有block資料零回歸)。
+          const roundExpireAt = e.expireRounds != null ? CUR_R + e.expireRounds : undefined;
+          u.pushBlock(bVal, e.times ?? 1, src, e.dmgType, roundExpireAt);  // 批G: e.dmgType 限定格擋類型(榮光「受謀略傷害時完全免疫」等), 省略時向後相容(不分類型)
+          if (TRACE) lg(`　▸ ${u.nm} 獲得${bVal >= 1 ? "抵禦" : `警戒(減傷${Math.round(bVal * 100)}%)`}(${e.times ?? 1}次)` + (roundExpireAt != null ? `（限本回合內使用, 逾期作廢）` : ""));
         }
         else if (k === "surehit") u.surehitDur = Math.max(u.surehitDur, e.dur ?? 1);
         else if (k === "healblock") { if (!u.isImmuneTo("healblock")) u.healblock = Math.max(u.healblock, e.dur ?? 1); }  // 批8: 禁療 —— heal 套用處(applyEffects 開頭)已排除 healblock 中的目標; 批C: isImmuneTo("healblock")查詢方法自批16即存在但施加端從未讀取(對稱ambush的既有寫法, 見上方k==="ambush"分支), 補上判斷式使k=="immune"(types含healblock)真正生效
@@ -4424,7 +4649,11 @@
             if (vs.length === 1) mainHitTgt = vs[0];
           }
           if (t.extraHits) fireExtraHits(holder, t, mainHitTgt, alliesOf, foesOf, onHit, dealtDamage);
-          if (t.effects.length) applyEffects(holder, mainHitTgt, t, alliesOf(holder), foesOf(holder), { reactive: true });
+          // 無雙CO批3: evtTarget:u —— 補傳「本次事件實際發動主動戰法的那個單位」(對稱既有
+          // onHit/dealtDamage 的 opt.evtTarget 慣例), 供 who:"eventTarget" 或本批新原語
+          // k=="shanrang" 精確鎖定觸發者本人(而非泛用敵軍/我軍全體/隨機選標)。純新增欄位,
+          // 過去無任何消費端讀取此路徑的 evtTarget, 對既有資料零回歸。
+          if (t.effects.length) applyEffects(holder, mainHitTgt, t, alliesOf(holder), foesOf(holder), { reactive: true, evtTarget: u });
         }
         // 效果級: 戰法本身有其他常駐效果, 只有部分效果段是「(自身/我軍/敵軍)成功發動主動戰法時」反應式
         for (const t of holder.activeFiredEffectTacs) {
@@ -4447,7 +4676,9 @@
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
-            applyEffects(holder, null, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true });  // 已擲過 e.rate, 避免重複擲骰; reactive 供 e.when.on 閘門放行
+            // 無雙CO批3: evtTarget:u(對稱上方戰法級路徑新增同款, 見其註解) —— 受禪稱帝
+            // (CO曹丕)「友軍成功發動主動戰法後...」首次需要精確鎖定「哪一位友軍」的驅動來源。
+            applyEffects(holder, null, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true, evtTarget: u });  // 已擲過 e.rate, 避免重複擲骰; reactive 供 e.when.on 閘門放行
           }
         }
         // 禁近似令-批K: 兵書效果級 e.when.on==="activeFired"(見 activeFiredBs 註解) —— 同上,
@@ -4464,7 +4695,8 @@
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書〕（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
-          applyEffects(holder, null, { effects: [e], kind: "phys" }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true });
+          // 無雙CO批3: evtTarget:u(對稱上方兩處新增同款)。
+          applyEffects(holder, null, { effects: [e], kind: "phys" }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true, evtTarget: u });
         }
       };
       if (!u.alive) return;
@@ -4520,6 +4752,12 @@
       // 相一全局round-start廣播(e.broadcast標記): 回合開頭、任何單位行動前, 全體批次用全局
       // CUR_R處理, 不隨個別持有者own_round結算(user權威規則的唯一例外)。
       applyPassives({ broadcastOnly: true });
+      // 無雙CO批3新原語: expireTimedBlocks —— 對稱上方同一「相一」cadence, 清理計時型格擋
+      // (e.expireRounds, 見 pushBlock()/該函式docstring技術理由), 坐釣鯨鰲「持續1回合」首次
+      // 使用。放在 applyPassives({broadcastOnly:true}) 之後、行動順序排序之前(任何單位行動
+      // 前), 使本回合稍早(其實是「上一輪」, 因本呼叫在r迴圈頂端)授予、未被消耗的計時格擋
+      // 在此清理, 不影響本回合稍後才要新授予的全新格擋(見該函式docstring時序推導)。
+      expireTimedBlocks([...A, ...B]);
       // 行動順序: 先攻(first)優先於速度; 同速平手隨機(先打亂再穩定排序, 修 A 隊固定先手偏差)
       // 批18: 遇襲(ambush, 先攻的反面/遲緩) —— 三檔 effFirst: 只有先攻→最先(1); 先攻+遇襲同時
       // 存在→抵消, 視為普通(0, 按速度排); 只有遇襲→排最後(-1, 遇襲者之間仍按速度排)。
@@ -4853,7 +5091,8 @@
     bonds: () => BONDS, equips: () => EQUIPS,
     Unit, hit, damage, pickTarget, pickTargets, pickTargetChaos, resolveLockedTarget, applyEffects, roundOk, fireExtraHits,
     hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
-    resolveDur, selfAllyRankOk, doNormalAttack };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測)
+    resolveDur, selfAllyRankOk, doNormalAttack,
+    fireLiWeiChengdi, expireTimedBlocks };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

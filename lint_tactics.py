@@ -703,6 +703,14 @@ KNOWN_EFFECT_FIELDS = {
     # 既有casterIsLeader(限定u須為隊伍主將)但比對準則換成cost值。見
     # casterIsCostMaxOk/caster_is_cost_max_ok判斷式, 純潔之花(CO小喬)「我軍cost值最高的武將
     # ...發動主動戰法或突擊戰法時」首次落地。
+    # 無雙CO批3新原語 ------------------------------------------------------------------
+    "ifNoEnemyHasStatus",  # caster視角「敵軍全體」聚合條件閘門, 跨所有k種類通用(k派發之前的
+    # 共用前置檢查段, 與e.ifEnemyTroop同層級) —— 敵軍全體(存活者)皆不持有指定具名狀態時才
+    # 放行本效果段, 與既有e.ifTargetHas(檢查「已選定的單一目標」有無狀態)不同層級(那是對
+    # 「這個目標」查詢, 這裡是「整個敵方陣營裡有沒有任何一個存活的人」查詢)。見
+    # engine.js/sgz.py applyEffects()/apply_effects()對e.ifNoEnemyHasStatus的判斷式與
+    # targetHas()/target_has()既有OR語意(值可為陣列)。坐釣鯨鰲(CO朱然)「每回合若沒有敵軍
+    # 處於灼燒狀態, 則獲得1次抵禦」首次落地。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -857,7 +865,13 @@ PER_KIND_FIELDS = {
     # 去向側隨機單位身上)——from/to同transferMitig。n/nMax/dur皆屬KNOWN_EFFECT_FIELDS全域
     # 欄位。見engine.js/sgz.py k==="transferDebuff"分支, 雁行陣「轉移負面狀態」首次落地。
     "transferDebuff": {"from", "to"},
-    "block": {"val", "times"},  # 批22: 次數型格擋(抵禦/警戒同族) —— val:1.0全擋/0.x部分減傷, times:剩餘次數
+    "block": {"val", "times", "expireRounds"},  # 批22: 次數型格擋(抵禦/警戒同族) —— val:1.0全擋/0.x部分減傷, times:剩餘次數
+    # 無雙CO批3新增 expireRounds: 「持續N回合, 過期未消耗則作廢」的計時機制(對稱既有
+    # e.broadcast「相一全局round-start」慣例但方向是清理), 與既有block「不限時, 持續到被
+    # 消耗為止」(機鑑先識等全庫既有資料, 未帶此欄位)並存不衝突, 見engine.js/sgz.py
+    # pushBlock()/push_block()新增roundExpireAt/round_expire_at參數與新增模組函式
+    # expireTimedBlocks()/expire_timed_blocks()。坐釣鯨鰲(CO朱然)「獲得1次抵禦, 持續1回合」
+    # 首次落地。
     "chargeAdd": {"max"},  # 批A(11筆高嚴重重建): 「可消耗資源池」獲得端(死戰不退「蓄威」),
     # max=封頂層數(預設20); 觸發機率靠effects級通用的e.rate(見KNOWN_EFFECT_FIELDS)+
     # when.on:"damaged"反應式擲骰通道, 非chargeAdd自身欄位。見engine.js/sgz.py Unit.charge/
@@ -896,6 +910,34 @@ PER_KIND_FIELDS = {
     # 非KNOWN_EFFECT_FIELDS全域欄位, 對稱既有dodge同樣需要prob單獨登記)。when(奇偶回合等
     # 窗口, 玉肌花貌用parity)/scale/scaleDiv皆屬KNOWN_EFFECT_FIELDS全域欄位, 不重複於此列出。
     # 玉肌花貌(CO甄姬)「奇數回合自身發動主動戰法時40%機率(受魅力)再發動一次」首次落地。
+    # 無雙CO批3新原語 ------------------------------------------------------------------
+    "shanrang": {"pct", "stats", "threshold", "leaderMitig", "ascend"},  # 「事件計數器+閾值
+    # 質變」複合原語(受禪稱帝)——掛在when:{on:"activeFired",who:"ally"}反應式(友軍發動主動
+    # 戰法時觸發, 沿用既有activeFired廣播管線+批38 who:"ally"跨單位廣播), e.rate(全域欄位)
+    # 為每次判定的觸發機率。pct: 複製友軍(evtTarget, 見engine.js/sgz.py新增evtTarget/
+    # evt_target補傳)當下屬性的百分比(預設0.16); stats: 要複製的屬性欄位陣列(預設四維全部);
+    # threshold: 累計次數達門檻(預設3)即觸發ascend; leaderMitig: {val,scale,scaleDiv,dur}
+    # ——施放者為主將時每次觸發皆套用的我方全體減傷; ascend: {hits,coef,maxChain}——達門檻時
+    # 交給fireLiWeiChengdi()/fire_li_wei_chengdi()結算的「立魏稱帝」參數(清自身負面+隨機N次
+    # 兵刃或謀略攻擊, 擊殺可retrigger整套, maxChain防死循環)。maxStack屬KNOWN_EFFECT_FIELDS
+    # 全域欄位(受禪屬性累加疊層上限), when/who/dur/n/nMax等亦皆全域欄位, 不重複於此列出。
+    # 見engine.js/sgz.py k=="shanrang"分支/fireLiWeiChengdi()/fire_li_wei_chengdi()。受禪
+    # 稱帝(CO曹丕)首次落地。
+    "noBasicAttack": set(),  # 「戰鬥中無法發動普通攻擊(無法被淨化)」——永久旗標(prep套用
+    # 一次, 無dur/不衰減, 不進adds/mods/statAdds等dispelUnit()/dispel_unit()會掃描的清單,
+    # 天然不可被淨化), 本k無額外專屬欄位(恆定作用於caster自身, 不讀who)。消費端見
+    # doNormalAttack()/do_normal_attack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN,
+    # 皆普攻直接延伸), 突擊(charge)/主動戰法/反擊不受影響。坐釣鯨鰲(CO朱然)首次落地。
+    "blockConsumeReact": {"ifEnemyHasStatus", "coefPerConsume", "kind"},  # 「每當自身抵禦被
+    # 消耗時...」反應式掛鉤——ifEnemyHasStatus: 觸發傷害段所需的敵軍具名狀態(對稱
+    # ifTargetHas既有OR語意, 值可為陣列); coefPerConsume: 每次累計消耗次數對應的傷害率係數
+    # (傷害率=coefPerConsume×累計消耗次數, 見blockConsumedCount/block_consumed_count全戰鬥
+    # 單調遞增計數器); kind: 傷害類型(本k專屬需自行讀取, 不透過t.kind fallback, 對稱dot/
+    # counter/strike等既有k各自登記kind慣例)。登記到caster.blockConsumeHooks/
+    # block_consume_hooks清單, 由hit()內consumeBlock()/consume_block()真正消耗到一層時消費
+    # (非遞迴設計, 見該處實作)。dur/who/n等皆全域欄位或本k不使用, 不重複於此列出。坐釣鯨鰲
+    # (CO朱然)「每當自身抵禦被消耗時, 若有敵軍處於灼燒狀態, 則對處於灼燒狀態的敵軍造成一次
+    # 兵刃傷害」首次落地。
 }
 # 資料撰寫慣例裡與戰鬥語意無關的雜項欄位(揭露/註解/來源標記), 任何 k 都可能帶, 不算幽靈:
 MISC_DISCLOSURE_FIELDS = {"note", "name"}
@@ -2484,6 +2526,48 @@ ENGINE_CAPABILITY_ALIASES = {
     "cost值最高選標": "targetSel:\"maxCost\"(無雙CO批2新增, TARGETSEL_KEY/u.cost欄位)——"
                 "同上「我軍cost值最高觸發」條目, 對稱既有maxForce/maxCommand方向, 見"
                 "pickByCriterion/pick_by_criterion既有選標路徑, 同值時位置靠前者勝出。",
+    # 無雙CO批3: 新原語登記 -----------------------------------------------------------
+    "事件計數達門檻觸發質變": "k:\"shanrang\"(無雙CO批3新增, 效果原語)——「事件計數器+閾值"
+                "質變」複合機制, 掛在既有when:{on:\"activeFired\",who:\"ally\"}反應式(沿用"
+                "activeFired廣播管線), 命中時累加受禪計數器, 達e.threshold(預設3)即觸發"
+                "e.ascend({hits,coef,maxChain})委派fireLiWeiChengdi()/fire_li_wei_chengdi()"
+                "結算(清自身負面+隨機N次兵刃或謀略攻擊, 擊殺可retrigger整套, maxChain防死"
+                "循環), 見engine.js/sgz.py k==\"shanrang\"分支。受禪稱帝(CO曹丕)首次落地。",
+    "複製友軍屬性百分比": "e.pct+e.stats(無雙CO批3新增, 僅k==\"shanrang\"支援)——複製(非"
+                "偷取, 來源不扣減, 與既有k==\"stealStat\"「一方扣多少另一方就恰好收多少」不同"
+                "語意)opt.evtTarget(觸發本次activeFired事件的友軍, 見activeFiredFor()/"
+                "active_fired_for()新增evtTarget/evt_target補傳)當下e.stats(預設四維全部)"
+                "屬性各e.pct(比例, 預設0.16)的量, 累加到caster自身持續到戰鬥結束, 見k==\"shanrang\""
+                "分支。受禪稱帝「獲得友軍單體16%的屬性」首次落地。",
+    "主將時每次觸發套用團隊減傷": "e.leaderMitig(無雙CO批3新增, 僅k==\"shanrang\"支援,"
+                "{val,scale,scaleDiv,dur})——施放者為隊伍主將時, 每次本效果觸發(不限定閾值"
+                "觸發的那一次)皆額外套用一次我方全體mitig, 見k==\"shanrang\"分支。受禪稱帝"
+                "「自身為主將時, 觸發受禪時, 我方全體受到的傷害降低12%(受智力影響)」首次落地。",
+    "戰鬥中無法發動普通攻擊": "k:\"noBasicAttack\"(無雙CO批3新增, 效果原語)——"
+                "caster.noBasicAttack/no_basic_attack永久旗標(prep套用一次, 不進adds/mods"
+                "等清單, 天然不可被淨化, 對應原文「無法被淨化」), 消費端doNormalAttack()/"
+                "do_normal_attack()改為只跳過普攻本身(含連擊/濺射/everyN, 皆普攻直接延伸),"
+                "突擊/主動/反擊照常不受影響。坐釣鯨鰲(CO朱然)首次落地。",
+    "抵禦被消耗時觸發反擊傷害": "k:\"blockConsumeReact\"(無雙CO批3新增, 效果原語,"
+                "{ifEnemyHasStatus,coefPerConsume,kind})——登記至caster.blockConsumeHooks/"
+                "block_consume_hooks清單, 由hit()內consumeBlock()/consume_block()真正消耗到"
+                "一層時消費(非遞迴, 直接扣troop, 對稱既有counter反擊慣例), 每次真正消耗時"
+                "blockConsumedCount/block_consumed_count(全戰鬥單調遞增)+1, 若敵軍持有"
+                "ifEnemyHasStatus指定狀態, 對全部符合者各造成一次傷害(傷害率=coefPerConsume"
+                "×累計消耗次數)。坐釣鯨鰲「每當自身抵禦被消耗時, 若有敵軍處於灼燒狀態,"
+                "則對處於灼燒狀態的敵軍造成一次兵刃傷害」首次落地。",
+    "敵軍全體皆無某狀態時生效": "e.ifNoEnemyHasStatus(無雙CO批3新增, 跨k通用效果級條件"
+                "閘門)——caster視角敵軍全體聚合條件(敵軍任一存活成員持有指定具名狀態即整段"
+                "效果不生效), 與既有e.ifTargetHas(單一已選定目標查詢)不同層級, 見"
+                "targetHas()/target_has()既有OR語意(值可為陣列)。坐釣鯨鰲「每回合若沒有"
+                "敵軍處於灼燒狀態, 則獲得1次抵禦」首次落地。",
+    "抵禦持續固定回合過期作廢": "e.expireRounds(無雙CO批3新增, 僅k==\"block\"支援)——賦予"
+                "block/抵禦格擋層「相一全局round-start」到期機制(pushBlock()/push_block()新增"
+                "roundExpireAt/round_expire_at參數), 與既有block「不限時, 持續到被消耗為止」"
+                "(機鑑先識等)並存不衝突, 未帶此欄位者不受影響。新增模組層級函式"
+                "expireTimedBlocks()/expire_timed_blocks()於fight()主迴圈回合頂端"
+                "applyPassives({broadcastOnly:true})/apply_passives(broadcast_only=True)旁"
+                "呼叫。坐釣鯨鰲「則獲得1次抵禦, 持續1回合」首次落地。",
 }
 
 # =============================================================================
