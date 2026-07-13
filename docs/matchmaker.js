@@ -191,7 +191,9 @@
     let score = 0;
     // 緣分: 命中的緣分效果數量加權(每條+18, 封頂60)。批50驗證: 樣本中緣分命中太稀疏
     // (1200組中僅3組), 迴歸信賴區間寬但方向為正, 維持原權重不變(保留而非放大或砍除)。
-    const bonds = (BONDS || []).filter(b => (b.generals || []).filter(n => names.includes(n)).length >= (b.triggerCount || 99));
+    // 批57: 緣分不分CO/SP前綴(user裁決)——雙方剝前綴取base比對, 以不同base人數計數(對稱engine.js activeBonds)
+    const nameBases = new Set(names.map(baseOf));
+    const bonds = (BONDS || []).filter(b => new Set((b.generals || []).map(baseOf).filter(n => nameBases.has(n))).size >= (b.triggerCount || 99));
     score += Math.min(60, bonds.reduce((s, b) => s + (b.effects || []).length * 18, 0));
     // 同陣營: 批50驗證迴歸係數接近零(全值域擺幅約-0.04, 三人同陣營對勝率幾乎無鑑別力),
     // 原+25/+10大幅下修為+4/+1.6(降至約1/6, 保留小幅存在感而非完全歸零——理論上陣營戰法/
@@ -219,7 +221,7 @@
     return Math.round(score);
   }
 
-  const baseOf = n => (n || "").replace(/^SP\s*/, "");
+  const baseOf = n => (n || "").replace(/^(SP|CO)\s*/, "");   // 批57: CO系列同SP——同base不可同隊/緣分不分前綴(user裁決2026-07-13)
 
   // ---- 批53 A-1: 「M為核心」路徑 —— 沿用批48-49既有邏輯, 角色互補湊隊友(anchor固定在
   // team[0], 之後 stage2/stage3 的 leaderPermutations 仍會依語意重新排列主將, 這裡的順序
@@ -395,7 +397,10 @@
     }
     picked.sort((a, b) => b.winRate - a.winRate);
     return picked.map((row, i) => ({
-      names: row.team, label: `聯賽第${i + 1}強（${row.troop || "?"}兵・勝率${Math.round(row.winRate * 100)}%）`,
+      names: row.team,
+      troop: row.troop || null,                      // 供天梯實戰評分/展示用(可選; 舊呼叫點只讀 names/label)
+      leagueWinRate: row.winRate || 0,
+      label: `聯賽第${i + 1}強（${row.troop || "?"}兵・勝率${Math.round(row.winRate * 100)}%）`,
     }));
   }
   // 批54: buildGauntlet(POOL, RATINGS) —— RATINGS 存在且能組出 >=6 隊強天梯時採用, 否則
@@ -689,7 +694,8 @@
         parts.push(`${anchorName}塞進「${others.join("／")}」強核當副將（拼圖式搭配）`);
       }
     }
-    const bonds = (BONDS || []).filter(b => (b.generals || []).filter(n => team.includes(n)).length >= (b.triggerCount || 99));
+    const teamBases = new Set(team.map(baseOf));       // 批57: 緣分不分CO/SP前綴(對稱engine.js activeBonds)
+    const bonds = (BONDS || []).filter(b => new Set((b.generals || []).map(baseOf).filter(n => teamBases.has(n))).size >= (b.triggerCount || 99));
     if (bonds.length) parts.push("緣分：" + bonds.map(b => b.name).join("、"));
     const facCount = {};
     team.forEach(n => { const f = POOL[n] && POOL[n].faction; facCount[f] = (facCount[f] || 0) + 1; });

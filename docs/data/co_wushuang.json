@@ -334,14 +334,30 @@
    "effects": [
     {
      "k": "shanrang",
-     "when": {"on": "activeFired", "who": "ally"},
+     "when": {
+      "on": "activeFired",
+      "who": "ally"
+     },
      "rate": 0.48,
      "pct": 0.16,
-     "stats": ["force", "intel", "command", "speed"],
+     "stats": [
+      "force",
+      "intel",
+      "command",
+      "speed"
+     ],
      "threshold": 3,
      "maxStack": 20,
-     "leaderMitig": {"val": 0.12, "scale": "intel", "dur": 2},
-     "ascend": {"hits": 3, "coef": 2.08, "maxChain": 5},
+     "leaderMitig": {
+      "val": 0.12,
+      "scale": "intel",
+      "dur": 2
+     },
+     "ascend": {
+      "hits": 3,
+      "coef": 2.08,
+      "maxChain": 5
+     },
      "_note": "無雙CO批3落地: 「事件計數器+閾值質變」複合新原語k:\"shanrang\"(命名見docs/engine.js/sgz.py同名分支docstring), 掛在既有activeFired廣播管線(when.on:\"activeFired\", who:\"ally\", 沿用批38新增的跨單位廣播——who:\"ally\"廣播天然含持有者自己觸發自己的情形, 本效果另以opt.evtTarget===caster/evt_target is caster排除自我觸發, 精確對應「友軍(2人)」=其他兩名隊友、非自身)。rate:0.48由既有通用機率閘門(activeFiredFor()/active_fired_for()效果級派發, 見其evRate/ev_rate)擲骰決定是否命中。命中時: 1) 受禪計數器(caster.shanrangCount/shanrang_count)+1, 複製(非偷取, firer自身數值不扣減, 與既有k:\"stealStat\"「一方扣多少另一方就恰好收多少」不同語意)發動主動戰法的那位友軍(opt.evtTarget, 由activeFiredFor()/active_fired_for()效果級派發新增的evtTarget/evt_target補傳, 對稱既有onHit/dealtDamage的eventTarget慣例)當下四維(stats, 力智統速, 不含魅力, 對齊既有stat:\"all\"定義)各pct(16%), 累加(pushStatAdd/push_stat_add同src+maxStack:20技術性防禦封頂(非文本規則, 48%機率×至多2隊友×8回合理論觸發次數遠低於此))到自身, 持續到戰鬥結束(dur:99)。2) 自身為主將時, 每次受禪(含第3次同時觸發稱帝的那一次, 兩者不互斥皆是「受禪」)套用leaderMitig: 我方全體mitig 12%(scale:intel)持續2回合(覆蓋刷新, 非疊加)。3) 達threshold(3)即觸發ascend(「立魏稱帝」, 委派模組層級函式fireLiWeiChengdi()/fire_li_wei_chengdi(), 對稱既有dispelUnit/settleHuchen慣例): 清自身負面狀態(dispelUnit debuffs通道)+隨機hits次(3)兵刃或謀略攻擊(傷害率coef=208%, 兵刃/謀略透過damage()公式inherent受武力/智力影響, 不重複疊加scale倍率, 對稱全庫既有純打擊段慣例), 每次獨立50/50擲骰決定兵刃或謀略, 觸發後計數器歸零。禁近似令詮釋揭露(本文未明處逐一裁決): (a)本文「兵刃或謀略攻擊」的選擇規則不明, 採每次獨立50/50(非固定配比或依屬性高低決定, 待user有更明確依據時再校正)。(b)user權威裁決(2026-07-13, 取代原「稱帝後重新累積可再稱帝」的擇一詮釋): 「稱帝之後就不會再稱帝了, 意思是只稱帝一次」——立魏稱帝整場最多觸發一次(非週期制), 消費端見caster.shanrangCount/shanrang_count最頂端新增的caster.liWeiChengdiCount>0/li_wei_chengdi_count>0一次性閘門(已呼叫過fireLiWeiChengdi/fire_li_wei_chengdi至少一次即永久擋下後續所有受禪, 不再累積計數/不再複製屬性, 主將leaderMitig因僅在受禪實際觸發時才套用而隨之自然停止, 不需另立停止開關); 與擊殺retrigger(見(c))不衝突——retrigger是「同一次」稱帝事件內的連鎖, 仍在同一次fireLiWeiChengdi()呼叫內完成, 不會被此一次性閘門攔下, 不是開啟第二輪受禪累積週期。(c)「若通過稱帝效果擊殺敵方武將, 將再次發動稱帝效果」解讀為重新執行整套立魏稱帝(清負面+3次攻擊), 非僅追加一次攻擊; 同一波3次攻擊內若有多次擊殺只算「至少一次擊殺→整套再觸發一次」(不逐一擊殺各自疊加鏈長); retrigger鏈式上限maxChain:5為防死循環的保守技術值, 非文本規則。(d)「友軍(2人)」=其他兩名隊友(非自身), 自身發動主動戰法不計入受禪判定。(e)「屬性」解讀為既有stat:\"all\"定義的戰鬥四維(力智統速), 不含魅力/政治(政治非戰鬥屬性, 引擎全域無此欄位)。"
     }
    ],
@@ -376,7 +392,7 @@
     {
      "k": "block",
      "who": "self",
-     "val": 1.0,
+     "val": 1,
      "times": 1,
      "everyRound": true,
      "rate": 1,
@@ -422,7 +438,10 @@
      "pct": 0.1,
      "scale": "command",
      "dur": 1,
-     "shieldCtrlImmune": { "prob": 0.8, "scale": "command" },
+     "shieldCtrlImmune": {
+      "prob": 0.8,
+      "scale": "command"
+     },
      "_note": "無雙CO批5: 護盾10%現已受統率縮放(k:\"shield\"新增scale/scaleDiv支援, 見engine.js/sgz.py k===\"shield\"分支)。shieldCtrlImmune: 護盾存在期間受到控制狀態時有80%(受統率影響)機率免疫, 掛在u.shield.ctrlImmune隨護盾生命週期存續(打破/到期/驅散即一併消失), 見rollShieldCtrlImmune()/roll_shield_ctrl_immune()(接線: stun/silence/disarm/chaos/ambush五個既有insight/isImmuneTo控制施加前置閘門, 新增第三道防線; 不擴及嘲諷/虛弱, 理由見該函式docstring)。自身(星彩本人)持有此護盾, 獨立享有此免疫判定。護盾10%/機率50→80%皆未見Lv1→Lv2箭頭雙值(本文僅單一數字呈現, 與其餘欄位慣例不同)——可能為不隨等級變動的固定值, 亦可能是截圖擷取時Lv2值缺漏, 待user核對(structured已依user裁決採Lv10滿級值10%/80%)。"
     },
     {
@@ -431,7 +450,10 @@
      "pct": 0.1,
      "scale": "command",
      "dur": 1,
-     "shieldCtrlImmune": { "prob": 0.8, "scale": "command" },
+     "shieldCtrlImmune": {
+      "prob": 0.8,
+      "scale": "command"
+     },
      "_note": "我軍主將。護盾額度沿用引擎既有實作(k===\"shield\"固定讀caster.troop, 非u.troop), 恰與原文『獲得自身(星彩)兵力10%』語意一致——兩名受益人的護盾量都以星彩自己的兵力為基準, 非各自本身兵力; scale同樣讀caster(星彩)的統率, 非我軍主將自己的統率(『受統率影響』修飾的是星彩施放的護盾效果本身, 非主將素質)。shieldCtrlImmune比照self段: 主將持有此護盾期間, 獨立於星彩自身享有80%(受星彩統率影響)機率免疫控制——兩位受益人各自持盾各自判定, 互不影響(自身護盾被打破不影響主將的免疫, 反之亦然; 判讀: 本文『護盾存在期間』對兩位受益人分別成立)。"
     },
     {
@@ -453,7 +475,8 @@
     "BOW",
     "SPEAR",
     "SIEGE"
-   ]
+   ],
+   "_note": "user裁決(2026-07-13): 護盾就是固定10%(等級不變, 故本文無箭頭雙值; 受統率影響縮放照本文)。等級影響的是免疫機率(→80%, 受統率影響)與延遲傷害(→154%兵刃)。現行effects(shield 0.1 scale:command / shieldCtrlImmune 0.8 scale:command / ifShieldSurvives 1.54)與裁決完全一致, 無需改值。"
   },
   {
    "nameZh": "鬼神之女",
@@ -478,7 +501,10 @@
      "everyRound": true,
      "rate": 0.48,
      "rateScale": "force",
-     "ifSelfAllyRankNot": {"stat": "force", "rank": "max"},
+     "ifSelfAllyRankNot": {
+      "stat": "force",
+      "rank": "max"
+     },
      "_note": "無雙CO批2落地(反之分支之一): 自身武力+30點, 持續到戰鬥結束(dur:99)。everyRound+rate:0.48+rateScale:force = 頂層t.rate/t.rateScale(command型native每回合fire機制)之外, effects[]自己另一次獨立的『每回合行動時48%(受武力影響)』重擲(見engine.js/sgz.py新增e.rateScale原語)——與extraHits段(無雙亂舞分支)各自獨立擲骰, 非共用同一顆骰子的精確原子化實作, 已誠實揭露此近似(下同, 見_note末段統一說明)。ifSelfAllyRankNot(新增原語, 見selfAllyRankOk/self_ally_rank_ok)為『若自身武力高於其他友軍』的邏輯反(『反之』分支, 即自身武力並非嚴格高於每一位其他存活隊友時成立)。同一src(戰法名)重複觸發時pushStatAdd為『同源刷新覆蓋』語意(見push_stat_add頂層註解), 非疊加——首次觸發套用+30點後, 若後續回合條件持續成立而再次觸發, 只是重新刷新同一份+30點(dur:99本已持續到終局, 不會膨脹成+60/+90), 符合『提升30點, 持續到戰鬥結束』的一次性永久buff語意。"
     },
     {
@@ -491,7 +517,10 @@
      "everyRound": true,
      "rate": 0.48,
      "rateScale": "force",
-     "ifSelfAllyRankNot": {"stat": "force", "rank": "max"},
+     "ifSelfAllyRankNot": {
+      "stat": "force",
+      "rank": "max"
+     },
      "_note": "無雙CO批2落地(反之分支之二): 使武力最高的友軍獲得反擊(傷害率72%, 不額外掛scale——反擊命中時的傷害本身透過既有damage()公式已inherent地受反擊執行者自身武力影響, 兵刃傷害不需要額外的e.scale倍率, 對稱既有頂層coef/extraHits傷害段慣例, 見_note末段統一說明), 持續1回合。targetSel:\"maxForce\"對who:\"ally\"池(既有原語, 見engine.js/sgz.py既有who==\"ally\"+targetSel支援, 過去已有'抵禦到期未消耗時...我軍武力最高單體...反擊'precedent, 見還擊)——此時因ifSelfAllyRankNot已限定『自身並非我方武力最高』, 故此段選中的『武力最高的友軍』保證是自身以外的另一位隊友, 不會誤選到自己。"
     },
     {
@@ -503,7 +532,10 @@
      "everyRound": true,
      "rate": 0.48,
      "rateScale": "force",
-     "ifSelfAllyRankNot": {"stat": "force", "rank": "max"},
+     "ifSelfAllyRankNot": {
+      "stat": "force",
+      "rank": "max"
+     },
      "_note": "無雙CO批2落地(反之分支之三): 自帶主動戰法發動率提升8%, 自身為主將時提升至15%。valLeader(新增原語, 見engine.js/sgz.py k==\"rateup\"分支)——單一效果同一次e.rate擲骰命中後, 依caster是否為隊伍主將二擇一決定用val(8%)或valLeader(15%), 保證同一次觸發只產生一個確定結果(非base+topup兩條rateup各自獨立擲骰可能造成的部分套用, 詳細技術理由見valLeader原語定義處docstring), 持續1回合。"
     }
    ],
@@ -513,7 +545,10 @@
      "kind": "phys",
      "n": 2,
      "nMax": 3,
-     "ifSelfAllyRank": {"stat": "force", "rank": "max"},
+     "ifSelfAllyRank": {
+      "stat": "force",
+      "rank": "max"
+     },
      "_note": "無雙CO批2落地(若自身武力最高分支): 將釋放無雙亂舞, 對敵方群體(2-3人)造成兵刃傷害(傷害率98%)。掛在extraHits(而非effects[]之k類damage原語, 全庫目前無此通用型)、由頂層t.rate:0.48+t.rateScale:\"force\"(既有command型native『每回合以資料rate擲骰』機制, 見fight()主迴圈)驅動每回合觸發判定, 命中後才依ifSelfAllyRank(新增原語)決定這一段extraHits是否真正出手——即『每回合行動時48%機率(受武力影響)』的外層判定與『若自身武力最高』的內層分支選擇合一次完成(同一顆骰子), 與下方effects[]三段(反之分支)彼此互斥(deterministic gate, 非機率互斥), 但下方三段各自另有自己獨立的48%機率重擲(見其_note), 故『反之』分支存在(a)是否輪到該分支資格(deterministic, 與本段互斥)、(b)資格內是否真正觸發(各自獨立48%)兩層random——本段(無雙亂舞)因搭頂層t.rate機制只有(a)這一層, 兩分支的『觸發密度』理論上一致(同樣是48%×scale:force機率), 但『同一回合內是否恰好同時觸發』因是不同dice roll不保證bit級同步, 此為禁近似令下的誠實揭露(比照批1武聖之子/錦囊妙計『多個效果共用同一機率值各自獨立重擲, 近似同一次觸發』precedent, 非本批獨創近似手法)。coef:0.98未額外掛e.scale(『受武力影響』已由damage()公式對兵刃傷害inherent套用攻擊者武力, 全庫既有兵刃傷害段對此措辭一貫不重複疊加scale倍率, 見獅子奮迅/破軍威勝/一騎當千等precedent, 详见批2交接說明)。n:2/nMax:3精確對應『群體(2-3人)』。"
     }
    ],
@@ -549,7 +584,10 @@
      "dur": 1,
      "everyRound": true,
      "rate": 1,
-     "ifSelfAllyRank": {"stat": "apt", "rank": "min"},
+     "ifSelfAllyRank": {
+      "stat": "apt",
+      "rank": "min"
+     },
      "_note": "無雙CO批2落地: 若自身兵種適性為我方最低(且其他友軍在場), 全屬性提升15%。ifSelfAllyRank(新增原語, 見selfAllyRankOk/self_ally_rank_ok)stat:\"apt\"——讀u.g.apt_pct(u.ttype)/aptPct(u.g,u.ttype)(既有APT_PCT字母S/A/B/C/D轉數值1.20/1.00/0.85/0.70/0.55單調遞減), rank:\"min\"表達『適性等級最低』(數值最小)。『且其他友軍在場時』不需額外欄位——selfAllyRankOk()在『沒有其他存活隊友』時本就回傳false(見其docstring設計理由), 天然涵蓋此附加條件, 已誠實揭露此詮釋。everyRound(own_round逐回合重新判定, 對稱既有'每回合own_round'慣例)使此條件隨隊友存活狀態變化(如隊友陣亡後排名改變)動態更新, 非prep階段鎖定一次。rate:1(顯式, 非本文機率語意, 純粹是為了避免everyRound通道在e.rate缺席時fallback讀取戰法頂層t.rate=0.6這個屬於下方strike段60%機率的無關數值, 見apply_effects()/applyEffects()的evRate計算式`e.rate ?? t.rate ?? 1`既有fallback鏈——若不顯式標rate:1, 本段會被錯誤套用60%機率而非本文明確的『若...則...』確定性語意, 此為debug過程中發現並修正的資料層陷阱, 已誠實揭露)。stat:\"all\"+mult:1.15為既有原語(戰鬥四維force/intel/command/speed, 不含charm, 見eff()實作), 無scale(『全屬性提升15%』本文未標'受X影響')。"
     },
     {
@@ -558,18 +596,33 @@
      "dur": 1,
      "everyRound": true,
      "rate": 1,
-     "ifSelfAllyRank": {"stat": "apt", "rank": "min"},
+     "ifSelfAllyRank": {
+      "stat": "apt",
+      "rank": "min"
+     },
      "_note": "無雙CO批2落地: 若自身兵種適性為我方最低(且其他友軍在場), 小喬將不會被選定為普通攻擊目標。k:\"untargetable\"(新增原語)——消費端見doNormalAttack()/do_normal_attack()頂端『排除出普攻隨機目標池』過濾, 只影響普通攻擊(含連擊/追擊延伸)的隨機選標, 不影響突擊(charge)戰法/濺射(splash)/主動戰法targetSel等其他目標選擇機制(原文明確限定『普通攻擊目標』, 保守不擴大範圍, 已誠實揭露此範圍界定)。rate:1(顯式, 理由同上方stat段——避免everyRound通道誤fallback讀取戰法頂層t.rate=0.6)。與上方stat段共用同一份ifSelfAllyRank條件+everyRound cadence+rate:1(各自獨立效果物件, 各自獨立通過閘門判定, 但判定結果在同一回合內對同一caster必然一致, 因兩者讀取的是同一個deterministic條件, 非機率, 故不存在批1式『多效果共用同一機率各自獨立擲骰』的部分套用風險)。全隊皆不可選時的退化行為(理論edge case, 全體存活敵軍同時被判定untargetable): 回退為可選(避免無目標死鎖), 見do_normal_attack()實作註解。"
     },
     {
      "k": "strike",
-     "when": {"on": "activeFired", "who": "ally", "casterIsCostMax": true},
+     "when": {
+      "on": "activeFired",
+      "who": "ally",
+      "casterIsCostMax": true
+     },
      "rate": 0.6,
      "rateScale": "force",
-     "ifTargetHas": ["chaos", "silence", "灼燒"],
+     "ifTargetHas": [
+      "chaos",
+      "silence",
+      "灼燒"
+     ],
      "coef": 1.36,
      "kind": "phys",
-     "thenAmp": {"val": -0.30, "scale": "force", "dur": 1},
+     "thenAmp": {
+      "val": -0.3,
+      "scale": "force",
+      "dur": 1
+     },
      "_note": "無雙CO批2落地: 我軍cost值最高的武將(targetSel:\"maxCost\", 新增TARGETSEL_KEY枚舉, 同值時位置靠前者勝出——pickByCriterion/pick_by_criterion既有>比較邏輯的自然結果, 小喬自身可被選為判定方, 因who:\"ally\"廣播涵蓋holder自己觸發自己的情形, 見activeFiredFor/active_fired_for既有alliesOf(u)含u本身慣例)發動主動戰法或突擊戰法時(既有on:\"activeFired\"事件, 批31 A原始設計即涵蓋『主動(或突擊)戰法』兩者, 見engine.js該事件註解, doNormalAttack()的charge分支與主fire-dispatch的active分支皆會呼叫同一個activeFired()廣播函式), 小喬有60%機率(受武力影響, rateScale:force新增原語)對處於混亂/計窮/灼燒狀態(ifTargetHas陣列OR語意, 既有原語, 見targetHas()/target_has()對陣列的遞迴OR判斷)的敵軍造成兵刃傷害(傷害率136%, 未額外掛e.scale——理由同鬼神之女無雙亂舞段, 兵刃傷害透過damage()公式inherent受攻擊者武力影響, 全庫既有純粹瞬間打擊段對此措辭一貫不重複疊加scale倍率), 並使其造成的傷害降低30%(thenAmp新增原語, scale:force, dur:1)。k:\"strike\"沿用既有原語(十二奇策族), 本批修復其隨機選標分支為filter-then-pick(見k==\"strike\"實作註解, 對稱批B既有『橫掃千軍』式修復, 全庫回歸驗證零影響)並新增thenAmp子欄位(strike命中後對同一目標fused套用amp debuff, 保證傷害與debuff atomic綁定同一目標同一次觸發, 見thenAmp原語定義處docstring技術理由)。casterIsCostMax(when子欄位, 新增, 對稱既有casterIsLeader)——比對『觸發事件的實際發動者u』是否為其隊伍cost值最高者, 非『持有此效果的holder』本身的身份。"
     }
    ],
@@ -659,11 +712,29 @@
      "winPickMin": 2,
      "winPickMax": 3,
      "winPool": [
-      {"k": "extra", "val": 1, "dur": 1},
-      {"k": "pierce", "val": 0.35, "dur": 1},
-      {"k": "counter", "coef": 1.72, "dur": 1},
-      {"k": "first", "dur": 1},
-      {"k": "surehit", "dur": 1}
+      {
+       "k": "extra",
+       "val": 1,
+       "dur": 1
+      },
+      {
+       "k": "pierce",
+       "val": 0.35,
+       "dur": 1
+      },
+      {
+       "k": "counter",
+       "coef": 1.72,
+       "dur": 1
+      },
+      {
+       "k": "first",
+       "dur": 1
+      },
+      {
+       "k": "surehit",
+       "dur": 1
+      }
      ],
      "loseProb": 0.369,
      "loseProbScale": "intel",
@@ -715,7 +786,7 @@
     }
    ],
    "_pairWith": "巾幗英雄",
-   "_note": "user校正(2026-07-13): 原抽取誤標為飛將所望(看錯分頁), 正確名為巾幗英雄。查證bonds_parsed.json無同名, 屬新增緣分, 與既有經典飛將所望(呂布族)無撞名。同分頁的另一筆飛將所望(CO呂玲綺亦屬之)效果未截圖, 待補。"
+   "_note": "user校正(2026-07-13): 原抽取誤標飛將所望(看錯分頁), 正確名巾幗英雄。CO呂玲綺卡面另列的「飛將所望」即既有經典緣分(呂布/張遼/陳宮/高順/呂玲綺)——user裁決「緣分不分CO/SP開頭」, CO呂玲綺經bondBase正規化天然計入該緣分成員, 無需另建, 謎題解決。"
   },
   {
    "name": "江東之嬌",

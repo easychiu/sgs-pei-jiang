@@ -627,9 +627,14 @@ for _e in _load_list("equips_parsed.json"):
     EQUIPS.setdefault(_e["name"], _e)                  # 純名稱 fallback: 同名跨type時保留先出現者, 呼叫端應改用複合鍵
 
 
-def active_bonds(team):                               # 隊伍觸發的緣分(湊齊 triggerCount 人)
-    s = set(team)
-    return [bd for bd in BONDS if len(s & set(bd.get("generals", []))) >= bd.get("triggerCount", 99)]
+def bond_base(n):                                     # 批57(user裁決2026-07-13): 緣分不分CO/SP開頭, 剝前綴取base名(對稱engine.js bondBase)
+    return re.sub(r"^(SP|CO)\s*", "", str(n or ""))
+
+
+def active_bonds(team):                               # 隊伍觸發的緣分(湊齊 triggerCount 位「不同base」武將)
+    bases = {bond_base(n) for n in team}
+    return [bd for bd in BONDS
+            if len({bond_base(g) for g in bd.get("generals", []) if bond_base(g) in bases}) >= bd.get("triggerCount", 99)]
 
 
 SEASON_MODS = {}

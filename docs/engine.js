@@ -443,8 +443,13 @@
     return null;
   }
 
+  // 批57(user裁決2026-07-13): 緣分不分 CO/SP 開頭 —— 呂玲綺/SP呂玲綺/CO呂玲綺 視為同一人。
+  // 比對時雙方(隊伍名/緣分成員名)一律剝前綴取 base 名, 且以「不同 base 人數」計數(緣分成員表
+  // 同列 曹丕+CO曹丕 只算一個人頭, 對齊遊戲「湊齊 N 位不同武將」語意)。
+  const bondBase = n => String(n || "").replace(/^(SP|CO)\s*/, "");
   function activeBonds(team) {                       // 隊伍湊齊 triggerCount 人即觸發
-    return BONDS.filter(b => (b.generals || []).filter(n => team.includes(n)).length >= (b.triggerCount || 99));
+    const bases = new Set(team.map(bondBase));
+    return BONDS.filter(b => new Set((b.generals || []).map(bondBase).filter(n => bases.has(n))).size >= (b.triggerCount || 99));
   }
 
   function buildPool(generals, tactics, bingshu, bonds, equips, seasonMods) {
