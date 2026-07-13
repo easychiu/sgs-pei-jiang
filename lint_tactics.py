@@ -793,10 +793,18 @@ PER_KIND_FIELDS = {
     "dmgShare": {"val", "scale"},
     # 批K7: engine_wiring_gaps_misc族 —— 目標受傷後額外對其隊友分攤傷害, 消費於hit(), 連環計
     # 首次落地, 見上方別名「受傷回饋隊友」條目。
-    "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind"},
+    "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind", "maxPerRound"},
     # 行為稽核修復(批M): dynamicKind —— 反擊傷害類型改用觸發本次事件的「來襲攻擊」kind參數
     # (而非counter物件自身儲存的固定kind), 對稱既有normalOnly/ofDamage同層級旗標, 溯江搖櫓
     # 首次落地, 見engine.js/sgz.py hit()內counter消費端註解。
+    # 批58: maxPerRound(選填, int) —— 「每回合最多觸發N次」上限, 對稱既有counterGuards
+    # (guardFor:"leader"分支, 已用hitFlags硬編碼1次/回合)但這裡是「持有者自己受擊自己反擊」
+    # 的一般counter路徑, 過去完全無此上限(每次受擊各自獨立擲prob, 同一回合被打幾次就可能反擊
+    # 幾次)。省略時向後相容(無上限, 全庫既有counter資料行為不變)。見engine.js/sgz.py
+    # counterFireCount/counter_fire_count(u自己own_round重置一次的Map/dict, 鍵=counter實例
+    # 本身, 計數已觸發次數達maxPerRound即跳過, 不再擲prob), 千里走單騎「反擊...每回合最多
+    # 觸發1次」首次落地(user抓錯: 舊版此上限完全未編碼)。全庫掃描(grep data/tactics.json
+    # 「每回合最多」)另一筆counter族候選虎衛軍已由counterGuards硬編碼上限涵蓋, 不需此欄位。
     # guardFor: 批28 B1, 守護式反擊("leader"=登記進主將counter_guards, 由代為受擊者反擊)。
     # 批K: ofDamage(engine_wiring_gaps_misc族) —— 依本次受到的實際傷害量比例反彈(對稱heal
     # 既有ofDamage), 荊棘裝備首次落地(equips_parsed.json, 不受本linter掃描但登記備查), 見
@@ -2677,6 +2685,32 @@ ENGINE_CAPABILITY_ALIASES = {
                 "chaos任一)才套用此段, 見engine.js/sgz.py applyEffects/fireExtraHits對"
                 "e.ifAllyMaxCommandControlled/eh.ifAllyMaxCommandControlled的判斷式"
                 "(pickByCriterion(allies,\"maxCommand\")+targetHas()複合判斷)。",
+    # 批58新原語登記 ---------------------------------------------------------------
+    "自身準備發動自帶準備戰法時": "when:{on:\"prepStart\"}(批58新增反應式事件, who省略=self,"
+                "對稱既有activeFired廣播慣例)——單位開始準備(進入prep, 即該單位own_round==1"
+                "且該主動戰法t.prep truthy的那一輪)其自帶(t.native===true, 僅原生INNATE,"
+                "傳承戰法不算「自帶」)準備戰法時廣播, 見engine.js/sgz.py prepStart()/"
+                "prep_start()(掛在fight()主迴圈偵測t0.prep&&u.ownRound===1的既有prep gating"
+                "點, 對稱activeFired()掛在fire===true判定通過後)。效果級消費見holder."
+                "prepStartEffectTacs/prep_start_effect_tacs(僅效果級, 未建戰法級"
+                "prepStartTacs——比照批43 C on:\"healed\"precedent「新事件類型不強制一次補齊"
+                "所有粒度」, 目前兩個消費者千里走單騎/鋒芒畢露皆為效果級)。同一戰法內多個效果"
+                "共用when.on:\"prepStart\"時, 消費端僅讀取該組第一個效果的rate/rateScale做"
+                "「一次判定全套用」的單一擲骰(而非逐效果各自獨立重擲——後者是批2鬼神之女式"
+                "「多個效果共用同一機率值各自獨立重擲, 近似同一次觸發」的既有精度較低做法,"
+                "本原語刻意做得更精確), 千里走單騎(user抓錯: 舊版千里走單騎把本應「每次準備"
+                "發動自帶準備戰法時」判定的35%→70%機率誤植為開戰prep無條件常駐發動)首次落地。",
+    "準備發動...戰法時": "prepStart(同上「自身準備發動自帶準備戰法時」條目)",
+    "我軍準備發動戰法時": "prepStart+who:\"ally\"(同上「自身準備發動自帶準備戰法時」條目,"
+                "跨單位廣播方向)——鋒芒畢露「我軍準備發動戰法時機率提升會心與奇謀幾率」欲用"
+                "此事件表達觸發時機, 但本文機率提升幅度與可疊加規則無原文數值可依, 批58不臆造"
+                "數值, 見tactics_parsed.json鋒芒畢露_todo。",
+    "反擊每回合最多觸發N次": "counter+e.maxPerRound(選填int, 批58新增)——見上方"
+                "PER_KIND_FIELDS[\"counter\"]「maxPerRound」欄位登記與engine.js/sgz.py"
+                "counterFireCount/counter_fire_count實作註解。取代舊有counter機制對"
+                "「每回合最多觸發N次」完全無上限的缺口(過去每次受擊各自獨立擲prob, 無視"
+                "回合觸發次數), 千里走單騎首次落地。與counterGuards(guardFor:\"leader\"分支)"
+                "既有hitFlags硬編碼1次/回合上限是不同的兩條counter消費路徑, 各自維護。",
 }
 
 # =============================================================================

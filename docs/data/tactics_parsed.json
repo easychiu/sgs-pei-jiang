@@ -1605,7 +1605,7 @@
   "type": "passive",
   "kind": "phys",
   "coef": 0,
-  "rate": 0.7,
+  "rate": 1,
   "n": 1,
   "prep": 0,
   "effects": [
@@ -1615,12 +1615,17 @@
     "stat": "force",
     "add": 50,
     "dur": 2,
-    "_note": "批23 ModeA修正: 原文「提高25→50武力」為flat點數(非%乘算), stat.mult:1.2→stat.add:50(取滿級值, 同進言/弓腰姬等ModeA修正慣例)。"
+    "when": {"on": "prepStart"},
+    "rate": 0.7,
+    "rateScale": "force",
+    "_note": "批23 ModeA修正: 原文「提高25→50武力」為flat點數(非%乘算), stat.mult:1.2→stat.add:50(取滿級值, 同進言/弓腰姬等ModeA修正慣例)。批58(user抓錯,推演戰報發現): 本效果為「獲得洞察狀態並提高武力,持續2回合」複合判定三效果(stat/insight/counter)之首(陣列中第一個帶when.on:\"prepStart\"者), 攜帶rate:0.7+rateScale:\"force\"代表本組共用的單一擲骰(原文「35%→70%機率(受武力影響)」, 取滿級值70%, 受武力影響=rateScale:\"force\")。insight/counter兩效果不重複填寫rate/rateScale(同一組只應有一份, 避免日後只改其中一份導致三效果機率不同步), 由engine.js/sgz.py的prepStartEffectTacs/prep_start_effect_tacs消費端統一讀取「組內第一個效果」的rate/rateScale做唯一一次擲骰, 命中則三效果一併套用, 未命中則三者皆不生效——取代批2鬼神之女式「多個效果各自帶同一rate值獨立重擲, 近似同一次觸發」的既有做法(該近似源於鬼神之女/純潔之花有分支互斥的複雜語意難以精確原子化; 千里走單騎三效果單純並列無分支, 可以做到真正的單一判定, 故此處不比照該近似)。"
    },
    {
     "k": "insight",
     "who": "self",
-    "dur": 2
+    "dur": 2,
+    "when": {"on": "prepStart"},
+    "_note": "批58: 與同組stat(陣列第一個效果)/counter共用同一次擲骰判定, 見stat效果_note完整說明; 本效果刻意不重複填寫rate/rateScale。"
    },
    {
     "k": "counter",
@@ -1628,14 +1633,16 @@
     "kind": "phys",
     "prob": 1,
     "dur": 2,
-    "_note": "反擊傷害率119%→238%, 觸發窗為洞察生效期間(2回合); counter原語原生支援prob欄位(非stun/silence/disarm家族的機率限制), 故可精確編碼機率。批23 A2落地: 過去引擎的counter.dur是幽靈欄位(從不讀取/遞減), 此dur=2雖然資料上早已寫入, 實際執行時反擊變成常駐生效至戰鬥結束(而非僅洞察期間2回合); 批23修引擎讀dur並於tick()到期清除後, 此dur=2才會真正只在洞察期間2回合內生效, 資料本身不需改動, 純屬引擎修復落地。 批23另修正: counter效果過去缺who欄位(預設落到\"ally\"=全體我軍, 而非原文\"自身受到普攻時反擊\"的施放者本人), 補who=self(與同戰法stat/insight兩效果一致, 皆為self)——此為與A2並行發現的鄰近既有bug, 一併修正。",
-    "who": "self"
+    "who": "self",
+    "when": {"on": "prepStart"},
+    "maxPerRound": 1,
+    "_note": "反擊傷害率119%→238%, 觸發窗為洞察生效期間(2回合); counter原語原生支援prob欄位(非stun/silence/disarm家族的機率限制), 故可精確編碼機率。批23 A2落地: 過去引擎的counter.dur是幽靈欄位(從不讀取/遞減), 此dur=2雖然資料上早已寫入, 實際執行時反擊變成常駐生效至戰鬥結束(而非僅洞察期間2回合); 批23修引擎讀dur並於tick()到期清除後, 此dur=2才會真正只在洞察期間2回合內生效, 資料本身不需改動, 純屬引擎修復落地。 批23另修正: counter效果過去缺who欄位(預設落到\"ally\"=全體我軍, 而非原文\"自身受到普攻時反擊\"的施放者本人), 補who=self(與同戰法stat/insight兩效果一致, 皆為self)——此為與A2並行發現的鄰近既有bug, 一併修正。批58(user抓錯): 觸發時機改掛when:{on:\"prepStart\"}, 與同組stat(陣列第一個效果)共用同一次擲骰, 本效果不重複填寫rate。新增maxPerRound:1精確對應原文「每回合最多觸發1次」——過去引擎counter機制(u.counters/hit()消費迴圈)對此完全無上限(每次受擊各自獨立擲prob, 同回合被打幾次就可能反擊幾次), 已修engine.js/sgz.py新增counterFireCount/counter_fire_count計數器(每回合隨hitFlags同cadence重置)落地此上限。全庫掃描(grep data/tactics.json「每回合最多」)另一筆counter族候選虎衛軍已由counterGuards(guardFor機制, 不同代碼路徑)的既有hitFlags硬編碼上限涵蓋, 不受影響。"
    }
   ],
   "quality": "S",
   "cat": "PASSIVE",
   "src": "EVENT",
-  "_note": "批23: stat.mult→stat.add(ModeA); counter.dur=2已存在但過去因A2幽靈欄位bug無效(常駐生效), 批23引擎修復後正確落地為僅2回合。頂層coef=0(消除批15已修正的雙重計算管線)維持不變。",
+  "_note": "批58(user抓錯: 推演戰報發現舊版「開戰prep無條件常駐發動」與本文「自身準備發動自帶準備戰法時」的事件制觸發不符, 四處修正): (1)頂層rate由0.7改為1(不再代表任何機率——舊版此rate因type:\"passive\"+coef:0+無choices/extraHits, 在fight()主迴圈「command/passive每回合擲骰」分支的coef判斷式下恆假, 從未被引擎真正consume過, 是個從未生效的幽靈欄位; 真正的35%→70%機率移至效果級stat段的rate+rateScale, 見其_note), 觸發時機由「開戰prep階段套用一次, dur:2到期」改掛when:{on:\"prepStart\"}(批58新原語, 見engine.js/sgz.py prepStart()/prep_start()——單位開始準備(進入prep)其自帶(native, 僅原生INNATE, 傳承戰法不算「自帶」, 判讀依本文「自帶準備戰法」明確限定)準備戰法時廣播, 掛在fight()主迴圈既有「t0.prep&&u.ownRound===1」prep gating判斷點, 對稱既有activeFired廣播慣例)——現在是「每次u自己準備發動自帶主動準備戰法時(即u.ownRound===1那一輪)才判定一次」, 而非開戰後不論是否真的在準備任何戰法都無條件套用。(2)三效果共用同一次擲骰, 不逐效果各自獨立重擲, 見stat效果_note詳述設計理由。(3)counter效果新增maxPerRound:1, 對應原文「每回合最多觸發1次」, 見counter效果_note。(4)配裝合法性: docs/matchmaker.js新增requiresNativePrepActive()——持有者自帶戰法須為type:\"active\"且prep>=1才可配得本戰法, 防止fit配將把它配給無自帶準備主動戰法者(如CO星彩伏盾反攻prep:0)。頂層coef=0(消除批15已修正的雙重計算管線)維持不變, 批23: stat.mult→stat.add(ModeA)歷史修正保留(詳見各效果_note)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -10055,26 +10062,27 @@
    {
     "k": "critUp",
     "who": "ally",
-    "val": 0.15,
+    "val": 0,
     "dur": 99,
     "dmgType": "phys",
-    "_est": true,
-    "_todo": "批H複核: 原文「提升會心與奇謀機率，可疊加」現已可用真crit原語critUp精確表達機制本身(取代舊amp固定傷害%誤用), 但仍完全無具體數字(無「X%→Y%」範圍可查), 「顯著提升爆發」本身即模糊描述, 15%為缺乏原文佐證的估計佔位值, 需user提供官方卡/戰報實測數字方能去除_est。"
+    "when": {"on": "prepStart", "who": "ally"},
+    "_todo": "批58複核(「同類」排查: user抓錯千里走單騎「開戰常駐」bug後, 全庫檢視是否有同類觸發時機錯誤): 原文「我軍準備發動戰法時機率提升會心與奇謀幾率，可疊加」——觸發時機已可用批58新原語when:{on:\"prepStart\",who:\"ally\"}精確表達(我軍任一友軍準備發動其自帶準備戰法時, 見engine.js/sgz.py prepStartEffectTacs/prep_start_effect_tacs消費端, 千里走單騎首次落地), 舊版本效果無任何when(靠prep階段常駐套用, 與千里走單騎修正前同款bug, 只是尚未被user抓到), 現已補上。但本文完全無具體數值(無「X%→Y%」範圍可查, 亦無「可疊加」的每次疊加量/疊加上限), 「機率提升」本身即模糊描述, 不臆造數值。批H曾以_est:true/val:0.15暫填(缺乏原文佐證的估計值), 本批複核後移除該估計值, val改為0(純結構占位, 不影響任何計算——同機鑑先識「k:stat add:0為占位」既有慣例), 待user提供官方卡/戰報實測數字(單次觸發提升幅度+「可疊加」的疊加上限/每次疊加量)後, 填入正確val, 並視需要加上stackKey/perStack/maxStacks(k=\"critUp\"已支援疊層, 見lint_tactics.py PER_KIND_FIELDS[\"critUp\"])精確編碼「可疊加」語意(現無stackKey, 同源覆蓋非疊加, 亦待補)。"
    },
    {
     "k": "critUp",
     "who": "ally",
-    "val": 0.15,
+    "val": 0,
     "dur": 99,
     "dmgType": "intel",
-    "_est": true,
-    "_todo": "批H複核: 同effects[0], 原文「會心與奇謀」兩者並提, 奇謀(謀略暴擊)段對稱補上, 同樣是缺乏原文佐證的估計佔位值。"
+    "when": {"on": "prepStart", "who": "ally"},
+    "_todo": "批58複核: 同effects[0], 原文「會心與奇謀」兩者並提, 奇謀(謀略暴擊)段對稱補上when結構+val歸零, 同樣待user提供官方數字。"
    }
   ],
   "quality": "S",
   "cat": "COMMAND",
   "src": "INHERITANCE",
   "nMax": 3,
+  "_note": "批58: 觸發時機比照千里走單騎修正模式補上when:{on:\"prepStart\",who:\"ally\"}(取代舊版prep階段無條件常駐套用), 但本文無任何數值可依, 不臆造——effects現為val:0結構占位(見各效果_todo), 實際模擬中暫不產生任何會心/奇謀機率加成, 待user提供官方數字後填入。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

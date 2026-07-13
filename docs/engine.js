@@ -847,6 +847,11 @@
       this.healRoundsFired = null;                  // 批15: heal 效果 e.when.rounds(明確列出的特定回合)的「每回合各觸發一次」去重, Map<效果物件, Set<已觸發回合數>>, 惰性建立(見 applyEffects 的 heal 分支)
       this.tacCd = {};                              // 批52: 戰法冷卻 {nameZh: 剩餘回合}
       this.hitFlags = new Set();                    // 反應式觸發(when.on) 本回合已觸發的戰法, 每回合重置(防無限鏈)
+      // 批58: counterFireCount —— counter(反擊)效果級「每回合最多觸發N次」上限(e.maxPerRound)
+      // 的計數器, 鍵=counter效果物件本身(同hitFlags慣例, 用物件參考當鍵), 值=本回合(該持有者
+      // own_round週期內)已觸發次數。與hitFlags(Set, 只記「有沒有」)不同, 這裡要記「幾次」
+      // (maxPerRound可能>1), 故用Map。見hit()內counters消費迴圈與decayDurations()重置。
+      this.counterFireCount = new Map();
       // 批31 A 修復: 過去只檢查 t.when.on 是否為真(truthy), 未限定具體事件值, onHit() 內部
       // 迴圈也只用 t0.when.on==="attacked" 排除普攻限定的不符情形, 對其餘任何 on 值(包含
       // 批27新增的"dealtDamage"/本批"activeFired")一概放行當成"damaged"處理——潛伏bug,
@@ -933,6 +938,22 @@
       // before 語意, after 措辭的戰法一律視同無差別, 見 engine_limitations.md 新增節)。
       this.activeFiredTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && t.when.on === "activeFired");
       this.activeFiredEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "activeFired"));
+      // 批58新原語: on:"prepStart" —— 「單位開始準備(進入prep)其自帶準備戰法時」反應式掛鉤
+      // (千里走單騎「自身準備發動自帶準備戰法時,有35%→70%機率...」user抓錯: 舊版誤植為開戰
+      // prep無條件常駐發動, 見tactics_parsed.json該條_note)。觸發點掛在 fight() 主迴圈既有
+      // 「t0.prep && u.ownRound===1」prep gating 判斷式旁(見其呼叫端 prepStart(u)), 對稱
+      // activeFired 掛在 fire===true 判定通過後。與 activeFiredTacs/activeFiredEffectTacs
+      // 同款戰法級/效果級雙粒度設計, 但比照批43 C on:"healed" precedent「新事件類型不強制一次
+      // 補齊所有粒度」—— 目前僅千里走單騎(self)/鋒芒畢露(who:"ally", 見其_todo)兩個消費者
+      // 皆為效果級用法, 故只建 prepStartEffectTacs(效果級), 不建 prepStartTacs(戰法級)/
+      // prepStartBs(兵書級), 待未來真有戰法需要時再補(同 on:"healed" 現況)。
+      // 效果級消費端(見 prepStart() 定義)刻意不像 activeFiredEffectTacs 那樣逐效果各自獨立
+      // 擲骰 —— 千里走單騎「獲得洞察並提高武力」+反擊三效果須共用同一次判定(一次70%機率決定
+      // 是否三者同時生效, 而非三顆各自獨立骰子近似同一次觸發, 見批2鬼神之女_note「各自獨立
+      // 重擲, 近似同一次觸發」的既有較低精度做法——千里走單騎三效果無分支互斥, 可以做到真正
+      // 同一次判定, 不比照批2近似), 故消費端對同一戰法內所有when.on==="prepStart"的效果只讀
+      // 「陣列中第一個」的rate/rateScale做單一擲骰, 其餘效果不重複寫入rate(見千里走單騎_note)。
+      this.prepStartEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "prepStart"));
       // 批43 C: on:"healed" —— 「(自身/我軍/敵軍)受到治療時」反應式掛鉤, 與 onHitTacs(受擊
       // 視角)/onDealTacs(造成傷害視角)/activeFiredTacs(自身發動視角) 完全對稱(戰法級 vs 效果級
       // 兩種顆粒度), 只是事件觸發點改在 heal 效果實際結算(applyEffects 的 k==="heal" 分支,
@@ -1328,6 +1349,7 @@
       }
       if (this.dmgShare && --this.dmgShare.dur <= 0) this.dmgShare = null;  // 禁近似令-批K: dmgShare 到期清除(對稱counter既有慣例)
       this.hitFlags.clear();                           // 受擊觸發(when.on) 每回合各戰法重置一次觸發額度
+      this.counterFireCount.clear();                   // 批58: counter maxPerRound 計數, 每回合(own_round週期)重置, 與 hitFlags 同cadence
       if (this.immune.length) this.immune = this.immune.filter(a => --a[1] > 0);  // 批16: immuneTo 逐回合遞減
       this.fakeReportDur = Math.max(0, this.fakeReportDur - 1);  // 批16: 偽報 逐回合遞減
       // 批52: 戰法冷卻逐回合遞減
@@ -1629,6 +1651,11 @@
     for (const c of dst.counters.slice()) {
       if (!(dst.alive && src.alive)) break;   // 前一個反擊實例可能已把 src 打死, 死者不再被反擊
       if (c.normalOnly && !isNormal) continue;  // 批G: normalOnly限定只在普攻(isNormal=true)時觸發, 省略時向後相容
+      // 批58: c.maxPerRound(選填) —— 「每回合最多觸發N次」上限(千里走單騎「每回合最多觸發1次」
+      // user抓錯: 舊版完全無此上限)。省略時向後相容(無上限, 全庫既有counter資料行為不變)。
+      // 用 counterFireCount(Map, 鍵=counter實例c本身, 每回合於decayDurations()隨hitFlags同cadence
+      // 重置)計數已觸發次數, 達上限則跳過(不擲prob, 不計入額外嘗試), 未達上限才繼續往下擲prob。
+      if (c.maxPerRound != null && (dst.counterFireCount.get(c) || 0) >= c.maxPerRound) continue;
       if (rnd() >= (c.prob ?? 1)) continue;
       // 行為稽核修復(批M): c.dynamicKind —— 原文「對應類型的傷害(受對應屬性影響)」(溯江搖櫓)
       // 意指反擊傷害類型應與「這次受到的傷害類型」動態一致(被兵刃打→兵刃反擊, 被謀略打→
@@ -1648,6 +1675,9 @@
       if (TRACE) lg(`　↩ ${dst.nm} 反擊 ${src.nm} 損兵 ${Math.round(cd)}，剩餘 ${Math.max(0, Math.round(src.troop))}`);
       // 批52e/f: 反擊亦計「造成傷害」(文武雙全等); 零傷(抵禦/虛弱)仍觸發
       if (onDeal && dst.alive) onDeal(dst, src, false, ck, cd);
+      // 批58: 本次反擊已成功結算(通過normalOnly/maxPerRound/prob三道閘門), 若有maxPerRound
+      // 上限才計數(省略時不建立Map條目, 避免無上限的既有counter資料無謂增長Map)。
+      if (c.maxPerRound != null) dst.counterFireCount.set(c, (dst.counterFireCount.get(c) || 0) + 1);
     }
     // 批28 B1: 守護式反擊(counterGuards) —— dst(如隊伍主將)受到普攻時, 由登記在
     // dst.counterGuards 裡的其他單位(如副將)代為反擊 src, 而非 dst 自己還手(見虎衛軍
@@ -4347,6 +4377,8 @@
               dynamicKind: !!e.dynamicKind,
               // 英雄命世/劍拔弩張: kindByStat:"maxForceIntel" —— 反擊當下依反擊者武/智較高決定類型
               kindByStat: e.kindByStat || null,
+              // 批58: maxPerRound(選填) —— 「每回合最多觸發N次」上限透傳, 見hit()消費端counterFireCount
+              maxPerRound: e.maxPerRound ?? null,
             });
           }
         }
@@ -5054,6 +5086,44 @@
       for (const holder of alliesOf(u)) activeFiredFor(u, holder, "ally");
       for (const holder of foesOf(u)) activeFiredFor(u, holder, "enemy");
     };
+    // 批58新原語: prepStart —— 反應式觸發(when.on:"prepStart") —— 單位開始準備(進入prep)其
+    // 自帶(native)準備戰法時掛到 fight() 主迴圈既有「t0.prep && u.ownRound===1」prep gating
+    // 判斷點(見其呼叫端), 與 activeFired(自己成功發動視角, 掛在fire===true判定通過後)對稱但
+    // 事件語意不同——這裡「進入準備」的定義本身就是「這一輪不會真的發動」, 不要求傷害/效果
+    // 結算成功。只建效果級(prepStartEffectTacs), 不建戰法級/兵書級, 見該陣列定義處註解。
+    const prepStart = (u) => {
+      const prepStartFor = (u, holder, wantWho) => {
+        if (!holder.alive || !holder.prepStartEffectTacs.length) return;
+        if (holder.fakeReportDur) return;              // 批16: 偽報 —— 抑制反應式觸發, 同 onHit/dealtDamage/activeFired 慣例
+        const whoOk = w => (w && w.who) === wantWho || (!wantWho && !(w && w.who));
+        const casterIsLeaderOk = w => !w || !w.casterIsLeader || (alliesOf(u)[0] === u);
+        const casterIsCostMaxOk = w => !w || !w.casterIsCostMax || (u === pickByCriterion(alliesOf(u), "maxCost"));
+        for (const t of holder.prepStartEffectTacs) {
+          // 批58: 同一戰法內, 凡when.on==="prepStart"(且who/casterIsLeader/casterIsCostMax皆
+          // 吻合本次wantWho)者視為一組, 共用同一次擲骰判定(見prepStartEffectTacs定義處註解
+          // ——千里走單騎「獲得洞察並提高武力」+反擊三效果須同時生效, 而非各自獨立重擲近似
+          // 同一次觸發)。只讀「組內第一個」效果(lead)的rate/rateScale代表整組的判定機率,
+          // 其餘效果不應重複填寫rate(見千里走單騎_note資料撰寫慣例)。dedup鍵用lead(效果物件
+          // 本身, 對稱既有effectTacs「鍵用e非t」慣例, 避免同一戰法內若同時混有其他事件類型的
+          // 效果段時彼此hitFlags誤判)。
+          const group = t.effects.filter(e => e.when && e.when.on === "prepStart" && whoOk(e.when) && casterIsLeaderOk(e.when) && casterIsCostMaxOk(e.when));
+          if (!group.length) continue;
+          const lead = group[0];
+          if (!roundOk({ when: lead.when }, holder.ownRound)) continue;
+          if (holder.hitFlags.has(lead)) continue;      // 同回合每單位每組最多觸發1次(防無限鏈), 與 onHit/activeFired 共用同一 hitFlags
+          let evRate = lead.rate ?? t.rate ?? 1;
+          if (lead.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, lead.rateScale, lead.rateScaleDiv)));
+          if (rnd() >= evRate) { if (TRACE) lg(`　▸ ${holder.nm} 戰法【${t.nameZh}】準備發動判定〔${Math.round(evRate * 100)}%機率〕未觸發`); continue; }
+          holder.hitFlags.add(lead);
+          if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】（${holder === u ? "自身" : "友軍/敵軍"}準備發動自帶準備戰法觸發）`);
+          applyEffects(holder, null, { effects: group, kind: t.kind || "phys", nameZh: t.nameZh }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true, evtTarget: u });
+        }
+      };
+      if (!u.alive) return;
+      prepStartFor(u, u, undefined);                   // 既有語意: 持有者=事件單位自己(who未指定/"self")
+      for (const holder of alliesOf(u)) prepStartFor(u, holder, "ally");
+      for (const holder of foesOf(u)) prepStartFor(u, holder, "enemy");
+    };
     // 批52i: proxyNormal 代打完整普攻用
     _FIGHT_CTX = { onHit, onDeal: dealtDamage, alliesOf, foesOf, activeFired };
     if (TRACE) {                                    // 準備階段標頭: 兵種 + 城建/陣營
@@ -5206,6 +5276,13 @@
             return false;
           };
           const hasProxy = (t0.effects || []).some(e => e.k === "proxyNormal" || e.k === "proxyHit");
+          // 批58: prepStart事件 —— u 自身準備發動「自帶(native)」準備戰法時廣播(僅原生INNATE,
+          // 傳承的準備戰法不算「自帶」, 見prepStartEffectTacs定義處註解; 千里走單騎「自身準備
+          // 發動自帶準備戰法時,有35%→70%機率...」user抓錯: 舊版誤植為開戰prep無條件常駐發動)。
+          // 掛在下一行既有「t0.prep && u.ownRound===1」prep gating判斷式旁——這是引擎現有
+          // 「該主動戰法本回合(u自己第1個行動輪)不會發動, 進入準備」的既有定義, 本批新增的只是
+          // 在這個既有時點上額外廣播一個事件, 不改變prep gating本身的行為(fire仍然是false)。
+          if (t0.type === "active" && t0.prep && t0.native && u.ownRound === 1) prepStart(u);
           if (t0.type === "active" && (t0.coef || t0.effects.length || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length)) && !(t0.prep && u.ownRound === 1) && whenOk(t0) && !onCd) fire = rnd() < baseRate + u.addbonusFor("rateup", t0);  // rateup: 提高自身主動戰法發動機率(如白眉); addbonusFor 依 t.prep/t.native 篩選 prepOnly/nativeOnly 修飾的加成(批7: 太平道法)
           else if ((t0.type === "command" || t0.type === "passive") && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) fire = rnd() < baseRate;  // 指揮/被動: 每回合以資料 rate 擲骰; 批52续: whenLeader + extraHits 亦可觸發; 批52i: proxyNormal
           // 批52g: ammo —— 主將每回合補箭, 耗盡不發射(高櫓連營)

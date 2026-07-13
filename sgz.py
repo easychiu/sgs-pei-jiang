@@ -1088,6 +1088,11 @@ class Unit:
         self.heal_rounds_fired = {}                     # 批15: heal 效果 e["when"]["rounds"](明確列出的特定回合)的「每回合各觸發一次」去重, dict[id(效果物件) -> set(已觸發回合數)], 見 apply_effects 的 heal 分支
         self.tac_cd = {}                               # 批52: 戰法冷卻 dict[nameZh -> 剩餘回合], 發動成功後寫入 t["cd"], 每回合 tick 遞減; >0 時該戰法不可再發動
         self.hit_flags = set()                         # 反應式觸發(when.on) 本回合已觸發的戰法, 每回合重置(防無限鏈)
+        # 批58: counter_fire_count —— counter(反擊)效果級「每回合最多觸發N次」上限
+        # (e["maxPerRound"])的計數器, 鍵=id(counter效果物件), 值=本回合(該持有者own_round
+        # 週期內)已觸發次數。與hit_flags(set, 只記「有沒有」)不同, 這裡要記「幾次」
+        # (maxPerRound可能>1), 故用dict。見hit()內counters消費迴圈與decay_durations()重置。
+        self.counter_fire_count = {}
         # 批31 A 修復: 過去 on_hit_tacs 只檢查 t.when.on 是否為真(truthy), 沒有限定具體事件值,
         # on_hit() 內部迴圈(見下方)也只用 t0["when"]["on"]=="attacked" 排除普攻限定的不符情形,
         # 對其餘任何 on 值(包含批27新增的"dealtDamage"/本批"activeFired")一概放行當成
@@ -1191,6 +1196,23 @@ class Unit:
         self.active_fired_effect_tacs = [t for t in self.tactics
                                          if not t.get("when") and t["type"] in ("passive", "command", "active")
                                          and any((e.get("when") or {}).get("on") == "activeFired" for e in t.get("effects", []))]
+        # 批58新原語: on:"prepStart" —— 「單位開始準備(進入prep)其自帶準備戰法時」反應式掛鉤
+        # (千里走單騎「自身準備發動自帶準備戰法時,有35%→70%機率...」user抓錯: 舊版誤植為開戰
+        # prep無條件常駐發動, 見tactics_parsed.json該條_note)。對稱engine.js同名分支, 觸發點
+        # 掛在fight()主迴圈既有「t0["prep"] and u.own_round==1」prep gating判斷式旁(見其呼叫端
+        # prep_start(u)), 與active_fired掛在fire=True判定通過後對稱。比照批43 C on:"healed"
+        # precedent「新事件類型不強制一次補齊所有粒度」——只建效果級(prep_start_effect_tacs),
+        # 不建戰法級(prep_start_tacs)/兵書級, 目前兩個消費者千里走單騎(self)/鋒芒畢露
+        # (who="ally")皆為效果級用法。效果級消費端(見prep_start()定義)刻意不像
+        # active_fired_effect_tacs那樣逐效果各自獨立擲骰——千里走單騎「獲得洞察並提高武力」+
+        # 反擊三效果須共用同一次判定(一次70%機率決定三者是否同時生效, 而非三顆各自獨立骰子
+        # 近似同一次觸發, 見批2鬼神之女_note「各自獨立重擲, 近似同一次觸發」的既有較低精度
+        # 做法——千里走單騎三效果無分支互斥, 可以做到真正同一次判定, 不比照批2近似), 故消費端
+        # 對同一戰法內所有when.on=="prepStart"的效果只讀「陣列中第一個」的rate/rateScale做
+        # 單一擲骰, 其餘效果不重複寫入rate(見千里走單騎_note)。
+        self.prep_start_effect_tacs = [t for t in self.tactics
+                                       if not t.get("when") and t["type"] in ("passive", "command", "active")
+                                       and any((e.get("when") or {}).get("on") == "prepStart" for e in t.get("effects", []))]
         # 批43 C: on:"healed" —— 對稱 engine.js 同名分支, 見其詳細註解。只支援效果級
         # (on_heal_effect_tacs), 不支援戰法級(on_heal_tacs已建但apply_effects/healed_for未讀取,
         # 比照批31 active_fired precedent, 新事件類型不強制一次補齊所有粒度)。
@@ -1671,6 +1693,7 @@ class Unit:
             if self.huchen["left"] <= 0:
                 settle_huchen(self, early=False)
         self.hit_flags.clear()                         # 受擊觸發(when.on) 每回合各戰法重置一次觸發額度
+        self.counter_fire_count.clear()                # 批58: counter maxPerRound 計數, 每回合(own_round週期)重置, 與 hit_flags 同cadence
         if self.immune:                                 # 批16: immuneTo 逐回合遞減(修正: 與 engine.js tick() 對齊, 此前 sgz.py 遺漏此行, 雙引擎不同步)
             self.immune = [[ty, l - 1] for ty, l in self.immune if l - 1 > 0]
         self.fake_report_dur = max(0, self.fake_report_dur - 1)  # 批16: 偽報 逐回合遞減(修正: 與 engine.js tick() 對齊, 此前 sgz.py 遺漏此行, 雙引擎不同步)
@@ -1956,6 +1979,13 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
             break
         if c.get("normalOnly") and not is_normal:  # 批G: normalOnly限定只在普攻(is_normal=True)時觸發, 省略時向後相容(任意傷害皆可觸發)
             continue
+        # 批58: c["maxPerRound"](選填) —— 「每回合最多觸發N次」上限(千里走單騎「每回合最多
+        # 觸發1次」user抓錯: 舊版完全無此上限)。省略時向後相容(無上限, 全庫既有counter資料
+        # 行為不變)。用 counter_fire_count(dict, 鍵=id(counter實例c), 每回合於
+        # decay_durations()隨hit_flags同cadence重置)計數已觸發次數, 達上限則跳過(不擲prob,
+        # 不計入額外嘗試), 未達上限才繼續往下擲prob。
+        if c.get("maxPerRound") is not None and dst.counter_fire_count.get(id(c), 0) >= c["maxPerRound"]:
+            continue
         if random.random() >= c.get("prob", 1.0):
             continue
         # 行為稽核修復(批M): c["dynamicKind"] —— 原文「對應類型的傷害(受對應屬性影響)」
@@ -1983,6 +2013,10 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
         # 抵禦/虛弱等使實際傷害歸零時仍算「打出這一擊」(與 hit 主段 on_deal 語意一致)
         if on_deal and dst.alive:
             on_deal(dst, src, False, ck, cd)
+        # 批58: 本次反擊已成功結算(通過normalOnly/maxPerRound/prob三道閘門), 若有maxPerRound
+        # 上限才計數(省略時不建立dict條目, 避免無上限的既有counter資料無謂增長dict)。
+        if c.get("maxPerRound") is not None:
+            dst.counter_fire_count[id(c)] = dst.counter_fire_count.get(id(c), 0) + 1
     # 批28 B1: 守護式反擊(counter_guards) —— dst(如隊伍主將)受到普攻時, 由登記在
     # dst.counter_guards 裡的其他單位(如副將)代為反擊 src, 而非 dst 自己還手(見虎衛軍
     # 「我軍主將即將受到普攻時, 副將...對攻擊者造成兵刃傷害」)。只在普攻(is_normal=True)
@@ -4953,6 +4987,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         "dynamicKind": bool(e.get("dynamicKind")),
                         # 英雄命世: kindByStat 反擊動態類型
                         "kindByStat": e.get("kindByStat"),
+                        # 批58: maxPerRound(選填) —— 「每回合最多觸發N次」上限透傳, 見hit()消費端counter_fire_count
+                        "maxPerRound": e.get("maxPerRound"),
                     })
             elif k == "taunt":                         # 嘲諷: 中招者普攻/單體戰法強制指向施放者
                 if fear_blocks_control(caster):
@@ -5808,6 +5844,69 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         for holder in foes_of(u):
             active_fired_for(u, holder, "enemy")
 
+    # 批58新原語: prep_start —— 反應式觸發(when.on:"prepStart") —— 單位開始準備(進入prep)其
+    # 自帶(native)準備戰法時掛到 fight() 主迴圈既有「t0["prep"] and u.own_round==1」prep
+    # gating判斷點(見其呼叫端), 與 active_fired(自己成功發動視角, 掛在fire=True判定通過後)
+    # 對稱但事件語意不同——這裡「進入準備」的定義本身就是「這一輪不會真的發動」, 不要求傷害/
+    # 效果結算成功。只建效果級(prep_start_effect_tacs), 不建戰法級/兵書級, 見該陣列定義處註解。
+    def prep_start(u):
+        def prep_start_for(u, holder, want_who):
+            if not holder.alive or not holder.prep_start_effect_tacs:
+                return
+            if holder.fake_report_dur:                    # 批16: 偽報 —— 抑制反應式觸發, 同 on_hit/dealt_damage/active_fired 慣例
+                return
+
+            def who_ok(w):
+                return (w or {}).get("who") == want_who if want_who else not (w or {}).get("who")
+
+            def caster_is_leader_ok(w):
+                w = w or {}
+                if not w.get("casterIsLeader"):
+                    return True
+                al = allies_of(u)
+                return bool(al and al[0] is u)
+
+            def caster_is_cost_max_ok(w):
+                w = w or {}
+                if not w.get("casterIsCostMax"):
+                    return True
+                return u is pick_by_criterion(allies_of(u), "maxCost")
+
+            for t in holder.prep_start_effect_tacs:
+                # 批58: 同一戰法內, 凡when.on=="prepStart"(且who/casterIsLeader/casterIsCostMax
+                # 皆吻合本次want_who)者視為一組, 共用同一次擲骰判定(見prep_start_effect_tacs
+                # 定義處註解——千里走單騎「獲得洞察並提高武力」+反擊三效果須同時生效, 而非各自
+                # 獨立重擲近似同一次觸發)。只讀「組內第一個」效果(lead)的rate/rateScale代表
+                # 整組的判定機率, 其餘效果不應重複填寫rate(見千里走單騎_note資料撰寫慣例)。
+                # dedup鍵用id(lead)(效果物件本身, 對稱既有effect_tacs「鍵用id(e)非id(t)」慣例,
+                # 避免同一戰法內若同時混有其他事件類型的效果段時彼此hit_flags誤判)。
+                group = [e for e in t["effects"]
+                         if (e.get("when") or {}).get("on") == "prepStart"
+                         and who_ok(e.get("when")) and caster_is_leader_ok(e.get("when")) and caster_is_cost_max_ok(e.get("when"))]
+                if not group:
+                    continue
+                lead = group[0]
+                if not round_ok({"when": lead.get("when")}, holder.own_round):
+                    continue
+                if id(lead) in holder.hit_flags:          # 同回合每單位每組最多觸發1次(防無限鏈), 與 on_hit/active_fired 共用同一 hit_flags
+                    continue
+                ev_rate = lead.get("rate", t.get("rate", 1))
+                if lead.get("rateScale"):
+                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, lead["rateScale"], lead.get("rateScaleDiv"))))
+                if random.random() >= ev_rate:
+                    continue
+                holder.hit_flags.add(id(lead))
+                apply_effects(holder, None, {"effects": group, "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
+                             allies_of(holder), foes_of(holder), rate_checked=True, reactive=True, evt_target=u)
+
+        if not u.alive:
+            return
+        prep_start_for(u, u, None)                        # 既有語意: 持有者=事件單位自己(who未指定/"self")
+        for holder in allies_of(u):
+            prep_start_for(u, holder, "ally")
+        for holder in foes_of(u):
+            prep_start_for(u, holder, "enemy")
+
     # 批52i: 供 proxyNormal 代打完整普攻(含突擊)使用
     _FIGHT_CTX["on_hit"] = on_hit
     _FIGHT_CTX["on_deal"] = dealt_damage
@@ -5953,6 +6052,16 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         return False
                     # 批52i: proxyNormal/proxyHit 效果亦需 fire 路徑(無 coef 的 command)
                     _has_proxy = any(e.get("k") in ("proxyNormal", "proxyHit") for e in (t0.get("effects") or []))
+                    # 批58: prep_start事件 —— u 自身準備發動「自帶(native)」準備戰法時廣播(僅
+                    # 原生INNATE, 傳承的準備戰法不算「自帶」, 見prep_start_effect_tacs定義處
+                    # 註解; 千里走單騎「自身準備發動自帶準備戰法時,有35%→70%機率...」user抓錯:
+                    # 舊版誤植為開戰prep無條件常駐發動)。掛在下一行既有
+                    # 「t0["prep"] and u.own_round==1」prep gating判斷式旁——這是引擎現有
+                    # 「該主動戰法本回合(u自己第1個行動輪)不會發動, 進入準備」的既有定義, 本批
+                    # 新增的只是在這個既有時點上額外廣播一個事件, 不改變prep gating本身的行為
+                    # (fire仍然是False)。
+                    if t0["type"] == "active" and t0["prep"] and t0.get("native") and u.own_round == 1:
+                        prep_start(u)
                     if t0["type"] == "active" and (t0["coef"] or t0["effects"] or t0.get("choices") or t0.get("extraHits")) \
                             and not (t0["prep"] and u.own_round == 1) and _when_ok(t0) and not _on_cd:
                         fire = random.random() < _base_rate + u.addbonus_for("rateup", t0)  # rateup: 提高自身主動戰法發動機率(如白眉); addbonus_for 依 t["prep"]/t["native"] 篩選 prepOnly/nativeOnly 修飾的加成(批7: 太平道法)
@@ -13171,6 +13280,167 @@ def demo():
           "(k==\"shield\"新增scale/scaleDiv縮放/shieldCtrlImmune護盾期間機率免疫控制(接線既有5個"
           "控制施加前置閘門)/ifShieldSurvives延遲條件傷害新k(own_round相二單位行動前結算,對稱"
           "settle_tick/dot_settle)/co_wushuang.json伏盾反攻真實資料結構與端到端行為)")
+
+    # 268) 批58: prepStart新原語 + 千里走單騎(user抓錯: 推演戰報發現舊版「開戰prep無條件常駐
+    # 發動」與本文「自身準備發動自帶準備戰法時」事件制觸發不符)修正 —— 端到端驗證。
+    #   (a) counter.maxPerRound: 直接呼叫hit()驗證「每回合最多觸發1次」上限(同回合多次受擊
+    #       只反擊1次; 新回合(decay_durations重置)恢復可再觸發1次; 無maxPerRound的既有counter
+    #       資料不受影響, 向後相容)。
+    #   (b) 無自帶(native)準備主動戰法者(僅一般active無prep): own_round==1不應觸發prepStart,
+    #       千里走單騎(inherited)三效果永不出現。
+    #   (c) 有active+prep戰法但只是"傳承"(非native): 同樣不應觸發prepStart, 驗證「自帶」限定
+    #       精確區分「持有某個prep主動戰法」與「native持有」。
+    #   (d) 有自帶(native)active+prep戰法者: own_round==1應觸發prepStart, 統計觸發率隨force
+    #       縮放(基準力量≈0.7/低武力顯著低於0.7/高武力被clamp至1.0), 且三效果(stat/insight/
+    #       counter)必為「全出現或全不出現」(驗證單一判定共用擲骰, 非各自獨立重擲)。
+    # 命名: _hit268_atk 為普攻發動者(src), _hit268_dst 為受擊並持有counter的一方(dst, 反擊
+    # 執行者)——hit(src, dst, ...) 呼叫語意對稱既有 counter_guards/counters 消費端(dst.counters
+    # 觸發時反擊的對象是 src)。逐次檢查 src.troop 在每次 hit() 呼叫「前後」是否下降, 取代整體
+    # 前後一次性算術回推觸發次數(避免damage()理論上可能隨target troop演變而變動導致回推誤差)。
+    _hit268_atk = Unit(POOL["張飛"], "騎")
+    _hit268_dst = Unit(POOL["關羽"], "騎")
+    _hit268_dst.counters = [{"coef": 1.0, "kind": "phys", "prob": 1.0, "dur": 99, "normalOnly": True,
+                              "maxPerRound": 1, "status_name": "反擊", "src_name": "測試268"}]
+    _fires268_round1 = 0
+    for _ in range(5):  # 同回合(未呼叫decay_durations)連續受擊5次
+        _before268 = _hit268_atk.troop
+        hit(_hit268_atk, _hit268_dst, 1.0, "phys", is_normal=True)
+        if _hit268_atk.troop < _before268 - 1e-6:
+            _fires268_round1 += 1
+    assert _fires268_round1 == 1, f"268a: maxPerRound=1時, 同回合5次受擊只應觸發1次反擊, 實測{_fires268_round1}次"
+    _hit268_dst.decay_durations()  # 模擬換到下一回合(own_round週期), counter_fire_count應重置
+    _before268_new_round = _hit268_atk.troop
+    hit(_hit268_atk, _hit268_dst, 1.0, "phys", is_normal=True)
+    assert _hit268_atk.troop < _before268_new_round - 1e-6, "268a: 新回合(decay_durations重置後)counter應能再次觸發"
+    # 向後相容: 無maxPerRound欄位的既有counter資料, 同回合多次受擊仍應每次都可能觸發(不受本批影響)
+    _atk268b = Unit(POOL["張飛"], "騎")
+    _dst268b = Unit(POOL["關羽"], "騎")
+    _dst268b.counters = [{"coef": 1.0, "kind": "phys", "prob": 1.0, "dur": 99, "normalOnly": True,
+                           "status_name": "反擊", "src_name": "測試268b"}]
+    _fires268b = 0
+    for _ in range(3):
+        _before268b = _atk268b.troop
+        hit(_atk268b, _dst268b, 1.0, "phys", is_normal=True)
+        if _atk268b.troop < _before268b - 1e-6:
+            _fires268b += 1
+    assert _fires268b == 3, f"268a對照: 無maxPerRound時同回合3次受擊應觸發3次反擊(向後相容, 無上限), 實測{_fires268b}次"
+    print(f"    [批58 268a] counter.maxPerRound: 同回合5次受擊只觸發1次({_fires268_round1})/換回合後恢復可觸發/"
+          f"無maxPerRound既有資料不受影響(3次受擊觸發{_fires268b}次) 驗證通過")
+
+    # (b)(c)(d) 端到端: 需 fight() 主迴圈(prep_start()/apply_passives()皆為其內部閉包函式,
+    # 無法在demo()直接呼叫), 比照237/248d/252/256/267既有手法用expose鉤子取得battle後單位狀態。
+    # 用ROUNDS=1(monkeypatch, finally還原)確保: (i)每個單位恰好own_round==1這一輪(prepStart
+    # 判斷式所在的唯一時點); (ii)dur:2的stat/insight/counter三效果在decay_durations()跑1次後
+    # (2→1)仍未到期歸零, expose時刻仍可觀測到「有沒有觸發」, 不受多回合後自然到期干擾。
+    # 注意: demo() 全函式已多處(如237)以一般讀取方式引用模組層 ROUNDS, 若在此用
+    # `global ROUNDS` 宣告會因「先讀取後宣告」觸發SyntaxError(Python要求global宣告須為
+    # 函式內對該名稱的第一次引用)。改用 globals() 直接改寫模組命名空間字典本身(效果等同
+    # global重新綁定, 但不是一個「宣告」語句, 不受此限制), fight() 內對 ROUNDS 的一般讀取
+    # 屬於另一個函式作用域的獨立global lookup, 在呼叫當下才解析, 會正確讀到這裡改寫後的值。
+    _rounds268_backup = ROUNDS
+    globals()["ROUNDS"] = 1
+    try:
+        TACTICS["_test_prep_native_268"] = {"nameZh": "_test_prep_native_268", "type": "active", "rate": 1.0,
+                                             "prep": 1, "n": 1, "coef": 0, "effects": []}
+        TACTICS["_test_plain_native_268"] = {"nameZh": "_test_plain_native_268", "type": "active", "rate": 1.0,
+                                              "prep": 0, "n": 1, "coef": 0, "effects": []}
+        _apt268 = {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"}
+        POOL["_test_foe_268"] = General({"name": "_test_foe_268", "faction": "test", "gender": "Male",
+                                          "affinity": _apt268,
+                                          "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 1, "魅力": 60}})
+
+        def _mk268(name, force_val, native_tac):
+            POOL[name] = General({"name": name, "faction": "test", "gender": "Male", "cost": 5,
+                                   "affinity": _apt268, "tactic": native_tac,
+                                   "stats": {"武力": force_val, "統率": 80, "政治": 40, "智力": 80,
+                                             "速度": 999.0, "魅力": 60}})
+
+        # (b) 無prep(自帶一般active無prep): 不應觸發prepStart
+        _mk268("_test_qlzq_268b", 200.0, "_test_plain_native_268")
+        random.seed(20260758)
+        _n268b, _fired268b = 300, 0
+        for _ in range(_n268b):
+            _exp268b = []
+            fight(["_test_qlzq_268b"], ["_test_foe_268"], troopA="騎", troopB="騎",
+                  inhA=[["千里走單騎"]], inhB=[None], expose=_exp268b)
+            _u268b = _exp268b[0][0]
+            if _u268b.insight > 0 or _u268b.counters or _u268b.stat_adds:
+                _fired268b += 1
+        assert _fired268b == 0, f"268b: 自帶戰法非prep(一般active)時, 千里走單騎不應觸發, 實測{_fired268b}/{_n268b}次觸發"
+
+        # (c) 有active+prep但為"傳承"(非native): 同樣不應觸發(「自帶」限定)
+        _mk268("_test_qlzq_268c", 200.0, "_test_plain_native_268")
+        random.seed(20260759)
+        _n268c, _fired268c = 300, 0
+        for _ in range(_n268c):
+            _exp268c = []
+            fight(["_test_qlzq_268c"], ["_test_foe_268"], troopA="騎", troopB="騎",
+                  inhA=[["千里走單騎", "_test_prep_native_268"]], inhB=[None], expose=_exp268c)
+            _u268c = _exp268c[0][0]
+            if _u268c.insight > 0 or _u268c.counters or _u268c.stat_adds:
+                _fired268c += 1
+        assert _fired268c == 0, \
+            f"268c: 持有active+prep戰法但屬「傳承」而非「自帶(native)」時, 千里走單騎不應觸發(自帶限定), 實測{_fired268c}/{_n268c}次觸發"
+
+        # (d) 自帶(native)active+prep: 統計觸發率隨force縮放 + 三效果全出現或全不出現
+        def _run268d(force_val, n):
+            name = f"_test_qlzq_268d_{int(force_val)}"
+            _mk268(name, force_val, "_test_prep_native_268")
+            fired, partial, insight_n, counter_n, stat_n = 0, 0, 0, 0, 0
+            for _ in range(n):
+                _exp = []
+                fight([name], ["_test_foe_268"], troopA="騎", troopB="騎",
+                      inhA=[["千里走單騎"]], inhB=[None], expose=_exp)
+                _u = _exp[0][0]
+                flags = (_u.insight > 0, bool(_u.counters), bool(_u.stat_adds))
+                if all(flags):
+                    fired += 1
+                elif any(flags):
+                    partial += 1
+                if flags[0]:
+                    insight_n += 1
+                if flags[1]:
+                    counter_n += 1
+                if flags[2]:
+                    stat_n += 1
+            POOL.pop(name, None)
+            return fired, partial, insight_n, counter_n, stat_n
+
+        random.seed(20260760)
+        _n268d = 700
+        # 基準力量: raw 70.9 → eff=(70.9+20)*1.10≈100.0(rate_scale_of的基準點), 預期率≈0.7
+        _f268_base, _p268_base, _i268_base, _c268_base, _s268_base = _run268d(70.9, _n268d)
+        assert _p268_base == 0, f"268d基準: 三效果應全出現或全不出現(單一判定), 實測{_p268_base}/{_n268d}次只部分出現"
+        assert _i268_base == _c268_base == _s268_base == _f268_base, "268d基準: insight/counter/stat三者觸發次數應完全一致(同一次判定)"
+        _rate268_base = _f268_base / _n268d
+        assert abs(_rate268_base - 0.7) < 0.07, f"268d基準: 觸發率應≈0.7(基準力量, rate_scale_of≈1.0), 實測{_rate268_base:.3f}"
+
+        # 低武力: raw 1 → eff=(1+20)*1.10=23.1, rate_scale_of≈0.800, 預期率≈0.7*0.800=0.560
+        _f268_lo, _p268_lo, *_ = _run268d(1.0, _n268d)
+        _rate268_lo = _f268_lo / _n268d
+        assert abs(_rate268_lo - 0.560) < 0.07, f"268d低武力: 觸發率應≈0.560(受力量縮放顯著低於基準0.7), 實測{_rate268_lo:.3f}"
+
+        # 高武力: raw 900 → eff=(900+20)*1.10=1012, rate_scale_of≈3.371, 0.7×3.371>1 應被clamp至1.0(必然觸發)
+        _f268_hi, _p268_hi, *_ = _run268d(900.0, _n268d)
+        _rate268_hi = _f268_hi / _n268d
+        assert _rate268_hi > 0.97, f"268d高武力: rate_scale_of遠超過clamp門檻, 觸發率應clamp至≈1.0(必然觸發), 實測{_rate268_hi:.3f}"
+
+        print(f"    [批58 268d] 千里走單騎prepStart統計: 基準力量{_rate268_base:.3f}≈0.7/低武力{_rate268_lo:.3f}≈0.560/"
+              f"高武力{_rate268_hi:.3f}≈1.0(clamp) 三者皆符合35%→70%×rateScale:\"force\"曲線, 且三效果(stat/insight/"
+              "counter)全數同進退(0次部分套用), 驗證通過")
+        print(f"    [批58 268b/c] 無自帶準備主動戰法者{_fired268b}/{_n268b}次觸發(應為0)/持有active+prep但屬傳承"
+              f"(非native){_fired268c}/{_n268c}次觸發(應為0) —— 「自帶」限定驗證通過")
+    finally:
+        globals()["ROUNDS"] = _rounds268_backup
+        for _k in ("_test_prep_native_268", "_test_plain_native_268"):
+            TACTICS.pop(_k, None)
+        for _k in ("_test_foe_268", "_test_qlzq_268b", "_test_qlzq_268c"):
+            POOL.pop(_k, None)
+
+    print("\n批58 demo自檢: 268全數通過(prepStart新原語——單位開始準備其自帶native準備戰法時廣播, "
+          "只建效果級prepStartEffectTacs, 同組效果共用單一擲骰非各自獨立重擲/counter.maxPerRound"
+          "每回合觸發上限/千里走單騎user抓錯修正: 不再開戰常駐, 改為事件制+70%×武力縮放+反擊每回合"
+          "上限1次, 三處皆驗證通過)")
 
     # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
     # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。

@@ -154,6 +154,23 @@
     if (g.tactic && g.tactic.type === "active") return true;
     return (inheritedNames || []).some(nm => TAC_DATA[nm] && TAC_DATA[nm].type === "active");
   }
+  // 批58: 「自身準備發動自帶(native)準備戰法時」反應式(when.on==="prepStart", who省略/self,
+  // 如千里走單騎) —— 對稱上方 requiresOwnActive/holderHasActiveTactic, 但判準更窄且不可沿用
+  // 同一組函式: 引擎的 prepStart 事件明確只認持有者「自己原生(g.tactic)」的戰法是否為
+  // type:"active"+prep(見 engine.js/sgz.py prepStart() 呼叫端 t0.native gate, R20 已登記
+  // 「自身準備發動自帶準備戰法時」), 已指派的「傳承」主動戰法即使也是 active+prep 也不算數
+  // (holderHasActiveTactic 刻意允許傳承頂替, 對本原語不適用, 故另建 holderHasNativePrepActive
+  // 而非重用)。who:"ally"/"enemy" 廣播方向(如鋒芒畢露, 監聽的是隊友/敵軍而非自己)不受此限,
+  // 故僅在 who 省略或明確為 "self" 時才視為「需要持有者自己是native prep active」。
+  function requiresNativePrepActive(t) {
+    if (!t) return false;
+    const selfWho = (w) => w === undefined || w === "self";
+    if (t.when && t.when.on === "prepStart" && selfWho(t.when.who)) return true;
+    return (t.effects || []).some(e => e.when && e.when.on === "prepStart" && selfWho(e.when.who));
+  }
+  function holderHasNativePrepActive(g) {
+    return !!(g.tactic && g.tactic.type === "active" && g.tactic.prep);
+  }
 
   // ---- 粗篩: 啟發式評分(毫秒級), 全池配對取前 N ----
   // 評分項: 緣分命中 + 同陣營加成 + 兵種適性重疊(隊伍兵種一致性) + 角色互補
@@ -545,7 +562,8 @@
         const legal = pool.filter(x => !used.has(x.nm) && x.nm !== nativeName &&
           !inh[i].includes(x.nm) &&
           !((x.t.cat === "FORMATION" || x.t.cat === "TROOP") && teamCatTaken.has(x.t.cat)) &&
-          !(requiresOwnActive(x.t) && !holderHasActiveTactic(g, inhNames[i], TAC_DATA))   // (3) 無主動戰法者排除主動依賴戰法
+          !(requiresOwnActive(x.t) && !holderHasActiveTactic(g, inhNames[i], TAC_DATA)) &&  // (3) 無主動戰法者排除主動依賴戰法
+          !(requiresNativePrepActive(x.t) && !holderHasNativePrepActive(g))   // 批58(4): 無自帶(native)準備主動戰法者排除prepStart依賴戰法(如千里走單騎), 防CO星彩伏盾反攻(prep:0)等被誤配
         );
         if (!legal.length) continue;
         // 依此武將的 fit 由高到低; 同 fit 以品質階、再以名稱決定性 tie-break(結果可重現)
@@ -719,6 +737,8 @@
     // 批49: 供 E2E 測試腳本直接驗證語意約束
     isGuardLeaderTactic, leaderFitness, leaderPermutations, leaderSeekingInfo, namedLeaderInTeam,
     troopMismatch, requiresOwnActive, holderHasActiveTactic, weightedTroopRanking, top2Troops, buildReason,
+    // 批58: 供 E2E 測試腳本直接驗證「無自帶準備主動戰法者不應配得千里走單騎類戰法」語意約束
+    requiresNativePrepActive, holderHasNativePrepActive,
     // 批50: 供漏斗驗證實驗腳本(scratchpad/funnel_validate.js)直接呼叫, 與 stage2 用同一支勝率函式(口徑一致)
     vsGauntletWinRate,
     // 批53: 「M為拼圖」路徑, 供 E2E 測試腳本直接驗證(如檢查華雄的候選是否含SP法正/關銀屏強核)
