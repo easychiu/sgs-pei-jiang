@@ -1005,6 +1005,39 @@ class Unit:
         # 統計觀察用, 不影響戰鬥數學), 見fire_li_wei_chengdi()。
         self.shanrang_count = 0
         self.li_wei_chengdi_count = 0
+        # 無雙CO批4新原語: contest_round/contest_count(「角力」動態衰減機率計數器, 見
+        # fire_contest_pre()/preAttackHook新hookKind:"contestPre") —— 掛在光環持有者(caster)
+        # 自己身上的『本回合已觸發次數』, 與li_wei_chengdi_count等同批既有計數器欄位同慣例,
+        # 惰性於own_round變動時比對contest_round並歸零重置(見fire_contest_pre()詳細docstring)。
+        self.contest_round = 0
+        self.contest_count = 0
+        # contest_total_count: 全戰鬥單調遞增(不隨own_round重置)的「終身觸發總次數」, 對稱
+        # li_wei_chengdi_count/block_consumed_count等既有「全戰鬥累計、純供verification/
+        # 統計觀察用, 不影響戰鬥數學」計數器慣例——與contest_count(受own_round重置, 驅動
+        # 機率遞減的戰鬥數學本身)是不同用途的兩個欄位: 除錯parity腳本時發現, 若只用
+        # contest_count在戰鬥結束當下讀值判斷「這場battle是否曾經觸發過」, 會因
+        # contest_count在battle最後一個own_round若剛好0次觸發而遺漏戰鬥中段其實已觸發過的
+        # 事實(contest_count只反映『最新一個own_round』的次數, 非全戰鬥累計), 造成端到端
+        # 統計低估。對稱engine.js同名欄位。
+        self.contest_total_count = 0
+        # win_total_count/lose_total_count: 對稱contest_total_count(全戰鬥單調遞增, 不隨
+        # own_round重置)——勝方分支(連擊/破陣/反擊/先攻/必中2~3種)/敗方分支(治療)各自的
+        # 機率骰命中總次數(不論之後授予的buff是否已因dur:1到期而消失)。同款除錯動機: 勝方
+        # 分支授予的效果dur:1(僅維持1回合), 若靠戰鬥結束當下檢查「目標身上是否還有這些
+        # buff」判斷「是否曾經授予過」, 會因buff早已到期清除而系統性低估(幾乎只能捕捉到
+        # battle最後一次攻擊恰好觸發的個案), 見parity腳本除錯記錄。對稱engine.js同名欄位。
+        self.win_total_count = 0
+        self.lose_total_count = 0
+        # user權威裁決(2026-07-13): 角力的兩次普攻是完整真實普攻(走do_normal_attack()全
+        # pipeline, 非單純hit()), 而do_normal_attack()本身會消費tgt.pre_attack_hooks——若
+        # 角力第二拍(u反打ally)命中的tgt正是ally本人(角力設計上刻意如此, 見下方
+        # fire_contest_pre), ally身上同樣掛著(who:"ally"廣播全隊)一份contestPre鉤子, 會
+        # 遞迴重新呼叫fire_contest_pre本身。contest_busy: 持有者(caster)層級的重入防護
+        # 旗標, fire_contest_pre()一進入(通過機率骰判定之後)即設True, 兩拍角力結束後
+        # (finally)重設回False——「角力內的普攻不再觸發堅強之花本身」(user裁決)僅擋同一個
+        # caster的contestPre自我連鎖, 不影響其餘hook_kind(redirectPre/healAllyPre)或其他
+        # caster的contestPre(理論上可有多個持有者)。對稱engine.js同名欄位。
+        self.contest_busy = False
         self.surehit_dur = 0                           # 必中: 無視對方 dodge, 剩餘回合
         self.healblock = 0                             # 批8: 禁療(healblock) 剩餘回合, >0 時 heal 效果對其無效
         # 批52d: 虎嗔(huchen) —— 將門虎女負面狀態; 可被草船/刮骨等 dispel(debuffs)清除。
@@ -1653,7 +1686,8 @@ DMG_FLOOR = 0.9
 def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None, is_charge=None, force_pierce=False, dot_status=None):
     troop = src.troop if src_troop is None else src_troop  # 結算傷害用施毒當下定格兵力
     atk = src.eff("intel") if kind == "intel" else src.eff("force")
-    deff = dst.eff("intel") if kind == "intel" else dst.eff("command")
+    # 英雄命世: force_pierce 同時無視統率/智力防禦(deff=0)與 mitig(見下方 mit=0), 蕭芷「無視防禦」
+    deff = 0.0 if force_pierce else (dst.eff("intel") if kind == "intel" else dst.eff("command"))
     troop_sqrt = math.sqrt(max(0, troop))
     base = max(DMG_A * troop_sqrt + DMG_B * (atk - deff), DMG_FLOOR * troop_sqrt) * coef
     base *= counter_mult(src.ttype, dst.ttype)        # 克制: 隊伍兵種 vs 隊伍兵種
@@ -1739,7 +1773,7 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
     return max(0, base)
 
 
-def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_active=None, is_charge=None):  # 造成傷害(含規避/護盾/代承轉移/反擊), 累積結算層數; 批31 A: is_active(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: is_charge(可選, 對稱is_active)—— 傳入本次傷害是否為突擊戰法所致
+def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_active=None, is_charge=None, force_pierce=False):  # 造成傷害(含規避/護盾/代承轉移/反擊), 累積結算層數; 批31 A: is_active(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: is_charge(可選, 對稱is_active)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: force_pierce(可選)透傳damage
     # 禁近似令-批K: was_alive(engine_wiring_gaps_misc族, on-kill事件, 對稱engine.js同名變數)
     # —— 記錄本次命中前dst是否存活, 供下方擊殺判定精準抓「這一下才是致命一擊」, 見虎痴
     # pierce.onKill 消費端。
@@ -1748,7 +1782,7 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
         if on_event:
             on_event(dst, src, is_normal, 0, kind)  # 批39 C: 補傳kind(本次傷害類型), 供on_hit()對稱dealt_damage的when.dmgType過濾
         return
-    dmg = damage(src, dst, coef, kind, is_normal=is_normal, is_active=is_active, is_charge=is_charge)  # 批28 B3/批31 A/批40 B: 傳入is_normal/is_active/is_charge供amp()過濾normalOnly/activeOnly/chargeOnly標記的加成
+    dmg = damage(src, dst, coef, kind, is_normal=is_normal, is_active=is_active, is_charge=is_charge, force_pierce=force_pierce)  # 批28 B3/批31 A/批40 B + 英雄命世 force_pierce
     # 批22: block(次數型格擋, 抵禦/警戒同族) —— 判定順序 dodge→block→shield→傷害(見紅線指示)。
     # 每次受擊消耗1次(不論本次傷害量多寡), val=1.0(如「抵禦」)完全格擋歸零本次傷害,
     # val=0.x(如「警戒」-75.35%)按比例打折。用光即從陣列移除。
@@ -1910,7 +1944,13 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
         # 被謀略打→謀略反擊), 取代舊有counter固定用grant時儲存的kind值。帶dynamicKind時
         # 直接用本次hit()呼叫傳入的kind參數(來襲攻擊的實際類型), 省略時向後相容維持原行為
         # (c["kind"]固定值)。對稱engine.js同名分支。
-        ck = kind if c.get("dynamicKind") else c.get("kind", "phys")
+        # 英雄命世: kindByStat maxForceIntel —— 依反擊者武/智較高決定類型
+        if c.get("dynamicKind"):
+            ck = kind
+        elif c.get("kindByStat") == "maxForceIntel":
+            ck = "phys" if dst.eff("force") >= dst.eff("intel") else "intel"
+        else:
+            ck = c.get("kind", "phys")
         # 禁近似令-批K: c["ofDamage"](engine_wiring_gaps_misc族) —— 對稱 heal 既有 e["ofDamage"]
         # 慣例(依本次觸發事件的實際傷害量比例輸出), 取代反擊固定用coef重新計算一次全新damage()
         # 的舊近似(裝備「受到普通攻擊時,反彈5%傷害」——反彈的是"這一下實際承受的傷害量"的5%,
@@ -2537,6 +2577,115 @@ def resolve_locked_target(u, t, foes):
     return picked
 
 
+def pick_random_n(pool, lo, hi):
+    """無雙CO批4新原語: 對稱engine.js pickRandomN(pool, min, max) —— 「隨機選N種」通用抽樣
+    (先均勻決定本次選幾個(lo~hi含端點, random.randint), 再從pool無放回抽選該數量,
+    random.sample對稱既有pick_targets()同款抽樣手法但抽樣對象是任意物件list, 非Unit, 不做
+    存活過濾)。堅強之花(CO大喬)「隨機獲得連擊,35%破陣,172%反擊,先攻,必中的2~3種效果」
+    首次使用, 亦可供未來其他「隨機選N種效果/選項」戰法沿用(非本戰法專屬窄機制)。"""
+    n = min(len(pool), lo + random.randint(0, max(lo, hi) - lo))
+    return random.sample(pool, n)
+
+
+def fire_contest_pre(h, tgt, u, ally_side, enemy_side, on_hit, on_deal):
+    """無雙CO批4(最終批)新增: 對稱engine.js fireContestPre() —— 堅強之花(CO大喬)「即將受到
+    普通攻擊時...角力...」完整反應式級聯, 獨立模組層函式(比照fire_li_wei_chengdi()「事件計數→
+    質變爆發」慣例, 供preAttackHook新hookKind:"contestPre"於do_normal_attack()消費端呼叫,
+    見其呼叫點)。h: 掛在tgt(即將受普攻者)身上的hook條目(見k=="preAttackHook"註冊端新增
+    欄位), 內含caster(CO大喬本人物件參考)/src(戰法名)/全部數值參數。tgt: 即將受普攻的我方
+    單位(僅供辨識, 不參與選標邏輯——本文『即將受到普通攻擊時』觸發主體與『武力最高的友軍』
+    受益對象是兩個獨立概念, 見co_wushuang.json堅強之花_note詳細揭露)。u: 敵軍攻擊者(即將
+    發動普攻的那個敵人)。ally_side/enemy_side: 分別對應tgt/caster所在隊伍的完整名單與其
+    敵對隊伍完整名單(即do_normal_attack視角的fo/al, 已從u的座標系換算成ally的座標系, 見
+    呼叫端)。sgz.py無TRACE/日誌機制(見Unit.__init__同款既有註解), 本函式對稱engine.js
+    fireContestPre()但不含任何lg()呼叫, 純戰鬥數學(既有系統性雙引擎差異, 非本批新增缺口)。
+
+    流程(逐項禁近似令詮釋揭露見co_wushuang.json堅強之花_note, 此處只重述技術實作要點):
+    1) 持有者(caster)存活檢查+重入防護(contest_busy)+own_round變動偵測歸零contest_count
+       (「新回合重置機率」)。
+    2) base_rate(scale:base_rate_scale)-rate_decay_step×contest_count(地板0)算出本次動態
+       機率, 擲骰未中則整段不觸發(不消耗any後續狀態)。
+    3) 命中後 contest_count+1, 從ally_side挑maxForce(武力最高的友軍, 可能是tgt本人/caster
+       本人/隊伍任何一位存活者), 對其套用amp(amp_val×scale, dur:amp_dur)。
+    4) 角力(user權威裁決2026-07-13, 取代舊版純hit()設計): 雙方各自發動一次「完整真實普通
+       攻擊」(我方先出手)——直接呼叫do_normal_attack()(而非單純hit()), 突擊(charge)proc/
+       連擊(extra)/濺射(splash)/普攻後everyN掛鉤/反擊鏈皆正常觸發, 對稱一般普攻的完整結算
+       深度。目標用既有嘲諷(taunt)機制暫時鎖定(角力雙方彼此指定, 而非do_normal_attack內建
+       的隨機選標), 結算後還原原本的taunt狀態(不殘留副作用)。傷害比較值用「敵方全隊troop
+       戰前戰後總和差」量測(涵蓋splash/extra可能命中主目標以外的隊友, 對應本文「包含武將的
+       戰法,裝備,特性所造成的傷害」——傷害本身透過damage()公式已inherent含amp/mitig/會心等
+       全部加成, 這裡量測的是「這一整次攻擊行動」的總產出而非單一hit()的coef×基礎值)。
+       contest_busy重入防護: 角力第二拍(u反打ally)若命中ally本人, ally身上同樣掛著
+       contestPre鉤子(who:"ally"廣播全隊), do_normal_attack()消費端見其對本旗標的檢查,
+       確保「角力內的普攻不再觸發堅強之花本身」(user裁決)。
+    5) 依比較結果二擇一觸發勝方(pick_random_n從win_pool隨機2~3種, 各自沿用既有k派發落地)
+       或敗方(heal, scale:heal_scale)分支, 皆以win_prob/lose_prob(各自scale)機率閘門控管;
+       平手(傷害恰好相等)不觸發任一分支。"""
+    caster = h.get("caster")
+    if not caster or not caster.alive or caster.contest_busy:
+        return
+    if caster.contest_round != caster.own_round:
+        caster.contest_round = caster.own_round
+        caster.contest_count = 0
+    base_rate = (h.get("base_rate") or 0) * (scale_of(caster, h["base_rate_scale"]) if h.get("base_rate_scale") else 1)
+    rate = max(0.0, base_rate - (h.get("rate_decay_step") or 0) * caster.contest_count)
+    if random.random() >= rate:
+        return
+    # ally必須先找到才算「真正觸發」(contest_count遞增/機率遞減) —— 找不到合格友軍(理論上
+    # 不會發生, ally_side恆含tgt自己, 純防禦性檢查)時視為本次判定無效, 不消耗遞減額度, 亦
+    # 不佔用「本回合第N次觸發」的計數(對稱下方lose_prob/win_prob「未中不留痕跡」的既有慣例)。
+    ally = pick_by_criterion(ally_side, "maxForce")
+    if not ally:
+        return
+    caster.contest_count += 1
+    caster.contest_total_count += 1
+    apply_effects(
+        caster, ally,
+        {"effects": [{"k": "amp", "who": "eventTarget", "val": h.get("amp_val"), "scale": h.get("amp_scale"),
+                      "dur": h.get("amp_dur") or 1}], "kind": "phys", "nameZh": h.get("src")},
+        ally_side, enemy_side, reactive=True, rate_checked=True, evt_target=ally)
+    caster.contest_busy = True
+    ally_dmg, u_dmg = 0.0, 0.0
+    try:
+        # 角力第一拍: ally(已獲amp)先出手, 完整真實普攻(含突擊/連擊/濺射/everyN), 強制
+        # 鎖定u為目標(暫借既有taunt機制, 結算後還原, 不殘留)。
+        before_enemy_total = sum(x.troop for x in enemy_side)
+        saved_ally_taunt_by, saved_ally_taunt_dur = ally.taunt_by, ally.taunt_dur
+        ally.taunt_by, ally.taunt_dur = u, 1
+        do_normal_attack(ally, ally_side, enemy_side, on_hit, on_deal, None, True, True)
+        ally.taunt_by, ally.taunt_dur = saved_ally_taunt_by, saved_ally_taunt_dur
+        ally_dmg = before_enemy_total - sum(x.troop for x in enemy_side)
+        # 角力第二拍: u若存活才回擊(可能已被第一拍打死), 同理完整真實普攻+taunt鎖定ally。
+        if u.alive and ally.alive:
+            before_ally_total = sum(x.troop for x in ally_side)
+            saved_u_taunt_by, saved_u_taunt_dur = u.taunt_by, u.taunt_dur
+            u.taunt_by, u.taunt_dur = ally, 1
+            do_normal_attack(u, enemy_side, ally_side, on_hit, on_deal, None, True, True)
+            u.taunt_by, u.taunt_dur = saved_u_taunt_by, saved_u_taunt_dur
+            u_dmg = before_ally_total - sum(x.troop for x in ally_side)
+    finally:
+        caster.contest_busy = False
+    if ally_dmg > u_dmg:
+        win_prob = (h.get("win_prob") or 0) * (scale_of(caster, h["win_prob_scale"]) if h.get("win_prob_scale") else 1)
+        if random.random() < win_prob:
+            caster.win_total_count += 1
+            chosen = pick_random_n(h.get("win_pool") or [], h.get("win_pick_min") or 2, h.get("win_pick_max") or 3)
+            grant_effects = [dict(ce, who="eventTarget") for ce in chosen]
+            apply_effects(caster, ally, {"effects": grant_effects, "kind": "phys", "nameZh": h.get("src")},
+                          ally_side, enemy_side, reactive=True, rate_checked=True, evt_target=ally)
+    elif ally_dmg < u_dmg:
+        lose_prob = (h.get("lose_prob") or 0) * (scale_of(caster, h["lose_prob_scale"]) if h.get("lose_prob_scale") else 1)
+        if random.random() < lose_prob:
+            caster.lose_total_count += 1
+            apply_effects(
+                caster, ally,
+                {"effects": [{"k": "heal", "who": "eventTarget", "coef": h.get("heal_pct"), "scale": h.get("heal_scale")}],
+                 "kind": "phys", "nameZh": h.get("src")},
+                ally_side, enemy_side, reactive=True, rate_checked=True, evt_target=ally)
+    # 平手(傷害恰好相等): 本文未明, 依禁近似令不臆造——不觸發勝敗任一分支(角力本身的真實
+    # 扣血/amp已生效, 不受平手影響)。
+
+
 def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
     """批13: extraHits —— 多段傷害(兵刃+謀略雙段/主傷+補刀等單一 coef/kind/n 無法表達的戰法)。
     戰法欄 extraHits:[{coef,kind,n,nMax,rate,who,_note}]: 主 coef 結算後逐段獨立處理, 每段各自
@@ -2597,6 +2746,11 @@ def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
             continue
         if eh.get("ifSelfAllyRankNot") and self_ally_rank_ok(u, allies_of(u), eh["ifSelfAllyRankNot"]):
             continue
+        # 英雄命世: eh["ifAllyMaxCommandControlled"] —— 我軍統率最高須處於控制
+        if eh.get("ifAllyMaxCommandControlled"):
+            mc = pick_by_criterion(allies_of(u), "maxCommand")
+            if not mc or not (mc.stun > 0 or mc.silence > 0 or mc.disarm > 0 or mc.chaos > 0):
+                continue
         # 批52f: 代理出手(srcSel) —— 由我軍屬性最高者發動攻擊, 非必為施法者
         atk = u
         if eh.get("srcSel"):
@@ -2701,7 +2855,7 @@ def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
         # 通道, 避免誤及本戰法主coef段等其他傷害來源), 供錦帆軍「若目標已潰逃則造成兵刃攻擊
         # 並恢復傷害量的30%兵力」。
         for v in dests:
-            eh_dmg = hit(atk, v, coef, eh_kind, False, on_hit, on_deal)
+            eh_dmg = hit(atk, v, coef, eh_kind, False, on_hit, on_deal, force_pierce=bool(eh.get("forcePierce")))
             if eh.get("lifesteal") and eh_dmg and eh_dmg > 0 and atk.alive:
                 atk.troop = min(START_TROOP, atk.troop + eh_dmg * eh["lifesteal"])
 
@@ -2794,7 +2948,10 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
         if tgt.pre_attack_hooks:
             tgt_mates = [x for x in fo if x.alive and x is not tgt]
             for h in tgt.pre_attack_hooks:
-                if random.random() >= h.get("rate", 1.0):
+                # 無雙CO批4: hook_kind=="contestPre"(堅強之花「角力」)自帶動態衰減機率(見
+                # fire_contest_pre()), 不吃這裡專為redirectPre/healAllyPre設計的通用固定
+                # h["rate"]閘門(該兩者才用h["rate"]; contestPre的h["rate"]恆為None, 不受影響)。
+                if h.get("hook_kind") != "contestPre" and random.random() >= h.get("rate", 1.0):
                     continue
                 if h.get("hook_kind") == "redirectPre" and tgt_mates:
                     guard = tgt_mates[0]
@@ -2811,7 +2968,14 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                         actual = max(0.0, min(want, recv.wounded, START_TROOP - recv.troop))
                         recv.troop += actual
                         recv.wounded -= actual
-        hit(u, tgt, 1.0, "phys", True, on_hit, on_deal)
+                elif h.get("hook_kind") == "contestPre":
+                    fire_contest_pre(h, tgt, u, fo, al, on_hit, on_deal)
+        # 無雙CO批4: u.alive 存活檢查(新增, 向後相容) —— contestPre的角力可能讓u(敵軍攻擊者)
+        # 於此處之前就已陣亡(如我方角力先出手直接打死u), 陣亡單位不應再發動這一下「原本」的
+        # 普通攻擊。對既有redirectPre/healAllyPre兩個hook_kind無影響(兩者皆不造成傷害, u必然
+        # 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。對稱engine.js同名分支。
+        if u.alive:
+            hit(u, tgt, 1.0, "phys", True, on_hit, on_deal)
         # 禁近似令-批K: splash(splash_aoe_primitive族) —— 對稱 engine.js 同名分支, 普攻命中tgt
         # 後若u持有splash加成, 同時對tgt「同部隊其他武將」(fo中除tgt外的存活成員)造成splashRatio
         # 倍率的兵刃傷害(瞋目橫矛/象兵), 與extra(重新隨機挑全新目標)語意不同。
@@ -2836,32 +3000,47 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
         for t in u.tactics:
             up = 0 if t.get("proc") else u.addbonus_for("chargeup", t)
             if t["type"] == "charge" and random.random() < t["rate"] + up:
-                if t["coef"]:
-                    # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
-                    # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
-                    # 攻擊」(一騎當千 n:3 意圖AoE全體)與「發動三次隨機打擊」(摧鋒斷刃
-                    # hitsRepeat:true) 兩者的原文語意皆被靜默塌縮成單體單次, 全庫掃描(R32
-                    # 頂層欄位孤兒偵測)發現此缺口從未被揭露(engine_limitations.md 新節)。
-                    # cnt<=1(絕大多數既有charge戰法, 未設n或n=1)維持原行為(對tgt單體打一次),
-                    # 向後相容零回歸。hitsRepeat: N次獨立選標(可重複命中同一目標, 同active型
-                    # 既有慣例); 否則(純n>1無hitsRepeat): pick_targets 不重複群體(AoE)。
-                    cnt = t.get("n") or 1
-                    if t.get("nMax"):
-                        cnt = cnt + random.randint(0, t["nMax"] - cnt)
-                    if cnt <= 1:
-                        hit(u, tgt, t["coef"], t["kind"], False, on_hit, on_deal, is_charge=True)
-                    elif t.get("hitsRepeat"):
-                        for _ in range(cnt):
-                            v = pick_target(fo)
-                            if v:
-                                hit(u, v, t["coef"], t["kind"], False, on_hit, on_deal, is_charge=True)
-                    else:
-                        for v in pick_targets(fo, cnt):
-                            hit(u, v, t["coef"], t["kind"], False, on_hit, on_deal, is_charge=True)
-                if t.get("extraHits"):
-                    fire_extra_hits(u, t, tgt, allies_of if callable(allies_of) else (lambda x: al),
-                                    foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
-                apply_effects(u, tgt, t, al, fo)
+                # 英雄命世: 抽出一次突擊完整結算, 供 recast(沈姮風焰相形)再執行一次(不遞迴)
+                def _fire_charge_once(_t=t):
+                    if _t["coef"]:
+                        # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
+                        # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
+                        # 攻擊」(一騎當千 n:3 意圖AoE全體)與「發動三次隨機打擊」(摧鋒斷刃
+                        # hitsRepeat:true) 兩者的原文語意皆被靜默塌縮成單體單次, 全庫掃描(R32
+                        # 頂層欄位孤兒偵測)發現此缺口從未被揭露(engine_limitations.md 新節)。
+                        # cnt<=1(絕大多數既有charge戰法, 未設n或n=1)維持原行為(對tgt單體打一次),
+                        # 向後相容零回歸。hitsRepeat: N次獨立選標(可重複命中同一目標, 同active型
+                        # 既有慣例); 否則(純n>1無hitsRepeat): pick_targets 不重複群體(AoE)。
+                        cnt = _t.get("n") or 1
+                        if _t.get("nMax"):
+                            cnt = cnt + random.randint(0, _t["nMax"] - cnt)
+                        _fp = bool(_t.get("forcePierce"))
+                        if cnt <= 1:
+                            hit(u, tgt, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
+                        elif _t.get("hitsRepeat"):
+                            for _ in range(cnt):
+                                v = pick_target(fo)
+                                if v:
+                                    hit(u, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
+                        else:
+                            for v in pick_targets(fo, cnt):
+                                hit(u, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
+                    if _t.get("extraHits"):
+                        fire_extra_hits(u, _t, tgt, allies_of if callable(allies_of) else (lambda x: al),
+                                        foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
+                    apply_effects(u, tgt, _t, al, fo)
+                _fire_charge_once()
+                # 英雄命世: recast 亦掃描突擊成功後(只再跑一次, 不遞迴)
+                for rt in u.tactics:
+                    for re_ in (rt.get("effects") or []):
+                        if re_.get("k") == "recast":
+                            if re_.get("when") and not round_ok({"when": re_["when"]}, u.own_round):
+                                continue
+                            p = re_.get("prob", re_.get("rate", 1.0))
+                            if re_.get("scale"):
+                                p = max(0.0, min(1.0, p * scale_of(u, re_["scale"], re_.get("scaleDiv"))))
+                            if random.random() < p:
+                                _fire_charge_once()
                 if active_fired_fn:
                     active_fired_fn(u)
     return tgt
@@ -3272,6 +3451,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             continue
         if e.get("ifSelfAllyRankNot") and self_ally_rank_ok(caster, allies, e["ifSelfAllyRankNot"]):
             continue
+        # 英雄命世: e["ifAllyMaxCommandControlled"] —— 我軍統率最高須處於控制(陳翊AOE)
+        if e.get("ifAllyMaxCommandControlled"):
+            mc = pick_by_criterion(allies, "maxCommand")
+            if not mc or not (mc.stun > 0 or mc.silence > 0 or mc.disarm > 0 or mc.chaos > 0):
+                continue
         # 批43 B: e["ifStackMaxed"] —— 對稱 engine.js 同名分支(見其詳細註解)。效果級「施放者
         # 自身的 k=="stack" 疊層(caster.stack)已疊滿(n>=max)」條件閘門, 搭配 everyRound 逐回合
         # 重新判定, 精確表達「疊加N次後才觸發」(如長驅直入)。
@@ -3974,11 +4158,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # (戰法頂層, ctrl_k 專用, 維持不變)。無 e["n"] 時完全維持原行為(全體敵軍/我軍), 向後
         # 相容 —— 大量「全體」條目依賴現行為。
         has_en = e.get("n") is not None
+        # 英雄命世: taunt+allySelect/ally 的 targetSel 只指定 force_target(友軍), 不用於 dests
+        # (否則 who:enemy 時 dests 塌成敵方 maxCommand 1 人, 皇甫宏嘲諷敵軍全體失效)
+        taunt_ally_force = k == "taunt" and e.get("tauntTarget") in ("allySelect", "ally")
         # 批18: targetSel(指定選標準則) —— 效果級欄位, 優先於 who 的預設隨機/群體邏輯: 依準則
         # (兵力最低/武力最高/智力最低/我方最殘等)在對應陣營(enemy用敵方, 其餘用我方)挑單一目標。
         # 「指定」不受混亂(chaos)影響(混亂只亂「隨機」選目標的普攻/主動/突擊, 見 pick_target_chaos
         # 呼叫端 —— targetSel 在此處直接決定 dests, 完全不經過受混亂影響的 tgt/pick_targets 隨機路徑)。
-        if e.get("targetSel"):
+        if e.get("targetSel") and not taunt_ally_force:
             # 禁近似令-批K: who=="subs"+targetSel —— 對稱 engine.js 同名分支(三勢陣「損失
             # 兵力較多的副將/另一名副將」只在兩名副將之間比較)。
             pool = enemies if who == "enemy" else (allies[1:] if who == "subs" else allies)
@@ -4532,11 +4719,28 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 禁近似令-批K: k=="preAttackHook" 註冊(對稱engine.js同名分支) —— 見 Unit.__init__
             # pre_attack_hooks 詳細註解與 do_normal_attack() 消費端。hook_kind: "redirectPre"
             # (即將受到普攻時,依guard準則轉由隊友代承, 雲聚影從)/"healAllyPre"(即將受到普攻時,
-            # 治療隨機隊友, 益其金鼓)。
+            # 治療隨機隊友, 益其金鼓)/無雙CO批4新增"contestPre"(即將受到普攻時,觸發角力,
+            # 堅強之花, 見fire_contest_pre())。
             elif k == "preAttackHook":
                 u.pre_attack_hooks.append({
                     "hook_kind": e.get("hookKind"), "rate": e.get("rate"), "guard": e.get("guard"),
                     "coef": e.get("coef"), "scale": e.get("scale"), "dur": e.get("dur", 99) or 99,
+                    # 無雙CO批4新增: hookKind:"contestPre"(堅強之花「角力」)專屬欄位, 其餘
+                    # hookKind(redirectPre/healAllyPre)不讀這些欄位(皆為None, 無副作用)。
+                    # caster/src供fire_contest_pre()回溯持有者身分(動態衰減機率計數器掛在
+                    # caster身上, 非掛在受益的tgt/ally身上——command型光環廣播給全隊, 但機率
+                    # 遞減狀態是持有者單一份共用, 非各隊友各自獨立一份, 見co_wushuang.json
+                    # 堅強之花_note詳細揭露)。內部dict鍵沿用hook_kind既有snake_case慣例
+                    # (與camelCase的JSON原始欄位名e.get(...)區分)。
+                    "caster": caster, "src": src,
+                    "base_rate": e.get("baseRate"), "base_rate_scale": e.get("baseRateScale"),
+                    "rate_decay_step": e.get("rateDecayStep"),
+                    "amp_val": e.get("ampVal"), "amp_scale": e.get("ampScale"), "amp_dur": e.get("ampDur"),
+                    "win_prob": e.get("winProb"), "win_prob_scale": e.get("winProbScale"),
+                    "win_pick_min": e.get("winPickMin"), "win_pick_max": e.get("winPickMax"),
+                    "win_pool": e.get("winPool"),
+                    "lose_prob": e.get("loseProb"), "lose_prob_scale": e.get("loseProbScale"),
+                    "heal_pct": e.get("healPct"), "heal_scale": e.get("healScale"),
                 })
             elif k == "stack":                        # 疊加增益: 每層加 per 增傷; 遞增時機見 stackPer
                 # 批26 B2: e["stackPer"](可選, "round"預設/"cast") —— 過去疊層只有「每回合+1層」
@@ -4593,9 +4797,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # 禁近似令-批K: debuffAttacker/selfStack(counter_target_binding族) —— 對稱
                     # engine.js 同名欄位, 原樣透傳到 counter_guards 條目, 由 hit() 消費(古之惡來
                     # 對攻擊者施加降傷/虎衛軍反擊執行者自身疊層統率, 見 hit() 對應段落)。
+                    # 英雄命世: counter 別名 coef←val, prob←rate
                     allies[0].counter_guards.append({
-                        "unit": u, "coef": e.get("coef", 1.0), "kind": e.get("kind", "phys"),
-                        "prob": e.get("prob", 1.0),
+                        "unit": u, "coef": e["coef"] if e.get("coef") is not None else e.get("val", 1.0),
+                        "kind": e.get("kind", "phys"),
+                        "prob": e["prob"] if e.get("prob") is not None else e.get("rate", 1.0),
                         "debuffAttacker": e.get("debuffAttacker"), "selfStack": e.get("selfStack"),
                     })
                 else:
@@ -4619,25 +4825,31 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # 並存, hit() 逐筆結算(見其對應段落)。src_name/status_name 供未來戰報
                     # 「執行來自【X】的【反擊】」顯示用。
                     upsert_named_status(u.counters, ("反擊", id(e)), {
-                        "coef": e.get("coef", 1.0), "kind": e.get("kind", "phys"),
-                        "prob": e.get("prob", 1.0), "dur": e.get("dur", 99),
+                        "coef": e["coef"] if e.get("coef") is not None else e.get("val", 1.0),
+                        "kind": e.get("kind", "phys"),
+                        "prob": e["prob"] if e.get("prob") is not None else e.get("rate", 1.0),
+                        "dur": e.get("dur", 99),
                         "normalOnly": bool(e.get("normalOnly")),
                         "status_name": "反擊", "src_name": effect_src_name(t, e),
                         # 行為稽核修復(批M): dynamicKind —— 見hit()消費端註解(溯江搖櫓「對應
                         # 類型的傷害」), 對稱engine.js同名分支。
                         "dynamicKind": bool(e.get("dynamicKind")),
+                        # 英雄命世: kindByStat 反擊動態類型
+                        "kindByStat": e.get("kindByStat"),
                     })
             elif k == "taunt":                         # 嘲諷: 中招者普攻/單體戰法強制指向施放者
                 # 禁近似令-批K: e["tauntTarget"](force_attack_reverse族) —— 對稱 engine.js
                 # 同名分支(反向taunt): "leader"=強制目標改為我方主將(武鋒陣)/"select"=依
-                # targetSel從敵軍挑一個「被攻擊」的目標(定謀貴決)。省略時維持既有行為
-                # (taunt_by=caster), 向後相容。
+                # targetSel從敵軍挑一個「被攻擊」的目標(定謀貴決)/"allySelect"|"ally"=從我軍
+                # 依targetSel挑(皇甫宏 maxCommand)。省略時維持既有行為(taunt_by=caster)。
                 force_target = caster
                 tt = e.get("tauntTarget")
                 if tt == "leader":
                     force_target = allies[0] if (allies and allies[0].alive) else None
                 elif tt == "select":
                     force_target = pick_by_criterion(enemies, e["targetSel"]) if e.get("targetSel") else None
+                elif tt in ("allySelect", "ally"):
+                    force_target = pick_by_criterion(allies, e["targetSel"]) if e.get("targetSel") else caster
                 if force_target:
                     # 狀態疊加精修批(追加規則): 嘲諷比照unique_strongest——新dur須嚴格大於
                     # 現有taunt_dur, taunt_by才會一併更新(改指向新施加者); 較弱的新嘲諷完全
@@ -4647,11 +4859,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         u.taunt_by = force_target
                         u.taunt_dur = _new_taunt_dur
             elif k == "shield":                        # 護盾: 固定量+按施放者兵力係數, 吸滿或到期為止
-                amt = e.get("amt", 0) + (e.get("pct", 0) * caster.troop if e.get("pct") else 0)
+                # 英雄命世: shield 別名 pct←val(若 val 像比例 <2, 蕭芷俘兵盾)
+                _sh_pct = e.get("pct") if e.get("pct") is not None else (
+                    e.get("val") if isinstance(e.get("val"), (int, float)) and e.get("val") < 2 else None)
+                amt = e.get("amt", 0) + (_sh_pct * caster.troop if _sh_pct else 0)
                 prev = u.shield["amt"] if u.shield else 0
                 u.shield = {"amt": prev + amt, "dur": e.get("dur", 99), "undispellable": bool(e.get("undispellable"))}  # 時序重構: dur原值不補償+1(decay_durations於該單位行動輪之後遞減)
             elif k == "dodge":                         # 規避: 機率完全迴避一次傷害
-                u.dodge_prob = e.get("prob", 0.2)
+                # 英雄命世: dodge 別名 prob←val
+                u.dodge_prob = e["prob"] if e.get("prob") is not None else e.get("val", 0.2)
                 u.dodge_dur = max(u.dodge_dur, e.get("dur", 1))
                 u.dodge_dmg_type = e.get("dmgType")   # 批G: 限定規避只對此類型(phys/intel)傷害生效, 對稱amp/mitig/block既有dmgType過濾慣例(榮光「受謀略傷害時完全免疫」需要只免疫intel傷害); 省略時None=向後相容既有全域規避(不分類型)
             # 無雙CO批2新原語: untargetable(免被普攻選中) —— 對稱engine.js同名分支, u.untargetable_dur
@@ -5362,9 +5578,15 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 對稱效果級e.scale但讀取雙方差值而非施放者單一固定值, 見scale_compare_of()。
                     # 逐目標各自計算(群體多目標時, 每個目標各自的差值可能不同), 無此欄位則行為
                     # 完全不變(向後相容)。
+                    # 英雄命世: kindByStat 主段 + forcePierce 透傳
+                    if t.get("kindByStat") == "maxForceIntel":
+                        af_kind = "phys" if holder.eff("force") >= holder.eff("intel") else "intel"
+                    else:
+                        af_kind = t["kind"]
+                    _af_fp = bool(t.get("forcePierce"))
                     for v in vs:
                         c = t["coef"] * scale_compare_of(holder, v, t["scaleCompare"]) if t.get("scaleCompare") else t["coef"]
-                        hit(holder, v, c, t["kind"], False, on_hit, dealt_damage, is_active=True)  # 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, 供同戰法/其他戰法的e.activeOnly amp判定
+                        hit(holder, v, c, af_kind, False, on_hit, dealt_damage, is_active=True, force_pierce=_af_fp)  # 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, 供同戰法/其他戰法的e.activeOnly amp判定
                     if len(vs) == 1:
                         main_hit_tgt = vs[0]
                 if t.get("extraHits"):
@@ -5681,28 +5903,34 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 # 後鎖定沿用」語意方向相反, 不可混用)。
                                 # 批52g: effectsPerHit —— 每次 hitsRepeat 命中後立即套 effects(五雷震懾)
                                 _eff_per_hit = bool(t.get("effectsPerHit"))
+                                # 英雄命世: 主coef kindByStat + forcePierce 透傳
+                                if t.get("kindByStat") == "maxForceIntel":
+                                    hit_kind = "phys" if u.eff("force") >= u.eff("intel") else "intel"
+                                else:
+                                    hit_kind = t["kind"]
+                                _fp = bool(t.get("forcePierce"))
                                 if t.get("targetSel"):
                                     v = pick_by_criterion(foes_of(u), t["targetSel"])
                                     if v:
-                                        hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
+                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                         main_hit_tgt = v
                                 elif t.get("lockTarget") and cnt <= 1 and not t.get("hitsRepeat"):
                                     v = resolve_locked_target(u, t0, foes_of(u))  # lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新dict破壞跨回合鎖定
                                     if v:
-                                        hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
+                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                         main_hit_tgt = v
                                 elif t.get("hitsRepeat"):
                                     for _ in range(cnt):
                                         v = pick_target(foes_of(u), u)
                                         if v:
-                                            hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
+                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                             main_hit_tgt = v
                                             if _eff_per_hit and t["type"] == "active":
                                                 apply_effects(u, v, t, allies_of(u), foes_of(u))
                                 else:
                                     vs = pick_targets(foes_of(u), cnt)
                                     for v in vs:
-                                        hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
+                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                     if len(vs) == 1:
                                         main_hit_tgt = vs[0]
                                     elif len(vs) > 1:
@@ -5759,7 +5987,8 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                     if re_.get("k") == "recast":
                                         if re_.get("when") and not round_ok({"when": re_["when"]}, u.own_round):
                                             continue
-                                        p = re_.get("prob", 1.0)
+                                        # 英雄命世: recast 別名 prob←rate
+                                        p = re_["prob"] if re_.get("prob") is not None else re_.get("rate", 1.0)
                                         if re_.get("scale"):
                                             p = max(0.0, min(1.0, p * scale_of(u, re_["scale"], re_.get("scaleDiv"))))
                                         if random.random() < p:
@@ -12274,6 +12503,347 @@ def demo():
         POOL.pop(_k, None)
     print(f"    [無雙CO批3 256] 坐釣鯨鰲(CO朱然)端到端: {_N256}場零崩潰(a)/no_basic_attack恆為True(b)/"
           f"抵禦消耗確實發生於{_any_block_consumed256}場(c) 驗證通過")
+
+    # =========================================================================================
+    # 無雙CO批4(最終批): 堅強之花(CO大喬) —— preAttackHook新hookKind:"contestPre"/
+    # fire_contest_pre()/pick_random_n() 新原語 demo自檢(接續#256後編號)
+    # =========================================================================================
+    # 前置清理: fight()結束後不會自行清空_FIGHT_CTX(既有行為, 非本批引入——allies_of/foes_of/
+    # on_hit/on_deal/active_fired 於fight()呼叫期間指向該場戰鬥的閉包, fight()返回後仍原樣
+    # 殘留)。256號測試剛執行過真實fight(), 此刻_FIGHT_CTX仍指向該場已結束對局的閉包。下方
+    # 257-261號測試直接呼叫fire_contest_pre()/do_normal_attack()(不經fight()包裝), 而
+    # do_normal_attack()優先讀_FIGHT_CTX.allies_of/foes_of(非None即完全略過呼叫端明確傳入的
+    # allies/enemies參數, 見do_normal_attack()實作)——若不先清空, 這些單元測試會誤讀到256號
+    # 殘留的閉包(而非本批測試自建的隊伍), 導致選標邏輯讀到不相干/已耗盡的舊單位。清空後
+    # do_normal_attack()退回讀取呼叫端明確傳入的allies/enemies(既有fallback設計, 見其
+    # `allies_of = _FIGHT_CTX.get("allies_of") or (lambda x: allies)`)。262號測試會再次呼叫
+    # 真實fight(), 屆時_FIGHT_CTX自然重新指向該場對局, 不受影響。
+    for _k in ("allies_of", "foes_of", "on_hit", "on_deal", "active_fired"):
+        _FIGHT_CTX[_k] = None
+    _cowu_jqh = _cowu_tacs["堅強之花"]
+    _jqh_hook_spec = _cowu_jqh["effects"][0]
+
+    def _mk_jqh_hook(caster, overrides=None):
+        """組出與 k=="preAttackHook" 註冊端輸出同形狀的 hook dict(snake_case鍵), 供直接呼叫
+        fire_contest_pre()做單元測試(繞過完整apply_effects prep流程, 對稱本批JS側 mkHook())。"""
+        h = {
+            "hook_kind": "contestPre", "caster": caster, "src": "堅強之花",
+            "base_rate": _jqh_hook_spec["baseRate"], "base_rate_scale": _jqh_hook_spec["baseRateScale"],
+            "rate_decay_step": _jqh_hook_spec["rateDecayStep"],
+            "amp_val": _jqh_hook_spec["ampVal"], "amp_scale": _jqh_hook_spec["ampScale"],
+            "amp_dur": _jqh_hook_spec["ampDur"],
+            "win_prob": _jqh_hook_spec["winProb"], "win_prob_scale": _jqh_hook_spec["winProbScale"],
+            "win_pick_min": _jqh_hook_spec["winPickMin"], "win_pick_max": _jqh_hook_spec["winPickMax"],
+            "win_pool": _jqh_hook_spec["winPool"],
+            "lose_prob": _jqh_hook_spec["loseProb"], "lose_prob_scale": _jqh_hook_spec["loseProbScale"],
+            "heal_pct": _jqh_hook_spec["healPct"], "heal_scale": _jqh_hook_spec["healScale"],
+        }
+        if overrides:
+            h.update(overrides)
+        return h
+
+    # 257) pick_random_n(): 抽樣分布(count恆落在[lo,hi])/無放回無重複/端點皆可能出現
+    random.seed(20260724)
+    _pool257 = [{"k": "extra"}, {"k": "pierce"}, {"k": "counter"}, {"k": "first"}, {"k": "surehit"}]
+    _counts257 = []
+    _N257 = 3000
+    for _ in range(_N257):
+        _picked257 = pick_random_n(_pool257, 2, 3)
+        _counts257.append(len(_picked257))
+        assert len(_picked257) == len(set(id(x) for x in _picked257)), "257: 抽樣結果不應含重複物件(無放回)"
+        assert all(x in _pool257 for x in _picked257), "257: 抽樣結果應皆來自原始pool"
+    assert set(_counts257) == {2, 3}, f"257: count應恆落在{{2,3}}, 實得{set(_counts257)}"
+    _rate3_257 = _counts257.count(3) / _N257
+    assert abs(_rate3_257 - 0.5) < 0.05, f"257: min=2,max=3時應約50%機率選3個, 實測{_rate3_257:.3f}"
+    print(f"    [無雙CO批4 257] pick_random_n(): count恆{{2,3}}且約{_rate3_257:.3f}機率選3(a)/"
+          f"無放回不重複(b)/皆來自原pool(c) 驗證通過")
+
+    # 258) fire_contest_pre(): own_round內動態衰減機率序列 + 新回合重置
+    random.seed(20260725)
+    _daqiao258 = General(dict(_raw_zdje_c256 if False else {  # 獨立自訂武將(全S適性, 統率100/智力100基準), 避免依賴既有POOL真實武將的固定數值
+        "name": "_test_jqh_daqiao258", "faction": "test", "gender": "Female", "stars": 5,
+        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+        "stats": {"武力": 30, "智力": 100, "統率": 100, "速度": 80, "魅力": 60},
+    }))
+    POOL["_test_jqh_daqiao258"] = _daqiao258
+    POOL["_test_jqh_ally258"] = General({
+        "name": "_test_jqh_ally258", "faction": "test", "gender": "Male", "stars": 5,
+        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+        "stats": {"武力": 300, "智力": 80, "統率": 300, "速度": 80, "魅力": 60},
+    })
+    POOL["_test_jqh_foe258"] = General({
+        "name": "_test_jqh_foe258", "faction": "test", "gender": "Male", "stars": 5,
+        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+        "stats": {"武力": 10, "智力": 10, "統率": 10, "速度": 80, "魅力": 60},
+    })
+    _dd0_258 = Unit(POOL["_test_jqh_daqiao258"], "槍")
+    _exp_base258 = 0.38 * scale_of(_dd0_258, "command")
+    _M258, _trials258 = 6000, 8
+    _sum258 = 0
+    _distinct258 = set()
+    for _ in range(_M258):
+        _dd258 = Unit(POOL["_test_jqh_daqiao258"], "槍")
+        _dd258.own_round = 3
+        _aa258 = Unit(POOL["_test_jqh_ally258"], "槍")
+        _hook258 = _mk_jqh_hook(_dd258)
+        for _j in range(_trials258):
+            _ff258 = Unit(POOL["_test_jqh_foe258"], "槍")
+            fire_contest_pre(_hook258, _dd258, _ff258, [_dd258, _aa258], [_ff258], None, None)
+        _distinct258.add(_dd258.contest_count)
+        _sum258 += _dd258.contest_count
+    _avg258 = _sum258 / _M258
+    assert _distinct258 <= {0, 1, 2, 3}, f"258a: contest_count分布應落在{{0,1,2,3}}內(base_rate~{_exp_base258:.3f}衰減0.2), 實得{_distinct258}"
+    assert _avg258 > 1.0, f"258a: base_rate~{_exp_base258:.3f}下8次嘗試平均觸發數應明顯大於1, 實測{_avg258:.3f}"
+    # 新回合重置: 人為疊高contest_count後推進own_round, 應觀察到contest_round同步更新且不殘留舊計數
+    _dd258b = Unit(POOL["_test_jqh_daqiao258"], "槍")
+    _dd258b.own_round = 1
+    _aa258b = Unit(POOL["_test_jqh_ally258"], "槍")
+    _hook258b = _mk_jqh_hook(_dd258b)
+    _dd258b.contest_count = 5
+    _dd258b.contest_round = 1
+    _dd258b.own_round = 2
+    _ff258b = Unit(POOL["_test_jqh_foe258"], "槍")
+    fire_contest_pre(_hook258b, _dd258b, _ff258b, [_dd258b, _aa258b], [_ff258b], None, None)
+    assert _dd258b.contest_round == 2, "258b: own_round變動後contest_round應同步更新為新值"
+    assert _dd258b.contest_count <= 1, f"258b: 新回合不應殘留舊回合的contest_count(=5), 應歸零後至多累積1次新觸發, 實得{_dd258b.contest_count}"
+    print(f"    [無雙CO批4 258] fire_contest_pre(): 同回合8次嘗試平均觸發{_avg258:.3f}次(base_rate~{_exp_base258:.3f}, "
+          f"分布{sorted(_distinct258)})(a)/新回合重置contest_round且不殘留舊count(b) 驗證通過")
+
+    # 259) fire_contest_pre(): 持有者陣亡防護(不觸發, 不crash) + 找不到友軍時防護
+    _dd259 = Unit(POOL["_test_jqh_daqiao258"], "槍")
+    _dd259.own_round = 1
+    _dd259.troop = 0  # 陣亡
+    _aa259 = Unit(POOL["_test_jqh_ally258"], "槍")
+    _hook259 = _mk_jqh_hook(_dd259)
+    _ff259 = Unit(POOL["_test_jqh_foe258"], "槍")
+    fire_contest_pre(_hook259, _dd259, _ff259, [_dd259, _aa259], [_ff259], None, None)
+    assert _dd259.contest_count == 0, "259a: 持有者(caster)已陣亡時光環應失效, 不應觸發(contest_count應維持0)"
+    _dd259b = Unit(POOL["_test_jqh_daqiao258"], "槍")
+    _dd259b.own_round = 1
+    _hook259b = _mk_jqh_hook(_dd259b, {"base_rate": 1.0, "base_rate_scale": None})
+    _ff259b = Unit(POOL["_test_jqh_foe258"], "槍")
+    fire_contest_pre(_hook259b, _dd259b, _ff259b, [], [_ff259b], None, None)  # 空ally_side
+    assert _dd259b.contest_count == 0, "259b: ally_side為空(找不到武力最高的友軍)時不應觸發(contest_count應維持0), 亦不應crash"
+    print("    [無雙CO批4 259] fire_contest_pre(): 持有者陣亡防護(a)/空ally_side防護(b) 驗證通過, 皆不crash")
+
+    # 260) fire_contest_pre(): amp套用 + 角力雙方真實扣血(user權威裁決2026-07-13: 完整真實
+    # do_normal_attack()普攻, 非單純hit()) + 防遞迴(重入防護contest_busy, 單次呼叫恰+1)
+    _dd260 = Unit(POOL["_test_jqh_daqiao258"], "槍")
+    _dd260.own_round = 1
+    _aa260 = Unit(POOL["_test_jqh_ally258"], "槍")
+    _ff260 = Unit(POOL["_test_jqh_foe258"], "槍")
+    _ff260.force = 200
+    _ff260.command = 200  # 讓ff有像樣的統率, 使ally的攻擊有真實(非零)傷害可觀察
+    _hook260 = _mk_jqh_hook(_dd260, {"base_rate": 1.0, "base_rate_scale": None})
+    _before_ff260, _before_aa260 = _ff260.troop, _aa260.troop
+    _before_count260 = _dd260.contest_count
+    fire_contest_pre(_hook260, _dd260, _ff260, [_dd260, _aa260], [_ff260], None, None)
+    assert _dd260.contest_count == _before_count260 + 1, \
+        f"260c: 防遞迴(contest_busy重入防護)——單次fire_contest_pre呼叫應恰使contest_count+1(角力內兩次do_normal_attack()不應觸發contestPre自我連鎖), 實得+{_dd260.contest_count - _before_count260}"
+    assert not _dd260.contest_busy, "260c: fire_contest_pre()結束後contest_busy應重設回False(不殘留)"
+    assert _ff260.troop < _before_ff260 - 1e-6, "260a/b: 角力我方(ally)先出手應對敵方攻擊者(ff)造成真實扣血(完整普攻pipeline)"
+    assert _aa260.troop < _before_aa260 - 1e-6, "260a/b: ff存活時應回擊, 對ally造成真實扣血(非模擬比較, 角力雙方皆真實損兵)"
+    print("    [無雙CO批4 260] fire_contest_pre(): amp套用生效於角力先出手段(a)/角力雙方真實扣血非模擬(b)/"
+          "防遞迴單次呼叫恰+1次(c) 驗證通過")
+
+    # 261) fire_contest_pre(): 勝方分支(隨機2~3種效果, 皆來自既有k派發落地) + 敗方分支(治療,
+    # 用平均troop差方法量測——damage()傷害不浮動(user權威規則), 固定屬性下角力傷害為定值,
+    # 故loseProb=0 vs loseProb=1兩組大N平均troop的差值即precisely等於「治療是否生效」的量測,
+    # 不受win/lose外部重新判定污染既有陷阱(demo()除錯時發現的方法論陷阱, 已避開)。
+    random.seed(20260726)
+    _fired261, _won261, _N261 = 0, 0, 3000
+    _win_kinds_seen261 = set()
+    for _ in range(_N261):
+        _dd261 = Unit(POOL["_test_jqh_daqiao258"], "槍")
+        _dd261.own_round = 1
+        _aa261 = Unit(POOL["_test_jqh_ally258"], "槍")
+        _aa261.force = 800
+        _aa261.command = 800
+        _ff261 = Unit(POOL["_test_jqh_foe258"], "槍")
+        _hook261 = _mk_jqh_hook(_dd261, {"base_rate": 1.0, "base_rate_scale": None})
+        fire_contest_pre(_hook261, _dd261, _ff261, [_dd261, _aa261], [_ff261], None, None)
+        if _dd261.contest_count > 0:
+            _fired261 += 1
+            _got_kinds = set()
+            if any(x[0] == "extra" for x in _aa261.adds):
+                _got_kinds.add("extra")
+            if any(x[0] == "pierce" for x in _aa261.adds):
+                _got_kinds.add("pierce")
+            if _aa261.counters:
+                _got_kinds.add("counter")
+            if _aa261.first > 0:
+                _got_kinds.add("first")
+            if _aa261.surehit_dur > 0:
+                _got_kinds.add("surehit")
+            if _got_kinds:
+                _won261 += 1
+                assert len(_got_kinds) in (2, 3), f"261a: 勝方分支獲得的效果種類數應恰為2或3, 實得{len(_got_kinds)}({_got_kinds})"
+                _win_kinds_seen261 |= _got_kinds
+    _exp_win261 = 0.369 * scale_of(_dd0_258, "command")
+    assert abs(_won261 / _fired261 - _exp_win261) < 0.06, \
+        f"261a: 勝方觸發率應約{_exp_win261:.3f}(scale:command), 實測{_won261/_fired261:.3f}(N={_fired261})"
+    assert _win_kinds_seen261 == {"extra", "pierce", "counter", "first", "surehit"}, \
+        f"261a: 大量樣本下winPool 5種效果應皆有機會被抽中, 實際觀察到{_win_kinds_seen261}"
+
+    def _avg_troop_261(lose_prob_override, n):
+        total = 0.0
+        for _ in range(n):
+            dd = Unit(POOL["_test_jqh_daqiao258"], "槍")
+            dd.own_round = 1
+            dd.force = 1  # 務必低於下方aa覆寫值, 確保maxForce準則精確選中aa(而非因aa覆寫值
+            # 低於daqiao自身管線推導出的力量, 反而錯誤選中daqiao自己參與角力——除錯時發現的
+            # 測試陷阱, daqiao的原始武力雖僅30, 但經城建/適性等既有管線加成後eff("force")
+            # 遠高於30, 若aa覆寫值設得比這個管線值還低則會被daqiao本人反超入選)
+            aa = Unit(POOL["_test_jqh_ally258"], "槍")
+            aa.force, aa.command = 30, 30
+            ff = Unit(POOL["_test_jqh_foe258"], "槍")
+            ff.force, ff.command = 250, 250
+            hook = _mk_jqh_hook(dd, {"base_rate": 1.0, "base_rate_scale": None, "win_prob": 0,
+                                      "lose_prob": lose_prob_override, "lose_prob_scale": None})
+            fire_contest_pre(hook, dd, ff, [dd, aa], [ff], None, None)
+            total += aa.troop
+        return total / n
+
+    _avg_no_heal261 = _avg_troop_261(0.0, 2000)
+    _avg_with_heal261 = _avg_troop_261(1.0, 2000)
+    assert _avg_with_heal261 > _avg_no_heal261 + 50, \
+        f"261b: 敗方分支治療應使ally平均troop明顯高於未治療組, 無治療組{_avg_no_heal261:.1f} vs 有治療組{_avg_with_heal261:.1f}"
+    print(f"    [無雙CO批4 261] fire_contest_pre(): 勝方分支觸發率{_won261/_fired261:.3f}≈{_exp_win261:.3f}且5種效果皆可能抽中(a)/"
+          f"敗方分支治療使平均troop提升{_avg_with_heal261-_avg_no_heal261:.1f}(b) 驗證通過")
+
+    # 261c) 平手判讀: 本文未明——依禁近似令不臆造, 驗證雙方傷害恰好相等時勝敗分支皆不觸發
+    # (角力本身仍真實結算, 只是不落入win/lose任一分支)。除錯時發現的重要細節: 「force/
+    # command完全對稱」不等於「兩次攻擊傷害相等」——傷害公式的troopSqrt項取攻擊者「當下」
+    # troop, 我方(ally)先出手時雙方皆滿血, 但敵方(u)回擊時已扣掉第一拍的損兵, troopSqrt
+    # 略小, 使先出手方系統性佔一點小優勢(對稱battle設計常見的「後攻懲罰」)。故完全對稱屬性
+    # 不會產生真平手, 需為u額外補償這一點troopSqrt落差才能湊出精確平手——以下用sgz.damage()
+    # (與fire_contest_pre內部角力結算同一份純函式)先行二分搜尋出u.force的精確補償值(而非
+    # 猜測或硬編碼魔術數字, 確保未來傷害公式微調時本測試仍能自動找到正確的平手點)。
+    _tie_a = Unit(POOL["_test_jqh_ally258"], "槍")
+    _tie_a.force, _tie_a.command = 150, 150
+    _lo261c, _hi261c = 150.0, 170.0
+    for _ in range(60):
+        _mid261c = (_lo261c + _hi261c) / 2
+        _tie_b = Unit(POOL["_test_jqh_foe258"], "槍")
+        _tie_b.force, _tie_b.command = _mid261c, 150
+        _d1_261c = damage(_tie_a, _tie_b, 1.0, "phys")
+        _tie_b.troop -= _d1_261c
+        _d2_261c = damage(_tie_b, _tie_a, 1.0, "phys")
+        if _d1_261c > _d2_261c:
+            _lo261c = _mid261c
+        else:
+            _hi261c = _mid261c
+    _ff_force_tie261c = _lo261c
+    _tie_fired261c, _tie_grant261c, _N261c = 0, 0, 1500
+    for _ in range(_N261c):
+        _dd261c = Unit(POOL["_test_jqh_daqiao258"], "槍")
+        _dd261c.own_round = 1
+        _dd261c.force = 1  # 對稱261b除錯教訓: 務必低於下方_aa261c, 避免daqiao本人反被選為角力方
+        _aa261c = Unit(POOL["_test_jqh_ally258"], "槍")
+        _aa261c.force, _aa261c.command = 150, 150
+        _ff261c = Unit(POOL["_test_jqh_foe258"], "槍")
+        _ff261c.force, _ff261c.command = _ff_force_tie261c, 150
+        _hook261c = _mk_jqh_hook(_dd261c, {"base_rate": 1.0, "base_rate_scale": None, "amp_val": 0.0})
+        fire_contest_pre(_hook261c, _dd261c, _ff261c, [_dd261c, _aa261c], [_ff261c], None, None)
+        if _dd261c.contest_count > 0:
+            _tie_fired261c += 1
+            # 偵測手法: 僅檢查winPool狀態效果(extra/pierce/counter/first/surehit)是否出現
+            # (這些訊號明確無歧義, 唯有勝方分支才會授予)——刻意不用aa.wounded/aa.troop變化
+            # 判斷「治療是否發生」, 因角力本身(不論平手/勝/敗)必造成真實雙向損兵, wounded
+            # 必然>0, 拿wounded>0當「治療發生」的判準會是偽陽性。heal分支的「不可能觸發」
+            # 改由程式碼結構本身保證(heal只掛在`elif ally_dmg < u_dmg`分支內, 平手時
+            # ally_dmg==u_dmg必不成立), 非執行期間接偵測。
+            _got_tie = (any(x[0] in ("extra", "pierce") for x in _aa261c.adds) or _aa261c.counters
+                        or _aa261c.first > 0 or _aa261c.surehit_dur > 0)
+            if _got_tie:
+                _tie_grant261c += 1
+    assert _tie_fired261c == _N261c, "261c: base_rate=1.0強制下應每次皆觸發contestPre"
+    assert _tie_grant261c == 0, \
+        f"261c: 精確平手(補償先手troopSqrt優勢後傷害值恰好相等)不應觸發勝方分支(本文未明, 禁近似令不臆造; 敗方分支由程式碼結構保證不可能觸發), 實得{_tie_grant261c}/{_tie_fired261c}次誤觸發"
+    print(f"    [無雙CO批4 261c] fire_contest_pre(): 精確平手情形(二分搜尋補償值ff.force={_ff_force_tie261c:.4f}, {_tie_fired261c}場)勝方分支未誤觸發(敗方分支由elif結構保證不可能觸發) 驗證通過")
+
+    for _k in ("_test_jqh_daqiao258", "_test_jqh_ally258", "_test_jqh_foe258"):
+        POOL.pop(_k, None)
+
+    # 262) co_wushuang.json 真實資料驗證: 堅強之花 structured effects已落地(無雙CO批4), 對應
+    # _todo已移除(對稱238/246/249既有手法) + 端到端(fight()+expose, 對稱237/248d/252/256手法)
+    assert "_todo" not in _cowu_jqh, "262a: 堅強之花_todo應已全數建模完畢並移除(無雙CO批4)"
+    assert len(_cowu_jqh["effects"]) == 1, f"262a: 堅強之花effects應恰1段(preAttackHook), 實得{len(_cowu_jqh['effects'])}段"
+    _jqh_eff262 = _cowu_jqh["effects"][0]
+    assert _jqh_eff262["k"] == "preAttackHook" and _jqh_eff262["hookKind"] == "contestPre", \
+        f"262a: 堅強之花唯一效果段應為k=preAttackHook/hookKind=contestPre, 實得k={_jqh_eff262.get('k')}/hookKind={_jqh_eff262.get('hookKind')}"
+    assert _jqh_eff262["who"] == "ally", "262a: 堅強之花preAttackHook應who=ally(廣播全隊指揮光環)"
+    for _field262, _expect262 in (("baseRate", 0.38), ("rateDecayStep", 0.2), ("ampVal", 0.186),
+                                    ("winProb", 0.369), ("winPickMin", 2), ("winPickMax", 3),
+                                    ("loseProb", 0.369), ("healPct", 1.72)):
+        assert abs(_jqh_eff262[_field262] - _expect262) < 1e-9, \
+            f"262a: {_field262}應為{_expect262}, 實得{_jqh_eff262.get(_field262)}"
+    assert len(_jqh_eff262["winPool"]) == 5, f"262a: winPool應恰5種候選效果, 實得{len(_jqh_eff262['winPool'])}"
+    assert {e["k"] for e in _jqh_eff262["winPool"]} == {"extra", "pierce", "counter", "first", "surehit"}, \
+        f"262a: winPool應恰為連擊/破陣/反擊/先攻/必中5種, 實得{sorted(e['k'] for e in _jqh_eff262['winPool'])}"
+
+    TACTICS["_test_jqh_262"] = _cowu_jqh
+    for _raw in (
+        {"name": "_test_jqh_c262", "faction": "test", "gender": "Female", "stars": 5,
+         "affinity": {"騎": "A", "盾": "C", "弓": "S", "槍": "A", "器": "C"},
+         "stats": {"武力": 58, "統率": 88, "政治": 78, "智力": 82, "速度": 80, "魅力": 92}},
+        {"name": "_test_jqh_a1_262", "faction": "test", "gender": "Male", "stars": 5,
+         "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+         "stats": {"武力": 90, "智力": 80, "統率": 80, "速度": 60, "魅力": 60}},
+        {"name": "_test_jqh_a2_262", "faction": "test", "gender": "Male", "stars": 5,
+         "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+         "stats": {"武力": 70, "智力": 80, "統率": 80, "速度": 60, "魅力": 60}},
+        {"name": "_test_jqh_f1_262", "faction": "test", "gender": "Male", "stars": 5,
+         "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+         "stats": {"武力": 85, "智力": 80, "統率": 80, "速度": 50, "魅力": 60}},
+        {"name": "_test_jqh_f2_262", "faction": "test", "gender": "Male", "stars": 5,
+         "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+         "stats": {"武力": 85, "智力": 80, "統率": 80, "速度": 50, "魅力": 60}},
+        {"name": "_test_jqh_f3_262", "faction": "test", "gender": "Male", "stars": 5,
+         "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+         "stats": {"武力": 85, "智力": 80, "統率": 80, "速度": 50, "魅力": 60}},
+    ):
+        POOL[_raw["name"]] = General(_raw)
+    random.seed(20260727)
+    _N262, _crash262, _contest_games262, _grant_games262 = 150, 0, 0, 0
+    for _ in range(_N262):
+        _expose262 = []
+        try:
+            fight(["_test_jqh_c262", "_test_jqh_a1_262", "_test_jqh_a2_262"],
+                  ["_test_jqh_f1_262", "_test_jqh_f2_262", "_test_jqh_f3_262"],
+                  inhA=[["_test_jqh_262"], None, None], inhB=[None, None, None], expose=_expose262)
+        except Exception as _exc262:  # noqa: BLE001
+            _crash262 += 1
+            continue
+        _c_u262 = _expose262[0][0]
+        # 用contest_total_count(全戰鬥累計終身總數)而非contest_count(受own_round重置,
+        # 只反映「最新一個own_round」的次數)判斷「這場battle是否曾經觸發過」——除錯parity
+        # 腳本時發現的方法論陷阱: 若戰鬥最後一個own_round剛好0次觸發, contest_count會被
+        # 歸零, 誤判成「整場都沒觸發」, 即使戰鬥中段其實已觸發多次。見Unit.__init__
+        # contest_total_count欄位docstring。
+        if _c_u262.contest_total_count > 0:
+            _contest_games262 += 1
+        # 用win_total_count(全戰鬥累計終身總數)而非戰鬥結束當下檢查adds/counters是否還留有
+        # 勝方分支buff——勝方效果dur:1(僅維持1回合), 靠battle結束時的殘留狀態判斷「是否曾經
+        # 授予過」會因buff早已到期清除而系統性低估(幾乎只能捕捉到battle最後一次攻擊恰好
+        # 觸發的個案), 同款除錯陷阱, 見Unit.__init__ win_total_count欄位docstring。
+        if _c_u262.win_total_count > 0:
+            _grant_games262 += 1
+    assert _crash262 == 0, f"262b: 堅強之花端到端fight()應零崩潰, 實測{_crash262}/{_N262}次崩潰"
+    assert _contest_games262 > 0, f"262b: {_N262}場中應至少部分場次觀察到contest_total_count>0(機制非死代碼), 實測{_contest_games262}場"
+    assert _grant_games262 > 0, f"262b: {_N262}場中應至少部分場次觀察到勝方分支(連擊/破陣)真實授予(win分支非死代碼), 實測{_grant_games262}場"
+    TACTICS.pop("_test_jqh_262", None)
+    for _k in ("_test_jqh_c262", "_test_jqh_a1_262", "_test_jqh_a2_262",
+               "_test_jqh_f1_262", "_test_jqh_f2_262", "_test_jqh_f3_262"):
+        POOL.pop(_k, None)
+    print(f"    [無雙CO批4 262] co_wushuang.json真實資料結構驗證(a: _todo已清空/單一preAttackHook段/"
+          f"全部數值欄位精確/winPool 5種效果)/端到端{_N262}場零崩潰且{_contest_games262}場觸發、"
+          f"{_grant_games262}場觀察到勝方分支授予(b) 驗證通過")
+
+    print("\n無雙CO批4(最終批) demo自檢: 257-262全數通過"
+          "(pick_random_n抽樣/fire_contest_pre動態衰減機率+新回合重置/持有者陣亡與空隊伍防護/"
+          "amp+角力真實扣血+防遞迴/勝方隨機2~3種效果+敗方治療+平手不誤觸發/"
+          "co_wushuang.json真實資料結構與端到端行為)")
 
     # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
     # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。

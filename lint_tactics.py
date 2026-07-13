@@ -770,11 +770,23 @@ PER_KIND_FIELDS = {
     "decay": {"v0", "rounds"}, "swap": set(), "pierce": {"val", "onKill"},
     # 批K7: onKill(engine_wiring_gaps_misc族) —— 不立即套用, 改登記待hit()偵測到本單位親手
     # 擊敗某目標時才真正授予, 虎痴首次落地, 見上方別名「擊敗後授予」條目。
-    "preAttackHook": {"hookKind", "coef", "scale", "guard"},
+    "preAttackHook": {"hookKind", "coef", "scale", "guard",
+                       "baseRate", "baseRateScale", "rateDecayStep",
+                       "ampVal", "ampScale", "ampDur",
+                       "winProb", "winProbScale", "winPickMin", "winPickMax", "winPool",
+                       "loseProb", "loseProbScale", "healPct", "healScale"},
     # 批K7: engine_wiring_gaps_misc族 —— 「即將受到普通攻擊」真反應式掛鉤點, hookKind:
     # "redirectPre"(guard準則轉由隊友代承)/"healAllyPre"(coef/scale治療隨機隊友), 消費於
     # do_normal_attack()/doNormalAttack(), 雲聚影從/益其金鼓首次落地, 見上方別名「即將受到
     # 普通攻擊」條目。
+    # 無雙CO批4(最終批)新增hookKind:"contestPre"(堅強之花「角力」)專屬欄位——baseRate/
+    # baseRateScale/rateDecayStep(動態衰減觸發機率, 每次觸發後遞減, own_round變動重置)/
+    # ampVal/ampScale/ampDur(角力前對武力最高友軍套用的傷害提升)/winProb/winProbScale/
+    # winPickMin/winPickMax/winPool(勝方分支隨機2~3種效果的候選池與機率)/loseProb/
+    # loseProbScale/healPct/healScale(敗方分支治療)。消費於fireContestPre()/
+    # fire_contest_pre(), 見engine.js/sgz.py同名函式docstring與co_wushuang.json堅強之花
+    # _note詳細揭露(角力本身走完整do_normal_attack()/doNormalAttack()全pipeline, user
+    # 權威裁決2026-07-13)。
     "regen": {"coef", "scale"},
     # 批K7: engine_wiring_gaps_misc族 —— 對稱dot的傷害版但方向是治療, 每回合各自結算, 消費
     # 於tick(), 乘敵不虞首次落地, 見上方別名「每回合恢復持續N回合」條目。
@@ -2568,6 +2580,45 @@ ENGINE_CAPABILITY_ALIASES = {
                 "expireTimedBlocks()/expire_timed_blocks()於fight()主迴圈回合頂端"
                 "applyPassives({broadcastOnly:true})/apply_passives(broadcast_only=True)旁"
                 "呼叫。坐釣鯨鰲「則獲得1次抵禦, 持續1回合」首次落地。",
+    # 無雙CO批4(最終批)新原語登記 --------------------------------------------------------
+    "機率每次觸發後遞減": "hookKind:\"contestPre\"(無雙CO批4新增preAttackHook新hookKind,"
+                "engine_wiring_gaps_misc族)——動態衰減機率反應式掛鉤: e.baseRate(基礎機率,"
+                "可受e.baseRateScale縮放)每次成功觸發後由持有者(caster)自身的contestCount/"
+                "contest_count(本回合累計觸發次數, 隨caster.ownRound/own_round變動時自動"
+                "歸零重置, 對應「新回合重置機率」)乘e.rateDecayStep遞減, 地板0。取代過去"
+                "redirectPre/healAllyPre只支援固定機率(h.rate)的舊限制, 見"
+                "do_normal_attack()/doNormalAttack()消費端與fireContestPre()/"
+                "fire_contest_pre()詳細實作。堅強之花(CO大喬)「38%機率...每回合觸發後機率"
+                "降低20%。新回合重置機率」首次落地。",
+    "雙方模擬對打": "fireContestPre()/fire_contest_pre()(無雙CO批4新增, 對稱fireLiWeiChengdi/"
+                "fire_li_wei_chengdi「事件計數→質變爆發」模組層函式慣例)——「角力」為user"
+                "權威裁決(2026-07-13)的完整真實普通攻擊: 角力前先以e.ampVal(可受e.ampScale"
+                "縮放, 持續e.ampDur回合)對武力最高的友軍套用傷害提升, 雙方再各自呼叫一次"
+                "真實do_normal_attack()/doNormalAttack()全pipeline(非簡化的單次hit(), 突擊"
+                "proc/連擊/濺射/普攻後everyN掛鉤皆正常觸發), 目標用既有嘲諷(taunt)機制暫時"
+                "互相鎖定、結算後還原, 真實扣血非模擬比較。比較後依e.winProb(可受"
+                "e.winProbScale縮放)/e.loseProb(可受e.loseProbScale縮放)機率閘門二擇一"
+                "觸發勝敗分支, 敗方分支以e.healPct(可受e.healScale縮放)治療。防遞迴:"
+                "contestBusy/contest_busy重入防護旗標(持有者層級)確保角力內的普攻不會"
+                "再次觸發contestPre自我連鎖(角力第二拍u反打ally時, ally身上同樣掛著"
+                "contestPre鉤子, 若無此防護會遞迴重呼叫fireContestPre本身)。堅強之花"
+                "(CO大喬)「對象友軍與敵軍攻擊者進行一次角力,雙方相互發動一次普通攻擊」"
+                "首次落地。",
+    "隨機選N種效果": "pickRandomN()/pick_random_n()(無雙CO批4新增, 對稱既有pickTargets/"
+                "pick_targets的partial-Fisher-Yates/random.sample不重複抽樣手法但抽樣對象"
+                "改為效果描述陣列而非Unit)——e.winPool(候選效果陣列)+e.winPickMin/"
+                "e.winPickMax(先均勻決定本次選幾種, 再無放回抽選), 選中的k:\"extra\"/"
+                "\"pierce\"/\"counter\"/\"first\"/\"surehit\"各自沿用既有原語落地(pushAdd/"
+                "push_add、upsertNamedStatus/upsert_named_status、applyControlDur/"
+                "apply_control_dur、surehitDur/surehit_dur賦值)。破陣採既有pierce原語"
+                "(engine既有「無視減傷」語意)表達——查證虎痴「破陣(擊敗鎖定目標後無視統率"
+                "智力)」與臥薪嘗膽「連擊/洞察/先攻/必中/破陣」buff計數池皆已將「破陣」對應"
+                "至k:\"pierce\", 沿用此既有引擎慣例(而非另立新原語表達「忽略統率/智力raw"
+                "數值」), 已誠實揭露此詮釋依據。堅強之花(CO大喬)「隨機獲得連擊,35%破陣,"
+                "172%反擊,先攻,必中的2~3種效果」首次落地。",
+    "受到普通攻擊時觸發角力並可能獲得連擊破陣反擊先攻必中": "見上方「機率每次觸發後遞減」/"
+                "「雙方模擬對打」/「隨機選N種效果」三則別名合併說明, 堅強之花(CO大喬)"
+                "完整落地(無雙CO批4, 最終批), effects已建模、_todo已清空。",
 }
 
 # =============================================================================

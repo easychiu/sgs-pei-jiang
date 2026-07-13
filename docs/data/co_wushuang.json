@@ -1,7 +1,7 @@
 {
  "_meta": {
   "note": "無雙(CO)系列疊加檔——8武將+8戰法+4緣分, user官方截圖抽取(2026-07-12/13)。獨立疊加檔, 不修改 data/tactics.json / docs/data/tactics_parsed.json / docs/data/bingshu_parsed.json / engine.js / sgz.py。由 docs/app.js load() fetch 後併入 generals/tactics/bonds 陣列, 再交給既有 SGZ.buildPool() 處理——結構完全比照既有三檔(generals.json/tactics_parsed.json/bonds_parsed.json)schema, 缺檔時優雅降級不影響既有功能。",
-  "levelCaveat": "user校正(2026-07-13): effectText「X→Y」的Y=Lv10滿級值(非Lv1→Lv2)。8戰法數值均已滿級, structured rate/prob採滿級值(受禪0.48/鬼神0.48/純潔0.60/玉肌0.40); 堅強之花本為滿級單值。複雜機制仍未建模(_todo), 但數值本身完整。",
+  "levelCaveat": "user校正(2026-07-13): effectText「X→Y」的Y=Lv10滿級值(非Lv1→Lv2)。8戰法數值均已滿級, structured rate/prob採滿級值(受禪0.48/鬼神0.48/純潔0.60/玉肌0.40); 堅強之花本為滿級單值。無雙CO批4(最終批, 2026-07-13): 堅強之花「即將受到普通攻擊時...角力...」完整機制已建模(preAttackHook新hookKind:\"contestPre\"/fireContestPre()/pickRandomN(), 見該戰法effects[0]._note詳細揭露), _todo已清空。至此8戰法(武聖之子/受禪稱帝/坐釣鯨鰲/伏盾反攻/鬼神之女/純潔之花/玉肌花貌/堅強之花)effects全數建模完畢, 全庫僅餘伏盾反攻與2筆緣分(江東之嬌倒戈%/洛水情殤緣分子集合動態選標)因引擎缺對應原語而保留_todo(見各自條目誠實揭露)。",
   "charmScale": "受魅力影響(scale:\"charm\")是縮放屬性, engine.js 的 scaleOf() 已支援(讀取 caster.charm), 玉肌花貌(CO甄姬)戰法已據此標註, 無需額外引擎改動。",
   "generatedBy": "Claude(sonnet), 依 scratchpad/co_wushuang_generals.json / co_wushuang_tactics.json / co_wushuang_bonds.json 轉譯。禁近似令: 機制/數值無法對應既有引擎原語精確結構化者, effects 一律留空並以 _todo 誠實揭露, 不臆造。"
  },
@@ -631,7 +631,36 @@
    "prep": 0,
    "target": "我軍單體",
    "effectText": "即將受到普通攻擊時, 38%機率(受統率影響, 每回合觸發後機率降低20%。新回合重置機率)使武力最高的友軍造成的傷害提升18.6%(受統率影響), 持續1回合, 對象友軍與敵軍攻擊者進行一次角力, 雙方相互發動一次普通攻擊(我方先出手), 若我方武將造成的傷害較高(包含武將的戰法,裝備,特性所造成的傷害), 則有36.9%機率(受統率影響)獲得連擊,35%破陣,172%反擊,先攻,必中的2~3種效果, 持續1回合, 若我方武將造成的傷害較低, 則36.9%機率(受智力影響)為其恢復兵力(治療率172%, 受智力影響)",
-   "effects": [],
+   "effects": [
+    {
+     "k": "preAttackHook",
+     "who": "ally",
+     "hookKind": "contestPre",
+     "dur": 99,
+     "baseRate": 0.38,
+     "baseRateScale": "command",
+     "rateDecayStep": 0.2,
+     "ampVal": 0.186,
+     "ampScale": "command",
+     "ampDur": 1,
+     "winProb": 0.369,
+     "winProbScale": "command",
+     "winPickMin": 2,
+     "winPickMax": 3,
+     "winPool": [
+      {"k": "extra", "val": 1, "dur": 1},
+      {"k": "pierce", "val": 0.35, "dur": 1},
+      {"k": "counter", "coef": 1.72, "dur": 1},
+      {"k": "first", "dur": 1},
+      {"k": "surehit", "dur": 1}
+     ],
+     "loseProb": 0.369,
+     "loseProbScale": "intel",
+     "healPct": 1.72,
+     "healScale": "intel",
+     "_note": "無雙CO批4(最終批)落地: 「即將受到普通攻擊時」反應式指揮光環——k:\"preAttackHook\"(既有原語)新增hookKind:\"contestPre\", who:\"ally\"(廣播, prep套用一次, dests=全體存活隊友, 對稱既有who:\"ally\"預設全體慣例)使每位隊友的preAttackHooks陣列各自獲得一份帶caster(CO大喬本人物件參考, 對稱既有counterGuards「登記持有者以外的另一單位」precedent)+src(\"堅強之花\")回溯的hook, do_normal_attack()/doNormalAttack()於tgt(即將受普攻者)身上消費——精確對應本文『即將受到普通攻擊時』未限定主體, 判讀為『我方任一單位即將受到普攻時皆可觸發』(command指揮光環, 非僅持有者自身, 已按引擎維護方brief的建議判讀執行)。禁近似令詮釋揭露(逐項): (a)『回合』(每回合觸發後機率降低20%/新回合重置)採全庫既有own_round慣例(caster自身行動輪, 非全域CUR_R)——衰減計數器contestRound/contestCount掛在caster(CO大喬)『單一持有者』身上、非各受益隊友各自一份(command光環的機率衰減語意上是『這尊光環本回合已經被消耗幾次』, 不是『這個人本回合被保護幾次』, 故全隊共用同一份計數), 見engine.js/sgz.py fireContestPre()/fire_contest_pre()詳細docstring。baseRate=38%(scale:command), rateDecayStep=0.20(每次觸發成功後絕對值-20%, 非乘法衰減, 地板0), 於caster.ownRound變動時偵測並歸零重置。(b)18.6%傷害提升(ampVal, scale:command——受统率影響指的是CO大喬自己的统率, 非受益隊友的统率, 已按此判讀)套用maxForce(武力最高的友軍, 在fo=tgt所在隊伍=caster隊伍全體中挑選, 可能與tgt同一人也可能是另一位隊友, 甚至可能恰為CO大喬自己)身上, dur:1, 透過遞迴呼叫apply_effects()/applyEffects()合成單效果{k:\"amp\",who:\"eventTarget\"}達成(reactive+rate_checked/rateChecked繞過機率骰, evtTarget=已選定的ally), 沿用既有amp通道(含svVal的scaleOf縮放/SCALE_CLAMP封頂), 非另立新amp路徑。(c)【user權威裁決2026-07-13, 取代原判讀】『角力』的兩次普攻是完整真實普通攻擊, 走do_normal_attack()/doNormalAttack()全pipeline(非單純hit()): 突擊(charge)proc/連擊(extra)/濺射(splash)/普攻後everyN掛鉤/反擊鏈皆正常觸發, 對稱一般普攻的完整結算深度; 傷害比較值=「這一整次攻擊行動」的總產出(含其觸發的戰法/裝備/特性傷害, 對應本文「包含武將的戰法,裝備,特性所造成的傷害」), 以敵方全隊troop戰前戰後總和差量測(涵蓋splash/extra可能命中主目標以外的隊友, 非僅單一hit()的coef×基礎值)。目標鎖定: 角力雙方彼此暫借既有嘲諷(taunt)機制強制互指(tauntBy/tauntDur=1), 結算後還原原本狀態不殘留副作用。防遞迴: do_normal_attack()/doNormalAttack()本身會消費tgt.preAttackHooks/pre_attack_hooks——角力第二拍(u反打ally)若命中ally本人, ally身上同樣掛著(who:\"ally\"廣播全隊)一份contestPre鉤子, 若無防護會遞迴重呼叫fireContestPre()/fire_contest_pre()本身, 故新增caster層級contestBusy/contest_busy重入防護旗標(進入角力前設true, try/finally結算後設回false), 確保『角力內的普攻不再觸發堅強之花本身』(user裁決)——僅擋同一caster的contestPre自我連鎖, 不影響其餘hookKind(redirectPre/healAllyPre)或理論上的其他caster。順序: 我方(已選定的maxForce友軍, 已獲amp)先出手, 若u(敵軍攻擊者)存活才觸發其回擊(u可能已被我方這一下打死, 此時u的『回擊傷害』視為0, 不強行讓陣亡單位出手); 若u的回擊使我方單位陣亡, 同理不強行讓陣亡單位再出手。角力後, 原本那次敵方普攻(u→tgt)照常進行, 若u已在角力中陣亡則自然不再出手(do_normal_attack()/doNormalAttack()本次一併補上對此既有呼叫點的u.alive存活檢查, 向後相容: 對redirectPre/healAllyPre兩個既有hookKind而言u恆存活不受影響, 純粹是本批新增contestPre分支才可能真正讓u陣亡於此)。禁近似令邊界揭露: 「傷害比較值」以角力雙方各自那次do_normal_attack()呼叫造成的總troop損失量測, 不含此二次明確交換之外的其他間接連鎖(如u身上另一個不相關buff觸發的第三方連動)。(d)勝方分支(我方傷害較高): 36.9%機率(winProb, scale:command)命中後, 用pickRandomN()/pick_random_n()(無雙CO批4新增泛用抽樣原語, 對稱既有pickTargets()/pick_targets()手法但抽樣對象是效果描述而非Unit)從winPool(連擊k:\"extra\" val:1/172%反擊k:\"counter\" coef:1.72/先攻k:\"first\"/必中k:\"surehit\"/破陣k:\"pierce\" val:0.35, 皆dur:1)先均勻決定選2或3個(winPickMin/winPickMax), 再無放回抽選, 選中的效果原樣透過遞迴apply_effects()/applyEffects()落地(沿用各自既有k派發: pushAdd/upsertNamedStatus/applyControlDur/surehitDur賦值), 保證與全庫其餘戰法的連擊/破陣/反擊/先攻/必中行為完全一致, 非另立平行實作。【user權威裁決2026-07-13複核破陣語意】「35%破陣」的35%是數值強度非機率, 本文flavor為「忽略目標35%統率/智力的防禦穿透」——查證引擎既有k:\"pierce\"原語語意(無視目標addbonus(\"mitig\")減傷%, 見damage()公式), 與虎痴「破陣(擊敗鎖定目標後無視統率智力)」/臥薪嘗膽「連擊/洞察/先攻/必中/破陣」buff計數池兩處既有precedent皆已將「破陣」對應至k:\"pierce\"(即使虎痴flavor文字同樣寫「無視統率智力」), 確認此為engine既有、已審核通過的破陣→pierce慣例對應, 故沿用val:0.35(而非另立「直接調降統率/智力raw數值代入atk-def公式」的新原語), 已誠實揭露此詮釋依據(非字面上「統率+智力雙穿」的逐字實作, 而是engine既定「破陣=pierce」的一貫對應)。(e)敗方分支(我方傷害較低): 36.9%機率(loseProb, scale:intel)治療172%(healPct, scale:intel——受智力影響同樣是CO大喬自己的智力, 非受益隊友), 同樣遞迴apply_effects()/applyEffects()合成{k:\"heal\",who:\"eventTarget\"}, 沿用既有heal通道(caster.healBase準備階段鎖定基準×healPct×scaleOf(caster,\"intel\"), 非active型『即時troop』基準, 因本戰法type=command——與武聖之子/受禪稱帝等同批既有command型戰法heal基準慣例一致)。(f)平手(傷害恰好相等)本文未明: 依禁近似令不臆造, 判讀為『較高』『較低』兩條件皆不成立時不觸發任何分支(勝敗皆不觸發, 但角力本身的真實扣血/amp已生效, 不受平手影響)。(g)持有者(CO大喬)陣亡後光環立即失效(fireContestPre()/fire_contest_pre()入口檢查caster.alive), 屬command光環『持有者需存活』的保守慣例選擇(本文未明講陣亡後是否失效, 採較保守的『需存活』讀法, 對稱直覺: 指揮官陣亡, 光環消失)。詳細機制設計/新原語清單見engine.js/sgz.py fireContestPre()/fire_contest_pre()與pickRandomN()/pick_random_n()函式docstring。"
+    }
+   ],
    "quality": "S",
    "cat": "COMMAND",
    "src": "INNATE",
@@ -642,8 +671,7 @@
     "BOW",
     "SPEAR",
     "SIEGE"
-   ],
-   "_todo": "極高複雜度, 全段未建模(禁近似令: 誠實揭露, 不臆造機制): 1) 『即將受到普通攻擊時』的反應式觸發點——引擎雖有preAttackHooks(受到攻擊前的reactive hook)雛形, 但『機率每次觸發後遞減20%、新回合重置』的動態機率衰減機制未經確認可用既有原語表達, 需另行設計。基礎機率38%(已滿級, scale:command)。 2) 『使武力最高的友軍造成的傷害提升18.6%(受統率影響), 持續1回合』——目標選標(maxForce)可行, 但觸發前提仍卡在(1); 18.6%(scale:command)。 3) 『角力』(對象友軍與敵軍攻擊者互發一次普通攻擊, 我方先出手, 比較傷害高低)——全新的雙方模擬對打+傷害比較機制, 引擎無對應原語。 4) 勝方分支: 36.9%機率(scale:command)從連擊/35%破陣/172%反擊/先攻/必中中隨機獲得2~3種效果——『隨機選N種效果』的選擇機制未經確認存在, 為避免誤用暫不套用。 5) 敗方分支: 36.9%機率(scale:intel)治療172%(scale:intel)——heal原語本身存在, 但同樣建立在角力(3)不可判定之上。以上5個環節高度相依(後段皆建立在前段觸發之上), 現全部留空, 待user與engine維護方確認可分階段建模的最小切入點。本戰法已滿級, 以上數值即最終值(非Lv1→Lv2), 不需滿級校正。"
+   ]
   }
  ],
  "bonds": [

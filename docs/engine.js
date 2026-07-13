@@ -553,12 +553,14 @@
       // 批24 D1: teamGate —— 開戰時(建構Unit當下, teamFactions已由fight()備妥)判定一次,
       // 不滿足前提的戰法整條從 this.tactics 過濾掉(不進入後續 cmdPassiveSrcs/onHitTacs/
       // onHitEffectTacs 等衍生快取, 亦不會被 applyPassives/回合迴圈讀到, 等同整戰法不生效)。
-      this.tactics = (g.tactic ? [Object.assign({}, g.tactic, { native: true })] : []).concat((inherit || []).map(nm => TACTICS[nm]).filter(Boolean))
+      this.tactics = (g.tactic ? [Object.assign({ effects: [] }, g.tactic, { native: true })] : []).concat((inherit || []).map(nm => TACTICS[nm]).filter(Boolean))
         .filter(t => {
           const ok = teamGateOk(t.teamGate, teamFactions || []);
           if (!ok && TRACE) lg(`【${g.name}】戰法【${t.nameZh}】不滿足隊伍構成前提(teamGate), 整戰法不生效`);
           return ok;
         });
+      // 英雄命世: 僅 extraHits/when 的戰法可能缺 effects，統一補空陣列避免 applyEffects 崩潰
+      for (const _t of this.tactics) if (!_t.effects) _t.effects = [];
       // 批36: 兵種營Lv10附贈戰法 attach —— 原文是「我軍隨機單體/群體」觸發(一整隊只發生一次),
       // 而非「隊上每個單位各自獨立擁有這個被動」。故只有 fight() 指定的單一「持有者」
       // (isCampHolder===true, 每隊隨機挑1人, 見 fight() 呼叫端)才實際 push 進 this.tactics;
@@ -773,6 +775,37 @@
       // 統計觀察用, 不影響戰鬥數學), 見fireLiWeiChengdi()。
       this.shanrangCount = 0;
       this.liWeiChengdiCount = 0;
+      // 無雙CO批4新原語: contestRound/contestCount(「角力」動態衰減機率計數器, 見
+      // fireContestPre()/preAttackHook新hookKind:"contestPre") —— 掛在光環持有者(caster)
+      // 自己身上的『本回合已觸發次數』, 與liWeiChengdiCount等同批既有計數器欄位同慣例,
+      // 惰性於own_round變動時比對contestRound並歸零重置(見fireContestPre()詳細docstring)。
+      this.contestRound = 0;
+      this.contestCount = 0;
+      // contestTotalCount: 全戰鬥單調遞增(不隨own_round重置)的「終身觸發總次數」, 對稱
+      // liWeiChengdiCount/blockConsumedCount等既有「全戰鬥累計、純供verification/統計觀察
+      // 用, 不影響戰鬥數學」計數器慣例——與contestCount(受own_round重置, 驅動機率遞減的
+      // 戰鬥數學本身)是不同用途的兩個欄位: 除錯parity腳本時發現, 若只用contestCount在戰鬥
+      // 結束當下讀值判斷「這場battle是否曾經觸發過」, 會因contestCount在battle最後一個
+      // own_round若剛好0次觸發而遺漏戰鬥中段其實已觸發過的事實(contestCount只反映『最新
+      // 一個own_round』的次數, 非全戰鬥累計), 造成端到端統計低估。
+      this.contestTotalCount = 0;
+      // winTotalCount/loseTotalCount: 對稱contestTotalCount(全戰鬥單調遞增, 不隨own_round
+      // 重置)——勝方分支(連擊/破陣/反擊/先攻/必中2~3種)/敗方分支(治療)各自的機率骰命中
+      // 總次數(不論之後授予的buff是否已因dur:1到期而消失)。同款除錯動機: 勝方分支授予的
+      // 效果dur:1(僅維持1回合), 若靠戰鬥結束當下檢查「目標身上是否還有這些buff」判斷
+      // 「是否曾經授予過」, 會因buff早已到期清除而系統性低估(幾乎只能捕捉到battle最後一次
+      // 攻擊恰好觸發的個案), 見parity腳本除錯記錄。
+      this.winTotalCount = 0;
+      this.loseTotalCount = 0;
+      // user權威裁決(2026-07-13): 角力的兩次普攻是完整真實普攻(走doNormalAttack()全pipeline,
+      // 非單純hit()), 而doNormalAttack()本身會消費tgt.preAttackHooks——若角力第二拍(u反打
+      // ally)命中的tgt正是ally本人(角力設計上刻意如此, 見下方fireContestPre), ally身上同樣
+      // 掛著(who:"ally"廣播全隊)一份contestPre鉤子, 會遞迴重新呼叫fireContestPre本身。
+      // contestBusy: 持有者(caster)層級的重入防護旗標, fireContestPre()一進入(通過機率骰
+      // 判定之後)即設true, 兩拍角力結束後(finally)重設回false——「角力內的普攻不再觸發
+      // 堅強之花本身」(user裁決)僅擋同一個caster的contestPre自我連鎖, 不影響其餘hookKind
+      // (redirectPre/healAllyPre)或其他caster的contestPre(理論上可有多個持有者)。
+      this.contestBusy = false;
       this.healblock = 0;                           // 批8: 禁療(healblock) 剩餘回合, >0 時 heal 效果對其無效
       this.huchen = null;                           // 批52d: 虎嗔(將門虎女負面狀態, 可被 dispel debuffs 清除)
       this.whenFired = new Set();                   // 條件觸發(when.rounds/from/until) 已套用效果的戰法(一次性), 依戰法物件去重; 批8: delayedEq(裝備效果級when)共用同一個 Set(效果物件本身去重, 不與戰法物件撞)
@@ -1310,7 +1343,8 @@
   function damage(src, dst, coef, kind, srcTroop, isNormal, isActive, isCharge, forcePierce, dotStatus) {
     const troop = srcTroop == null ? src.troop : srcTroop;
     const atk = kind === "intel" ? src.eff("intel") : src.eff("force");
-    const def = kind === "intel" ? dst.eff("intel") : dst.eff("command");
+    // 英雄命世: forcePierce 同時無視統率/智力防禦(def=0)與 mitig(見下方 mit=0), 蕭芷「無視防禦」
+    const def = forcePierce ? 0 : (kind === "intel" ? dst.eff("intel") : dst.eff("command"));
     const troopSqrt = Math.sqrt(Math.max(0, troop));
     let base = Math.max(DMG_A * troopSqrt + DMG_B * (atk - def), DMG_FLOOR * troopSqrt) * coef;
     base *= counterMult(src.ttype, dst.ttype);     // 克制: 隊伍兵種 vs 隊伍兵種
@@ -1403,7 +1437,7 @@
     // (早期存疑保留, 現經user確認遊戲傷害數字不浮動)。會心仍是離散擲骰(上方), 非連續浮動。
     return Math.max(0, base);
   }
-  function hit(src, dst, coef, kind, isNormal, onEvent, onDeal, isActive, isCharge) {  // 批31 A: isActive(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: isCharge(可選, 對稱isActive)—— 傳入本次傷害是否為突擊戰法所致
+  function hit(src, dst, coef, kind, isNormal, onEvent, onDeal, isActive, isCharge, forcePierce) {  // 批31 A: isActive(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: isCharge(可選, 對稱isActive)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: forcePierce(可選, 第10參)透傳damage
     // 禁近似令-批K: wasAlive(engine_wiring_gaps_misc族, on-kill事件) —— 記錄本次命中前dst是否
     // 存活, 供下方「本次命中後dst.troop<=0」的擊殺判定精準抓「這一下才是致命一擊」(而非對已死
     // 單位重複觸發), 見虎痴 pierce.onKill 消費端。
@@ -1413,7 +1447,7 @@
       if (onEvent) onEvent(dst, src, isNormal, 0, kind);  // 批39 C: 補傳kind(本次傷害類型), 供onHit()對稱dealtDamage的e.when.dmgType過濾(見下方onEvent呼叫端與onHit定義)
       return;
     }
-    let dmg = damage(src, dst, coef, kind, undefined, isNormal, isActive, isCharge);  // 批28 B3/批31 A/批40 B: 傳入isNormal/isActive/isCharge供amp()過濾normalOnly/activeOnly/chargeOnly標記的加成
+    let dmg = damage(src, dst, coef, kind, undefined, isNormal, isActive, isCharge, forcePierce);  // 批28 B3/批31 A/批40 B: 傳入isNormal/isActive/isCharge供amp()過濾normalOnly/activeOnly/chargeOnly標記的加成; 英雄命世: forcePierce透傳
     // 批22: block(次數型格擋, 抵禦/警戒同族) —— 判定順序 dodge→block→shield→傷害(見紅線指示)。
     // 每次受擊消耗1次(不論本次傷害量多寡), val=1.0(如「抵禦」)完全格擋歸零本次傷害,
     // val=0.x(如「警戒」-75.35%)按比例打折。用光即從陣列移除, 供 TRACE 顯示「剩餘N層」。
@@ -1578,7 +1612,9 @@
       // 帶dynamicKind時直接用本次hit()呼叫傳入的kind參數(來襲攻擊的實際類型), 省略時向後
       // 相容維持原行為(c.kind固定值)。kind本身已決定傷害縮放屬性(phys用武力/intel用智力,
       // 內建於damage()公式), 不需額外scale欄位。
-      const ck = c.dynamicKind ? kind : (c.kind || "phys");
+      const ck = c.dynamicKind ? kind
+        : (c.kindByStat === "maxForceIntel" ? (dst.eff("force") >= dst.eff("intel") ? "phys" : "intel")
+          : (c.kind || "phys"));
       // 禁近似令-批K: c.ofDamage(engine_wiring_gaps_misc族) —— 對稱heal既有e.ofDamage慣例
       // (依本次觸發事件的實際傷害量比例輸出), 取代反擊固定用coef重新計算一次全新damage()的
       // 舊近似(裝備「受到普通攻擊時,反彈5%傷害」——反彈的是「這一下實際承受的傷害量」的5%,
@@ -2050,6 +2086,117 @@
     if (picked) u.lockedTargets.set(t, picked);
     return picked;
   }
+  // 無雙CO批4新原語: pickRandomN(pool, min, max) —— 「隨機選N種」通用抽樣: 先均勻決定本次要
+  // 選幾個(min~max含端點), 再從pool無放回抽選該數量。partial-Fisher-Yates手法對稱既有
+  // pickTargets()(見上方), 但抽樣對象是任意物件陣列(如效果描述), 不像pickTargets那樣預設
+  // 對Unit做.alive過濾——呼叫端若需要過濾應自行對pool先行篩選。對稱sgz.py pick_random_n()。
+  // 堅強之花(CO大喬)「隨機獲得連擊,35%破陣,172%反擊,先攻,必中的2~3種效果」首次使用,
+  // 亦可供未來其他「隨機選N種效果/選項」戰法沿用(非本戰法專屬窄機制)。
+  function pickRandomN(pool, min, max) {
+    const n = Math.min(pool.length, min + Math.floor(rnd() * (Math.max(min, max) - min + 1)));
+    const copy = pool.slice(), out = [];
+    for (let i = 0; i < n && copy.length; i++) {
+      const idx = Math.floor(rnd() * copy.length);
+      out.push(copy[idx]);
+      copy.splice(idx, 1);
+    }
+    return out;
+  }
+  // 無雙CO批4(最終批)新增: fireContestPre(h, tgt, u, allySide, enemySide, onHit, onDeal) ——
+  // 堅強之花(CO大喬)「即將受到普通攻擊時...角力...」完整反應式級聯, 獨立模組層函式(比照
+  // fireLiWeiChengdi()「事件計數→質變爆發」慣例, 供 preAttackHook 新 hookKind:"contestPre"
+  // 於 doNormalAttack() 消費端呼叫, 見其呼叫點)。h: 掛在tgt(即將受普攻者)身上的hook條目
+  // (見k==="preAttackHook"註冊端新增欄位), 內含caster(CO大喬本人物件參考)/src(戰法名)/
+  // 全部數值參數。tgt: 即將受普攻的我方單位(僅供TRACE辨識, 不參與選標邏輯——本文『即將受到
+  // 普通攻擊時』觸發主體與『武力最高的友軍』受益對象是兩個獨立概念, 見co_wushuang.json
+  // 堅強之花_note詳細揭露)。u: 敵軍攻擊者(即將發動普攻的那個敵人)。allySide/enemySide:
+  // 分別對應tgt/caster所在隊伍的完整名單與其敵對隊伍完整名單(即doNormalAttack視角的fo/al,
+  // 已從u的座標系換算成ally的座標系, 見呼叫端)。
+  //
+  // 流程(逐項禁近似令詮釋揭露見co_wushuang.json堅強之花_note, 此處只重述技術實作要點):
+  // 1) 持有者(caster)存活檢查+重入防護(contestBusy)+own_round變動偵測歸零contestCount
+  //    (「新回合重置機率」)。
+  // 2) baseRate(scale:baseRateScale)-rateDecayStep×contestCount(地板0)算出本次動態機率,
+  //    擲骰未中則整段不觸發(不消耗any後續狀態)。
+  // 3) 命中後 contestCount+1, 從allySide挑maxForce(武力最高的友軍, 可能是tgt本人/caster
+  //    本人/隊伍任何一位存活者), 對其套用amp(ampVal×scale, dur:ampDur)。
+  // 4) 角力(user權威裁決2026-07-13, 取代舊版純hit()設計): 雙方各自發動一次「完整真實普通
+  //    攻擊」(我方先出手)——直接呼叫doNormalAttack()(而非單純hit()), 突擊(charge)proc/
+  //    連擊(extra)/濺射(splash)/普攻後everyN掛鉤/反擊鏈皆正常觸發, 對稱一般普攻的完整
+  //    結算深度。目標用既有嘲諷(taunt)機制暫時鎖定(角力雙方彼此指定, 而非doNormalAttack
+  //    內建的隨機選標), 結算後還原原本的taunt狀態(不殘留副作用)。傷害比較值用「敵方全隊
+  //    troop戰前戰後總和差」量測(涵蓋splash/extra可能命中主目標以外的隊友, 對應本文「包含
+  //    武將的戰法,裝備,特性所造成的傷害」——傷害本身透過damage()公式已inherent含amp/mitig/
+  //    會心等全部加成, 這裡量測的是「這一整次攻擊行動」的總產出而非單一hit()的coef×基礎值)。
+  //    contestBusy重入防護: 角力第二拍(u反打ally)若命中ally本人, ally身上同樣掛著
+  //    contestPre鉤子(who:"ally"廣播全隊), doNormalAttack()消費端見其對本旗標的檢查,
+  //    確保「角力內的普攻不再觸發堅強之花本身」(user裁決)。
+  // 5) 依比較結果二擇一觸發勝方(pickRandomN從winPool隨機2~3種, 各自沿用既有k派發落地)或
+  //    敗方(heal, scale:healScale)分支, 皆以winProb/loseProb(各自scale)機率閘門控管;
+  //    平手(傷害恰好相等)不觸發任一分支。
+  function fireContestPre(h, tgt, u, allySide, enemySide, onHit, onDeal) {
+    const caster = h.caster;
+    if (!caster || !caster.alive || caster.contestBusy) return;
+    if (caster.contestRound !== caster.ownRound) { caster.contestRound = caster.ownRound; caster.contestCount = 0; }
+    const baseRate = (h.baseRate ?? 0) * (h.baseRateScale ? scaleOf(caster, h.baseRateScale) : 1);
+    const rate = Math.max(0, baseRate - (h.rateDecayStep ?? 0) * caster.contestCount);
+    if (rnd() >= rate) return;
+    // ally必須先找到才算「真正觸發」(contestCount遞增/機率遞減) —— 找不到合格友軍(理論上
+    // 不會發生, allySide恆含tgt自己, 純防禦性檢查)時視為本次判定無效, 不消耗遞減額度, 亦
+    // 不佔用「本回合第N次觸發」的計數(對稱下方loseProb/winProb「未中不留痕跡」的既有慣例)。
+    const ally = pickByCriterion(allySide, "maxForce");
+    if (!ally) return;
+    caster.contestCount += 1;
+    caster.contestTotalCount += 1;
+    if (TRACE) lg(`　▸ ${caster.nm}〔堅強之花〕觸發(本回合第${caster.contestCount}次, 機率${(rate * 100).toFixed(1)}%)——${tgt.nm}即將受到${u.nm}普攻, 對象友軍: ${ally.nm}`);
+    applyEffects(caster, ally, { effects: [{ k: "amp", who: "eventTarget", val: h.ampVal, scale: h.ampScale, dur: h.ampDur ?? 1 }], kind: "phys", nameZh: h.src },
+      allySide, enemySide, { reactive: true, rateChecked: true, evtTarget: ally });
+    caster.contestBusy = true;
+    let allyDmg = 0, uDmg = 0;
+    try {
+      // 角力第一拍: ally(已獲amp)先出手, 完整真實普攻(含突擊/連擊/濺射/everyN), 強制鎖定
+      // u為目標(暫借既有taunt機制, 結算後還原, 不殘留)。
+      const beforeEnemyTotal = enemySide.reduce((s, x) => s + x.troop, 0);
+      const savedAllyTauntBy = ally.tauntBy, savedAllyTauntDur = ally.tauntDur;
+      ally.tauntBy = u; ally.tauntDur = 1;
+      doNormalAttack(ally, allySide, enemySide, onHit, onDeal, null, true, true);
+      ally.tauntBy = savedAllyTauntBy; ally.tauntDur = savedAllyTauntDur;
+      allyDmg = beforeEnemyTotal - enemySide.reduce((s, x) => s + x.troop, 0);
+      // 角力第二拍: u若存活才回擊(可能已被第一拍打死), 同理完整真實普攻+taunt鎖定ally。
+      if (u.alive && ally.alive) {
+        const beforeAllyTotal = allySide.reduce((s, x) => s + x.troop, 0);
+        const savedUTauntBy = u.tauntBy, savedUTauntDur = u.tauntDur;
+        u.tauntBy = ally; u.tauntDur = 1;
+        doNormalAttack(u, enemySide, allySide, onHit, onDeal, null, true, true);
+        u.tauntBy = savedUTauntBy; u.tauntDur = savedUTauntDur;
+        uDmg = beforeAllyTotal - allySide.reduce((s, x) => s + x.troop, 0);
+      }
+    } finally {
+      caster.contestBusy = false;
+    }
+    if (TRACE) lg(`　▸ 角力: ${ally.nm}造成${Math.round(allyDmg)} vs ${u.nm}造成${Math.round(uDmg)}`);
+    if (allyDmg > uDmg) {
+      const winProb = (h.winProb ?? 0) * (h.winProbScale ? scaleOf(caster, h.winProbScale) : 1);
+      if (rnd() < winProb) {
+        caster.winTotalCount += 1;
+        const chosen = pickRandomN(h.winPool || [], h.winPickMin ?? 2, h.winPickMax ?? 3);
+        const grantEffects = chosen.map(ce => Object.assign({ who: "eventTarget" }, ce));
+        applyEffects(caster, ally, { effects: grantEffects, kind: "phys", nameZh: h.src }, allySide, enemySide,
+          { reactive: true, rateChecked: true, evtTarget: ally });
+        if (TRACE) lg(`　▸ ${ally.nm} 角力勝, 獲得${chosen.map(c => c.k).join("/")}`);
+      }
+    } else if (allyDmg < uDmg) {
+      const loseProb = (h.loseProb ?? 0) * (h.loseProbScale ? scaleOf(caster, h.loseProbScale) : 1);
+      if (rnd() < loseProb) {
+        caster.loseTotalCount += 1;
+        applyEffects(caster, ally, { effects: [{ k: "heal", who: "eventTarget", coef: h.healPct, scale: h.healScale }], kind: "phys", nameZh: h.src },
+          allySide, enemySide, { reactive: true, rateChecked: true, evtTarget: ally });
+        if (TRACE) lg(`　▸ ${ally.nm} 角力敗, 獲得治療`);
+      }
+    }
+    // 平手(傷害恰好相等): 本文未明, 依禁近似令不臆造——不觸發勝敗任一分支(角力本身的真實
+    // 扣血/amp已生效, 不受平手影響)。
+  }
 
   // 批52i: 完整普通攻擊管線(垂心萬物 proxyNormal 與主迴圈普攻共用)
   function doNormalAttack(u, allies, enemies, onHit, onDeal, activeFiredFn, allowExtra, allowCharge) {
@@ -2090,7 +2237,10 @@
     if (tgt.preAttackHooks && tgt.preAttackHooks.length) {
       const tgtMates = fo.filter(x => x.alive && x !== tgt);
       for (const h of tgt.preAttackHooks) {
-        if (rnd() >= (h.rate ?? 1)) continue;
+        // 無雙CO批4: hookKind:"contestPre"(堅強之花「角力」)自帶動態衰減機率(見
+        // fireContestPre()), 不吃這裡專為redirectPre/healAllyPre設計的通用固定h.rate閘門
+        // (該兩者才用h.rate; contestPre的h.rate恆為undefined, 不受影響)。
+        if (h.hookKind !== "contestPre" && rnd() >= (h.rate ?? 1)) continue;
         if (h.hookKind === "redirectPre" && tgtMates.length) {
           let guard = tgtMates[0];
           if (h.guard === "max_force") for (const a of tgtMates) if (a.eff("force") > guard.eff("force")) guard = a;
@@ -2106,10 +2256,16 @@
             recv.troop += actual; recv.wounded -= actual;
             if (TRACE && recv.troop - before >= 1) lg(`　▸ ${tgt.nm} 觸發即將受擊治療(preAttack) → ${recv.nm} +${Math.round(recv.troop - before)}`);
           }
+        } else if (h.hookKind === "contestPre") {
+          fireContestPre(h, tgt, u, fo, al, onHit, onDeal);
         }
       }
     }
-    hit(u, tgt, 1.0, "phys", true, onHit, onDeal);
+    // 無雙CO批4: u.alive 存活檢查(新增, 向後相容) —— contestPre的角力可能讓u(敵軍攻擊者)
+    // 於此處之前就已陣亡(如我方角力先出手直接打死u), 陣亡單位不應再發動這一下「原本」的
+    // 普通攻擊。對既有redirectPre/healAllyPre兩個hookKind無影響(兩者皆不造成傷害, u必然
+    // 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。
+    if (u.alive) hit(u, tgt, 1.0, "phys", true, onHit, onDeal);
     // 禁近似令-批K: splash(splash_aoe_primitive族) —— 普攻命中tgt後, 若u持有splash加成
     // (val=濺射比例), 同時對tgt「同部隊其他武將」(即tgt所在敵隊除tgt外的存活成員)造成
     // splashRatio倍率的兵刃傷害, 與extra(重新隨機挑一個全新目標, 不保證同隊)語意不同——
@@ -2135,26 +2291,44 @@
       for (const t of u.tactics) {
         const up = t.proc ? 0 : u.addbonusFor("chargeup", t);
         if (t.type === "charge" && rnd() < t.rate + up) {
-          if (t.coef) {
-            // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
-            // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
-            // 「發動三次隨機打擊」(摧鋒斷刃 hitsRepeat)皆被靜默塌縮成單體單次。cnt<=1 維持
-            // 原行為零回歸。
-            let cnt = t.n || 1;
-            if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
-            if (cnt <= 1) {
-              hit(u, tgt, t.coef, t.kind, false, onHit, onDeal, undefined, true);
-            } else if (t.hitsRepeat) {
-              for (let i = 0; i < cnt; i++) {
-                const v = pickTarget(fo);
-                if (v) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true);
+          // 英雄命世: 抽出一次突擊完整結算, 供 recast(沈姮風焰相形)再執行一次(不遞迴、不重播activeFired)
+          const fireChargeOnce = () => {
+            if (t.coef) {
+              // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
+              // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
+              // 「發動三次隨機打擊」(摧鋒斷刃 hitsRepeat)皆被靜默塌縮成單體單次。cnt<=1 維持
+              // 原行為零回歸。
+              let cnt = t.n || 1;
+              if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
+              if (cnt <= 1) {
+                hit(u, tgt, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
+              } else if (t.hitsRepeat) {
+                for (let i = 0; i < cnt; i++) {
+                  const v = pickTarget(fo);
+                  if (v) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
+                }
+              } else {
+                for (const v of pickTargets(fo, cnt)) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
               }
-            } else {
-              for (const v of pickTargets(fo, cnt)) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true);
+            }
+            if (t.extraHits) fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal);
+            applyEffects(u, tgt, t, al, fo);
+          };
+          fireChargeOnce();
+          // 英雄命世: recast 亦掃描突擊成功後(與主動 fireTacticExec 後同機率語意, 只再跑一次)
+          for (const rt of u.tactics) {
+            for (const re of (rt.effects || [])) {
+              if (re.k === "recast") {
+                if (re.when && !roundOk({ when: re.when }, u.ownRound)) continue;
+                let p = re.prob ?? re.rate ?? 1;
+                if (re.scale) p = Math.max(0, Math.min(1, p * scaleOf(u, re.scale, re.scaleDiv)));
+                if (rnd() < p) {
+                  if (TRACE) lg(`　▸ ${u.nm}〔${rt.nameZh}〕觸發recast機率(${Math.round(p * 100)}%)，再次發動突擊【${t.nameZh}】`);
+                  fireChargeOnce();
+                }
+              }
             }
           }
-          if (t.extraHits) fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal);
-          applyEffects(u, tgt, t, al, fo);
           if (activeFiredFn) activeFiredFn(u);
         }
       }
@@ -2187,7 +2361,6 @@
     const samePerson = t.sameSrcCoef != null && agentSrcs.length >= 2
       && agentSrcs[0] != null && agentSrcs.every(s => s === agentSrcs[0]);
     for (const eh of t.extraHits) {
-      if (rnd() >= (eh.rate ?? 1)) continue;
       // 批52续: eh.when 回合窗口。時序徹底一致化批: 改用u(持有者)自己ownRound, 取代全局CUR_R
       // (單一持有者自參照進程, 非團隊廣播)。
       if (eh.when && !roundOk({ when: eh.when }, u.ownRound)) continue;
@@ -2210,12 +2383,21 @@
       // 屬性判斷是否仍滿足ifSelfAllyRank(非骰中當下鎖定, 隨隊伍存活狀態/屬性buff動態變化)。
       if (eh.ifSelfAllyRank && !selfAllyRankOk(u, alliesOf(u), eh.ifSelfAllyRank)) continue;
       if (eh.ifSelfAllyRankNot && selfAllyRankOk(u, alliesOf(u), eh.ifSelfAllyRankNot)) continue;
+      // 英雄命世/劍拔弩張: ifAllyMaxCommandControlled —— 我軍統率最高處於控制時才結算此段
+      if (eh.ifAllyMaxCommandControlled) {
+        const mc = pickByCriterion(alliesOf(u), "maxCommand");
+        if (!mc || !mc.alive || !targetHas(mc, ["stun", "silence", "disarm", "chaos"])) continue;
+      }
       // 批52f: 代理出手(srcSel) —— 我軍屬性最高者發動, hit 的 src 為該友軍(文武等 dealtDamage 掛其身)
+      // 英雄命世/技高一籌: 先解析 atk, 再以 rateScale(出手者屬性)縮放 eh.rate 後擲骰
       let atk = u;
       if (eh.srcSel) {
         atk = pickByCriterion(alliesOf(u), eh.srcSel);
         if (!atk || !atk.alive) continue;
       }
+      let ehRate = eh.rate ?? 1;
+      if (eh.rateScale) ehRate = Math.max(0, Math.min(1, ehRate * rateScaleOf(atk, eh.rateScale, eh.rateScaleDiv)));
+      if (rnd() >= ehRate) continue;
       const coef = (samePerson && eh.srcSel) ? t.sameSrcCoef : eh.coef;
       const n = eh.n || 1;
       const cnt = eh.nMax ? n + Math.floor(rnd() * (eh.nMax - n + 1)) : n;
@@ -2298,7 +2480,7 @@
       // 等其他傷害來源), 供錦帆軍「若目標已潰逃則造成兵刃攻擊並恢復傷害量的30%兵力」——取代
       // 「30%傷害量回血未建模(保守)」的既有缺口。
       for (const v of dests) {
-        const ehDmg = hit(atk, v, coef, ehKind, false, onHit, onDeal);
+        const ehDmg = hit(atk, v, coef, ehKind, false, onHit, onDeal, undefined, undefined, !!eh.forcePierce);
         if (eh.lifesteal && ehDmg > 0 && atk.alive) {
           const before = atk.troop;
           atk.troop = Math.min(START_TROOP, atk.troop + ehDmg * eh.lifesteal);
@@ -2621,7 +2803,7 @@
     // 戰法(百步穿楊/左右開弓)的主AoE本身也能吃到真會心擲骰(取代舊有把會心EV折入coef本身的
     // 近似)。因pushAdd以src(戰法名+dmgType尾碼)去重, 主coef段結束後的常規applyEffects呼叫會
     // 以同一src刷新覆蓋(非疊加)本效果, 故pre-coef先套一次+post-coef再刷新一次不會會心率翻倍。
-    for (const e of t.effects) {
+    for (const e of (t.effects || [])) {
       // 禁近似令-批K: e.eitherK(dynamic_coef_from_counter族/target_rank_branch鄰居) —— 陣列,
       // 本次觸發隨機擇一k值頂替e.k本身(溯江搖櫓「使隨機敵軍單體進入計窮或震懾狀態」——本文
       // 明確是兩個控制狀態擇一觸發, 而非固定套用其中一種), 取代舊有「簡化為固定stun, 未表達
@@ -2756,6 +2938,11 @@
       // (正, stat:"apt", rank:"min") 首次落地。
       if (e.ifSelfAllyRank && !selfAllyRankOk(caster, allies, e.ifSelfAllyRank)) continue;
       if (e.ifSelfAllyRankNot && selfAllyRankOk(caster, allies, e.ifSelfAllyRankNot)) continue;
+      // 英雄命世: e.ifAllyMaxCommandControlled —— 我軍統率最高須處於控制(stun/silence/disarm/chaos), 陳翊AOE
+      if (e.ifAllyMaxCommandControlled) {
+        const mc = pickByCriterion(allies, "maxCommand");
+        if (!mc || !(mc.stun > 0 || mc.silence > 0 || mc.disarm > 0 || mc.chaos > 0)) continue;
+      }
       // 批43 B: e.ifStackMaxed —— 效果級「施放者自身的 k==="stack" 疊層(見 u.stack, 批26既有
       // 「每次發動/普攻+1層增傷」原語)已疊滿(caster.stack.n>=caster.stack.max)」條件閘門。
       // 原文族「疊加N次後, 使我軍全體減傷X%, 持續2回合」(如長驅直入「疊加5次後...降低16%...
@@ -3455,12 +3642,16 @@
       // 一致), 只是讀 e.n/e.nMax(效果自身欄位)而非 t.n/t.nMax(戰法頂層, CTRL_K 專用, 維持
       // 不變)。無 e.n 時完全維持原行為(全體敵軍/我軍), 向後相容 —— 大量「全體」條目依賴現行為。
       const hasEN = e.n != null;
+      // 英雄命世: taunt+allySelect/ally 的 targetSel 只指定「被攻擊的友軍」(forceTarget),
+      // 不可再拿去挑 dests(被嘲的敵人)——否則 who:enemy 時 dests 塌成敵方 maxCommand 1 人,
+      // 皇甫宏「嘲諷敵軍全體」會靜默失效。dests 改走下方 who/e.n 路徑。
+      const tauntAllyForce = k === "taunt" && (e.tauntTarget === "allySelect" || e.tauntTarget === "ally");
       // 批18: targetSel(指定選標準則) —— 效果級欄位, 優先於 who 的預設隨機/群體邏輯: 依準則
       // (兵力最低/武力最高/智力最低/我方最殘等)在對應陣營(enemy用敵方, 其餘用我方)挑單一目標。
       // 「指定」不受混亂(chaos)影響(混亂只亂「隨機」選目標的普攻/主動/突擊, 見 pickTargetChaos
       // 呼叫端與本函式頂層 tgt 參數 —— targetSel 在此處直接決定 dests, 完全不經過受混亂影響的
       // tgt/pickTargets 隨機路徑)。
-      if (e.targetSel) {
+      if (e.targetSel && !tauntAllyForce) {
         // 禁近似令-批K: who==="subs"+targetSel(counter_target_binding/split-ev族) —— pool
         // 限縮到「副將二人」(allies.slice(1)), 供「損失兵力較多的副將/另一名副將」這類只在
         // 兩名副將之間比較(而非全隊)的targetSel使用(三勢陣, 對稱既有enemy/ally兩種pool)。
@@ -3974,10 +4165,24 @@
         }
         // 禁近似令-批K: k==="preAttackHook" 註冊 —— 見 Unit 建構式 this.preAttackHooks 詳細
         // 註解與 doNormalAttack() 消費端。e.hookKind: "redirectPre"(即將受到普攻時,依guard
-        // 準則轉由隊友代承, 雲聚影從)/"healAllyPre"(即將受到普攻時,治療隨機隊友, 益其金鼓)。
-        // e.rate=每次觸發機率(每次普攻前重新擲骰, 非prep一次性), dur=常駐(整場戰鬥有效)。
+        // 準則轉由隊友代承, 雲聚影從)/"healAllyPre"(即將受到普攻時,治療隨機隊友, 益其金鼓)/
+        // 無雙CO批4新增"contestPre"(即將受到普攻時,觸發角力, 堅強之花, 見fireContestPre())。
+        // e.rate=每次觸發機率(每次普攻前重新擲骰, 非prep一次性; contestPre不用此欄位, 改用
+        // 下方baseRate系列自己的動態衰減機率), dur=常駐(整場戰鬥有效)。
         else if (k === "preAttackHook") {
-          u.preAttackHooks.push({ hookKind: e.hookKind, rate: e.rate, guard: e.guard, coef: e.coef, scale: e.scale, dur: e.dur ?? 99 });
+          u.preAttackHooks.push({
+            hookKind: e.hookKind, rate: e.rate, guard: e.guard, coef: e.coef, scale: e.scale, dur: e.dur ?? 99,
+            // 無雙CO批4新增: hookKind:"contestPre"(堅強之花「角力」)專屬欄位, 其餘hookKind
+            // (redirectPre/healAllyPre)不讀這些欄位(皆為undefined, 無副作用)。caster/src供
+            // fireContestPre()回溯持有者身分(動態衰減機率計數器掛在caster身上, 非掛在受益的
+            // tgt/ally身上——command型光環廣播給全隊, 但機率遞減狀態是持有者單一份共用, 非
+            // 各隊友各自獨立一份, 見co_wushuang.json堅強之花_note詳細揭露)。
+            caster, src,
+            baseRate: e.baseRate, baseRateScale: e.baseRateScale, rateDecayStep: e.rateDecayStep,
+            ampVal: e.ampVal, ampScale: e.ampScale, ampDur: e.ampDur,
+            winProb: e.winProb, winProbScale: e.winProbScale, winPickMin: e.winPickMin, winPickMax: e.winPickMax, winPool: e.winPool,
+            loseProb: e.loseProb, loseProbScale: e.loseProbScale, healPct: e.healPct, healScale: e.healScale,
+          });
           if (TRACE) lg(`　▸ ${u.nm} 獲得即將受擊觸發〔${e.hookKind}〕`);
         }
         else if (k === "swap") u.swap = Math.max(u.swap, e.dur ?? 1);
@@ -4016,7 +4221,8 @@
             // 個欄位)。原樣透傳到 counterGuards 條目上, 供 hit() 內對 src(攻擊者)/gu(反擊者)
             // 直接施加, 不經過 applyEffects 的 who/dests 派發(hit()無隊伍context, 見 hit()
             // 內consumeGuardExtra() 詳細註解)。
-            allies[0].counterGuards.push({ unit: u, coef: e.coef ?? 1, kind: e.kind || "phys", prob: e.prob ?? 1, debuffAttacker: e.debuffAttacker || null, selfStack: e.selfStack || null });
+            // 英雄命世: counter 別名 coef←val, prob←rate
+            allies[0].counterGuards.push({ unit: u, coef: e.coef ?? e.val ?? 1, kind: e.kind || "phys", prob: e.prob ?? e.rate ?? 1, debuffAttacker: e.debuffAttacker || null, selfStack: e.selfStack || null });
           } else {
             // 批G: e.normalOnly —— 對稱既有redirect(guardNormalOnly)/amp/mitig已支援的
             // normalOnly慣例, 限定此反擊只在受到普通攻擊(isNormal=true)時觸發, 省略時向後
@@ -4030,10 +4236,12 @@
             // 天然不同)各自獨立新增一筆、全部並存, hit() 逐筆結算(見其對應段落)。srcName/
             // statusName 供未來戰報「執行來自【X】的【反擊】」顯示用。
             upsertNamedStatus(u.counters, ["反擊", e], {
-              coef: e.coef ?? 1, kind: e.kind || "phys", prob: e.prob ?? 1, dur: e.dur ?? 99,
+              coef: e.coef ?? e.val ?? 1, kind: e.kind || "phys", prob: e.prob ?? e.rate ?? 1, dur: e.dur ?? 99,
               normalOnly: !!e.normalOnly, statusName: "反擊", srcName: effectSrcName(t, e),
               // 行為稽核修復(批M): dynamicKind —— 見hit()消費端註解(溯江搖櫓「對應類型的傷害」)
               dynamicKind: !!e.dynamicKind,
+              // 英雄命世/劍拔弩張: kindByStat:"maxForceIntel" —— 反擊當下依反擊者武/智較高決定類型
+              kindByStat: e.kindByStat || null,
             });
           }
         }
@@ -4044,10 +4252,13 @@
           //     每個敵人u的tauntBy改指向allies[0]而非caster)。
           //   "select": 依e.targetSel從敵軍挑一個「被攻擊」的目標(定謀貴決「使敵軍兵力最高的
           //     武將嘲諷我軍全體」, dests=allies, 我方全隊tauntBy皆指向該敵人)。
+          //   "allySelect"/"ally": 從我軍依 targetSel 挑(皇甫宏 maxCommand)。
           // 省略e.tauntTarget維持既有行為(u.tauntBy=caster), 向後相容既有全部taunt資料。
           let forceTarget = caster;
           if (e.tauntTarget === "leader") forceTarget = (allies && allies[0] && allies[0].alive) ? allies[0] : null;
           else if (e.tauntTarget === "select") forceTarget = e.targetSel ? pickByCriterion(enemies, e.targetSel) : null;
+          else if (e.tauntTarget === "allySelect" || e.tauntTarget === "ally")
+            forceTarget = e.targetSel ? pickByCriterion(allies, e.targetSel) : caster;
           if (forceTarget) {
             // 狀態疊加精修批(追加規則): 嘲諷比照unique_strongest——新dur須嚴格大於現有
             // tauntDur, tauntBy才會一併更新(改指向新施加者), 否則兩者皆維持原值(tauntBy
@@ -4060,10 +4271,12 @@
           }
         }
         else if (k === "shield") {
-          const amt = (e.amt ?? 0) + (e.pct ? e.pct * caster.troop : 0);
+          // 英雄命世: shield 別名 pct←val(若 val 像比例 <2, 蕭芷俘兵盾)
+          const shPct = e.pct != null ? e.pct : (typeof e.val === "number" && e.val < 2 ? e.val : null);
+          const amt = (e.amt ?? 0) + (shPct ? shPct * caster.troop : 0);
           u.shield = { amt: (u.shield ? u.shield.amt : 0) + amt, dur: e.dur ?? 99, undispellable: !!e.undispellable };  // 時序重構: dur原值不補償+1(decayDurations於該單位行動輪之後遞減)
         }
-        else if (k === "dodge") { u.dodgeProb = e.prob ?? 0.2; u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; }  // 批G: e.dmgType限定規避類型(榮光「受謀略傷害時完全免疫」等), 對稱amp/mitig/block既有dmgType過濾慣例
+        else if (k === "dodge") { u.dodgeProb = e.prob ?? e.val ?? 0.2; u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; }  // 批G: e.dmgType限定規避類型; 英雄命世: dodge 別名 prob←val
         // 無雙CO批2新原語: untargetable(免被普攻選中) —— u.untargetableDur 剩餘回合數旗標
         // (對稱dodge的max-merge慣例, 同源/異源皆取較大dur, 不疊加), 消費端見doNormalAttack()
         // 頂端「排除出普攻隨機目標池」過濾(含全隊皆不可選時的退化回退, 詳見該處註解)。純潔之花
@@ -4642,9 +4855,11 @@
             // 目標」同一屬性的差值額外縮放(神機妙算「並基於雙方智力差額外提高」), 對稱效果級
             // e.scale但讀取雙方差值而非施放者單一固定值, 見scaleCompareOf()。逐目標各自計算,
             // 無此欄位則行為完全不變(向後相容)。
+            // 英雄命世: kindByStat 主段 + forcePierce 透傳
+            const afKind = t.kindByStat === "maxForceIntel" ? (holder.eff("force") >= holder.eff("intel") ? "phys" : "intel") : t.kind;
             for (const v of vs) {
               const c = t.scaleCompare ? t.coef * scaleCompareOf(holder, v, t.scaleCompare) : t.coef;
-              hit(holder, v, c, t.kind, false, onHit, dealtDamage, true);  // 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, isActive=true供同戰法/其他戰法的e.activeOnly amp判定
+              hit(holder, v, c, afKind, false, onHit, dealtDamage, true, undefined, !!t.forcePierce);  // 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, isActive=true供同戰法/其他戰法的e.activeOnly amp判定
             }
             if (vs.length === 1) mainHitTgt = vs[0];
           }
@@ -4653,7 +4868,8 @@
           // onHit/dealtDamage 的 opt.evtTarget 慣例), 供 who:"eventTarget" 或本批新原語
           // k=="shanrang" 精確鎖定觸發者本人(而非泛用敵軍/我軍全體/隨機選標)。純新增欄位,
           // 過去無任何消費端讀取此路徑的 evtTarget, 對既有資料零回歸。
-          if (t.effects.length) applyEffects(holder, mainHitTgt, t, alliesOf(holder), foesOf(holder), { reactive: true, evtTarget: u });
+          // 英雄命世: effects 可缺省(僅 extraHits 的戰法如技高一籌)
+          if (t.effects && t.effects.length) applyEffects(holder, mainHitTgt, t, alliesOf(holder), foesOf(holder), { reactive: true, evtTarget: u });
         }
         // 效果級: 戰法本身有其他常駐效果, 只有部分效果段是「(自身/我軍/敵軍)成功發動主動戰法時」反應式
         for (const t of holder.activeFiredEffectTacs) {
@@ -4934,20 +5150,23 @@
               // 準則重新篩選, 與 lockTarget 的「首次選定後鎖定沿用」語意方向相反, 不可混用)。
               // 批52g: effectsPerHit —— 每次 hitsRepeat 後立即套 effects(五雷震懾)
               const isActiveDmg = t0.type === "active" ? true : undefined;  // 批31 A: 供e.activeOnly amp判定「本段傷害是否為主動戰法所致」; command/passive走同一段程式碼但非主動戰法, 傳undefined(安全側不套用activeOnly加成, 見addbonus()註解)
+              // 英雄命世: 主coef kindByStat(maxForceIntel) + forcePierce 透傳 hit→damage
+              const hitKind = t.kindByStat === "maxForceIntel" ? (u.eff("force") >= u.eff("intel") ? "phys" : "intel") : t.kind;
+              const fp = !!t.forcePierce;
               const effPerHit = !!t.effectsPerHit;
-              if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { hit(u, v, coefEff, t.kind, false, onHit, dealtDamage, isActiveDmg); _mainHitTgt = v; } }
-              else if (t.lockTarget && cnt <= 1 && !t.hitsRepeat) { const v = resolveLockedTarget(u, t0, foesOf(u)); if (v) { hit(u, v, coefEff, t.kind, false, onHit, dealtDamage, isActiveDmg); _mainHitTgt = v; } }  // lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新物件破壞跨回合鎖定
+              if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }
+              else if (t.lockTarget && cnt <= 1 && !t.hitsRepeat) { const v = resolveLockedTarget(u, t0, foesOf(u)); if (v) { hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }  // lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新物件破壞跨回合鎖定
               else if (t.hitsRepeat) {
                 for (let i = 0; i < cnt; i++) {
                   const v = pickTarget(foesOf(u), u);
                   if (v) {
-                    hit(u, v, coefEff, t.kind, false, onHit, dealtDamage, isActiveDmg);
+                    hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp);
                     _mainHitTgt = v;
                     if (effPerHit && t.type === "active") applyEffects(u, v, t, alliesOf(u), foesOf(u));
                   }
                 }
               }
-              else { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(u, v, coefEff, t.kind, false, onHit, dealtDamage, isActiveDmg); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列
+              else { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列
             }
             if (t.extraHits) fireExtraHits(u, t, _mainHitTgt, alliesOf, foesOf, onHit, dealtDamage);  // 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等)
             // 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pickTargetChaos); 群體/AoE(who=enemy 全體/
@@ -4993,7 +5212,7 @@
                 for (const re of (rt.effects || [])) {
                   if (re.k === "recast") {
                     if (re.when && !roundOk({ when: re.when }, u.ownRound)) continue;
-                    let p = re.prob ?? 1;
+                    let p = re.prob ?? re.rate ?? 1;  // 英雄命世: recast 別名 prob←rate(周劭/沈姮)
                     if (re.scale) p = Math.max(0, Math.min(1, p * scaleOf(u, re.scale, re.scaleDiv)));
                     if (rnd() < p) {
                       if (TRACE) lg(`　▸ ${u.nm}〔${rt.nameZh}〕觸發recast機率(${Math.round(p * 100)}%)，再次發動【${t0.nameZh}】`);
@@ -5092,7 +5311,7 @@
     Unit, hit, damage, pickTarget, pickTargets, pickTargetChaos, resolveLockedTarget, applyEffects, roundOk, fireExtraHits,
     hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
     resolveDur, selfAllyRankOk, doNormalAttack,
-    fireLiWeiChengdi, expireTimedBlocks };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測)
+    fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);
