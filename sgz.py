@@ -2238,6 +2238,10 @@ TARGETSEL_KEY = {
     # 家族), 萬軍奪帥「使敵軍速度最快的武將降速」過去因準則家族缺這個具體枚舉值, 只能退化套用
     # 全體敵軍(較原文寬鬆, 高估), 現補上, 與既有maxForce/maxIntel/maxTroop同一套pick_by_criterion
     # 呼叫路徑, 非新機制, 純粹是準則枚舉表補一個成員。
+    "maxCommand": lambda u: u.eff("command"),  # 無雙CO批1: 統率最高準則(對稱既有minCommand,
+    # 方向相反), 過去TARGETSEL_KEY只有minCommand(統率最低)一種方向, 「統率最高」的敵軍選標
+    # 缺口(武聖之子「降低敵軍統率最高的武將統率」)長年只能誠實揭露維持無targetSel近似, 現補上。
+    # 不加入TARGETSEL_MIN(見下方), 使pick_by_criterion對此準則用max()而非min()。
 }
 TARGETSEL_MIN = {"minTroop", "minIntel", "minCommand", "mostDamaged"}  # maxTroop/maxSpeed故意不加入此集合, 使pick_by_criterion對它們用max()而非min()
 
@@ -2795,9 +2799,13 @@ def apply_control_dur(target, field, dur, ctype, allies, enemies, no_ctrl_reflec
     因較弱而被實質擋下, 語意上不應視為「有效施加」而重新觸發反彈鏈); 新的更強(dur嚴格
     大於現有值)才真正覆蓋+廣播。與 fakeReport 同用嚴格大於(>, 非>=)判準, 「同等」視為
     「不夠強, 應擋下」(對稱fakeReport `if new_dur > u.fake_report_dur`)。
-    **不包含**: 監統震軍機變「繳械狀態增加1回合」的 extendDur(延長既有持續時間)機制——
-    需要新原語(區分「延長現有」vs「施加新的」兩種語意, 現有k==disarm等只表達後者), 本批
-    不做, 標記待後批(見 tactic_corrections.json 該戰法條目 _todo, 若無則待補)。
+    **不包含**: 監統震軍機變「繳械狀態增加1回合」式的「延長既有持續時間」語意本身(區分
+    「延長現有」vs「施加新的」)——apply_control_dur() 這個函式仍只表達後者(單純比較新舊dur
+    取較強)。無雙CO批1新增的 extend_dur 原語(見下方 resolve_dur())走不同路線: 不改動本函式
+    的「同等或更強擋新」比較邏輯本身, 而是在「算出這次要套用的dur數值」這一步(呼叫
+    apply_control_dur/push_stat_add 之前)插入一次機率骰: 命中則把 dur 疊加一段隨機延長量,
+    再拿這個「已延長」的最終值去跟目標身上的舊值比較——語意上等同「這次施加的效果, 有機率是
+    被加強過的版本」, 而非「找到目標身上既有的那份效果, 原地延長它」。武聖之子首次使用。
 
     追加規則(coordinator訊息, 2026-07-12): 先攻(first)/遇襲(ambush)/洞察(insight)/嘲諷
     (taunt, 見k=="taunt"分支另有taunt_by/taunt_dur雙欄位客製寫法, 不直接呼叫本函式)/虛弱
@@ -2812,6 +2820,61 @@ def apply_control_dur(target, field, dur, ctype, allies, enemies, no_ctrl_reflec
     if not no_ctrl_reflect:
         fire_controlled(target, ctype, dur, allies, enemies)
     return True
+
+
+def resolve_dur(e, caster, allies):
+    """無雙CO批1新原語: extendDur(機率延長持續回合) —— e["extendDur"]={prob,min,max,scale,
+    scaleDiv,leaderOverride} 效果級可選欄位。resolve_dur() 統一算出「這次要套用的最終dur」:
+    以機率prob(可受scale縮放, 同amp/mitig/stat既有sv_val「已滿級的基礎值×scale_of(caster,
+    scale)」慣例, 非rate_scale_of——extendDur/recast皆非「主動戰法發動率」語意, 與rateup/
+    chargeup專屬的rate_scale_of曲線不是同一族, 見maybe_recast共用此慣例)擲骰, 命中則對基礎
+    dur額外疊加randint(min,max)(含端點)回合。呼叫端(disarm/stat等套dur處)改用本函式取代
+    直接讀e["dur"]。
+
+    leaderOverride(選填, {names,dur,prob,min,max,scale,scaleDiv}): 隊伍主將(allies[0], 不論
+    是否恰為caster本人)的武將名匹配names(字串或陣列, OR語意)時, 整個改用leaderOverride自己
+    的dur(取代e["dur"]當基礎值)與prob/min/max/scale/scaleDiv(取代e["extendDur"]自身同名
+    欄位)。刻意判斷「隊伍主將的身份」而非「caster自身的身份」——武聖之子(CO關平的自帶戰法,
+    caster恆為CO關平本人)原文「主將為關羽時」講的是「若這支隊伍的主將(可能是與caster不同的
+    另一位武將)恰為關羽」, 與既有ifLeaderIs「caster自己須同時是主將且是該武將」的語意方向
+    不同(ifLeaderIs是「持有此效果的人=該武將且=主將」, 這裡是「這支隊伍的主將=該武將, 不
+    要求caster本人就是主將」——CO關平自己不可能「是關羽」, 若沿用ifLeaderIs的caster-is-
+    leader判斷式此條件將恆假, 故不可直接重用該判斷式, 只借用其「武將名比對」精神另立新
+    判斷)。
+
+    亦刻意不採用「額外掛一段效果(不論是ifLeaderIs或本判斷式), 兩段效果並存」的丹陽兵
+    precedent寫法——因本欄位常掛在targetSel(如武聖之子的maxCommand)之下, 若拆成兩個獨立
+    effects各自重新targetSel選標, 第一段套用後目標的即時屬性(u.eff())已改變(如統率已被
+    扣減), 第二段可能選到不同的人, 造成「一個效果變成兩個人各挨一次」的目標漂移(與原文
+    「單一目標」語意不符)。nested在同一個effect、只做一次targetSel解析之下可完全避免此
+    問題, 見co_wushuang.json武聖之子_note詳細揭露。武聖之子(關羽為主將時2~4回合 vs 一般
+    90%機率1~3回合)首次使用。對稱engine.js resolveDur()。"""
+    if not e.get("extendDur"):
+        return e.get("dur")  # 未帶extendDur時100%保留原始e["dur"](含None皆原樣透傳), 零行為
+        # 改變——使本函式可安全套用在disarm/stat既有全部呼叫點, 不影響全庫其餘數千筆從未使用
+        # extendDur的既有效果(呼叫端過去讀e["dur"]/e.get("dur",1)的既有寫法, 結果逐位元相同,
+        # 見下方呼叫端)。
+    base_dur = e.get("dur")
+    if base_dur is None:
+        base_dur = 1
+    ed = e["extendDur"]
+    if ed.get("leaderOverride"):
+        lo = ed["leaderOverride"]
+        names = lo["names"] if isinstance(lo.get("names"), list) else [lo.get("names")]
+        leader = allies[0] if allies else None
+        if leader and leader.g and leader.g.name in names:
+            if lo.get("dur") is not None:
+                base_dur = lo["dur"]
+            ed = lo
+    if ed.get("scale"):
+        prob = max(0.0, min(1.0, ed.get("prob", 1.0) * scale_of(caster, ed["scale"], ed.get("scaleDiv"))))
+    else:
+        prob = ed.get("prob", 1.0)
+    if random.random() < prob:
+        lo2 = ed.get("min", 0)
+        hi2 = ed.get("max", lo2)
+        base_dur += random.randint(lo2, hi2)
+    return base_dur
 
 
 def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=False, skip_when_effects=False,
@@ -3937,7 +4000,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "disarm":
                 if not u.insight and not u.is_immune_to("disarm"):
-                    apply_control_dur(u, "disarm", e["dur"], "disarm", allies, enemies, no_ctrl_reflect)
+                    _dur_disarm = resolve_dur(e, caster, allies)
+                    apply_control_dur(u, "disarm", 1 if _dur_disarm is None else _dur_disarm, "disarm", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "chaos":                        # 批12 ModeF: 混亂(敵我不分), 同 insight 免疫規則
@@ -4043,14 +4107,19 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 stat_field = resolve_stat_field(u, e["stat"])
                 # 禁近似令-批K: e["addPerBuffType"]({types,per,maxCount}) —— 對稱 engine.js
                 # 同名分支(弓腰姬「每多1個功能性增益狀態,提高自身9→18點武力」)。
+                # 無雙CO批1: 三分支統一改用resolve_dur(e, caster, allies)取代直接讀e["dur"] ——
+                # 對從未帶e["extendDur"]的既有效果(全庫絕大多數)完全零行為改變(resolve_dur在
+                # e["extendDur"]缺席時原樣透傳e.get("dur"), 見其定義處docstring), 只在帶
+                # e["extendDur"]時才會依機率延長, 供武聖之子「降低敵軍統率最高武將統率, 持續
+                # 1回合, 並有90%機率增加1~3持續回合」使用。對稱engine.js同分支修正。
                 if e.get("addPerBuffType"):
                     _abt = e["addPerBuffType"]
                     _cnt = min(_abt.get("maxCount", 99), count_active_buff_types(caster, _abt.get("types") or []))
-                    u.push_stat_add(stat_field, sv_add((_abt.get("per") or 0) * _cnt), e["dur"], src, ud_flags, max_stack=ms)
+                    u.push_stat_add(stat_field, sv_add((_abt.get("per") or 0) * _cnt), resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
                 elif e.get("add") is not None:
-                    u.push_stat_add(stat_field, sv_add(e["add"]), e["dur"], src, ud_flags, max_stack=ms)
+                    u.push_stat_add(stat_field, sv_add(e["add"]), resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
                 else:
-                    u.push_mod(stat_field, sv_mult(e.get("mult", 1.0)), e["dur"], src, ud_flags, max_stack=ms)
+                    u.push_mod(stat_field, sv_mult(e.get("mult", 1.0)), resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
             elif k == "huchen":                       # 批52d: 虎嗔(將門虎女) —— 負面狀態, 可被 dispel debuffs 清除
                 # base=初始結算傷害率(滿級0.20), per=每次受傷疊加(0.30), maxHits=3,
                 # left=持續回合(時序重構: dur原值不補償+1), ampOnSettle=結算時施放者兵刃+8%
@@ -4347,7 +4416,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
 
 
 def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, eqB=None,
-          addA=None, addB=None, inhA=None, inhB=None, scenario=None, campLvA=0, campLvB=0):
+          addA=None, addB=None, inhA=None, inhB=None, scenario=None, campLvA=0, campLvB=0, expose=None):
     troopA = troopA or team_troop(teamA)              # 未指定兵種則用隊伍最佳適性
     troopB = troopB or team_troop(teamB)
     bsA = bsA or [default_bingshu(POOL[n]) for n in teamA]   # 未指定兵書則裝預設主兵書
@@ -4370,6 +4439,16 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
          for i, n in enumerate(teamA)]
     B = [Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], season_mods(POOL[n], i, teamB, scenario), factions_b, campLvB, i == holder_idx_b)
          for i, n in enumerate(teamB)]
+    # 無雙CO批1: expose(選填測試用鉤子) —— fight() 過去只回傳(winner, rounds, kill)摘要, 無法
+    # 從外部檢視構造出的 A/B 內部Unit狀態(如u.stat_adds累計次數), 導致recast這類需要「戰鬥
+    # 全程結束後檢查某單位到底被觸發了幾次」的統計驗證無從下手(sgz.py無engine.js的TRACE/
+    # trace()戰報機制可供事後parse)。呼叫端傳入一個list即可在戰鬥結束後取得A、B(Unit物件
+    # 陣列, 由於Python傳參是物件參照, 呼叫端拿到的與fight()內部操作的是同一批物件, 讀取其
+    # 屬性即可反映開戰全程的最終狀態), 不傳(None, 預設值)時零開銷零行為改變, 對全部既有呼叫
+    # 端(simulate()/demo()既有測試等)完全向後相容。只用於測試觀測, 不影響戰鬥計算本身。
+    if expose is not None:
+        expose.append(A)
+        expose.append(B)
     setA = set(map(id, A))
     allies_of = lambda u: A if id(u) in setA else B
     foes_of = lambda u: B if id(u) in setA else A
@@ -5141,111 +5220,146 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         # (見 active_fired() 定義處對 before/after 語意取捨的說明)。
                         if t0["type"] == "active":
                             active_fired(u)
-                        # 批16: choices(擇一分支) —— 發動時按權重隨機選一組效果(coef/kind/effects/
-                        # extraHits/n/nMax 可各自覆寫基礎戰法)套用到本次發動; 未中選的分支本次不生效。
-                        # 權重預設均分。t0 為原始戰法物件(供 addbonus_for/when_fired/lockTarget 等以
-                        # id(t0) 為鍵的邏輯保持穩定, 不因選分支而變動), t 為「本次觸發實際使用」的
-                        # 合成視圖(不修改 t0 本身)。
-                        t = dict(t0, **pick_choice(t0["choices"])) if t0.get("choices") else t0
-                        main_hit_tgt = None  # 批13: 記錄主 coef 段命中的(單體)目標, 供 extraHits 同目標段沿用
-                        main_hit_tgts = None  # 批45 A: 記錄主 coef 段命中的(群體)目標陣列, 供效果段 e["sameTargets"] 沿用同一批目標(對稱 main_hit_tgt 的單體版本)
-                        is_active_dmg = t0["type"] == "active" or None  # 批31 A: 供e.activeOnly amp判定「本段傷害是否為主動戰法所致」; command/passive走同一段程式碼但非主動戰法, 傳None(安全側不套用activeOnly加成, 見addbonus()docstring)
-                        # 批H: active型戰法「提高自身X%會心機率...隨後造成攻擊」(百步穿楊/左右開弓)——
-                        # 在主coef攻擊之前先套用施放者自身的critUp/critDmgUp會心buff, 使該次AoE本身
-                        # 得以吃到真會心擲骰(取代舊有把會心EV折入coef本身的近似)。post-coef的常規
-                        # apply_effects會以同一src刷新覆蓋本效果(不疊加, 見apply_effects only_kinds
-                        # docstring), 故不會會心率翻倍。只對active型套用(command/passive的crit走prep
-                        # 階段apply_passives, 不經此路徑; 其coef段多為0無主攻擊, 不需pre-coef)。
-                        if t0["type"] == "active":
-                            apply_effects(u, None, t, allies_of(u), foes_of(u), only_kinds=("critUp", "critDmgUp"))
-                        # 禁近似令-批K: coef_eff(leader_dual_base_coef族) —— 對稱 engine.js
-                        # coefEff, 見其詳細註解(神機妙算coefLeader/燕人咆哮coefWhenLeader)。
-                        if _fired_via_leader_window[0] and t0.get("coefWhenLeader") is not None:
-                            coef_eff = t0["coefWhenLeader"]
-                        elif _is_leader and t0.get("coefLeader") is not None:
-                            coef_eff = t0["coefLeader"]
-                        else:
-                            coef_eff = t["coef"]
-                        if t["coef"]:
-                            cnt = t["n"]
-                            if t.get("nMax"):
-                                cnt = t["n"] + random.randint(0, t["nMax"] - t["n"])
-                            # 批52g: ammo 限制本回合實際發射次數
-                            if t0.get("ammo") is not None and t0.get("nameZh"):
-                                _left = u.ammo.get(t0["nameZh"], 0)
-                                cnt = min(cnt, max(0, _left))
-                                u.ammo[t0["nameZh"]] = _left - cnt
-                            # 批12 ModeB: hitsRepeat —— 「隨機單體攻擊X次/重複X次,每次獨立選擇目標」
-                            # = N次獨立單體抽樣(可重複命中同一目標), 非 pick_targets 的 N 人不重複群攻。
-                            # 逐次呼叫 pick_target(每次重新擲骰), 而非一次性呼叫 pick_targets(不重複)。
-                            # 批12 ModeG: lockTarget —— 單體(cnt<=1)coef傷害目標改用 resolve_locked_target
-                            # (首次發動 pick_target 選定後, 之後每次發動重用同一目標); 群體(cnt>1)/
-                            # hitsRepeat 不套用鎖定語意(lockTarget 資料上僅用於單體戰法)。
-                            # 批18: targetSel(指定選標準則) —— 戰法級欄位, 主coef段按準則選單一
-                            # 目標(如避實擊虛「統率最低」), 優先於lockTarget/hitsRepeat/隨機群體
-                            # (不受混亂影響, 每次發動當下依準則重新篩選, 與lockTarget的「首次選定
-                            # 後鎖定沿用」語意方向相反, 不可混用)。
-                            # 批52g: effectsPerHit —— 每次 hitsRepeat 命中後立即套 effects(五雷震懾)
-                            _eff_per_hit = bool(t.get("effectsPerHit"))
-                            if t.get("targetSel"):
-                                v = pick_by_criterion(foes_of(u), t["targetSel"])
-                                if v:
-                                    hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
-                                    main_hit_tgt = v
-                            elif t.get("lockTarget") and cnt <= 1 and not t.get("hitsRepeat"):
-                                v = resolve_locked_target(u, t0, foes_of(u))  # lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新dict破壞跨回合鎖定
-                                if v:
-                                    hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
-                                    main_hit_tgt = v
-                            elif t.get("hitsRepeat"):
-                                for _ in range(cnt):
-                                    v = pick_target(foes_of(u), u)
+
+                        # 無雙CO批1: _fire_tactic_exec —— 抽出「t0已成功fire後的完整效果結算」
+                        # (choices合成/主coef段/extraHits/尾端apply_effects派發)為具名函式, 供
+                        # 本批新原語recast(k=="recast")重用: recast觸發時對同一t0(剛成功發動的
+                        # 主動戰法)重新呼叫本函式完整結算一次, 不重新擲骰fire、不重複cd/stack
+                        # 計數(只在真正首次發動時才該發生, 見上方呼叫點)、不重新廣播active_fired
+                        # (避免非預期二次觸發其他監聽者的反應式效果, 見下方recast掃描的呼叫點
+                        # 只呼叫_fire_tactic_exec()一次, 不重複上面這些步驟)。純重構, 抽出前後
+                        # 對「正常(非recast)發動」路徑行為零改變(緊接著立即呼叫一次, 見下方)。
+                        # 對稱engine.js fireTacticExec()。
+                        def _fire_tactic_exec():
+                            # 批16: choices(擇一分支) —— 發動時按權重隨機選一組效果(coef/kind/effects/
+                            # extraHits/n/nMax 可各自覆寫基礎戰法)套用到本次發動; 未中選的分支本次不生效。
+                            # 權重預設均分。t0 為原始戰法物件(供 addbonus_for/when_fired/lockTarget 等以
+                            # id(t0) 為鍵的邏輯保持穩定, 不因選分支而變動), t 為「本次觸發實際使用」的
+                            # 合成視圖(不修改 t0 本身)。
+                            t = dict(t0, **pick_choice(t0["choices"])) if t0.get("choices") else t0
+                            main_hit_tgt = None  # 批13: 記錄主 coef 段命中的(單體)目標, 供 extraHits 同目標段沿用
+                            main_hit_tgts = None  # 批45 A: 記錄主 coef 段命中的(群體)目標陣列, 供效果段 e["sameTargets"] 沿用同一批目標(對稱 main_hit_tgt 的單體版本)
+                            is_active_dmg = t0["type"] == "active" or None  # 批31 A: 供e.activeOnly amp判定「本段傷害是否為主動戰法所致」; command/passive走同一段程式碼但非主動戰法, 傳None(安全側不套用activeOnly加成, 見addbonus()docstring)
+                            # 批H: active型戰法「提高自身X%會心機率...隨後造成攻擊」(百步穿楊/左右開弓)——
+                            # 在主coef攻擊之前先套用施放者自身的critUp/critDmgUp會心buff, 使該次AoE本身
+                            # 得以吃到真會心擲骰(取代舊有把會心EV折入coef本身的近似)。post-coef的常規
+                            # apply_effects會以同一src刷新覆蓋本效果(不疊加, 見apply_effects only_kinds
+                            # docstring), 故不會會心率翻倍。只對active型套用(command/passive的crit走prep
+                            # 階段apply_passives, 不經此路徑; 其coef段多為0無主攻擊, 不需pre-coef)。
+                            if t0["type"] == "active":
+                                apply_effects(u, None, t, allies_of(u), foes_of(u), only_kinds=("critUp", "critDmgUp"))
+                            # 禁近似令-批K: coef_eff(leader_dual_base_coef族) —— 對稱 engine.js
+                            # coefEff, 見其詳細註解(神機妙算coefLeader/燕人咆哮coefWhenLeader)。
+                            if _fired_via_leader_window[0] and t0.get("coefWhenLeader") is not None:
+                                coef_eff = t0["coefWhenLeader"]
+                            elif _is_leader and t0.get("coefLeader") is not None:
+                                coef_eff = t0["coefLeader"]
+                            else:
+                                coef_eff = t["coef"]
+                            if t["coef"]:
+                                cnt = t["n"]
+                                if t.get("nMax"):
+                                    cnt = t["n"] + random.randint(0, t["nMax"] - t["n"])
+                                # 批52g: ammo 限制本回合實際發射次數
+                                if t0.get("ammo") is not None and t0.get("nameZh"):
+                                    _left = u.ammo.get(t0["nameZh"], 0)
+                                    cnt = min(cnt, max(0, _left))
+                                    u.ammo[t0["nameZh"]] = _left - cnt
+                                # 批12 ModeB: hitsRepeat —— 「隨機單體攻擊X次/重複X次,每次獨立選擇目標」
+                                # = N次獨立單體抽樣(可重複命中同一目標), 非 pick_targets 的 N 人不重複群攻。
+                                # 逐次呼叫 pick_target(每次重新擲骰), 而非一次性呼叫 pick_targets(不重複)。
+                                # 批12 ModeG: lockTarget —— 單體(cnt<=1)coef傷害目標改用 resolve_locked_target
+                                # (首次發動 pick_target 選定後, 之後每次發動重用同一目標); 群體(cnt>1)/
+                                # hitsRepeat 不套用鎖定語意(lockTarget 資料上僅用於單體戰法)。
+                                # 批18: targetSel(指定選標準則) —— 戰法級欄位, 主coef段按準則選單一
+                                # 目標(如避實擊虛「統率最低」), 優先於lockTarget/hitsRepeat/隨機群體
+                                # (不受混亂影響, 每次發動當下依準則重新篩選, 與lockTarget的「首次選定
+                                # 後鎖定沿用」語意方向相反, 不可混用)。
+                                # 批52g: effectsPerHit —— 每次 hitsRepeat 命中後立即套 effects(五雷震懾)
+                                _eff_per_hit = bool(t.get("effectsPerHit"))
+                                if t.get("targetSel"):
+                                    v = pick_by_criterion(foes_of(u), t["targetSel"])
                                     if v:
                                         hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
                                         main_hit_tgt = v
-                                        if _eff_per_hit and t["type"] == "active":
-                                            apply_effects(u, v, t, allies_of(u), foes_of(u))
-                            else:
-                                vs = pick_targets(foes_of(u), cnt)
-                                for v in vs:
-                                    hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
-                                if len(vs) == 1:
-                                    main_hit_tgt = vs[0]
-                                elif len(vs) > 1:
-                                    main_hit_tgts = vs  # 批45 A: 群體(len(vs)>1)額外記錄完整目標陣列
-                        if t.get("extraHits"):
-                            fire_extra_hits(u, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage)  # 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等)
-                        if t["type"] == "active" and not t.get("effectsPerHit"):
-                            # 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pick_target_chaos); 群體/AoE
-                            # (who=enemy 全體/n>1)維持 apply_effects 內部既有邏輯不變 —— 這裡傳入的 tgt
-                            # 只影響「單體優先鎖定」分支, 群體戰法本就走 pick_targets(enemies,...) 不受
-                            # 此參數影響(近似, 群體戰法混亂下仍只打敵方)。
-                            # 批12 ModeG: lockTarget 的 apply_effects 目標(單體效果destination)同樣改用
-                            # 鎖定目標(與混亂互斥: lockTarget 戰法目前資料上未與 chaos 共存)。
-                            # 批52g: effectsPerHit 時已在每次 hit 後套過, 此處跳過避免二次震懾。
-                            active_dst = resolve_locked_target(u, t0, foes_of(u)) if t.get("lockTarget") else pick_target_chaos(u, allies_of(u), foes_of(u))
-                            apply_effects(u, active_dst, t, allies_of(u), foes_of(u), main_hit_tgts=main_hit_tgts)  # 批45 A: 傳入本次主coef段的群體目標陣列, 供 e["sameTargets"] 沿用
-                        elif _has_proxy:
-                            # 批52i: command/passive 帶 proxyNormal(垂心萬物) —— fire 成功後套 effects
-                            # (amp+代打普攻/連擊謀略); heal 段走 everyRound/healOnly 不在此重複
-                            apply_effects(u, pick_target_chaos(u, allies_of(u), foes_of(u)), t,
-                                          allies_of(u), foes_of(u), no_heal=True)
-                        elif t0.get("choices"):
-                            # 批27 B: command/passive 型戰法帶 choices —— 過去 pick_choice() 抽出的
-                            # 分支 t 只有 coef/extraHits 段會在上面被讀取套用, t["effects"](分支自帶
-                            # 的效果, 如桃園結義三選一之一的heal)完全被憑空丟棄(見engine_limitations
-                            # §18a: applyEffects對command/passive型戰法的呼叫管道是apply_passives(),
-                            # 讀的是u.tactics原始t0, 從未經過pick_choice解析)。此處補上: 只在
-                            # t0.get("choices")為真(=本次t是choices合成視圖, 非u.tactics原始物件)
-                            # 時才呼叫apply_effects(u, None, t, ...)套用分支的effects, 且僅限於此
-                            # (不對一般無choices的command/passive戰法重複套用——那些戰法的effects
-                            # 已由apply_passives()的prep/heal_only通道正確處理, 此處若無腦補上會
-                            # 造成雙重結算)。heal_only=False(單次套用, 非逐回合常駐通道)——分支的
-                            # heal效果視為「本次觸發的一次性治療」, 與apply_passives的heal_only
-                            # 常駐掃描是互斥的兩個通道: choices戰法的t0["effects"]本身為空(內容
-                            # 全在choices[].effects裡), heal_only通道對空effects列表天然no-op,
-                            # 不會與此處重複治療。
-                            apply_effects(u, main_hit_tgt, t, allies_of(u), foes_of(u), no_heal=False, main_hit_tgts=main_hit_tgts)
+                                elif t.get("lockTarget") and cnt <= 1 and not t.get("hitsRepeat"):
+                                    v = resolve_locked_target(u, t0, foes_of(u))  # lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新dict破壞跨回合鎖定
+                                    if v:
+                                        hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
+                                        main_hit_tgt = v
+                                elif t.get("hitsRepeat"):
+                                    for _ in range(cnt):
+                                        v = pick_target(foes_of(u), u)
+                                        if v:
+                                            hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
+                                            main_hit_tgt = v
+                                            if _eff_per_hit and t["type"] == "active":
+                                                apply_effects(u, v, t, allies_of(u), foes_of(u))
+                                else:
+                                    vs = pick_targets(foes_of(u), cnt)
+                                    for v in vs:
+                                        hit(u, v, coef_eff, t["kind"], False, on_hit, dealt_damage, is_active=is_active_dmg)
+                                    if len(vs) == 1:
+                                        main_hit_tgt = vs[0]
+                                    elif len(vs) > 1:
+                                        main_hit_tgts = vs  # 批45 A: 群體(len(vs)>1)額外記錄完整目標陣列
+                            if t.get("extraHits"):
+                                fire_extra_hits(u, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage)  # 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等)
+                            if t["type"] == "active" and not t.get("effectsPerHit"):
+                                # 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pick_target_chaos); 群體/AoE
+                                # (who=enemy 全體/n>1)維持 apply_effects 內部既有邏輯不變 —— 這裡傳入的 tgt
+                                # 只影響「單體優先鎖定」分支, 群體戰法本就走 pick_targets(enemies,...) 不受
+                                # 此參數影響(近似, 群體戰法混亂下仍只打敵方)。
+                                # 批12 ModeG: lockTarget 的 apply_effects 目標(單體效果destination)同樣改用
+                                # 鎖定目標(與混亂互斥: lockTarget 戰法目前資料上未與 chaos 共存)。
+                                # 批52g: effectsPerHit 時已在每次 hit 後套過, 此處跳過避免二次震懾。
+                                active_dst = resolve_locked_target(u, t0, foes_of(u)) if t.get("lockTarget") else pick_target_chaos(u, allies_of(u), foes_of(u))
+                                apply_effects(u, active_dst, t, allies_of(u), foes_of(u), main_hit_tgts=main_hit_tgts)  # 批45 A: 傳入本次主coef段的群體目標陣列, 供 e["sameTargets"] 沿用
+                            elif _has_proxy:
+                                # 批52i: command/passive 帶 proxyNormal(垂心萬物) —— fire 成功後套 effects
+                                # (amp+代打普攻/連擊謀略); heal 段走 everyRound/healOnly 不在此重複
+                                apply_effects(u, pick_target_chaos(u, allies_of(u), foes_of(u)), t,
+                                              allies_of(u), foes_of(u), no_heal=True)
+                            elif t0.get("choices"):
+                                # 批27 B: command/passive 型戰法帶 choices —— 過去 pick_choice() 抽出的
+                                # 分支 t 只有 coef/extraHits 段會在上面被讀取套用, t["effects"](分支自帶
+                                # 的效果, 如桃園結義三選一之一的heal)完全被憑空丟棄(見engine_limitations
+                                # §18a: applyEffects對command/passive型戰法的呼叫管道是apply_passives(),
+                                # 讀的是u.tactics原始t0, 從未經過pick_choice解析)。此處補上: 只在
+                                # t0.get("choices")為真(=本次t是choices合成視圖, 非u.tactics原始物件)
+                                # 時才呼叫apply_effects(u, None, t, ...)套用分支的effects, 且僅限於此
+                                # (不對一般無choices的command/passive戰法重複套用——那些戰法的effects
+                                # 已由apply_passives()的prep/heal_only通道正確處理, 此處若無腦補上會
+                                # 造成雙重結算)。heal_only=False(單次套用, 非逐回合常駐通道)——分支的
+                                # heal效果視為「本次觸發的一次性治療」, 與apply_passives的heal_only
+                                # 常駐掃描是互斥的兩個通道: choices戰法的t0["effects"]本身為空(內容
+                                # 全在choices[].effects裡), heal_only通道對空effects列表天然no-op,
+                                # 不會與此處重複治療。
+                                apply_effects(u, main_hit_tgt, t, allies_of(u), foes_of(u), no_heal=False, main_hit_tgts=main_hit_tgts)
+
+                        _fire_tactic_exec()
+                        # 無雙CO批1新原語: recast —— t0(自身剛成功發動的主動戰法)有機率(scale可
+                        # 受屬性影響)在同回合再執行一次。掃描u身上所有戰法的effects, 每個
+                        # k=="recast"效果各自獨立判定(e["when"]窗口如parity奇偶 + prob×scale
+                        # 機率, scale沿用resolve_dur同一套「已滿級基礎值×scale_of(caster,scale)」
+                        # 慣例, 非rate_scale_of), 命中則呼叫_fire_tactic_exec()重新完整結算一次
+                        # (不重新擲骰fire/不重複cd與stack計數/不重新廣播active_fired)。刻意不在
+                        # _fire_tactic_exec內部呼叫本段recast掃描(即不遞迴檢查), 防無限遞迴——
+                        # recast觸發出的這次重新執行本身不會再次觸發任何recast判定(見
+                        # co_wushuang.json玉肌花貌_note/R20揭露)。只在t0["type"]=="active"時
+                        # 掃描(原文「自身發動主動戰法時」明確限定主動戰法, command/passive的
+                        # 常駐擲骰不算「發動」)。對稱engine.js同段recast掃描邏輯。
+                        if t0["type"] == "active":
+                            for rt in u.tactics:
+                                for re_ in (rt.get("effects") or []):
+                                    if re_.get("k") == "recast":
+                                        if re_.get("when") and not round_ok({"when": re_["when"]}, u.own_round):
+                                            continue
+                                        p = re_.get("prob", 1.0)
+                                        if re_.get("scale"):
+                                            p = max(0.0, min(1.0, p * scale_of(u, re_["scale"], re_.get("scaleDiv"))))
+                                        if random.random() < p:
+                                            _fire_tactic_exec()
             # 批52i: 普攻管線抽成 do_normal_attack(連擊/everyN/突擊), 與 proxyNormal 共用
             do_normal_attack(u, allies_of(u), foes_of(u), on_hit, dealt_damage, active_fired)
             # 時序重構(2026-07, user權威規則): 該單位行動後才持續-1(取代舊回合末全體tick())。
@@ -10777,6 +10891,235 @@ def demo():
         f"234d: 主將時everyRound應正確採用rateLeader=0.8(而非基礎rate=0.5或其平方), 實測{_leader_rate:.3f}(N={_N234d})"
     print(f"    [每回合自參照時序修正批 234d] 引擎回歸: e.everyRound+e.rate不再被擲兩次骰(平方低估)——"
           f"基礎rate經驗值{_plain_rate:.3f}≈0.5(非0.25)/rateLeader經驗值{_leader_rate:.3f}≈0.8(非其平方或基礎值) 驗證通過")
+
+    # ===== 無雙CO批1: 3新原語(maxCommand/extendDur/recast) demo自檢 + co_wushuang.json
+    # 「武聖之子」「玉肌花貌」真實資料驗證。鐵律0(禁止spawn子代理)下由本agent直接實作與直接
+    # 驗證。=====
+
+    # 235) maxCommand: targetSel應精確選中統率最高的單位(對稱既有批45 C maxTroop測試手法),
+    # 對照組minCommand方向不受影響(向後相容)
+    mc235_a = Unit(POOL["呂布"], "騎")
+    mc235_b = Unit(POOL["呂布"], "騎")
+    mc235_c = Unit(POOL["呂布"], "騎")
+    mc235_a.command, mc235_b.command, mc235_c.command = 50, 90, 30
+    picked_mc235 = pick_by_criterion([mc235_a, mc235_b, mc235_c], "maxCommand")
+    assert picked_mc235 is mc235_b, "maxCommand: 應精確選中統率最高的單位(90), 而非minCommand方向"
+    picked_minc235 = pick_by_criterion([mc235_a, mc235_b, mc235_c], "minCommand")
+    assert picked_minc235 is mc235_c, "對照組: minCommand應維持既有行為選中統率最低(30), 未受maxCommand新增影響(向後相容)"
+    print("    [無雙CO批1 235] maxCommand targetSel(統率最高準則, 對稱既有minCommand方向相反) 驗證通過")
+
+    # 236) extendDur: (a)向後相容(未帶e["extendDur"]時應100%原樣透傳e.get("dur"), 不擅自預設);
+    # (b)一般情形統計驗證(prob=0.9,min=1,max=3,base dur=1); (c)scale應正確縮放機率(charm曲線);
+    # (d)leaderOverride應依「隊伍主將(非caster自身)身份」切換, 命中時100%落在[2,4]
+    ed236_caster = Unit(POOL["呂布"], "騎")
+    assert resolve_dur({"dur": 3}, ed236_caster, [ed236_caster]) == 3, \
+        "extendDur向後相容(a): 無e['extendDur']時應原樣回傳e['dur'], 不套用任何隨機延長"
+    assert resolve_dur({}, ed236_caster, [ed236_caster]) is None, \
+        "extendDur向後相容(a): 無e['extendDur']且無e['dur']時應回傳None(保留原始undefined語意, 不擅自預設1)"
+    random.seed(20260713)
+    _N236 = 4000
+    _dur_counts236 = {}
+    for _ in range(_N236):
+        _d = resolve_dur({"dur": 1, "extendDur": {"prob": 0.9, "min": 1, "max": 3}}, ed236_caster, [ed236_caster])
+        _dur_counts236[_d] = _dur_counts236.get(_d, 0) + 1
+    _rate_ext236 = sum(v for k, v in _dur_counts236.items() if k != 1) / _N236
+    assert abs(_rate_ext236 - 0.9) < 0.03, f"extendDur一般情形(b): prob=0.9時約90%應延長, 實測{_rate_ext236:.3f}(N={_N236})"
+    assert set(_dur_counts236.keys()) == {1, 2, 3, 4}, \
+        f"extendDur一般情形(b): dur應恰落在base(1)或base+[1,3]={{2,3,4}}範圍, 實得{sorted(_dur_counts236.keys())}"
+    _hi_charm236 = Unit(POOL["呂布"], "騎")
+    _hi_charm236.charm = 450   # SCALE_G(450)=1+(450-100)/350=2.0倍
+    _lo_charm236 = Unit(POOL["呂布"], "騎")
+    _lo_charm236.charm = 100  # 基準值, 縮放=1.0倍
+    random.seed(20260713)
+    _N236c = 3000
+    _rate_lo236 = sum(1 for _ in range(_N236c)
+                       if resolve_dur({"dur": 1, "extendDur": {"prob": 0.3, "min": 1, "max": 1, "scale": "charm"}},
+                                       _lo_charm236, [_lo_charm236]) != 1) / _N236c
+    _rate_hi236 = sum(1 for _ in range(_N236c)
+                       if resolve_dur({"dur": 1, "extendDur": {"prob": 0.3, "min": 1, "max": 1, "scale": "charm"}},
+                                       _hi_charm236, [_hi_charm236]) != 1) / _N236c
+    assert abs(_rate_lo236 - 0.3) < 0.03, f"extendDur scale(c): charm=100(基準1.0倍)時應≈30%, 實測{_rate_lo236:.3f}"
+    assert abs(_rate_hi236 - 0.6) < 0.03, f"extendDur scale(c): charm=450(2.0倍)時應≈60%(0.3×2.0), 實測{_rate_hi236:.3f}"
+    _guanyu236 = Unit(POOL["關羽"], "騎")
+    _sub236 = Unit(POOL["呂布"], "騎")            # 模擬CO關平(caster恆非關羽本人)
+    _team_gy236 = [_guanyu236, _sub236]           # allies[0]=關羽(主將), caster=副將
+    _lo_spec236 = {"dur": 1, "extendDur": {"prob": 0.9, "min": 1, "max": 3,
+                   "leaderOverride": {"names": "關羽", "dur": 0, "prob": 1, "min": 2, "max": 4}}}
+    random.seed(20260713)
+    _durs_gy236 = [resolve_dur(_lo_spec236, _sub236, _team_gy236) for _ in range(1500)]
+    assert set(_durs_gy236) == {2, 3, 4}, \
+        f"extendDur leaderOverride(d): 主將=關羽時dur應恆落在{{2,3,4}}(prob=1保底延長, 精確對應原文『持續2~4回合』), 實得{sorted(set(_durs_gy236))}"
+    _team_nongy236 = [Unit(POOL["張飛"], "騎"), _sub236]  # 對照組: 主將非關羽
+    random.seed(20260713)
+    _durs_nongy236 = [resolve_dur(_lo_spec236, _sub236, _team_nongy236) for _ in range(1500)]
+    assert 1 in _durs_nongy236, \
+        "extendDur leaderOverride(d)對照組: 主將非關羽時應走一般90%機率分支(未觸發leaderOverride, 1500次中應出現dur=1的10%情形)"
+    print(f"    [無雙CO批1 236] extendDur: 向後相容原樣透傳/保留None(a)/一般90%延長機率{_rate_ext236:.3f}分布{sorted(_dur_counts236.keys())}(b)/"
+          f"scale縮放charm基準{_rate_lo236:.3f}≈0.3對比2倍{_rate_hi236:.3f}≈0.6(c)/"
+          f"leaderOverride主將=關羽恆{{2,3,4}} vs 對照組主將非關羽仍含1(d) 驗證通過")
+
+    # 237) recast: 端到端(需fight()主迴圈, 見fight()新增expose測試鉤子)統計驗證——自身主動戰法
+    # (rate=1.0保底每回合發動)8個own_round皆會base發動; 額外recast僅在奇數own_round(1/3/5/7,
+    # 共4輪)各自獨立判定, 統計期望total=ROUNDS+(ROUNDS//2)×prob×scaleOf(charm)。同時驗證上限
+    # (防無限遞迴): 任一場戰鬥的fire總數不應超過ROUNDS+ROUNDS//2(每奇數回合至多額外觸發1次
+    # recast, recast觸發出的那次不應再遞迴觸發recast)。
+    TACTICS["_test_recast_active_237"] = {
+        "type": "active", "kind": "phys", "coef": 0, "rate": 1.0, "n": 1, "prep": 0,
+        # who:"self"+dur:99(不會被decay_durations()提前清除)的無害stat效果, 純作累計計數器:
+        # 刻意不帶nameZh(故apply_effects算出的src=None), push_stat_add於src=None時不去重,
+        # 每次真正結算都會新增一筆, 戰鬥結束後len(caster.stat_adds)即等於_fire_tactic_exec()
+        # 總執行次數(base每回合1次+recast額外觸發次數之和)。
+        "effects": [{"k": "stat", "who": "self", "stat": "speed", "add": 0, "dur": 99}],
+    }
+    TACTICS["_test_recast_passive_237"] = {
+        "type": "passive", "kind": "phys", "coef": 0, "rate": 1.0, "n": 1, "prep": 0,
+        "effects": [{"k": "recast", "prob": 0.4, "scale": "charm", "when": {"parity": "odd"}}],
+    }
+    _raw_a237 = {"name": "_test_recast_甲237", "faction": "test", "gender": "Male",
+                 "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                 "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 80, "魅力": 100}}  # 魅力100=scale_of基準1.0倍
+    _raw_b237 = {"name": "_test_recast_乙237", "faction": "test", "gender": "Male",
+                 "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                 "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 70, "魅力": 60}}
+    POOL["_test_recast_甲237"] = General(_raw_a237)
+    POOL["_test_recast_乙237"] = General(_raw_b237)
+    random.seed(20260713)
+    _N237 = 600
+    _fire_counts237, _own_rounds237 = [], []
+    for _ in range(_N237):
+        _expose237 = []
+        fight(["_test_recast_甲237"], ["_test_recast_乙237"],
+              inhA=[["_test_recast_active_237", "_test_recast_passive_237"]], inhB=[None],
+              expose=_expose237)
+        _c237 = _expose237[0][0]
+        _fire_counts237.append(len(_c237.stat_adds))
+        _own_rounds237.append(_c237.own_round)
+    assert all(r == ROUNDS for r in _own_rounds237), \
+        f"237前置條件: 施放者應每場皆存活滿{ROUNDS}個own_round(測試設計要求, 消除死亡/震懾等混淆因子), 實得回合分布{set(_own_rounds237)}"
+    _avg_fire237 = sum(_fire_counts237) / _N237
+    _expected237 = ROUNDS + (ROUNDS // 2) * 0.4  # 8基礎 + 4個奇數回合×0.4機率(charm=100基準縮放1.0倍) = 9.6
+    assert abs(_avg_fire237 - _expected237) < 0.5, \
+        f"recast統計(237): 平均發動次數應≈{_expected237:.2f}(={ROUNDS}回合base+{ROUNDS // 2}個奇數回合×40%機率), 實測{_avg_fire237:.3f}(N={_N237})"
+    assert max(_fire_counts237) <= ROUNDS + ROUNDS // 2, \
+        f"recast防無限遞迴(237): 任一場fire總數不應超過{ROUNDS}+{ROUNDS // 2}={ROUNDS + ROUNDS // 2}(每奇數回合至多1次額外recast, 不應遞迴), 實測最大值{max(_fire_counts237)}"
+    assert min(_fire_counts237) >= ROUNDS, \
+        f"recast(237): fire總數不應低於base保底{ROUNDS}次(rate=1.0應每回合必發), 實測最小值{min(_fire_counts237)}"
+    print(f"    [無雙CO批1 237] recast: 端到端統計平均發動{_avg_fire237:.3f}≈{_expected237:.2f}"
+          f"({ROUNDS}base+{ROUNDS // 2}奇數回合×40%)(N={_N237}), 上限{max(_fire_counts237)}<={ROUNDS + ROUNDS // 2}(防無限遞迴), "
+          f"下限{min(_fire_counts237)}>={ROUNDS}(rate=1.0保底) 驗證通過")
+
+    # 238) co_wushuang.json 真實資料驗證: 武聖之子(CO關平)/玉肌花貌(CO甄姬) 2戰法structured
+    # effects已落地(無雙CO批1), 對應_todo已移除。sgz.py本身不讀co_wushuang.json(獨立疊加檔,
+    # 只由docs/app.js瀏覽器端fetch併入, 見co_wushuang.json _meta), 此處直接load json做結構
+    # +端到端行為驗證, 確保3新原語在真實資料上的接線正確(不只是synthetic測試)。
+    _cowu_path = os.path.join(DATA, "co_wushuang.json")
+    with open(_cowu_path, encoding="utf-8") as _f:
+        _cowu = json.load(_f)
+    _cowu_tacs = {t["nameZh"]: t for t in _cowu["tactics"]}
+
+    # 238a) 武聖之子結構: disarm(maxForce, 已建保留) + stat(maxCommand新增+extendDur新增+
+    # leaderOverride), 且_todo已移除
+    _wszz238 = _cowu_tacs["武聖之子"]
+    assert "_todo" not in _wszz238, "武聖之子: 3個_todo項目應已全數建模完畢並移除(無雙CO批1)"
+    assert len(_wszz238["effects"]) == 2, f"武聖之子: effects應有2段(disarm+stat), 實得{len(_wszz238['effects'])}段"
+    _wszz_disarm238 = next(e for e in _wszz238["effects"] if e["k"] == "disarm")
+    _wszz_stat238 = next(e for e in _wszz238["effects"] if e["k"] == "stat")
+    assert _wszz_disarm238.get("targetSel") == "maxForce", "武聖之子disarm段應維持targetSel=maxForce(已建, 保留)"
+    assert _wszz_stat238.get("targetSel") == "maxCommand", "武聖之子stat段應為targetSel=maxCommand(無雙CO批1新增)"
+    assert _wszz_stat238.get("add") == -30 and _wszz_stat238.get("scale") == "force", \
+        "武聖之子stat段應為降低統率30點, scale:force(受武力影響)"
+    _wszz_ext238 = _wszz_stat238.get("extendDur")
+    assert _wszz_ext238 and abs(_wszz_ext238.get("prob", 0) - 0.9) < 1e-9 and _wszz_ext238.get("min") == 1 and _wszz_ext238.get("max") == 3, \
+        f"武聖之子stat段extendDur應為prob:0.9,min:1,max:3, 實得{_wszz_ext238}"
+    _wszz_lo238 = _wszz_ext238.get("leaderOverride")
+    assert _wszz_lo238 and _wszz_lo238.get("names") == "關羽" and _wszz_lo238.get("min") == 2 and _wszz_lo238.get("max") == 4, \
+        f"武聖之子stat段leaderOverride應為names:關羽,min:2,max:4, 實得{_wszz_lo238}"
+
+    # 238b) 武聖之子端到端行為: 直接呼叫apply_effects(比照現行disarm/stat既有測試手法), 驗證
+    # (i)disarm精確命中武力最高敵軍 (ii)stat精確命中統率最高敵軍, 降30×scaleOf(force) (iii)一般
+    # 情形dur統計吻合90%延長 (iv)關羽為主將時dur恆落在[2,4]
+    _wszz_caster238 = Unit(POOL["呂布"], "槍")
+    _wszz_caster238.force = 100  # scaleOf(force)=1.0倍基準, 使降幅精確=30點好驗算
+    _foe_hi_force238 = Unit(POOL["張飛"], "槍")
+    _foe_hi_force238.force, _foe_hi_force238.command = 200, 50
+    _foe_hi_cmd238 = Unit(POOL["關羽"], "槍")
+    _foe_hi_cmd238.force, _foe_hi_cmd238.command = 50, 200
+    random.seed(20260713)
+    apply_effects(_wszz_caster238, None, _wszz238, [_wszz_caster238], [_foe_hi_force238, _foe_hi_cmd238])
+    assert _foe_hi_force238.disarm == 1 and _foe_hi_cmd238.disarm == 0, \
+        "武聖之子端到端(238b-i): disarm應精確命中武力最高的敵軍(foe_hi_force, dur=1), 不誤中統率最高的敵軍"
+    assert abs(_foe_hi_cmd238.eff("command") - (200 - 30)) < 1e-6, \
+        f"武聖之子端到端(238b-ii): stat應精確命中統率最高的敵軍(foe_hi_cmd)並降低30點(scale:force基準1.0倍), 實得{_foe_hi_cmd238.eff('command')}"
+    assert abs(_foe_hi_force238.eff("command") - 50) < 1e-6, "武聖之子端到端(238b-ii): 統率最高之外的敵軍不應被stat段誤中"
+    random.seed(20260713)
+    _N238 = 2000
+    _durs238 = []
+    for _ in range(_N238):
+        _tgt238 = Unit(POOL["關羽"], "槍")
+        _tgt238.force, _tgt238.command = 50, 200
+        _other238 = Unit(POOL["張飛"], "槍")
+        _other238.force, _other238.command = 50, 20  # 明確壓低, 確保_tgt238毫無疑義是maxCommand目標(既有各將裸值差異大, 不可留給預設值)
+        apply_effects(_wszz_caster238, None, _wszz238, [_wszz_caster238], [_other238, _tgt238])
+        _d238 = next(a[2] for a in _tgt238.stat_adds if a[0] == "command")
+        _durs238.append(_d238)
+    _rate238 = sum(1 for d in _durs238 if d != 1) / _N238
+    assert abs(_rate238 - 0.9) < 0.03, f"武聖之子端到端(238b-iii): 一般情形(非關羽為主將)90%延長機率統計應≈0.9, 實測{_rate238:.3f}(N={_N238})"
+    random.seed(20260713)
+    _durs_gy238 = []
+    _guanyu_leader238 = Unit(POOL["關羽"], "槍")
+    for _ in range(500):
+        _tgt238b = Unit(POOL["張飛"], "槍")
+        _tgt238b.force, _tgt238b.command = 50, 200
+        _other238b = Unit(POOL["馬超"], "槍")
+        _other238b.force, _other238b.command = 50, 20  # 同上, 明確壓低確保選標無歧義
+        apply_effects(_wszz_caster238, None, _wszz238, [_guanyu_leader238, _wszz_caster238], [_other238b, _tgt238b])
+        _d238b = next(a[2] for a in _tgt238b.stat_adds if a[0] == "command")
+        _durs_gy238.append(_d238b)
+    assert set(_durs_gy238) == {2, 3, 4}, \
+        f"武聖之子端到端(238b-iv): 隊伍主將為關羽(caster自身非關羽)時, stat段dur應恆落在{{2,3,4}}, 實得{sorted(set(_durs_gy238))}"
+    print(f"    [無雙CO批1 238b] 武聖之子(CO關平)真實資料端到端: disarm精確命中武力最高(i)/stat精確命中統率最高並降30點(ii)/"
+          f"一般情形90%延長機率統計{_rate238:.3f}(iii)/關羽為主將時dur恆{{2,3,4}}(iv) 驗證通過")
+
+    # 238c) 玉肌花貌結構: recast(新增)+dodge(已建, 保留), _todo已移除
+    _yjhm238 = _cowu_tacs["玉肌花貌"]
+    assert "_todo" not in _yjhm238, "玉肌花貌: recast段應已建模完畢並移除_todo(無雙CO批1)"
+    assert [e["k"] for e in _yjhm238["effects"]] == ["recast", "dodge"], \
+        f"玉肌花貌effects應依序為[recast, dodge], 實得{[e['k'] for e in _yjhm238['effects']]}"
+    _yjhm_recast238 = _yjhm238["effects"][0]
+    assert abs(_yjhm_recast238.get("prob", 0) - 0.4) < 1e-9 and _yjhm_recast238.get("scale") == "charm" \
+        and (_yjhm_recast238.get("when") or {}).get("parity") == "odd", \
+        f"玉肌花貌recast段應為prob:0.4,scale:charm,when.parity:odd, 實得{_yjhm_recast238}"
+
+    # 238d) 玉肌花貌端到端(真實資料, 透過fight()+expose鉤子統計驗證): 奇數回合recast觸發率
+    # ≈40%×scaleOf(charm)。搭配237已註冊的合成活性戰法(rate=1.0保底每回合發動, 純計數器用)
+    # 一併掛在CO甄姬式測試角色身上, 用真實資料(玉肌花貌本體)取代237的合成被動戰法, 驗證
+    # 真實JSON資料(而非再手工重打一份)接線無誤。
+    TACTICS["玉肌花貌"] = _yjhm238  # 確保fight()走inherit查表時能取得與238a/c驗證過的同一份真實資料
+    _raw_zhen238 = {"name": "_test_yjhm_238", "faction": "test", "gender": "Female",
+                     "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                     "stats": {"武力": 50, "智力": 95, "統率": 80, "速度": 80, "魅力": 100}}  # 魅力100=基準1.0倍
+    POOL["_test_yjhm_238"] = General(_raw_zhen238)
+    random.seed(20260713)
+    _N238d = 500
+    _fire238d = []
+    for _ in range(_N238d):
+        _expose238d = []
+        fight(["_test_yjhm_238"], ["_test_recast_乙237"],
+              inhA=[["_test_recast_active_237", "玉肌花貌"]], inhB=[None], expose=_expose238d)
+        _c238d = _expose238d[0][0]
+        _fire238d.append(len(_c238d.stat_adds))
+    _avg238d = sum(_fire238d) / _N238d
+    assert abs(_avg238d - _expected237) < 0.6, \
+        f"玉肌花貌真實資料端到端(238d): 平均發動次數應≈{_expected237:.2f}(同237公式, 魅力100=基準1.0倍縮放), 實測{_avg238d:.3f}(N={_N238d})"
+    print(f"    [無雙CO批1 238a/c/d] co_wushuang.json真實資料結構驗證(武聖之子/玉肌花貌_todo已清空, effects已落地)(a/c)/"
+          f"玉肌花貌recast真實資料端到端統計{_avg238d:.3f}≈{_expected237:.2f}(d) 驗證通過")
+
+    # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
+    # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。
+    for _k in ("_test_recast_active_237", "_test_recast_passive_237", "玉肌花貌"):
+        TACTICS.pop(_k, None)
+    for _k in ("_test_recast_甲237", "_test_recast_乙237", "_test_yjhm_238"):
+        POOL.pop(_k, None)
 
     print("self-check OK")
 

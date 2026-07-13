@@ -669,6 +669,15 @@ KNOWN_EFFECT_FIELDS = {
     # t.when戰法內(如剛烈不屈「統率+38」)。標記alwaysOn:true的效果, 即使母戰法帶t.when,
     # 仍會在prep階段額外套用一次(only_always_on/onlyAlwaysOn旗標限定, 見apply_effects()/
     # applyEffects()對應判斷式), 剛烈不屈首次落地。
+    "extendDur",  # 無雙CO批1新原語: 機率延長持續回合(effect-level, {prob,min,max,scale,
+    # scaleDiv,leaderOverride}) —— 效果套用時以機率prob(可受scale縮放)擲骰, 命中則對e.dur
+    # 額外疊加randInt(min,max)回合, 見 engine.js/sgz.py resolveDur()/resolve_dur()。跨k種類
+    # 通用欄位(現接線於disarm/stat套dur處, 見兩檔applyControlDur/apply_control_dur與
+    # pushStatAdd/push_stat_add呼叫端改讀resolveDur()), 武聖之子(CO關平)「降低敵軍統率最高
+    # 武將統率, 持續1回合, 並有90%機率增加1~3持續回合」首次落地。leaderOverride子欄位
+    # (選填, {names,dur,prob,min,max,scale,scaleDiv}): 隊伍主將(非caster本人)身份匹配names
+    # 時整個改用其自身的dur/prob/min/max/scale, 見resolveDur()詳細docstring/co_wushuang.json
+    # 武聖之子_note(關羽為主將時2~4回合分支)。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -839,6 +848,13 @@ PER_KIND_FIELDS = {
     # ampMaxStack(該amp加成的疊加上限, 預設99=近似無上限), 見engine.js/sgz.py k=="huchen"
     # 分支對u.huchen狀態的建立, 以及settleHuchen()/結算函式對滿maxHits或到期時的提前/自然
     # 結算判斷。dur(維持回合數)/who/n(目標數)皆屬KNOWN_EFFECT_FIELDS全域欄位, 不重複列出。
+    "recast": {"prob"},  # 無雙CO批1新原語: 被動效果——自身發動主動戰法後, 依機率(scale可受
+    # 屬性影響, scale屬全域欄位不重複列出)在同回合再執行一次該主動戰法。不經過apply_effects
+    # 的一般k派發路徑(fight()/fight主迴圈於t0成功fire後另闢專屬掃描點, 見engine.js/sgz.py
+    # fireTacticExec()/_fire_tactic_exec()呼叫端與其後的recast掃描段), 只需prob(本k專屬,
+    # 非KNOWN_EFFECT_FIELDS全域欄位, 對稱既有dodge同樣需要prob單獨登記)。when(奇偶回合等
+    # 窗口, 玉肌花貌用parity)/scale/scaleDiv皆屬KNOWN_EFFECT_FIELDS全域欄位, 不重複於此列出。
+    # 玉肌花貌(CO甄姬)「奇數回合自身發動主動戰法時40%機率(受魅力)再發動一次」首次落地。
 }
 # 資料撰寫慣例裡與戰鬥語意無關的雜項欄位(揭露/註解/來源標記), 任何 k 都可能帶, 不算幽靈:
 MISC_DISCLOSURE_FIELDS = {"note", "name"}
@@ -2344,6 +2360,31 @@ ENGINE_CAPABILITY_ALIASES = {
                 "lifesteal但顆粒度縮小到只讀該extraHits段自身造成的傷害量, 見fire_extra_hits/"
                 "fireExtraHits內對eh.lifesteal的消費(錦帆軍恢復傷害量30%兵力)。「30%傷害量"
                 "回血未建模」這類措辭是eh.lifesteal落地前的舊缺口說明。",
+    # 無雙CO批1: 3新原語(maxCommand/extendDur/recast)登記 ------------------------------
+    "統率最高": "targetSel:\"maxCommand\"(無雙CO批1新增, TARGETSEL_KEY/TARGETSEL_MIN枚舉值,"
+                "對稱既有minCommand方向相反)——過去targetSel只有minCommand(統率最低)一種"
+                "方向, 見engine.js/sgz.py pickByCriterion()/pick_by_criterion()。武聖之子"
+                "(CO關平)「降低敵軍統率最高的武將統率」首次落地。「targetSel現僅有minCommand,"
+                "無maxCommand這個枚舉值」這類措辭是maxCommand落地前的舊近似說明, 落地後應"
+                "改寫並補上 targetSel:\"maxCommand\"。",
+    "延長持續回合": "extendDur(無雙CO批1新增, 效果級可選欄位{prob,min,max,scale,scaleDiv,"
+                "leaderOverride})——效果套用時以機率prob(可受scale縮放)擲骰, 命中則對e.dur"
+                "額外疊加randInt(min,max)回合, 見engine.js/sgz.py resolveDur()/resolve_dur(),"
+                "現接線於disarm/stat套dur處。武聖之子(CO關平)「持續1回合, 並有90%機率增加"
+                "1~3持續回合」首次落地。「現無按機率骰出額外回合的條件延長原語, 現行disarm/"
+                "stat效果的dur僅支援固定值」這類措辭是extendDur落地前的舊近似說明, 落地後"
+                "應改寫並補上 e.extendDur。",
+    "機率延長": "extendDur(同上「延長持續回合」條目)",
+    "再發動一次": "k:\"recast\"(無雙CO批1新增, 被動效果原語, {prob,scale,when})——自身成功"
+                "發動主動戰法後, 依機率(可受scale縮放)在同回合內對同一個t0重新完整結算一次"
+                "(不重新擲骰fire/不重複cd與stack計數/不重新廣播activeFired, 防無限遞迴: "
+                "recast觸發出的這次重新執行不會再次觸發recast判定), 見engine.js/sgz.py"
+                "fireTacticExec()/_fire_tactic_exec()呼叫端與其後的recast專屬掃描段(不經過"
+                "apply_effects的一般k派發路徑)。玉肌花貌(CO甄姬)「奇數回合自身發動主動戰法"
+                "時40%機率(受魅力)再發動一次」首次落地。「現無同回合內重新發動一次已發動的"
+                "主動戰法(recast)原語, rateup只能提升下一次獨立判定的發動率, 無法保證這一次"
+                "重新觸發」這類措辭是recast落地前的舊近似說明, 落地後應改寫並補上 k:\"recast\"。",
+    "重新發動": "k:\"recast\"(同上「再發動一次」條目)",
 }
 
 # =============================================================================

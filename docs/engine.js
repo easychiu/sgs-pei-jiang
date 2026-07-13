@@ -1785,6 +1785,10 @@
     maxSpeed: u => u.eff("speed"),  // 批G: 速度最快準則(對稱既有maxForce/maxIntel/maxTroop準則
     // 家族), 萬軍奪帥「使敵軍速度最快的武將降速」過去因準則家族缺這個具體枚舉值, 只能退化套用
     // 全體敵軍(較原文寬鬆, 高估), 現補上, 非新機制, 純粹是準則枚舉表補一個成員。
+    maxCommand: u => u.eff("command"),  // 無雙CO批1: 統率最高準則(對稱既有minCommand, 方向相反),
+    // 過去TARGETSEL_KEY只有minCommand(統率最低)一種方向, 「統率最高」的敵軍選標缺口(武聖之子
+    // 「降低敵軍統率最高的武將統率」)長年只能誠實揭露維持無targetSel近似, 現補上。不加入
+    // TARGETSEL_MIN(見下方), 使pickByCriterion對此準則用max()而非min()。
   };
   const TARGETSEL_MIN = new Set(["minTroop", "minIntel", "minCommand", "mostDamaged"]);  // maxTroop/maxSpeed故意不加入此集合, 使pickByCriterion對它們用max()而非min()
   function pickByCriterion(units, sel) {
@@ -2326,9 +2330,13 @@
   // 因較弱而被實質擋下, 語意上不應視為「有效施加」而重新觸發反彈鏈); 新的更強(dur嚴格
   // 大於現有值)才真正覆蓋+廣播。與 fakeReport 同用嚴格大於(>, 非>=)判準,「同等」視為
   // 「不夠強, 應擋下」(對稱fakeReport `if (newDur > u.fakeReportDur)`)。
-  // **不包含**: 監統震軍機變「繳械狀態增加1回合」的 extendDur(延長既有持續時間)機制——
-  // 需要新原語(區分「延長現有」vs「施加新的」兩種語意, 現有k===disarm等只表達後者), 本批
-  // 不做, 標記待後批(見 tactic_corrections.json 該戰法條目 _todo, 若無則待補)。
+  // **不包含**: 監統震軍機變「繳械狀態增加1回合」式的「延長既有持續時間」語意本身(區分
+  // 「延長現有」vs「施加新的」)——applyControlDur() 這個函式仍只表達後者(單純比較新舊dur取
+  // 較強)。無雙CO批1新增的 extendDur 原語(見下方 resolveDur())走不同路線: 不改動本函式的
+  // 「同等或更強擋新」比較邏輯本身, 而是在「算出這次要套用的dur數值」這一步(呼叫
+  // applyControlDur/pushStatAdd 之前)插入一次機率骰: 命中則把 dur 疊加一段隨機延長量, 再拿
+  // 這個「已延長」的最終值去跟目標身上的舊值比較——語意上等同「這次施加的效果, 有機率是被
+  // 加強過的版本」, 而非「找到目標身上既有的那份效果, 原地延長它」。武聖之子首次使用。
   //
   // 追加規則(coordinator訊息, 2026-07-12): 先攻(first)/遇襲(ambush)/洞察(insight)/嘲諷
   // (taunt, 見k==="taunt"分支另有tauntBy/tauntDur雙欄位客製寫法, 不直接呼叫本函式)/虛弱
@@ -2342,6 +2350,53 @@
     target[field] = dur;
     if (!noCtrlReflect) fireControlled(target, ctype, dur, allies, enemies);
     return true;
+  }
+  // 無雙CO批1新原語: extendDur(機率延長持續回合) —— e.extendDur:{prob,min,max,scale,scaleDiv,
+  // leaderOverride} 效果級可選欄位。resolveDur() 統一算出「這次要套用的最終dur」: 以機率prob
+  // (可受scale縮放, 同amp/mitig/stat既有svVal「已滿級的基礎值×scaleOf(caster,scale)」慣例,
+  // 非rateScaleOf——extendDur/recast皆非「主動戰法發動率」語意, 與rateup/chargeup專屬的
+  // rateScaleOf曲線不是同一族, 見resolveDur/maybeRecast共用此慣例)擲骰, 命中則對基礎dur額外
+  // 疊加randInt(min,max)(含端點)回合。呼叫端(disarm/stat等套dur處)改用本函式取代直接讀e.dur。
+  //
+  // leaderOverride(選填, {names,dur,prob,min,max,scale,scaleDiv}): 隊伍主將(allies[0], 不論
+  // 是否恰為caster本人)的武將名匹配names(字串或陣列, OR語意)時, 整個改用leaderOverride自己
+  // 的dur(取代e.dur當基礎值)與prob/min/max/scale/scaleDiv(取代e.extendDur自身同名欄位)。
+  // 刻意判斷「隊伍主將的身份」而非「caster自身的身份」——武聖之子(CO關平的自帶戰法, caster
+  // 恆為CO關平本人)原文「主將為關羽時」講的是「若這支隊伍的主將(可能是與caster不同的另一位
+  // 武將)恰為關羽」, 與既有ifLeaderIs「caster自己須同時是主將且是該武將」的語意方向不同
+  // (ifLeaderIs是「持有此效果的人=該武將且=主將」, 這裡是「這支隊伍的主將=該武將, 不要求
+  // caster本人就是主將」——CO關平自己不可能「是關羽」, 若沿用ifLeaderIs的caster-is-leader
+  // 判斷式此條件將恆假, 故不可直接重用該判斷式, 只借用其「武將名比對」精神另立新判斷)。
+  //
+  // 亦刻意不採用「額外掛一段效果(不論是ifLeaderIs或本判斷式), 兩段效果並存」的丹陽兵
+  // precedent寫法——因本欄位常掛在targetSel(如武聖之子的maxCommand)之下, 若拆成兩個獨立
+  // effects各自重新targetSel選標, 第一段套用後目標的即時屬性(u.eff())已改變(如統率已被
+  // 扣減), 第二段可能選到不同的人, 造成「一個效果變成兩個人各挨一次」的目標漂移(與原文
+  // 「單一目標」語意不符)。nested在同一個effect、只做一次targetSel解析之下可完全避免此
+  // 問題, 見co_wushuang.json武聖之子_note詳細揭露。武聖之子(關羽為主將時2~4回合 vs 一般
+  // 90%機率1~3回合)首次使用。
+  function resolveDur(e, caster, allies) {
+    if (!e.extendDur) return e.dur;  // 未帶extendDur時100%保留原始e.dur(含undefined皆原樣
+    // 透傳), 零行為改變——使本函式可安全套用在disarm/stat既有全部呼叫點, 不影響全庫其餘
+    // 數千筆從未使用extendDur的既有效果(呼叫端過去讀e.dur/e.dur??1的既有寫法, 結果逐位元
+    // 相同, 見下方呼叫端)。
+    let baseDur = e.dur ?? 1;
+    let ed = e.extendDur;
+    if (ed.leaderOverride) {
+      const lo = ed.leaderOverride;
+      const names = Array.isArray(lo.names) ? lo.names : [lo.names];
+      const leader = allies && allies[0];
+      if (leader && leader.g && names.includes(leader.g.name)) {
+        if (lo.dur != null) baseDur = lo.dur;
+        ed = lo;
+      }
+    }
+    const prob = ed.scale ? Math.max(0, Math.min(1, (ed.prob ?? 1) * scaleOf(caster, ed.scale, ed.scaleDiv))) : (ed.prob ?? 1);
+    if (rnd() < prob) {
+      const lo2 = ed.min ?? 0, hi2 = ed.max ?? lo2;
+      baseDur += lo2 + Math.floor(rnd() * (hi2 - lo2 + 1));
+    }
+    return baseDur;
   }
   // 時序一致化(2026-07 批次) A.3: opt.ownTurn(可選) —— 對稱 opt.healOnly, 但用於
   // everyRound(逐回合重擲) 效果的「該持有者自己行動輪」cadence 通道(見 fight() 主迴圈新增
@@ -3357,7 +3412,7 @@
         // 批52h: 成功施加後 fireControlled(機鑑反彈); opt.noCtrlReflect 時跳過
         else if (k === "stun") { if (!u.insight && !u.isImmuneTo("stun")) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
         else if (k === "silence") { if (!u.insight && !u.isImmuneTo("silence")) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
-        else if (k === "disarm") { if (!u.insight && !u.isImmuneTo("disarm")) { if (applyControlDur(u, "disarm", e.dur ?? 1, "disarm", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
+        else if (k === "disarm") { if (!u.insight && !u.isImmuneTo("disarm")) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
         else if (k === "chaos") { if (!u.insight && !u.isImmuneTo("chaos")) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
         // 狀態疊加精修批(追加規則): 洞察比照unique_strongest——只有本次施加確實「同等或
         // 更強」而真的套用(applyControlDur回傳true)時, 才觸發解除既有控制的副作用; 較弱的
@@ -3473,12 +3528,16 @@
           // 取單層滿級值靜態近似)。add=per×count(封頂由呼叫端於e.maxCount控制, 對應「最多
           // 疊加5次」——count本身已受countActiveBuffTypes天花板(最多5種可能類型)自然限制,
           // 額外的e.maxCount再夾一次上限, 兩者皆非設計猜測而是既有候選類型數量的結構性上限)。
+          // 無雙CO批1: 三分支統一改用resolveDur(e, caster, allies)取代直接讀e.dur —— 對從未
+          // 帶e.extendDur的既有效果(全庫絕大多數)完全零行為改變(resolveDur在e.extendDur缺席
+          // 時原樣透傳e.dur, 見其定義處註解), 只在帶e.extendDur時才會依機率延長, 供武聖之子
+          // 「降低敵軍統率最高武將統率, 持續1回合, 並有90%機率增加1~3持續回合」使用。
           if (e.addPerBuffType) {
             const cnt = Math.min(e.addPerBuffType.maxCount ?? 99, countActiveBuffTypes(caster, e.addPerBuffType.types || []));
-            u.pushStatAdd(statField, svAdd((e.addPerBuffType.per ?? 0) * cnt), e.dur, src, udFlags, ms);
+            u.pushStatAdd(statField, svAdd((e.addPerBuffType.per ?? 0) * cnt), resolveDur(e, caster, allies), src, udFlags, ms);
           }
-          else if (e.add != null) u.pushStatAdd(statField, svAdd(e.add), e.dur, src, udFlags, ms);
-          else u.pushMod(statField, svMult(e.mult ?? 1), e.dur, src, udFlags, ms);
+          else if (e.add != null) u.pushStatAdd(statField, svAdd(e.add), resolveDur(e, caster, allies), src, udFlags, ms);
+          else u.pushMod(statField, svMult(e.mult ?? 1), resolveDur(e, caster, allies), src, udFlags, ms);
         }  // 裝備平加(add)與乘算(mult)擇一; 批52 maxStack; 批I: e.stat==="maxStat"動態解析(resolveStatField)
         // 批23 A3: dot 結算優先讀 e.kind(戰法整體是兵刃 t.kind="phys", 但灼燒/水攻類 dot 段
         // 依原文「受智力影響」應走謀略傷害類型, 過去誤用 t.kind 導致傷害類型錯位, 如天降火雨
@@ -4425,6 +4484,14 @@
             // 本次觸發戰法的傷害/效果結算前廣播(見 activeFired() 定義處對 before/after 語意
             // 取捨的說明)。
             if (t0.type === "active") activeFired(u);
+            // 無雙CO批1: fireTacticExec —— 抽出「t0已成功fire後的完整效果結算」(choices合成/
+            // 主coef段/extraHits/尾端applyEffects派發)為具名函式, 供本批新原語recast(k:"recast")
+            // 重用: recast觸發時對同一t0(剛成功發動的主動戰法)重新呼叫本函式完整結算一次,
+            // 不重新擲骰fire、不重複cd/stack計數(只在真正首次發動時才該發生, 見上方呼叫點)、
+            // 不重新廣播activeFired(避免非預期二次觸發其他監聽者的反應式效果, 見下方recast
+            // 掃描的呼叫點只呼叫fireTacticExec()一次, 不重複上面這些步驟)。純重構, 抽出前後
+            // 對「正常(非recast)發動」路徑行為零改變(緊接著立即呼叫一次, 見下方)。
+            const fireTacticExec = () => {
             // 批16: choices(擇一分支) —— 發動時按權重隨機選一組效果(coef/kind/effects/extraHits/n/nMax
             // 可各自覆寫基礎戰法), 套用到本次發動; 未中選的分支本次不生效。權重預設均分。t0 為原始
             // 戰法物件(供 addbonusFor/whenFired 等以物件本身為鍵的邏輯保持穩定, 不因選分支而變動),
@@ -4511,6 +4578,32 @@
               // t0.effects本身為空(內容全在choices[].effects裡), healOnly通道對空effects陣列
               // 天然no-op, 不會與此處重複治療。
               applyEffects(u, _mainHitTgt, t, alliesOf(u), foesOf(u), { mainHitTgts: _mainHitTgts });
+            }
+            };
+            fireTacticExec();
+            // 無雙CO批1新原語: recast —— t0(自身剛成功發動的主動戰法)有機率(scale可受屬性
+            // 影響)在同回合再執行一次。掃描u身上所有戰法的effects, 每個k==="recast"效果各自
+            // 獨立判定(e.when窗口如parity奇偶 + prob×scale機率, scale沿用resolveDur同一套
+            // 「已滿級基礎值×scaleOf(caster,scale)」慣例, 非rateScaleOf), 命中則呼叫
+            // fireTacticExec()重新完整結算一次(不重新擲骰fire/不重複cd與stack計數/不重新
+            // 廣播activeFired)。刻意不在fireTacticExec內部呼叫本段recast掃描(即不遞迴檢查),
+            // 防無限遞迴——recast觸發出的這次重新執行本身不會再次觸發任何recast判定(見
+            // co_wushuang.json玉肌花貌_note/R20揭露)。只在t0.type==="active"時掃描(原文
+            // 「自身發動主動戰法時」明確限定主動戰法, command/passive的常駐擲骰不算「發動」)。
+            if (t0.type === "active") {
+              for (const rt of u.tactics) {
+                for (const re of (rt.effects || [])) {
+                  if (re.k === "recast") {
+                    if (re.when && !roundOk({ when: re.when }, u.ownRound)) continue;
+                    let p = re.prob ?? 1;
+                    if (re.scale) p = Math.max(0, Math.min(1, p * scaleOf(u, re.scale, re.scaleDiv)));
+                    if (rnd() < p) {
+                      if (TRACE) lg(`　▸ ${u.nm}〔${rt.nameZh}〕觸發recast機率(${Math.round(p * 100)}%)，再次發動【${t0.nameZh}】`);
+                      fireTacticExec();
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -4599,7 +4692,8 @@
     defaultBingshu, activeBonds, seasonModsFor, mainByCat: () => MAIN_BY_CAT, subByCat: () => SUB_BY_CAT, bingshu: () => BINGSHU,
     bonds: () => BONDS, equips: () => EQUIPS,
     Unit, hit, damage, pickTarget, pickTargets, pickTargetChaos, resolveLockedTarget, applyEffects, roundOk, fireExtraHits,
-    hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick)
+    hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
+    resolveDur };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);
