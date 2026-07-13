@@ -68,6 +68,39 @@
     if (op === "lte") return rv <= tv;
     return false;
   };
+  // 無雙CO批2新原語: ifSelfAllyRank / ifSelfAllyRankNot —— caster自身某項數值是否為「我方
+  // 存活隊友中最高/最低」的效果級條件閘門, 對稱既有ifTargetIsRank/ifTargetIsRankNot(那是
+  // 「目標」在enemies池的排名判斷; 這是「caster自己」在allies池的排名判斷), 但刻意不重用
+  // pickByCriterion(allies,準則)===caster的寫法: pickByCriterion同值(tie)時依陣列順序(隊伍
+  // 位置)保留先出現者, 對「自身是否為隊上最高」這種應該與位置無關的比較語意是錯誤的方向依賴
+  // (caster若恰巧排在隊伍後面, 即使與真正最高者同值也會被判定「不是」, 但排在前面的另一個
+  // 同值者反而被判定「是」——結果取決於隊伍陣列順序, 不符「自身武力高於其他友軍」原文的本意:
+  // 「高於」應是與位置無關的全稱量詞比較)。改為直接的「caster數值嚴格 > 每一位其他存活隊友
+  // 的數值」比較, 平手(tie)一律不算「高於」, 結果不受隊伍順序影響。
+  //
+  // spec: {stat, rank}。stat 支援四維(force/intel/command/speed)、"charm"(讀u.charm, 不經
+  // eff())、"apt"(兵種適性, 讀aptPct(u.g,u.ttype)——APT_PCT字母S/A/B/C/D轉數值1.20/1.00/
+  // 0.85/0.70/0.55單調遞減, 供純潔之花「兵種適性為我方最低」使用, 對稱既有scale=="charm"/
+  // ifStatCompare stat=="hpPct"等特例字串慣例)。rank: "max"(預設)caster須嚴格大於每個他人;
+  // "min" caster須嚴格小於每個他人。
+  //
+  // 無其他存活隊友時(caster是隊伍唯一存活者)一律回傳false(而非真空為真)——刻意選擇, 理由:
+  // (a) 純潔之花原文明確要求「且其他友軍在場時」才成立, 若真空為真會與此明文條件矛盾, 本原語
+  // 供兩戰法共用, 統一採「無他人可比較時視為條件不成立」使同一原語語意不因掛載戰法而異;
+  // (b) 鬼神之女原文雖無此顯式排除句, 但此邊角情形(全隊僅剩caster自己)下語意上「自身武力
+  // 高於[空集合]」是否該算真, 原文未明確定義, 保守取false使其落到「反之」分支——該分支的
+  // k:"counter" targetSel:"maxForce" 在只剩caster一人的ally池下會合理地選中caster自己,
+  // 非死鎖, 已誠實揭露此邊角案例的設計選擇於co_wushuang.json鬼神之女_note。
+  function selfAllyRankOk(caster, allies, spec) {
+    if (!spec || !caster) return false;
+    const stat = spec.stat || "force";
+    const rank = spec.rank || "max";
+    const val = u => stat === "charm" ? u.charm : (stat === "apt" ? aptPct(u.g, u.ttype) : u.eff(stat));
+    const selfV = val(caster);
+    const others = (allies || []).filter(a => a && a.alive && a !== caster);
+    if (!others.length) return false;
+    return rank === "min" ? others.every(a => selfV < val(a)) : others.every(a => selfV > val(a));
+  }
   // 批I: scaleCompare —— 施放者vs目標同一屬性「差值」代入縮放曲線, 對稱scaleOf(單方固定
   // 屬性)但讀取雙方差值(神機妙算「並基於雙方智力差額外提高」)。spec: {stat(預設"intel"),
   // div(選填, 預設350)}。diff=0時倍率=1.0(無額外加成)。見 sgz.py scaleCompareOf 同名對稱
@@ -451,6 +484,9 @@
         gender: raw.gender, growth: raw.growthStats || null,
         base: { force: st["武力"] ?? 80, intel: st["智力"] ?? 80, command: st["統率"] ?? 90, speed: st["速度"] ?? 70 },
         charm: st["魅力"] ?? 60,                    // 魅力: 只供 scale:"charm" 查表, 不進戰鬥四維 eff()
+        cost: raw.cost ?? 0,                        // 無雙CO批2: cost值——source JSON(generals.json/
+        // co_wushuang.json)既有欄位, 過去buildPool()從未取用(戰鬥引擎無讀取需求), 純潔之花
+        // (CO小喬)「我軍cost值最高的武將」targetSel:maxCost 首次需要此欄位, 現補上透傳。
         tacticName: raw.tactic || "—", tactic: raw.tactic ? (TAC[raw.tactic] || null) : null,
       };
     }
@@ -612,6 +648,7 @@
       this.force = pipe(g.base.force, a.force); this.intel = pipe(g.base.intel, a.intel);
       this.command = pipe(g.base.command, a.command); this.speed = pipe(g.base.speed, a.speed);
       this.charm = g.charm || 60;                  // 魅力: 城建/陣營是否加成不明, 保守用裸值不縮放(供 scale:"charm" 查表)
+      this.cost = g.cost ?? 0;                     // 無雙CO批2: cost值(源自generals資料cost欄, 見buildPool), 供targetSel:"maxCost"/casterIsCostMax(純潔之花)查詢, 不進戰鬥四維eff()(同charm定位, 純供選標比較用)
       this.mods = []; this.adds = []; this.dots = []; this.statAdds = [];  // statAdds: 屬性平加(裝備 stat.add, [stat, add, dur, src]); 在 eff() 中於 mods 乘算前先加
       if (a.amp) this.adds.push(["amp", a.amp, 9999]);    // 進階/典藏 攻防加成
       if (a.mitig) this.adds.push(["mitig", a.mitig, 9999]);
@@ -716,6 +753,7 @@
       this.dodgeProb = 0; this.dodgeDur = 0;        // 規避: 機率完全迴避一次傷害
       this.dodgeDmgType = null;                     // 批G: 規避限定的傷害類型(phys/intel), null=不分類型(向後相容既有全域規避)
       this.surehitDur = 0;                          // 必中: 無視對方 dodge
+      this.untargetableDur = 0;                     // 無雙CO批2新原語 k:"untargetable" —— 剩餘回合數, >0時doNormalAttack()的普攻隨機選標池排除此單位(純潔之花「不會被選定為普通攻擊目標」), 對稱既有dodgeDur簡單duration旗標慣例(見k=="untargetable"施放端/decayDurations()到期遞減/doNormalAttack()消費端三處)
       this.healblock = 0;                           // 批8: 禁療(healblock) 剩餘回合, >0 時 heal 效果對其無效
       this.huchen = null;                           // 批52d: 虎嗔(將門虎女負面狀態, 可被 dispel debuffs 清除)
       this.whenFired = new Set();                   // 條件觸發(when.rounds/from/until) 已套用效果的戰法(一次性), 依戰法物件去重; 批8: delayedEq(裝備效果級when)共用同一個 Set(效果物件本身去重, 不與戰法物件撞)
@@ -1191,6 +1229,7 @@
       if (this.guardDur) { this.guardDur = Math.max(0, this.guardDur - 1); if (this.guardDur <= 0) { this.guardian = null; this.guardShare = 0; this.guardNormalOnly = false; } }  // 代承到期: 清 guardian(如 援助 首回合援護 dur:1)
       this.dodgeDur = Math.max(0, this.dodgeDur - 1);
       if (this.dodgeDur <= 0) { this.dodgeProb = 0; this.dodgeDmgType = null; }  // 批G: 到期一併清除類型限定, 避免下次無條件dodge誤沿用舊的殘留類型過濾
+      this.untargetableDur = Math.max(0, this.untargetableDur - 1);  // 無雙CO批2: 免普攻選中 逐回合遞減(同dodgeDur慣例)
       this.surehitDur = Math.max(0, this.surehitDur - 1);
       if (this.shield && --this.shield.dur <= 0) this.shield = null;
       // 批23 A2: 反擊到期清除(過去 dur 幽靈欄位從不遞減, 帶時限的反擊變永久)。狀態疊加語意
@@ -1789,6 +1828,12 @@
     // 過去TARGETSEL_KEY只有minCommand(統率最低)一種方向, 「統率最高」的敵軍選標缺口(武聖之子
     // 「降低敵軍統率最高的武將統率」)長年只能誠實揭露維持無targetSel近似, 現補上。不加入
     // TARGETSEL_MIN(見下方), 使pickByCriterion對此準則用max()而非min()。
+    maxCost: u => u.cost,  // 無雙CO批2: cost值最高準則——純潔之花(CO小喬)「我軍cost值最高的
+    // 武將...cost值相同時,選擇位置靠前的武將」需要的選標依據。u.cost 為本批新增的 Unit 欄位
+    // (見建構式, 讀自 g.cost, 源頭是 generals.json/co_wushuang.json 既有 cost 資料欄, 過去
+    // 從未被戰鬥引擎讀取)。tie-break「位置靠前」不需額外程式碼: pickByCriterion() 用嚴格 >
+    // 比較(見其實作), 同值時陣列中先出現者(=隊伍index較小=位置較前)維持既有best不被取代,
+    // 天然滿足「cost值相同時選位置靠前」語意。不加入TARGETSEL_MIN(方向為max)。
   };
   const TARGETSEL_MIN = new Set(["minTroop", "minIntel", "minCommand", "mostDamaged"]);  // maxTroop/maxSpeed故意不加入此集合, 使pickByCriterion對它們用max()而非min()
   function pickByCriterion(units, sel) {
@@ -1882,7 +1927,17 @@
     const foesOf = _FIGHT_CTX.foesOf || (() => enemies);
     const al = typeof alliesOf === "function" ? alliesOf(u) : allies;
     const fo = typeof foesOf === "function" ? foesOf(u) : enemies;
-    let tgt = pickTargetChaos(u, al, fo);
+    // 無雙CO批2新原語: k:"untargetable" 消費端 —— 「排除出普攻隨機目標池」(純潔之花「不會被
+    // 選定為普通攻擊目標」)。只影響本函式的隨機選標(pickTargetChaos, 含混亂下的敵我雙側池)
+    // 用的候選陣營池, 不影響 fo 本身(splash/charge 突擊仍用原始 fo, 見下方——原文明確限定
+    // 「普通攻擊目標」, charge/突擊戰法是另一機制, 未提及一併排除, 保守不擴大範圍)。退化行為
+    // (禁近似令誠實揭露的詮釋選擇): 若過濾後 foFilt 變空(該陣營所有存活單位同時皆
+    // untargetableDur>0, 極端邊角情況), 回退用未過濾的 fo——避免出現「這一側存活但無人可被
+    // 普攻選中」的死鎖(找不到目標會導致 fight() 主迴圈判定戰鬥提前結束, 比「這回合誤打到一個
+    // 本不該被選中的人」更嚴重的失真)。
+    const foFilt = fo.filter(x => !(x.alive && x.untargetableDur > 0));
+    const foAtk = foFilt.some(x => x.alive) ? foFilt : fo;
+    let tgt = pickTargetChaos(u, al, foAtk);
     if (!tgt) return null;
     // 禁近似令-批K: preAttackHooks(pre_damage_intercept鄰居, engine_wiring_gaps_misc族) ——
     // 「自身即將受到普通攻擊時」的真反應式掛鉤點(區別於existing preDmgHooks, 那是攻擊/防禦方
@@ -1923,7 +1978,7 @@
     }
     if (allowExtra !== false) {
       for (let i = 0; i < extraCount(u.addbonus("extra")); i++) {
-        const nt = pickTargetChaos(u, al, fo);
+        const nt = pickTargetChaos(u, al, foAtk);  // 無雙CO批2: 連擊/追擊(extra)本質仍是普通攻擊的延伸, 同樣套用untargetable過濾(見foAtk定義處)
         if (nt) hit(u, nt, 1.0, "phys", true, onHit, onDeal);
       }
     }
@@ -2002,6 +2057,16 @@
       // 批52: eh.ifLeader / ifSub —— 僅主將/僅副將時結算此 extraHits 段
       if (eh.ifLeader) { const al = alliesOf(u); if (!(al && al[0] === u)) continue; }
       if (eh.ifSub) { const al = alliesOf(u); if (!(al && al[0] !== u)) continue; }
+      // 無雙CO批2新原語: eh.ifSelfAllyRank / eh.ifSelfAllyRankNot —— extraHits段級對稱
+      // applyEffects() 的 e.ifSelfAllyRank(見 selfAllyRankOk() 詳細docstring)。鬼神之女
+      // (CO呂玲綺)「若自身武力高於其他友軍, 將釋放無雙亂舞, 對敵方群體(2-3人)造成兵刃傷害」
+      // ——頂層coef=0(不無條件命中), 改用extraHits段(gated by ifSelfAllyRank)搭配戰法頂層
+      // t.rate+t.rateScale(既有原語, 見fight()主迴圈command型「每回合以資料rate擲骰」既有
+      // 機制)表達「每回合行動時, 有48%機率(受武力影響)」的外層判定+「若自身武力最高」的內層
+      // 分支選擇, 兩者合一次成: 每回合48%(scale:force)骰中才會呼叫本段, 呼叫到才依當下即時
+      // 屬性判斷是否仍滿足ifSelfAllyRank(非骰中當下鎖定, 隨隊伍存活狀態/屬性buff動態變化)。
+      if (eh.ifSelfAllyRank && !selfAllyRankOk(u, alliesOf(u), eh.ifSelfAllyRank)) continue;
+      if (eh.ifSelfAllyRankNot && selfAllyRankOk(u, alliesOf(u), eh.ifSelfAllyRankNot)) continue;
       // 批52f: 代理出手(srcSel) —— 我軍屬性最高者發動, hit 的 src 為該友軍(文武等 dealtDamage 掛其身)
       let atk = u;
       if (eh.srcSel) {
@@ -2485,6 +2550,19 @@
         const cnt = countActiveBuffTypes(caster, e.rateBonusPerBuffType.types || []);
         eRate = Math.max(0, Math.min(1, eRate + (e.rateBonusPerBuffType.per || 0) * cnt));
       }
+      // 無雙CO批2新原語: e.rateScale / e.rateScaleDiv —— 效果級「觸發機率本身受屬性影響」
+      // 縮放, 對稱既有頂層 t.rateScale/t.scaleDiv(command/passive/active「每回合以資料rate
+      // 擲骰」既有機制, 見fight()主迴圈, 太平道法已實際使用), 但這裡是 effects[] 陣列內單一
+      // 效果自己的 e.rate(非戰法整體頂層rate)。過去 effects[] 層級只有 e.scale(供amp/mitig/
+      // stat/rateup等「數值本身」縮放, 用途各異的既有欄位, 語意早已被occupied)可縮放「值」,
+      // 沒有對應機制縮放「這個效果本身觸發與否的機率」——鬼神之女(CO呂玲綺)「每回合行動時,
+      // 有48%機率(受武力影響)執行以下效果」的反之分支(stat/counter/rateup三效果皆掛
+      // everyRound+e.rate, 需要「機率受武力影響」而非「數值受武力影響」)首次需要此欄位, 與
+      // e.scale同層級但語意/消費端完全獨立(不衝突, 同一效果可同時有e.scale縮放值+e.rateScale
+      // 縮放機率, 各自作用於不同東西)。用 rateScaleOf(獨立於SCALE_G的另一條曲線, 見其定義處),
+      // 對稱「rateup/chargeup的scale」一貫使用rateScaleOf而非scaleOf的既有原則(觸發率/發動率
+      // 類縮放曲線家族, 非數值/傷害類縮放曲線家族)。夾clamp在[0,1](機率語意, 避免疊加後失真)。
+      if (e.rateScale && eRate != null) eRate = Math.max(0, Math.min(1, eRate * rateScaleOf(caster, e.rateScale, e.rateScaleDiv)));
       // 批52g: ratePerTarget/rateStatusBonus —— 逐目標擲骰, 跳過全局一次 rate
       const perTgtRate = !!(e.ratePerTarget || e.rateStatusBonus);
       // 每回合自參照時序修正批: e.everyRound 效果本身在下方(批30分支)有自己專屬的 evRate 擲骰
@@ -2528,6 +2606,13 @@
       // 的判斷(ifLeaderIs 蘊含 ifLeader, 但額外要求身份匹配), 兩者不會同時出現在同一效果上,
       // 若同時存在則兩個條件皆需滿足(允許但無實際資料使用此組合)。
       if (e.ifLeaderIs) { const names = Array.isArray(e.ifLeaderIs) ? e.ifLeaderIs : [e.ifLeaderIs]; if (!(allies && allies[0] === caster && caster.g && names.includes(caster.g.name))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限${names.join("/")}統領〕${caster.nm}非${names.join("/")}或非主將, 未觸發`); continue; } }
+      // 無雙CO批2新原語: e.ifSelfAllyRank / e.ifSelfAllyRankNot —— 見 selfAllyRankOk() 頂層
+      // 定義處詳細docstring。caster自身條件(非per-target過濾), 故與ifLeaderIs同層級, 放在
+      // dests解析之前, 不成立則整個效果段跳過。鬼神之女(CO呂玲綺)「若自身武力高於其他友軍」
+      // (正) / 「反之」(負, ifSelfAllyRankNot)、純潔之花(CO小喬)「若自身兵種適性為我方最低」
+      // (正, stat:"apt", rank:"min") 首次落地。
+      if (e.ifSelfAllyRank && !selfAllyRankOk(caster, allies, e.ifSelfAllyRank)) continue;
+      if (e.ifSelfAllyRankNot && selfAllyRankOk(caster, allies, e.ifSelfAllyRankNot)) continue;
       // 批43 B: e.ifStackMaxed —— 效果級「施放者自身的 k==="stack" 疊層(見 u.stack, 批26既有
       // 「每次發動/普攻+1層增傷」原語)已疊滿(caster.stack.n>=caster.stack.max)」條件閘門。
       // 原文族「疊加N次後, 使我軍全體減傷X%, 持續2回合」(如長驅直入「疊加5次後...降低16%...
@@ -3043,10 +3128,39 @@
         // 套用之前就已執行完畢, 無法讀到「本次」才剛套用的disarm; 改成effects陣列內的
         // sameTarget+ifTargetHas, 陣列本身依序執行, 天然解決了先後次序問題)。
         const poolS = enemies.filter(x => x.alive);
-        let v = e.sameTarget ? (tgt && tgt.alive ? tgt : null)
-          : (e.targetSel ? pickByCriterion(enemies, e.targetSel) : (poolS.length ? poolS[Math.floor(rnd() * poolS.length)] : null));
-        if (v && e.ifTargetHas && !targetHas(v, e.ifTargetHas)) v = null;
-        if (v) { hit(caster, v, e.coef ?? 1, e.kind || t.kind || "intel", false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal); if (TRACE) lg(`　▸ ${caster.nm} 消耗觸發資格 → ${v.nm} 追加攻擊`); }
+        let v;
+        if (e.sameTarget) { v = (tgt && tgt.alive) ? tgt : null; if (v && e.ifTargetHas && !targetHas(v, e.ifTargetHas)) v = null; }
+        else if (e.targetSel) { v = pickByCriterion(enemies, e.targetSel); if (v && e.ifTargetHas && !targetHas(v, e.ifTargetHas)) v = null; }
+        else {
+          // 無雙CO批2修復: 隨機選標分支改「filter-then-pick」(對稱批B頂層模組註解的既有原則,
+          // 見gatePool) —— 過去先從poolS隨機挑1個才用ifTargetHas事後過濾, 若隨機挑中不合格
+          // 目標會直接判定「這次沒有合格目標」(v=null, 本次不出手), 即使池中另有合格目標也
+          // 白白錯過(與批B修正的「先隨機挑、挑完才過濾」同一種bug形狀)。純潔之花(CO小喬)
+          // 「對處於混亂,計窮,灼燒狀態的敵軍」需要在有合格目標時精確命中(而非看運氣命中),
+          // 改為先用ifTargetHas過濾出合格池, 再從合格池隨機挑。無ifTargetHas時完全維持原行為
+          // (向後相容; 全庫目前唯一既有用例驍健神行用sameTarget分支, 不受此改動影響)。
+          const gated = e.ifTargetHas ? poolS.filter(x => targetHas(x, e.ifTargetHas)) : poolS;
+          v = gated.length ? gated[Math.floor(rnd() * gated.length)] : null;
+        }
+        if (v) {
+          hit(caster, v, e.coef ?? 1, e.kind || t.kind || "intel", false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal);
+          if (TRACE) lg(`　▸ ${caster.nm} 觸發追加攻擊 → ${v.nm}`);
+          // 無雙CO批2新原語: e.thenAmp —— strike命中後, 對同一個v(剛被打的那個目標)額外套用
+          // 一段amp debuff(降低其造成的傷害), 與傷害本身atomic綁定同一目標、同一次觸發(不像
+          // 另開一個independent的k=="amp"效果段那樣需要sameTargets+opt.mainHitTgts跨呼叫
+          // 共享機制才能命中同一人——strike的反應式派發路徑(activeFiredEffectTacs, 見
+          // fight()主迴圈)每個效果各自獨立呼叫一次applyEffects(), 彼此的opt.mainHitTgts不
+          // 共享, sameTargets在此context下無法跨越兩個effects物件銜接, 故改在strike內部直接
+          // fused處理, 保證同一次骰=同一個目標=傷害+debuff同時發生或同時不發生)。純潔之花
+          // (CO小喬)「並使其造成的傷害降低30%(受武力影響), 持續1回合」首次使用。
+          if (e.thenAmp) {
+            const ta = e.thenAmp;
+            const rawVal = ta.val ?? 0;
+            const tv = ta.scale ? Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, rawVal * scaleOf(caster, ta.scale, ta.scaleDiv))) : rawVal;
+            v.pushAdd("amp", tv, ta.dur ?? 1, src ? src + ":thenAmp" : "thenAmp");
+            if (TRACE) lg(`　▸ ${v.nm} 造成的傷害降低${Math.round(Math.abs(tv) * 100)}%（來自${caster.nm}追加效果, ${ta.dur ?? 1}回合）`);
+          }
+        }
         if (e.ifArmed) caster.armedConsume = null;
         continue;
       }
@@ -3730,6 +3844,13 @@
           u.shield = { amt: (u.shield ? u.shield.amt : 0) + amt, dur: e.dur ?? 99, undispellable: !!e.undispellable };  // 時序重構: dur原值不補償+1(decayDurations於該單位行動輪之後遞減)
         }
         else if (k === "dodge") { u.dodgeProb = e.prob ?? 0.2; u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; }  // 批G: e.dmgType限定規避類型(榮光「受謀略傷害時完全免疫」等), 對稱amp/mitig/block既有dmgType過濾慣例
+        // 無雙CO批2新原語: untargetable(免被普攻選中) —— u.untargetableDur 剩餘回合數旗標
+        // (對稱dodge的max-merge慣例, 同源/異源皆取較大dur, 不疊加), 消費端見doNormalAttack()
+        // 頂端「排除出普攻隨機目標池」過濾(含全隊皆不可選時的退化回退, 詳見該處註解)。純潔之花
+        // (CO小喬)「若自身兵種適性為我方最低,且其他友軍在場時,小喬將不會被選定為普通攻擊目標」
+        // 首次落地; 「且其他友軍在場時」由本效果掛的ifSelfAllyRank條件天然滿足(見該原語:
+        // 無其他存活友軍時回傳false, 見selfAllyRankOk()docstring)。
+        else if (k === "untargetable") { u.untargetableDur = Math.max(u.untargetableDur, e.dur ?? 1); }
         // 批22: block(次數型格擋, 抵禦/警戒同族) —— times:N(剩餘次數), val:1.0全擋/0.x部分減傷
         // (如警戒基礎40%受智力影響)。同源(同一戰法名 src)再次施加時疊加次數(pushBlock 內部
         // 處理), 不像 pushAdd/pushMod 的「同源刷新覆蓋」慣例 —— 貼合戰報「目前抵禦總次數為N」
@@ -3762,13 +3883,29 @@
           });
         }
         else if (k === "rateup") {                       // 提高(自身或對象)主動戰法發動機率
+          // 無雙CO批2新原語: e.valLeader —— 效果級「施放者為隊伍主將時, 整個改用此替代值」,
+          // 對稱既有 rateLeader(e.rate的主將替代值)/coefLeader(t.coef的主將替代值)家族命名
+          // 慣例, 但這裡作用於 e.val(本k讀取的數值本身)。刻意不採用「base(無條件低值)+topup
+          // (ifLeader:true額外高值)兩條rateup並存相加」的既有ifLeaderTopup(CRIT_KINDS專屬,
+          // amp/mitig/critUp/critDmgUp家族)拆法——那套機制的「兩條並存」依賴dtSrc補尾碼區分
+          // dedup key, k=="rateup"自己另有一套rSrc(依prepOnly/nativeOnly/inheritedOnly組尾碼)
+          // 不含ifLeader維度, 若比照CRIT_KINDS硬套會造成base與topup同rSrc互相覆蓋(見下方rSrc
+          // 定義); 更關鍵的是base+topup兩條各自對應apply_effects()一次遍歷中的同一個效果陣列
+          // 位置, 若鬼神之女(CO呂玲綺)「自帶主動戰法發動率提升8%(自身為主將時提升至15%)」
+          // 掛在everyRound+e.rate的機率觸發之下, base與topup會各自獨立擲骰(兩次骰), 造成「這
+          // 回合恰好只有topup擲中、base沒擲中」的非預期部分套用(15%topup單獨生效但base 8%
+          // 未生效, 语意錯亂)。改用單一效果+valLeader: 同一次e.rate擲骰(單一機率判定)命中後,
+          // 依caster是否為主將二擇一決定用哪個值, 保證同一次觸發只會產生一個確定結果(8%或
+          // 15%擇一, 不會兩者部分疊加或都不生效), 對稱既有rateLeader/coefLeader的「單一觸發,
+          // 值依身份切換」語意, 非「多觸發, 值疊加」語意。
+          const rvBase = (e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val;
           // scale: 施放當下(caster 戰鬥內即時素質)用 rateScaleOf(獨立於全域 SCALE) 縮放實際加成
           // (批7: 太平道法「受智力影響」, 見 docs/data/calibration_anchors.json → rate_scale)。
           // prepOnly/nativeOnly/inheritedOnly(批8, nativeOnly反向) 修飾旗標存進 adds[4], 由
           // addbonusFor() 在主動擲骰處依戰法屬性篩選加總。批46 A: e.scaleDiv(選填) —— 覆蓋預設
           // 除數384.6, 供不同曲線族的rateup戰法各自標記(見十二奇策 scaleDiv:335, calibration_
           // anchors.json → shierqice_20260707)。
-          const rv = e.scale ? e.val * rateScaleOf(caster, e.scale, e.scaleDiv) : e.val;
+          const rv = e.scale ? rvBase * rateScaleOf(caster, e.scale, e.scaleDiv) : rvBase;
           const flags = (e.prepOnly || e.nativeOnly || e.inheritedOnly) ? { prepOnly: !!e.prepOnly, nativeOnly: !!e.nativeOnly, inheritedOnly: !!e.inheritedOnly } : undefined;
           // 同一戰法(如太平道法)可能有多條 rateup(一般 + prepOnly 額外), src 相同的話 pushAdd
           // 的「同kind+同src刷新」去重會把前一條蓋掉; 用 flags 組出不同的 dedup key 尾碼區分,
@@ -4250,13 +4387,26 @@
         // 持有者篩選現有ifLeader/ifLeaderIs管的是holder自身的身份, 不是「這次事件是誰觸發的」)。
         // 用u所在隊伍(alliesOf(u))的index0比對u本身, 與holder是否為主將無關。
         const casterIsLeaderOk = w => !w || !w.casterIsLeader || (alliesOf(u)[0] === u);
+        // 無雙CO批2新原語: casterIsCostMax —— 對稱上方casterIsLeader(批A), 但比對準則從
+        // 「u是否為隊伍主將(index 0)」換成「u是否為隊伍cost值最高的武將(targetSel:"maxCost",
+        // 見TARGETSEL_KEY, 同值時位置靠前者勝出)」。純潔之花(CO小喬)「我軍cost值最高的武將
+        // ...發動主動戰法或突擊戰法時」需要的觸發者身份判定, 與casterIsLeader同層級(判斷
+        // 「這次事件是誰觸發的」, 非holder自己的身份)、同呼叫慣例(用pickByCriterion(alliesOf(u),
+        // "maxCost")找出u所在隊伍當下真正的cost冠軍, 與u本身做嚴格物件相等比較)。
+        const casterIsCostMaxOk = w => !w || !w.casterIsCostMax || (u === pickByCriterion(alliesOf(u), "maxCost"));
         for (const t of holder.activeFiredTacs) {      // 戰法級: 整個戰法都是「(自身/我軍/敵軍)成功發動主動戰法時」反應式(如士爭先赴/十二奇策/神機妙算)
           if (!whoOk(t.when)) continue;
           if (!casterIsLeaderOk(t.when)) continue;
+          if (!casterIsCostMaxOk(t.when)) continue;
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk(t, holder.ownRound)) continue;
           if (holder.hitFlags.has(t)) continue;        // 同回合每單位每戰法最多觸發1次(防無限鏈), 與 onHit/dealtDamage 共用同一 hitFlags
-          if (rnd() >= t.rate) continue;
+          // 無雙CO批2: t.rateScale(對稱頂層fire-dispatch既有t.rateScale, 見fight()主迴圈)——
+          // 這裡是活躍反應式(activeFiredTacs)整戰法級的t.rate, 過去無屬性縮放支援, 現補上
+          // 使「戰法級」與「效果級」(e.rateScale, 見下方兩處)的rateScale語意一致(同名欄位
+          // 在不同層級皆生效, 不因掛在戰法或效果而異)。
+          const tFireRate = t.rateScale ? Math.max(0, Math.min(1, t.rate * rateScaleOf(holder, t.rateScale, t.rateScaleDiv))) : t.rate;
+          if (rnd() >= tFireRate) continue;
           holder.hitFlags.add(t);
           if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
           let mainHitTgt = null;
@@ -4282,10 +4432,18 @@
             if (!e.when || e.when.on !== "activeFired") continue;
             if (!whoOk(e.when)) continue;
             if (!casterIsLeaderOk(e.when)) continue;
+            if (!casterIsCostMaxOk(e.when)) continue;
             // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
             if (holder.hitFlags.has(e)) continue;
-            const evRate = e.rate ?? t.rate ?? 1;
+            let evRate = e.rate ?? t.rate ?? 1;
+            // 無雙CO批2: e.rateScale —— 此反應式派發點(activeFiredEffectTacs)是獨立於
+            // applyEffects()通用eRate前置區塊的另一條rate判定路徑(見函式docstring「已擲過
+            // e.rate, 避免重複擲骰」, 呼叫applyEffects時rateChecked:true), 故上方通用eRate
+            // 區塊新增的e.rateScale支援不會自動涵蓋這裡, 需在此另補一份同款判斷(對稱寫法,
+            // 見上方applyEffects()的eRate計算段落)。純潔之花(CO小喬)「小喬有60%機率(受武力
+            // 影響)對...造成兵刃傷害」首次使用。
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
@@ -4297,10 +4455,12 @@
         for (const e of holder.activeFiredBs) {
           if (!whoOk(e.when)) continue;
           if (!casterIsLeaderOk(e.when)) continue;
+          if (!casterIsCostMaxOk(e.when)) continue;
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk({ when: e.when }, holder.ownRound)) continue;
           if (holder.hitFlags.has(e)) continue;
-          const evRate = e.rate ?? 1;
+          let evRate = e.rate ?? 1;
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));  // 無雙CO批2: 同上兩處e.rateScale(對稱寫法)
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書〕（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
@@ -4693,7 +4853,7 @@
     bonds: () => BONDS, equips: () => EQUIPS,
     Unit, hit, damage, pickTarget, pickTargets, pickTargetChaos, resolveLockedTarget, applyEffects, roundOk, fireExtraHits,
     hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
-    resolveDur };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測)
+    resolveDur, selfAllyRankOk, doNormalAttack };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -678,6 +678,31 @@ KNOWN_EFFECT_FIELDS = {
     # (選填, {names,dur,prob,min,max,scale,scaleDiv}): 隊伍主將(非caster本人)身份匹配names
     # 時整個改用其自身的dur/prob/min/max/scale, 見resolveDur()詳細docstring/co_wushuang.json
     # 武聖之子_note(關羽為主將時2~4回合分支)。
+    # 無雙CO批2新原語 ------------------------------------------------------------------
+    "ifSelfAllyRank", "ifSelfAllyRankNot",  # caster自身某項數值是否為「我方存活隊友中最高/
+    # 最低」的效果級條件閘門(spec:{stat,rank}), 對稱既有ifTargetIsRank/ifTargetIsRankNot但
+    # 比較對象是caster自己vs allies池(非目標vs enemies池), 見engine.js/sgz.py
+    # selfAllyRankOk()/self_ally_rank_ok()詳細docstring。跨k種類通用(k派發之前的共用前置
+    # 檢查段, 且同一欄位名稱也用於extraHits段eh.ifSelfAllyRank/eh.ifSelfAllyRankNot, 見
+    # fireExtraHits()/fire_extra_hits(), 對稱kindByStat/ifTargetHasNot兩種context皆有對應
+    # 讀取邏輯的既有慣例)。stat支援四維/"charm"/"apt"(兵種適性, 讀aptPct(g,ttype)/
+    # g.apt_pct(ttype))。無其他存活隊友時一律回傳False(見docstring設計理由)。鬼神之女
+    # (CO呂玲綺)「若自身武力高於其他友軍...反之...」、純潔之花(CO小喬)「若自身兵種適性為
+    # 我方最低」首次落地。
+    "rateScale", "rateScaleDiv",  # 效果級「觸發機率本身受屬性影響」縮放, 對稱既有頂層
+    # t.rateScale/t.scaleDiv(command/passive/active「每回合以資料rate擲骰」既有機制, 太平
+    # 道法已用), 但作用於effects[]陣列內單一效果自己的e.rate(非戰法整體頂層rate), 與e.scale
+    # (縮放「值」)語意/消費端完全獨立(可同時並存於同一效果, 各自作用不同東西)。用
+    # rateScaleOf/rate_scale_of(獨立於SCALE_G的另一條曲線), 見apply_effects()/applyEffects()
+    # 的eRate計算段落, 亦另外接線於activeFiredFor/active_fired_for反應式派發(戰法級t.rateScale
+    # +效果級e.rateScale兩處, 見其實作)。鬼神之女「每回合行動時,有48%機率(受武力影響)」的
+    # 反之分支/純潔之花「小喬有60%機率(受武力影響)」首次落地。
+    "casterIsCostMax",  # when子欄位(非頂層effect欄位, 隨when一起巢狀, 比照既有casterIsLeader
+    # 慣例不另立獨立技術白名單條目, 純文件登記): activeFired反應式的效果級/戰法級/兵書級旗標,
+    # 限定觸發者u(而非持有者holder)必須是其隊伍cost值最高者(targetSel:"maxCost")才放行, 對稱
+    # 既有casterIsLeader(限定u須為隊伍主將)但比對準則換成cost值。見
+    # casterIsCostMaxOk/caster_is_cost_max_ok判斷式, 純潔之花(CO小喬)「我軍cost值最高的武將
+    # ...發動主動戰法或突擊戰法時」首次落地。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -763,13 +788,29 @@ PER_KIND_FIELDS = {
     # 定謀貴決/武鋒陣首次落地, 見上方別名「反向taunt」條目。
     "preDmgHook": {"hookKind", "val", "step", "max", "dmgType", "pct", "delayRounds", "reducePct"},
     # 批K: pre_damage_intercept族, 消費於damage()內, 見上方別名「傷害結算前攔截」條目。
-    "strike": {"sameTarget", "coef", "kind"},  # 批K: once_consumable族消費端(十二奇策)/
-    # engine_wiring_gaps_misc族(驍健神行沿用tgt同目標追加攻擊)——coef/kind為本k實際使用的
-    # 傷害參數(對稱dot/counter等其他k各自登記coef/kind的既有慣例, 非全域欄位); targetSel/
-    # ifTargetHas/ifArmed皆屬既有全域或已登記欄位, 這裡額外只需登記sameTarget(沿用tgt而非
-    # 重新選標), 見上方別名「同一次觸發同一目標的追加傷害」條目。
+    "strike": {"sameTarget", "coef", "kind", "thenAmp"},  # 批K: once_consumable族消費端(十二
+    # 奇策)/engine_wiring_gaps_misc族(驍健神行沿用tgt同目標追加攻擊)——coef/kind為本k實際
+    # 使用的傷害參數(對稱dot/counter等其他k各自登記coef/kind的既有慣例, 非全域欄位);
+    # targetSel/ifTargetHas/ifArmed皆屬既有全域或已登記欄位, 這裡額外只需登記sameTarget
+    # (沿用tgt而非重新選標), 見上方別名「同一次觸發同一目標的追加傷害」條目。無雙CO批2新增
+    # thenAmp({val,scale,scaleDiv,dur}): strike命中後對同一個目標fused套用一段amp debuff,
+    # 保證傷害與debuff atomic綁定同一目標同一次觸發(反應式派發路徑每個effects物件各自獨立
+    # apply_effects呼叫, sameTargets機制無法跨越銜接, 故不用另一個k=="amp"效果表達, 見k==
+    # "strike"實作註解thenAmp區段), 純潔之花(CO小喬)「並使其造成的傷害降低30%」首次使用。
+    # 本批同時修復strike隨機選標分支為filter-then-pick(見k=="strike"實作, 純bugfix非新欄位)。
     "shield": {"amt", "pct"}, "dodge": {"prob"}, "surehit": set(),
-    "healblock": set(), "lifesteal": {"val"}, "rateup": {"val", "prepOnly", "nativeOnly", "inheritedOnly"},
+    "untargetable": set(),  # 無雙CO批2新原語: 免被普攻選中(dur/who皆屬既有全域欄位, 本k無
+    # 額外專屬欄位)。u.untargetableDur/untargetable_dur剩餘回合數旗標, 消費端見
+    # doNormalAttack()/do_normal_attack()「排除出普攻隨機目標池」過濾。純潔之花(CO小喬)
+    # 「小喬將不會被選定為普通攻擊目標」首次落地。
+    "healblock": set(), "lifesteal": {"val"}, "rateup": {"val", "prepOnly", "nativeOnly", "inheritedOnly", "valLeader"},
+    # 無雙CO批2新增 valLeader: 效果級「施放者為隊伍主將時, 整個改用此替代值」取代e.val, 對稱
+    # rateLeader(e.rate的主將替代值)/coefLeader(t.coef的主將替代值)命名家族但作用於e.val,
+    # 保證同一次e.rate擲骰命中只產生一個確定結果(不像base+topup兩條rateup並存可能各自獨立
+    # 擲骰造成部分套用), 見k=="rateup"分支valLeader實作註解。鬼神之女(CO呂玲綺)「自帶主動
+    # 戰法發動率提升8%(自身為主將時提升至15%)」首次使用。目前僅k=="rateup"接線(未擴及
+    # chargeup/amp/mitig等其他讀e.val的k, 見其定義處docstring技術理由——如需擴充應另行評估
+    # 各k的dedup key機制是否相容, 非本批範圍)。
     "chargeup": {"val", "prepOnly", "nativeOnly", "leaderBonus"}, "healBoost": {"val"},
     "healGiven": {"val"}, "fakeReport": set(), "dispel": {"what"}, "heal": {"coef", "once", "rate", "ofDamage",
                                                                               "all", "preferLowest", "sharedPool"},
@@ -2385,6 +2426,64 @@ ENGINE_CAPABILITY_ALIASES = {
                 "主動戰法(recast)原語, rateup只能提升下一次獨立判定的發動率, 無法保證這一次"
                 "重新觸發」這類措辭是recast落地前的舊近似說明, 落地後應改寫並補上 k:\"recast\"。",
     "重新發動": "k:\"recast\"(同上「再發動一次」條目)",
+    # 無雙CO批2: 新原語登記 -----------------------------------------------------------
+    "自身武力最高於隊友": "e.ifSelfAllyRank/e.ifSelfAllyRankNot(無雙CO批2新增, 效果級/"
+                "extraHits級條件閘門, spec:{stat,rank})——比較caster自身數值是否嚴格高於"
+                "(或低於)每一位其他存活隊友, 對稱既有ifTargetIsRank/ifTargetIsRankNot但比較"
+                "對象是caster自己vs allies池, 見engine.js/sgz.py selfAllyRankOk()/"
+                "self_ally_rank_ok()。鬼神之女(CO呂玲綺)「若自身武力高於其他友軍」首次落地。"
+                "「現有ifSelfStatCompare是同一單位自己兩項屬性互比, 非跨單位; ifTargetIsRank"
+                "已知實作僅對enemies池呼叫、未確認可否套用於allies池表達自身是我方武力最高」"
+                "這類措辭是ifSelfAllyRank落地前的舊近似說明, 落地後應改寫並補上 e.ifSelfAllyRank。",
+    "自身屬性隊上最高最低": "e.ifSelfAllyRank(同上「自身武力最高於隊友」條目, rank可選max/min)",
+    "兵種適性隊上最低": "e.ifSelfAllyRank(stat:\"apt\", rank:\"min\")(無雙CO批2, 同上條目"
+                "stat支援\"apt\"特例——讀aptPct(g,ttype)/g.apt_pct(ttype), APT_PCT字母S/A/B/"
+                "C/D轉數值1.20/1.00/0.85/0.70/0.55單調遞減)。純潔之花(CO小喬)「若自身兵種"
+                "適性為我方最低」首次落地。「自身兵種適性是否為隊上最低的比較條件現無對應"
+                "原語, 既有targetSel/ifSelfStatCompare比較的是戰鬥數值屬性, 非兵種適性等級"
+                "這種另一維度的資料」這類措辭是此落地前的舊近似說明, 落地後應改寫。",
+    "效果機率受屬性影響": "e.rateScale/e.rateScaleDiv(無雙CO批2新增, 效果級, 對稱既有頂層"
+                "t.rateScale/t.scaleDiv但作用於effects[]單一效果自己的e.rate)——過去只有"
+                "e.scale可縮放「值」, 沒有對應機制縮放「這個效果本身觸發與否的機率」, 見"
+                "engine.js/sgz.py apply_effects()/applyEffects()的eRate計算段落, 亦接線於"
+                "activeFiredFor/active_fired_for反應式派發。鬼神之女「每回合行動時有48%機率"
+                "(受武力影響)」/純潔之花「小喬有60%機率(受武力影響)」首次落地。「現無按屬性"
+                "縮放effects[]單一效果自身觸發機率的原語」這類措辭是此落地前的舊近似說明。",
+    "我軍cost值最高觸發": "when.casterIsCostMax(無雙CO批2新增, activeFired反應式的效果級/"
+                "戰法級/兵書級旗標, 搭配targetSel:\"maxCost\"新增TARGETSEL_KEY枚舉)——限定"
+                "觸發事件的實際發動者u(而非持有此效果的holder)必須是其隊伍cost值最高者才"
+                "放行, 對稱既有casterIsLeader但比對準則從「是否為隊伍主將」換成「是否為隊伍"
+                "cost值最高」, 同值時位置靠前者勝出(pickByCriterion/pick_by_criterion既有"
+                ">比較邏輯天然結果)。u.cost/self.cost欄位本批新增(源自generals資料cost欄,"
+                "過去從未被戰鬥引擎讀取), 見casterIsCostMaxOk/caster_is_cost_max_ok。純潔"
+                "之花(CO小喬)「我軍cost值最高的武將...發動主動戰法或突擊戰法時」首次落地。"
+                "「隊伍cost值排序與某隊友發動主動/突擊戰法的複合觸發事件現無對應原語, 全新"
+                "cost-trigger機制」這類措辭是此落地前的舊近似說明, 落地後應改寫並補上"
+                "when.casterIsCostMax + targetSel:\"maxCost\"。",
+    "不會被選定為普通攻擊目標": "k:\"untargetable\"(無雙CO批2新增, 效果原語)——u.untargetableDur/"
+                "untargetable_dur剩餘回合數旗標(對稱既有dodgeDur簡單duration慣例), 消費端"
+                "見doNormalAttack()/do_normal_attack()「排除出普攻隨機目標池」過濾(全員皆"
+                "不可選時退化回退可選, 避免死鎖)。只影響普通攻擊(含連擊/追擊延伸)的隨機"
+                "選標, 不影響突擊(charge)戰法/濺射(splash)/主動戰法targetSel等其他目標選擇"
+                "機制。純潔之花(CO小喬)「小喬將不會被選定為普通攻擊目標」首次落地。「嘲諷"
+                "反向/免疫成為隨機普攻目標」這類措辭是k:\"untargetable\"落地前的舊近似說明,"
+                "落地後應改寫並補上 k:\"untargetable\"。",
+    "免疫普攻選中": "k:\"untargetable\"(同上「不會被選定為普通攻擊目標」條目)",
+    "主將替代值": "e.valLeader(無雙CO批2新增, 目前僅k==\"rateup\"接線, 效果級「施放者為隊伍"
+                "主將時整個改用此替代值」取代e.val)——對稱既有rateLeader(e.rate的主將替代值)"
+                "/coefLeader(t.coef的主將替代值)命名家族但作用於e.val, 保證同一次e.rate擲骰"
+                "命中只產生一個確定結果(不像base+topup兩條rateup並存可能各自獨立擲骰造成部分"
+                "套用, 見k==\"rateup\"分支valLeader實作註解技術理由)。鬼神之女(CO呂玲綺)"
+                "「自帶主動戰法發動率提升8%(自身為主將時提升至15%)」首次落地。",
+    "命中後追加debuff同一目標": "e.thenAmp(無雙CO批2新增, 目前僅k==\"strike\"接線, {val,"
+                "scale,scaleDiv,dur})——strike命中後對同一個目標fused套用一段amp debuff,"
+                "保證傷害與debuff atomic綁定同一目標同一次觸發(反應式派發路徑每個effects"
+                "物件各自獨立apply_effects呼叫, sameTargets/main_hit_tgts機制無法跨越銜接,"
+                "故不用另一個k==\"amp\"效果表達, 見k==\"strike\"實作thenAmp區段)。純潔之花"
+                "(CO小喬)「並使其造成的傷害降低30%(受武力影響), 持續1回合」首次落地。",
+    "cost值最高選標": "targetSel:\"maxCost\"(無雙CO批2新增, TARGETSEL_KEY/u.cost欄位)——"
+                "同上「我軍cost值最高觸發」條目, 對稱既有maxForce/maxCommand方向, 見"
+                "pickByCriterion/pick_by_criterion既有選標路徑, 同值時位置靠前者勝出。",
 }
 
 # =============================================================================

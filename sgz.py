@@ -369,6 +369,52 @@ def stat_compare_ok(ref, target, allies, spec):
     return False
 
 
+def self_ally_rank_ok(caster, allies, spec):
+    """無雙CO批2新原語: ifSelfAllyRank / ifSelfAllyRankNot —— caster自身某項數值是否為
+    「我方存活隊友中最高/最低」的效果級條件閘門, 對稱既有ifTargetIsRank/ifTargetIsRankNot
+    (那是「目標」在enemies池的排名判斷; 這是「caster自己」在allies池的排名判斷), 但刻意不
+    重用pick_by_criterion(allies,準則) is caster的寫法: pick_by_criterion同值(tie)時依
+    陣列順序(隊伍位置)保留先出現者, 對「自身是否為隊上最高」這種應該與位置無關的比較語意是
+    錯誤的方向依賴(caster若恰巧排在隊伍後面, 即使與真正最高者同值也會被判定「不是」, 但排在
+    前面的另一個同值者反而被判定「是」——結果取決於隊伍陣列順序, 不符「自身武力高於其他友軍」
+    原文的本意: 「高於」應是與位置無關的全稱量詞比較)。改為直接的「caster數值嚴格 > 每一位
+    其他存活隊友的數值」比較, 平手(tie)一律不算「高於」, 結果不受隊伍順序影響。對稱engine.js
+    selfAllyRankOk()。
+
+    spec: {stat, rank}。stat 支援四維(force/intel/command/speed)、"charm"(讀u.charm, 不經
+    eff())、"apt"(兵種適性, 讀u.g.apt_pct(u.ttype)——APT_PCT字母S/A/B/C/D轉數值1.20/1.00/
+    0.85/0.70/0.55單調遞減, 供純潔之花「兵種適性為我方最低」使用, 對稱既有stat_compare_ok
+    stat=="hpPct"等特例字串慣例)。rank: "max"(預設)caster須嚴格大於每個他人; "min" caster
+    須嚴格小於每個他人。
+
+    無其他存活隊友時(caster是隊伍唯一存活者)一律回傳False(而非真空為真)——刻意選擇, 理由:
+    (a) 純潔之花原文明確要求「且其他友軍在場時」才成立, 若真空為真會與此明文條件矛盾, 本
+    原語供兩戰法共用, 統一採「無他人可比較時視為條件不成立」使同一原語語意不因掛載戰法而異;
+    (b) 鬼神之女原文雖無此顯式排除句, 但此邊角情形(全隊僅剩caster自己)下語意上「自身武力
+    高於[空集合]」是否該算真, 原文未明確定義, 保守取False使其落到「反之」分支——該分支的
+    k=="counter" targetSel="maxForce" 在只剩caster一人的ally池下會合理地選中caster自己,
+    非死鎖, 已誠實揭露此邊角案例的設計選擇於co_wushuang.json鬼神之女_note。"""
+    if not spec or not caster:
+        return False
+    stat = spec.get("stat", "force")
+    rank = spec.get("rank", "max")
+
+    def _val(u):
+        if stat == "charm":
+            return u.charm
+        if stat == "apt":
+            return u.g.apt_pct(u.ttype) if u.g else 0.85
+        return u.eff(stat)
+
+    self_v = _val(caster)
+    others = [a for a in (allies or []) if a and a.alive and a is not caster]
+    if not others:
+        return False
+    if rank == "min":
+        return all(self_v < _val(a) for a in others)
+    return all(self_v > _val(a) for a in others)
+
+
 def scale_compare_of(caster, target, spec):
     """批I(禁近似令-scale/比較族): scaleCompare —— 施放者vs目標同一屬性「差值」代入縮放
     曲線, 對稱scale_of(單方固定屬性)但讀取雙方差值(神機妙算「並基於雙方智力差額外提高」)。
@@ -503,6 +549,7 @@ class General:
         self.base = {"force": st.get("武力", 80), "intel": st.get("智力", 80),
                      "command": st.get("統率", 90), "speed": st.get("速度", 70)}
         self.charm = st.get("魅力", 60)               # 魅力: 只供 scale="charm" 查表, 不進戰鬥四維 eff()
+        self.cost = raw.get("cost", 0)                # 無雙CO批2: cost值——source JSON既有欄位, 過去從未被讀取, 純潔之花(CO小喬)targetSel:"maxCost"首次需要
         self.tactic = TACTICS.get(raw.get("tactic")) if raw.get("tactic") else None
         self.tactic_name = raw.get("tactic") or "—"
         self.bingshu_cats = raw.get("availableBingshu", [])  # 可用兵書類別
@@ -837,6 +884,7 @@ class Unit:
         self.command = _pipe(g.base["command"], a.get("command", 0))
         self.speed = _pipe(g.base["speed"], a.get("speed", 0))
         self.charm = getattr(g, "charm", 60)          # 魅力: 城建/陣營是否加成不明, 保守用裸值不縮放(供 scale="charm" 查表)
+        self.cost = getattr(g, "cost", 0)             # 無雙CO批2: cost值(源自generals資料cost欄), 供targetSel="maxCost"/caster_is_cost_max(純潔之花)查詢, 不進戰鬥四維eff()(同charm定位)
         self.mods = []                                # 乘法: [stat, mult, left, src]
         self.adds = []                                # 加法: [amp|mitig|extra, val, left, src]
         self.stat_adds = []                           # 屬性平加(裝備 stat.add): [stat, add, left, src]; eff() 中於 mods 乘算前先加
@@ -937,6 +985,7 @@ class Unit:
         self.dodge_prob = 0.0                          # 規避機率
         self.dodge_dur = 0                             # 規避剩餘回合
         self.dodge_dmg_type = None                     # 批G: 規避限定的傷害類型(phys/intel), None=不分類型(向後相容既有全域規避)
+        self.untargetable_dur = 0                      # 無雙CO批2新原語 k=="untargetable" —— 剩餘回合數, >0時do_normal_attack()的普攻隨機選標池排除此單位(純潔之花「不會被選定為普通攻擊目標」), 對稱既有dodge_dur簡單duration旗標慣例
         self.surehit_dur = 0                           # 必中: 無視對方 dodge, 剩餘回合
         self.healblock = 0                             # 批8: 禁療(healblock) 剩餘回合, >0 時 heal 效果對其無效
         # 批52d: 虎嗔(huchen) —— 將門虎女負面狀態; 可被草船/刮骨等 dispel(debuffs)清除。
@@ -1513,6 +1562,7 @@ class Unit:
         if self.dodge_dur <= 0:
             self.dodge_prob = 0.0
             self.dodge_dmg_type = None  # 批G: 到期一併清除類型限定, 避免下次無條件dodge(dmgType=None)誤沿用舊的殘留類型過濾
+        self.untargetable_dur = max(0, self.untargetable_dur - 1)  # 無雙CO批2: 免普攻選中 逐回合遞減(同dodge_dur慣例)
         self.surehit_dur = max(0, self.surehit_dur - 1)
         if self.shield:
             self.shield["dur"] -= 1
@@ -2242,6 +2292,12 @@ TARGETSEL_KEY = {
     # 方向相反), 過去TARGETSEL_KEY只有minCommand(統率最低)一種方向, 「統率最高」的敵軍選標
     # 缺口(武聖之子「降低敵軍統率最高的武將統率」)長年只能誠實揭露維持無targetSel近似, 現補上。
     # 不加入TARGETSEL_MIN(見下方), 使pick_by_criterion對此準則用max()而非min()。
+    "maxCost": lambda u: u.cost,  # 無雙CO批2: cost值最高準則, 對稱engine.js同名分支——純潔之花
+    # (CO小喬)「我軍cost值最高的武將...cost值相同時,選擇位置靠前的武將」需要的選標依據。
+    # u.cost 為本批新增的 Unit 欄位(見__init__, 讀自 g.cost, 源頭是generals.json/co_wushuang.json
+    # 既有cost資料欄, 過去從未被戰鬥引擎讀取)。tie-break「位置靠前」不需額外程式碼: Python
+    # max(iterable, key=...) 同值時回傳第一個出現者(=隊伍index較小=位置較前), 天然滿足語意。
+    # 不加入TARGETSEL_MIN(方向為max)。
 }
 TARGETSEL_MIN = {"minTroop", "minIntel", "minCommand", "mostDamaged"}  # maxTroop/maxSpeed故意不加入此集合, 使pick_by_criterion對它們用max()而非min()
 
@@ -2407,6 +2463,17 @@ def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
             al = allies_of(u)
             if not (al and al[0] is not u):
                 continue
+        # 無雙CO批2新原語: eh["ifSelfAllyRank"] / eh["ifSelfAllyRankNot"] —— extraHits段級
+        # 對稱apply_effects()的e["ifSelfAllyRank"](見self_ally_rank_ok()詳細docstring)。鬼神
+        # 之女(CO呂玲綺)「若自身武力高於其他友軍, 將釋放無雙亂舞, 對敵方群體(2-3人)造成兵刃
+        # 傷害」——頂層coef=0(不無條件命中), 改用extraHits段(gated by ifSelfAllyRank)搭配
+        # 戰法頂層t["rate"]+t["rateScale"](既有原語, 見fight()主迴圈command型「每回合以資料
+        # rate擲骰」既有機制)表達「每回合行動時,有48%機率(受武力影響)」的外層判定+「若自身
+        # 武力最高」的內層分支選擇, 兩者合一次成。
+        if eh.get("ifSelfAllyRank") and not self_ally_rank_ok(u, allies_of(u), eh["ifSelfAllyRank"]):
+            continue
+        if eh.get("ifSelfAllyRankNot") and self_ally_rank_ok(u, allies_of(u), eh["ifSelfAllyRankNot"]):
+            continue
         # 批52f: 代理出手(srcSel) —— 由我軍屬性最高者發動攻擊, 非必為施法者
         atk = u
         if eh.get("srcSel"):
@@ -2579,7 +2646,14 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
     foes_of = _FIGHT_CTX.get("foes_of") or (lambda x: enemies)
     al = allies_of(u) if callable(allies_of) else allies
     fo = foes_of(u) if callable(foes_of) else enemies
-    tgt = pick_target_chaos(u, al, fo)
+    # 無雙CO批2新原語: k=="untargetable" 消費端, 對稱engine.js同名分支(見其詳細註解) ——
+    # 「排除出普攻隨機目標池」(純潔之花「不會被選定為普通攻擊目標」)。只影響本函式的隨機選標
+    # (pick_target_chaos, 含混亂下的敵我雙側池)候選陣營池, 不影響fo本身(splash/charge突擊
+    # 仍用原始fo, 原文明確限定「普通攻擊目標」, 保守不擴大範圍)。退化行為: 若過濾後變空
+    # (該陣營所有存活單位同時皆untargetable_dur>0, 極端邊角情況), 回退用未過濾的fo, 避免死鎖。
+    fo_filt = [x for x in fo if not (x.alive and x.untargetable_dur > 0)]
+    fo_atk = fo_filt if any(x.alive for x in fo_filt) else fo
+    tgt = pick_target_chaos(u, al, fo_atk)
     if not tgt:
         return None
     # 禁近似令-批K: pre_attack_hooks(pre_damage_intercept鄰居, engine_wiring_gaps_misc族,
@@ -2617,7 +2691,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                 hit(u, mate, splash_ratio, "phys", True, on_hit, on_deal)
     if allow_extra:
         for _ in range(extra_count(u.addbonus("extra"))):
-            nt = pick_target_chaos(u, al, fo)
+            nt = pick_target_chaos(u, al, fo_atk)  # 無雙CO批2: 連擊/追擊(extra)本質仍是普通攻擊的延伸, 同樣套用untargetable過濾(見fo_atk定義處)
             if nt:
                 hit(u, nt, 1.0, "phys", True, on_hit, on_deal)
     for t in u.tactics:
@@ -2991,6 +3065,19 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             _bt = e["rateBonusPerBuffType"]
             _cnt = count_active_buff_types(caster, _bt.get("types") or [])
             _e_rate = max(0.0, min(1.0, _e_rate + (_bt.get("per") or 0) * _cnt))
+        # 無雙CO批2新原語: e["rateScale"] / e["rateScaleDiv"] —— 效果級「觸發機率本身受屬性
+        # 影響」縮放, 對稱既有頂層 t["rateScale"]/t["scaleDiv"](command/passive/active「每回合
+        # 以資料rate擲骰」既有機制, 見fight()主迴圈, 太平道法已實際使用), 但這裡是effects[]
+        # 陣列內單一效果自己的e["rate"](非戰法整體頂層rate)。過去effects[]層級只有e["scale"]
+        # (供amp/mitig/stat/rateup等「數值本身」縮放, 用途各異的既有欄位, 語意早已被occupied)
+        # 可縮放「值」, 沒有對應機制縮放「這個效果本身觸發與否的機率」——鬼神之女(CO呂玲綺)
+        # 「每回合行動時,有48%機率(受武力影響)執行以下效果」的反之分支(stat/counter/rateup
+        # 三效果皆掛everyRound+e["rate"], 需要「機率受武力影響」而非「數值受武力影響」)首次
+        # 需要此欄位, 與e["scale"]同層級但語意/消費端完全獨立。用rate_scale_of(獨立於SCALE_G
+        # 的另一條曲線), 對稱「rateup/chargeup的scale」一貫使用rate_scale_of而非scale_of的
+        # 既有原則。夾clamp在[0,1](機率語意)。
+        if e.get("rateScale") and _e_rate is not None:
+            _e_rate = max(0.0, min(1.0, _e_rate * rate_scale_of(caster, e["rateScale"], e.get("rateScaleDiv"))))
         # 批52g: ratePerTarget/rateStatusBonus —— 逐目標擲骰(五雷轟頂水攻/沙暴加機率),
         # 跳過此處全局一次擲骰, 改在 dests 選定後按目標狀態調 rate 再各自判定。
         _per_tgt_rate = bool(e.get("ratePerTarget") or e.get("rateStatusBonus"))
@@ -3045,6 +3132,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             _names = e["ifLeaderIs"] if isinstance(e["ifLeaderIs"], list) else [e["ifLeaderIs"]]
             if not (allies and allies[0] is caster and caster.g and caster.g.name in _names):
                 continue
+        # 無雙CO批2新原語: e["ifSelfAllyRank"] / e["ifSelfAllyRankNot"] —— 對稱engine.js同名
+        # 分支, 見 self_ally_rank_ok() 頂層定義處詳細docstring。caster自身條件(非per-target
+        # 過濾), 故與ifLeaderIs同層級, 放在dests解析之前, 不成立則整個效果段跳過。鬼神之女
+        # (CO呂玲綺)「若自身武力高於其他友軍」(正)/「反之」(負, ifSelfAllyRankNot)、純潔之花
+        # (CO小喬)「若自身兵種適性為我方最低」(正, stat="apt", rank="min") 首次落地。
+        if e.get("ifSelfAllyRank") and not self_ally_rank_ok(caster, allies, e["ifSelfAllyRank"]):
+            continue
+        if e.get("ifSelfAllyRankNot") and self_ally_rank_ok(caster, allies, e["ifSelfAllyRankNot"]):
+            continue
         # 批43 B: e["ifStackMaxed"] —— 對稱 engine.js 同名分支(見其詳細註解)。效果級「施放者
         # 自身的 k=="stack" 疊層(caster.stack)已疊滿(n>=max)」條件閘門, 搭配 everyRound 逐回合
         # 重新判定, 精確表達「疊加N次後才觸發」(如長驅直入)。
@@ -3564,15 +3660,36 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             _pool_s = [x for x in enemies if x.alive]
             if e.get("sameTarget"):
                 v = tgt if (tgt and tgt.alive) else None
+                if v and e.get("ifTargetHas") and not target_has(v, e["ifTargetHas"]):
+                    v = None
             elif e.get("targetSel"):
                 v = pick_by_criterion(enemies, e["targetSel"])
+                if v and e.get("ifTargetHas") and not target_has(v, e["ifTargetHas"]):
+                    v = None
             else:
-                v = random.choice(_pool_s) if _pool_s else None
-            if v and e.get("ifTargetHas") and not target_has(v, e["ifTargetHas"]):
-                v = None
+                # 無雙CO批2修復: 隨機選標分支改「filter-then-pick」(對稱批B頂層模組註解的既有
+                # 原則, 見_gate_pool), 對稱engine.js同名修復——過去先從_pool_s隨機挑1個才用
+                # ifTargetHas事後過濾, 若隨機挑中不合格目標會直接判定「這次沒有合格目標」
+                # (v=None, 本次不出手), 即使池中另有合格目標也白白錯過。純潔之花(CO小喬)
+                # 「對處於混亂,計窮,灼燒狀態的敵軍」需要在有合格目標時精確命中, 改為先用
+                # ifTargetHas過濾出合格池, 再從合格池隨機挑。無ifTargetHas時完全維持原行為
+                # (向後相容; 全庫目前唯一既有用例驍健神行用sameTarget分支, 不受此改動影響)。
+                _gated = [x for x in _pool_s if target_has(x, e["ifTargetHas"])] if e.get("ifTargetHas") else _pool_s
+                v = random.choice(_gated) if _gated else None
             if v:
                 hit(caster, v, e.get("coef", 1.0), e.get("kind") or t.get("kind", "intel"), False,
                     _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
+                # 無雙CO批2新原語: e["thenAmp"] —— 對稱engine.js同名分支(見其詳細註解), strike
+                # 命中後對同一個v額外套用一段amp debuff(降低其造成的傷害), 與傷害本身atomic
+                # 綁定同一目標、同一次觸發(反應式派發路徑每個效果各自獨立呼叫一次apply_effects,
+                # 彼此不共享main_hit_tgts, sameTargets在此context下無法跨越兩個effects物件
+                # 銜接, 故改在strike內部直接fused處理)。純潔之花(CO小喬)「並使其造成的傷害降低
+                # 30%(受武力影響), 持續1回合」首次使用。
+                if e.get("thenAmp"):
+                    ta = e["thenAmp"]
+                    raw_val = ta.get("val", 0)
+                    tv = max(-SCALE_CLAMP, min(SCALE_CLAMP, raw_val * scale_of(caster, ta["scale"], ta.get("scaleDiv")))) if ta.get("scale") else raw_val
+                    v.push_add("amp", tv, ta.get("dur", 1), (src + ":thenAmp") if src else "thenAmp")
             if e.get("ifArmed"):
                 caster.armed_consume = None
             continue
@@ -4321,6 +4438,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 u.dodge_prob = e.get("prob", 0.2)
                 u.dodge_dur = max(u.dodge_dur, e.get("dur", 1))
                 u.dodge_dmg_type = e.get("dmgType")   # 批G: 限定規避只對此類型(phys/intel)傷害生效, 對稱amp/mitig/block既有dmgType過濾慣例(榮光「受謀略傷害時完全免疫」需要只免疫intel傷害); 省略時None=向後相容既有全域規避(不分類型)
+            # 無雙CO批2新原語: untargetable(免被普攻選中) —— 對稱engine.js同名分支, u.untargetable_dur
+            # 剩餘回合數旗標(max-merge慣例, 不疊加), 消費端見do_normal_attack()頂端「排除出普攻
+            # 隨機目標池」過濾(含全隊皆不可選時的退化回退)。純潔之花(CO小喬)首次落地。
+            elif k == "untargetable":
+                u.untargetable_dur = max(u.untargetable_dur, e.get("dur", 1))
             elif k == "block":                         # 批22: block(次數型格擋, 抵禦/警戒同族) —— times:N(剩餘次數), val:1.0全擋/0.x部分減傷
                 # val 的 scale 縮放用 0~1 專屬 clamp(非 sv_val 的 ±SCALE_CLAMP, 因 block val 是
                 # 「減傷比例」語意, 不應為負值或超過1.0全擋)。
@@ -4354,11 +4476,25 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     "status_name": "攻心/倒戈", "src_name": effect_src_name(t, e),
                 })
             elif k == "rateup":                        # 提高(自身或對象)主動戰法發動機率
+                # 無雙CO批2新原語: e["valLeader"] —— 效果級「施放者為隊伍主將時, 整個改用此
+                # 替代值」, 對稱既有rateLeader(e["rate"]的主將替代值)/coefLeader(t["coef"]的
+                # 主將替代值)家族命名慣例, 但這裡作用於e["val"]。刻意不採用「base(無條件低值)+
+                # topup(ifLeader=True額外高值)兩條rateup並存相加」的既有ifLeaderTopup(僅
+                # CRIT_KINDS專屬)拆法——那套機制依賴dt_src補尾碼區分dedup key, k=="rateup"
+                # 自己另有一套r_src(依prepOnly/nativeOnly/inheritedOnly組尾碼)不含ifLeader
+                # 維度, 若硬套會造成base與topup同r_src互相覆蓋; 更關鍵的是base+topup兩條各自
+                # 依附everyRound+e["rate"]的機率觸發之下會各自獨立擲骰(兩次骰), 造成「這回合
+                # 恰好只有topup擲中、base沒擲中」的非預期部分套用。改用單一效果+valLeader:
+                # 同一次e["rate"]擲骰命中後, 依caster是否為主將二擇一決定用哪個值, 保證同一次
+                # 觸發只會產生一個確定結果, 對稱既有rateLeader/coefLeader的「單一觸發, 值依
+                # 身份切換」語意。鬼神之女(CO呂玲綺)「自帶主動戰法發動率提升8%(自身為主將時
+                # 提升至15%)」首次使用。
+                _rv_base = e["valLeader"] if (e.get("valLeader") is not None and allies and allies[0] is caster) else e["val"]
                 # scale: 施放當下(caster 戰鬥內即時素質)用 RATE_SCALE_C(獨立於全域 SCALE) 縮放實際
                 # 加成(批7: 太平道法「受智力影響」, 見 docs/data/calibration_anchors.json → rate_scale)。
                 # prepOnly/nativeOnly/inheritedOnly(批8, nativeOnly反向) 修飾旗標存進 adds[4], 由
                 # addbonus_for() 在主動擲骰處依戰法屬性篩選加總。
-                rv = e["val"] * rate_scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else e["val"]
+                rv = _rv_base * rate_scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else _rv_base
                 rflags = {"prepOnly": bool(e.get("prepOnly")), "nativeOnly": bool(e.get("nativeOnly")),
                           "inheritedOnly": bool(e.get("inheritedOnly"))} \
                     if (e.get("prepOnly") or e.get("nativeOnly") or e.get("inheritedOnly")) else None
@@ -4962,17 +5098,36 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     return True
                 al = allies_of(u)
                 return bool(al and al[0] is u)
+            # 無雙CO批2新原語: caster_is_cost_max —— 對稱上方caster_is_leader_ok(批A), 但比對
+            # 準則從「u是否為隊伍主將(index 0)」換成「u是否為隊伍cost值最高的武將」
+            # (targetSel="maxCost", 見TARGETSEL_KEY, 同值時位置靠前者勝出)。純潔之花(CO小喬)
+            # 「我軍cost值最高的武將...發動主動戰法或突擊戰法時」需要的觸發者身份判定, 與
+            # caster_is_leader_ok同層級(判斷「這次事件是誰觸發的」)、同呼叫慣例。
+            def caster_is_cost_max_ok(w):
+                w = w or {}
+                if not w.get("casterIsCostMax"):
+                    return True
+                return u is pick_by_criterion(allies_of(u), "maxCost")
             for t in holder.active_fired_tacs:            # 戰法級: 整個戰法都是「(自身/我軍/敵軍)成功發動主動戰法時」反應式(如士爭先赴/十二奇策/神機妙算)
                 if not who_ok(t.get("when")):
                     continue
                 if not caster_is_leader_ok(t.get("when")):
+                    continue
+                if not caster_is_cost_max_ok(t.get("when")):
                     continue
                 # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                 if not round_ok(t, holder.own_round):
                     continue
                 if id(t) in holder.hit_flags:             # 同回合每單位每戰法最多觸發1次(防無限鏈), 與 on_hit/dealt_damage 共用同一 hit_flags(不同方向的觸發各自用不同id(t)/id(e)鍵, 不會互相誤判)
                     continue
-                if random.random() >= t["rate"]:
+                # 無雙CO批2: t["rateScale"](對稱頂層fire-dispatch既有t["rateScale"], 見fight()
+                # 主迴圈)——這裡是活躍反應式(active_fired_tacs)整戰法級的t["rate"], 過去無屬性
+                # 縮放支援, 現補上使「戰法級」與「效果級」(e["rateScale"], 見下方兩處)的
+                # rateScale語意一致(同名欄位在不同層級皆生效, 不因掛在戰法或效果而異)。
+                _t_fire_rate = t["rate"]
+                if t.get("rateScale"):
+                    _t_fire_rate = max(0.0, min(1.0, t["rate"] * rate_scale_of(holder, t["rateScale"], t.get("rateScaleDiv"))))
+                if random.random() >= _t_fire_rate:
                     continue
                 holder.hit_flags.add(id(t))
                 main_hit_tgt = None
@@ -5005,12 +5160,22 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         continue
                     if not caster_is_leader_ok(ew):
                         continue
+                    if not caster_is_cost_max_ok(ew):
+                        continue
                     # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                     if not round_ok({"when": ew}, holder.own_round):
                         continue
                     if id(e) in holder.hit_flags:
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
+                    # 無雙CO批2: e["rateScale"] —— 此反應式派發點(active_fired_effect_tacs)是
+                    # 獨立於apply_effects()通用_e_rate前置區塊的另一條rate判定路徑(見函式
+                    # docstring「已擲過e["rate"], 避免重複擲骰」, 呼叫apply_effects時
+                    # rate_checked=True), 故上方通用_e_rate區塊新增的rateScale支援不會自動
+                    # 涵蓋這裡, 需在此另補一份同款判斷。純潔之花(CO小喬)「小喬有60%機率(受武力
+                    # 影響)對...造成兵刃傷害」首次使用。
+                    if e.get("rateScale"):
+                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                     if random.random() >= ev_rate:
                         continue
                     holder.hit_flags.add(id(e))
@@ -5024,12 +5189,16 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 if not caster_is_leader_ok(ew):
                     continue
+                if not caster_is_cost_max_ok(ew):
+                    continue
                 # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                 if not round_ok({"when": ew}, holder.own_round):
                     continue
                 if id(e) in holder.hit_flags:
                     continue
                 ev_rate = e.get("rate", 1)
+                if e.get("rateScale"):  # 無雙CO批2: 同上兩處e["rateScale"](對稱寫法)
+                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -11113,6 +11282,348 @@ def demo():
         f"玉肌花貌真實資料端到端(238d): 平均發動次數應≈{_expected237:.2f}(同237公式, 魅力100=基準1.0倍縮放), 實測{_avg238d:.3f}(N={_N238d})"
     print(f"    [無雙CO批1 238a/c/d] co_wushuang.json真實資料結構驗證(武聖之子/玉肌花貌_todo已清空, effects已落地)(a/c)/"
           f"玉肌花貌recast真實資料端到端統計{_avg238d:.3f}≈{_expected237:.2f}(d) 驗證通過")
+
+    # ===== 無雙CO批2: 6組新原語(ifSelfAllyRank/ifSelfAllyRankNot/rateScale(效果級)/valLeader/
+    # untargetable/thenAmp) + targetSel:"maxCost" + when.casterIsCostMax + k:"strike"
+    # filter-then-pick修復 demo自檢 + co_wushuang.json「鬼神之女」「純潔之花」真實資料驗證。
+    # 鐵律0(禁止spawn子代理)下由本agent直接實作與直接驗證。=====
+
+    # 239) self_ally_rank_ok: (a)max/min方向正確且與隊伍陣列順序無關(對稱既有tie-break測試
+    # 手法但改用「非陣列順序依賴」角度驗證——刻意讓真正的最高者排在陣列後面, 若實作誤用
+    # pick_by_criterion的先到先得tie邏輯會選錯人); (b)嚴格>比較, 平手不算「高於」;
+    # (c)無其他存活隊友時一律回傳False(鬼神之女/純潔之花共用此邊角語意); (d)stat="apt"讀
+    # aptPct/apt_pct正確換算S/A/B/C/D。
+    _sar239_lo = Unit(POOL["呂布"], "槍")
+    _sar239_lo.force = 50
+    _sar239_hi = Unit(POOL["張飛"], "槍")
+    _sar239_hi.force = 200  # 陣列排在_sar239_lo之後, 若實作誤用位置優先tie-break會錯誤判定
+    assert self_ally_rank_ok(_sar239_hi, [_sar239_lo, _sar239_hi], {"stat": "force", "rank": "max"}) is True, \
+        "239a: 真正最高者(即使排在陣列後面)應正確判定為max"
+    assert self_ally_rank_ok(_sar239_lo, [_sar239_lo, _sar239_hi], {"stat": "force", "rank": "max"}) is False, \
+        "239a: 非最高者應正確判定為非max"
+    assert self_ally_rank_ok(_sar239_lo, [_sar239_lo, _sar239_hi], {"stat": "force", "rank": "min"}) is True, \
+        "239a: rank=min方向: 真正最低者應判定為min"
+    _sar239_tie_a = Unit(POOL["呂布"], "槍")
+    _sar239_tie_a.force = 100
+    _sar239_tie_b = Unit(POOL["張飛"], "槍")
+    _sar239_tie_b.force = 100
+    assert self_ally_rank_ok(_sar239_tie_a, [_sar239_tie_a, _sar239_tie_b], {"stat": "force", "rank": "max"}) is False, \
+        "239b: 平手(tie)不算「高於」, 嚴格>比較"
+    _sar239_alone = Unit(POOL["呂布"], "槍")
+    assert self_ally_rank_ok(_sar239_alone, [_sar239_alone], {"stat": "force", "rank": "max"}) is False, \
+        "239c: 無其他存活隊友時應回傳False(非真空為真), 見docstring設計理由"
+    assert self_ally_rank_ok(_sar239_alone, [], {"stat": "force", "rank": "max"}) is False, "239c: 空allies同理"
+    _sar239_apt_lo = Unit(POOL["小喬"], "騎")
+    _sar239_apt_lo.g.apt = {"騎": "D", "盾": "D", "弓": "D", "槍": "D", "器": "D"}
+    _sar239_apt_hi = Unit(POOL["呂布"], "騎")
+    _sar239_apt_hi.g.apt = {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"}
+    assert self_ally_rank_ok(_sar239_apt_lo, [_sar239_apt_lo, _sar239_apt_hi], {"stat": "apt", "rank": "min"}) is True, \
+        "239d: stat=apt應正確讀取兵種適性(D<S), 適性最低者於rank=min判定為真"
+    assert self_ally_rank_ok(_sar239_apt_hi, [_sar239_apt_lo, _sar239_apt_hi], {"stat": "apt", "rank": "min"}) is False, \
+        "239d: 適性最高者不應被判定為適性最低"
+    print("    [無雙CO批2 239] self_ally_rank_ok: max/min方向不受隊伍陣列順序影響(a)/平手不算高於(b)/"
+          "無其他隊友時回傳False(c)/stat=apt兵種適性讀取正確(d) 驗證通過")
+
+    # 240) targetSel="maxCost": 精確選中cost值最高者, 同值時選位置靠前者(對稱既有235號
+    # maxCommand測試手法)
+    _mc240_a = Unit(POOL["呂布"], "槍")
+    _mc240_a.cost = 5
+    _mc240_b = Unit(POOL["張飛"], "槍")
+    _mc240_b.cost = 9
+    _mc240_c = Unit(POOL["關羽"], "槍")
+    _mc240_c.cost = 9  # 與_mc240_b同值, 但陣列位置在其後
+    _picked_mc240 = pick_by_criterion([_mc240_a, _mc240_b, _mc240_c], "maxCost")
+    assert _picked_mc240 is _mc240_b, "240: maxCost應精確選中cost值最高者(9), 同值時選位置靠前者(張飛非關羽)"
+    print("    [無雙CO批2 240] targetSel=maxCost(cost值最高準則, 同值選位置靠前) 驗證通過")
+
+    # 241) e.rateScale(效果級): 效果本身觸發機率受屬性縮放, 對稱既有e.scale(縮放值)但作用於
+    # 觸發與否——用everyRound+own_turn通道統計驗證(對稱234d既有rateLeader測試手法), force=100
+    # (基準1.0倍)應≈0.5, force=450(scaleOf=2.0倍)應≈1.0(clamp上限)。
+    _rs241_tac = {"effects": [{"k": "stat", "who": "self", "stat": "speed", "add": 0, "dur": 99,
+                                "everyRound": True, "rate": 0.5, "rateScale": "force"}]}
+    random.seed(20260714)
+    _N241 = 3000
+    _rs241_lo = Unit(POOL["呂布"], "槍")
+    _rs241_lo.force = 100
+    _fire241_lo = 0
+    for _ in range(_N241):
+        _u241 = Unit(POOL["呂布"], "槍")
+        _u241.force = 100
+        _u241.own_round = 1
+        apply_effects(_u241, None, _rs241_tac, [_u241], [], own_turn=True)
+        if _u241.stat_adds:
+            _fire241_lo += 1
+    _rate241_lo = _fire241_lo / _N241
+    _fire241_hi = 0
+    for _ in range(_N241):
+        _u241b = Unit(POOL["呂布"], "槍")
+        _u241b.force = 450  # scaleOf(450)=1+(450-100)/384.6≈1.91倍, 0.5*1.91≈0.955(非clamp上限但接近)
+        _u241b.own_round = 1
+        apply_effects(_u241b, None, _rs241_tac, [_u241b], [], own_turn=True)
+        if _u241b.stat_adds:
+            _fire241_hi += 1
+    _rate241_hi = _fire241_hi / _N241
+    assert abs(_rate241_lo - 0.5) < 0.03, f"241: force=100(基準1.0倍)時rate應≈0.5, 實測{_rate241_lo:.3f}"
+    assert _rate241_hi > _rate241_lo + 0.3, f"241: force=450(高倍率)時rate應顯著高於基準組, 實測{_rate241_hi:.3f} vs {_rate241_lo:.3f}"
+    print(f"    [無雙CO批2 241] e.rateScale(效果級, 對稱既有頂層t.rateScale): 基準力量rate≈{_rate241_lo:.3f}(預期0.5) vs "
+          f"高武力rate≈{_rate241_hi:.3f}(顯著提高) 驗證通過")
+
+    # 242) rateup valLeader: 施放者為隊伍主將時整個改用valLeader取代val, 精確值(非統計)
+    _vl242_tac = {"effects": [{"k": "rateup", "who": "self", "val": 0.08, "valLeader": 0.15,
+                                "dur": 1, "rate": 1.0}]}
+    _vl242_leader = Unit(POOL["呂布"], "槍")
+    apply_effects(_vl242_leader, None, _vl242_tac, [_vl242_leader], [])  # allies=[caster]=自己是主將
+    _rv242_leader = next(a[1] for a in _vl242_leader.adds if a[0] == "rateup")
+    assert abs(_rv242_leader - 0.15) < 1e-9, f"242: caster為主將時應用valLeader=0.15, 實得{_rv242_leader}"
+    _vl242_sub = Unit(POOL["呂布"], "槍")
+    _vl242_other_leader = Unit(POOL["張飛"], "槍")
+    apply_effects(_vl242_sub, None, _vl242_tac, [_vl242_other_leader, _vl242_sub], [])  # allies[0]非caster
+    _rv242_sub = next(a[1] for a in _vl242_sub.adds if a[0] == "rateup")
+    assert abs(_rv242_sub - 0.08) < 1e-9, f"242: caster非主將時應用val=0.08, 實得{_rv242_sub}"
+    print(f"    [無雙CO批2 242] rateup valLeader: 主將時精確採用valLeader({_rv242_leader})/"
+          f"非主將時精確採用val({_rv242_sub}), 單一觸發二擇一無部分套用風險 驗證通過")
+
+    # 243) k=="untargetable" + do_normal_attack: (a)施加後untargetable_dur正確max-merge;
+    # (b)do_normal_attack應排除untargetable單位(其他存活單位可選時); (c)全員untargetable時
+    # 退化回退可選(不死鎖)。
+    _ut243_tac = {"effects": [{"k": "untargetable", "who": "self", "dur": 2}]}
+    _ut243_u = Unit(POOL["小喬"], "騎")
+    apply_effects(_ut243_u, None, _ut243_tac, [_ut243_u], [])
+    assert _ut243_u.untargetable_dur == 2, f"243a: untargetable_dur應設為2, 實得{_ut243_u.untargetable_dur}"
+    _ut243_atk = Unit(POOL["張飛"], "騎")
+    # 重置module級_FIGHT_CTX: 前面眾多批次已跑過大量fight()端到端呼叫, 會把allies_of/foes_of
+    # closure留在_FIGHT_CTX上(fight()結束後不會自動清空); do_normal_attack()內部
+    # `allies_of = _FIGHT_CTX.get("allies_of") or (lambda x: allies)` 若_FIGHT_CTX殘留
+    # 非None的stale closure, 會覆蓋掉這裡顯式傳入的allies/enemies而誤用上一場fight()的
+    # 隊伍組成——這是直接呼叫do_normal_attack()做單元測試(而非透過fight()端到端)時必須留意
+    # 的既有陷阱(非本批引入的新問題), 233/243皆為demo()內首次如此直接呼叫do_normal_attack()
+    # 進行單元測試, 需顯式重置。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    random.seed(20260714)
+    _targeted243 = 0
+    _N243 = 500
+    for _ in range(_N243):
+        _xq243 = Unit(POOL["小喬"], "騎")
+        _xq243.untargetable_dur = 3
+        _other243 = Unit(POOL["呂布"], "騎")
+        _t243 = do_normal_attack(_ut243_atk, [_ut243_atk], [_xq243, _other243])
+        if _t243 is _xq243:
+            _targeted243 += 1
+    assert _targeted243 == 0, f"243b: other243存活可選時, untargetable的xq243不應被普攻選中, 實測{_targeted243}/{_N243}次誤中"
+    _xq243b = Unit(POOL["小喬"], "騎")
+    _xq243b.untargetable_dur = 3
+    _only243b = Unit(POOL["呂布"], "騎")
+    _only243b.untargetable_dur = 3
+    _t243b = do_normal_attack(_ut243_atk, [_ut243_atk], [_xq243b, _only243b])
+    assert _t243b is not None, "243c: 全員untargetable時應退化回退可選(不死鎖), 不應回傳None"
+    print(f"    [無雙CO批2 243] k=\"untargetable\": 施加後dur正確設定(a)/其他存活單位可選時"
+          f"do_normal_attack 0/{_N243}次誤中(b)/全員不可選時退化回退可選不死鎖(c) 驗證通過")
+
+    # 244) k=="strike" filter-then-pick修復(對稱批B橫掃千軍既有驗證手法, 見211號測試) +
+    # thenAmp: (a)無合格目標時不出手; (b)有合格目標時精確命中且thenAmp精確套用; (c)混合池
+    # (1合格+1不合格)應100%命中合格目標(filter-then-pick, 非過去的隨機挑選後才過濾)。
+    _sk244_eff = {"k": "strike", "coef": 1.36, "kind": "phys", "ifTargetHas": ["chaos", "silence", "灼燒"],
+                  "thenAmp": {"val": -0.3, "scale": "force", "dur": 1}}
+    _sk244_caster = Unit(POOL["小喬"], "槍")
+    _sk244_caster.force = 100
+    _sk244_clean = Unit(POOL["曹操"], "槍")
+    _before244a = _sk244_clean.troop
+    apply_effects(_sk244_caster, None, {"effects": [_sk244_eff], "kind": "phys"},
+                  [_sk244_caster], [_sk244_clean], rate_checked=True, reactive=True)
+    assert abs(_sk244_clean.troop - _before244a) < 1e-6, "244a: 敵軍無混亂/計窮/灼燒任一狀態時strike不應出手"
+    assert abs(_sk244_clean.addbonus("amp")) < 1e-9, "244a: 未出手時不應套用thenAmp"
+    _sk244_chaos = Unit(POOL["曹操"], "槍")
+    _sk244_chaos.chaos = 2
+    _before244b = _sk244_chaos.troop
+    apply_effects(_sk244_caster, None, {"effects": [_sk244_eff], "kind": "phys"},
+                  [_sk244_caster], [_sk244_chaos], rate_checked=True, reactive=True)
+    assert _sk244_chaos.troop < _before244b, "244b: 敵軍陷入混亂時strike應造成傷害"
+    assert abs(_sk244_chaos.addbonus("amp") - (-0.3)) < 1e-6, \
+        f"244b: thenAmp應精確降低30%(scale:force基準1.0倍), 實得{_sk244_chaos.addbonus('amp')}"
+    random.seed(20260714)
+    _hit244c = 0
+    _N244c = 100
+    for _ in range(_N244c):
+        _foe_s244 = Unit(POOL["曹操"], "槍")
+        _foe_s244.silence = 2
+        _foe_n244 = Unit(POOL["劉備"], "槍")
+        _b1_244, _b2_244 = _foe_s244.troop, _foe_n244.troop
+        apply_effects(_sk244_caster, None, {"effects": [_sk244_eff], "kind": "phys"},
+                      [_sk244_caster], [_foe_s244, _foe_n244], rate_checked=True, reactive=True)
+        if _foe_s244.troop < _b1_244:
+            _hit244c += 1
+        assert _foe_n244.troop == _b2_244, "244c: 不應誤中不合格目標(filter-then-pick應排除乾淨目標)"
+    assert _hit244c == _N244c, f"244c: 混合池應100%精確命中合格(計窮)目標, 實測{_hit244c}/{_N244c}"
+    print(f"    [無雙CO批2 244] k=\"strike\": 無合格目標不出手(a)/命中時thenAmp精確降傷30%(b)/"
+          f"filter-then-pick修復後混合池{_hit244c}/{_N244c}精確命中合格目標、0次誤中(c) 驗證通過")
+
+    # 245) casterIsCostMax所依賴的底層準則(pick_by_criterion(...,"maxCost"))精確驗證——
+    # active_fired_for()是fight()內部closure不對外暴露無法直接單元測試, 但caster_is_cost_max_ok
+    # 判斷式本身即`u is pick_by_criterion(allies_of(u), "maxCost")`一行, 驗證底層準則即可
+    # 高度確信gate正確; 完整反應式路徑(when.on:"activeFired"+casterIsCostMax+e.rateScale三者
+    # 组合)的端到端零崩潰由246號co_wushuang.json真實資料fight()驗證涵蓋。
+    _cm245_a = Unit(POOL["呂布"], "槍")
+    _cm245_a.cost = 5
+    _cm245_b = Unit(POOL["張飛"], "槍")
+    _cm245_b.cost = 9
+    _cm245_c = Unit(POOL["關羽"], "槍")
+    _cm245_c.cost = 9
+    assert pick_by_criterion([_cm245_a, _cm245_b, _cm245_c], "maxCost") is _cm245_b, \
+        "245: casterIsCostMax所依賴的maxCost底層準則應精確選中cost最高且位置靠前者"
+    print("    [無雙CO批2 245] when.casterIsCostMax底層準則(targetSel=maxCost)精確驗證通過(完整反應式路徑端到端見246)")
+
+    # 246) co_wushuang.json 真實資料驗證: 鬼神之女(CO呂玲綺)/純潔之花(CO小喬) 2戰法structured
+    # effects已落地(無雙CO批2), 對應_todo已移除(對稱238a/c既有手法)。
+    _gsz246 = _cowu_tacs["鬼神之女"]
+    _cjh246 = _cowu_tacs["純潔之花"]
+    assert "_todo" not in _gsz246, "246: 鬼神之女_todo應已全數建模完畢並移除(無雙CO批2)"
+    assert "_todo" not in _cjh246, "246: 純潔之花_todo應已全數建模完畢並移除(無雙CO批2)"
+    assert len(_gsz246["effects"]) == 3, f"246: 鬼神之女effects應有3段(stat/counter/rateup反之分支), 實得{len(_gsz246['effects'])}段"
+    assert len(_gsz246.get("extraHits") or []) == 1, "246: 鬼神之女extraHits應有1段(無雙亂舞分支)"
+    assert _gsz246.get("rateScale") == "force", "246: 鬼神之女頂層應有rateScale:force(受武力影響外層48%機率)"
+    _gsz246_stat = next(e for e in _gsz246["effects"] if e["k"] == "stat")
+    _gsz246_counter = next(e for e in _gsz246["effects"] if e["k"] == "counter")
+    _gsz246_rateup = next(e for e in _gsz246["effects"] if e["k"] == "rateup")
+    assert _gsz246_stat.get("ifSelfAllyRankNot") == {"stat": "force", "rank": "max"} and _gsz246_stat.get("add") == 30, \
+        f"246: 鬼神之女stat段應為force+30且ifSelfAllyRankNot(反之分支), 實得{_gsz246_stat}"
+    assert _gsz246_counter.get("targetSel") == "maxForce" and abs(_gsz246_counter.get("coef", 0) - 0.72) < 1e-9, \
+        f"246: 鬼神之女counter段應為targetSel:maxForce,coef:0.72, 實得{_gsz246_counter}"
+    assert abs(_gsz246_rateup.get("val", 0) - 0.08) < 1e-9 and abs(_gsz246_rateup.get("valLeader", 0) - 0.15) < 1e-9, \
+        f"246: 鬼神之女rateup段應為val:0.08,valLeader:0.15, 實得{_gsz246_rateup}"
+    _gsz246_eh = _gsz246["extraHits"][0]
+    assert _gsz246_eh.get("ifSelfAllyRank") == {"stat": "force", "rank": "max"} and abs(_gsz246_eh.get("coef", 0) - 0.98) < 1e-9, \
+        f"246: 鬼神之女extraHits段應為coef:0.98且ifSelfAllyRank(最高武力分支), 實得{_gsz246_eh}"
+    assert len(_cjh246["effects"]) == 3, f"246: 純潔之花effects應有3段(stat/untargetable/strike), 實得{len(_cjh246['effects'])}段"
+    _cjh246_stat = next(e for e in _cjh246["effects"] if e["k"] == "stat")
+    _cjh246_ut = next(e for e in _cjh246["effects"] if e["k"] == "untargetable")
+    _cjh246_strike = next(e for e in _cjh246["effects"] if e["k"] == "strike")
+    assert _cjh246_stat.get("ifSelfAllyRank") == {"stat": "apt", "rank": "min"} and abs(_cjh246_stat.get("mult", 0) - 1.15) < 1e-9, \
+        f"246: 純潔之花stat段應為mult:1.15且ifSelfAllyRank(apt,min), 實得{_cjh246_stat}"
+    assert _cjh246_ut.get("ifSelfAllyRank") == {"stat": "apt", "rank": "min"}, "246: 純潔之花untargetable段應共用同一ifSelfAllyRank條件"
+    assert (_cjh246_strike.get("when") or {}).get("casterIsCostMax") is True, "246: 純潔之花strike段應有when.casterIsCostMax:True"
+    assert _cjh246_strike.get("ifTargetHas") == ["chaos", "silence", "灼燒"], \
+        f"246: 純潔之花strike段ifTargetHas應為三態OR陣列, 實得{_cjh246_strike.get('ifTargetHas')}"
+    assert abs(_cjh246_strike.get("coef", 0) - 1.36) < 1e-9 and _cjh246_strike.get("rateScale") == "force", \
+        f"246: 純潔之花strike段應為coef:1.36,rateScale:force, 實得{_cjh246_strike}"
+    assert _cjh246_strike.get("thenAmp") == {"val": -0.30, "scale": "force", "dur": 1}, \
+        f"246: 純潔之花strike段thenAmp應為val:-0.30,scale:force,dur:1, 實得{_cjh246_strike.get('thenAmp')}"
+    print("    [無雙CO批2 246] co_wushuang.json真實資料結構驗證: 鬼神之女(3 effects+1 extraHits)/"
+          "純潔之花(3 effects, stat/untargetable/strike) _todo已清空, 各欄位精確吻合 驗證通過")
+
+    # 247) 鬼神之女(CO呂玲綺)真實資料端到端行為: (a)自身武力最高時, 僅extraHits(無雙亂舞)觸發,
+    # 反之分支(effects三段)絕不觸發; (b)自身非最高時, 僅反之分支觸發(統計≈48%, 容差涵蓋
+    # 陣列內效果順序造成的屬性連鎖微幅偏移, 見(b)注解), extraHits絕不觸發。
+    _allies_of_247 = lambda pool: (lambda x: pool)  # noqa: E731
+    _foes_of_247 = lambda pool: (lambda x: pool)  # noqa: E731
+    random.seed(20260714)
+    _N247 = 800
+    _eh_fired247, _bb_fired247 = 0, 0
+    for _ in range(_N247):
+        _c247 = Unit(POOL["呂布"], "槍")
+        _c247.force = 500
+        _a247 = Unit(POOL["張飛"], "槍")
+        _a247.force = 100
+        _f1_247, _f2_247, _f3_247 = Unit(POOL["關羽"], "槍"), Unit(POOL["曹操"], "槍"), Unit(POOL["劉備"], "槍")
+        _before247 = _f1_247.troop + _f2_247.troop + _f3_247.troop
+        fire_extra_hits(_c247, _gsz246, None, _allies_of_247([_c247, _a247]), _foes_of_247([_f1_247, _f2_247, _f3_247]), None, None)
+        if _f1_247.troop + _f2_247.troop + _f3_247.troop < _before247 - 1e-6:
+            _eh_fired247 += 1
+        apply_effects(_c247, None, _gsz246, [_c247, _a247], [_f1_247, _f2_247, _f3_247], own_turn=True)
+        if _c247.stat_adds:
+            _bb_fired247 += 1
+    assert _bb_fired247 == 0, "247a: 自身恆為武力最高時, 反之分支(stat/counter/rateup)不應觸發"
+    assert _eh_fired247 == _N247, \
+        f"247a: 自身恆為武力最高時, extraHits(無雙亂舞)的ifSelfAllyRank gate應恆為真(繞過外層fire-dispatch直呼fire_extra_hits), 實測{_eh_fired247}/{_N247}"
+    random.seed(20260714)
+    _N247b = 3000
+    _eh_fired247b, _stat_fired247b, _counter_fired247b, _rateup_fired247b = 0, 0, 0, 0
+    for _ in range(_N247b):
+        _c247b = Unit(POOL["呂布"], "槍")
+        _c247b.force = 100  # scaleOf基準點
+        _a247b = Unit(POOL["張飛"], "槍")
+        _a247b.force = 500
+        _f1b, _f2b, _f3b = Unit(POOL["關羽"], "槍"), Unit(POOL["曹操"], "槍"), Unit(POOL["劉備"], "槍")
+        _beforeb = _f1b.troop + _f2b.troop + _f3b.troop
+        fire_extra_hits(_c247b, _gsz246, None, _allies_of_247([_c247b, _a247b]), _foes_of_247([_f1b, _f2b, _f3b]), None, None)
+        if _f1b.troop + _f2b.troop + _f3b.troop < _beforeb - 1e-6:
+            _eh_fired247b += 1
+        apply_effects(_c247b, None, _gsz246, [_c247b, _a247b], [_f1b, _f2b, _f3b], own_turn=True)
+        if _c247b.stat_adds:
+            _stat_fired247b += 1
+        if _c247b.counters or _a247b.counters:
+            _counter_fired247b += 1
+        if any(a[0] == "rateup" for a in _c247b.adds):
+            _rateup_fired247b += 1
+    assert _eh_fired247b == 0, "247b: 自身非武力最高時, extraHits(無雙亂舞)不應觸發"
+    # 容差0.06涵蓋陣列內三效果(stat/counter/rateup)各自獨立rate_scale_of(caster,"force")計算時,
+    # 前段(stat)成功套用+30後同一次apply_effects呼叫內caster當下force已改變, 後段(counter/
+    # rateup)的縮放倍率因此與基準略有差異的複合效應(已知現象, 非bug, 見_note詳細揭露)。
+    assert abs(_stat_fired247b / _N247b - 0.48) < 0.06, f"247b: stat觸發率應≈0.48, 實測{_stat_fired247b / _N247b:.3f}"
+    assert abs(_counter_fired247b / _N247b - 0.48) < 0.06, f"247b: counter觸發率應≈0.48, 實測{_counter_fired247b / _N247b:.3f}"
+    assert abs(_rateup_fired247b / _N247b - 0.48) < 0.06, f"247b: rateup觸發率應≈0.48, 實測{_rateup_fired247b / _N247b:.3f}"
+    print(f"    [無雙CO批2 247] 鬼神之女(CO呂玲綺)真實資料端到端: 自身武力最高時100%落於無雙亂舞分支、"
+          f"反之分支0次誤觸發(a)/自身非最高時反之分支三效果觸發率{_stat_fired247b/_N247b:.3f}/"
+          f"{_counter_fired247b/_N247b:.3f}/{_rateup_fired247b/_N247b:.3f}≈0.48、無雙亂舞0次誤觸發(b) 驗證通過")
+
+    # 248) 純潔之花(CO小喬)真實資料端到端行為: (a)兵種適性最低+其他友軍在場時, 全屬性+15%與
+    # untargetable同步觸發; (b)適性非最低時不觸發; (c)僅自己一人時「且其他友軍在場」條件不
+    # 成立不觸發; (d)cost值最高觸發+strike+thenAmp端到端fight()零崩潰。
+    _xq248 = Unit(POOL["小喬"], "騎")
+    _xq248.g.apt = {"騎": "D", "盾": "D", "弓": "D", "槍": "D", "器": "D"}
+    _ally248_hi = Unit(POOL["呂布"], "騎")
+    _ally248_hi.g.apt = {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"}
+    _xq248.own_round = 1
+    apply_effects(_xq248, None, _cjh246, [_xq248, _ally248_hi], [], own_turn=True)
+    assert abs(_xq248.eff("force") / _xq248.force - 1.15) < 1e-6, "248a: 適性最低時全屬性應+15%"
+    assert _xq248.untargetable_dur >= 1, "248a: 適性最低時應設untargetable_dur"
+    _xq248b = Unit(POOL["小喬"], "騎")
+    _xq248b.g.apt = {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"}
+    _ally248_lo = Unit(POOL["呂布"], "騎")
+    _ally248_lo.g.apt = {"騎": "D", "盾": "D", "弓": "D", "槍": "D", "器": "D"}
+    _xq248b.own_round = 1
+    apply_effects(_xq248b, None, _cjh246, [_xq248b, _ally248_lo], [], own_turn=True)
+    assert abs(_xq248b.eff("force") / _xq248b.force - 1.0) < 1e-6, "248b: 適性非最低時不應+15%"
+    assert _xq248b.untargetable_dur == 0, "248b: 適性非最低時不應untargetable"
+    _xq248c = Unit(POOL["小喬"], "騎")
+    _xq248c.g.apt = {"騎": "D", "盾": "D", "弓": "D", "槍": "D", "器": "D"}
+    _xq248c.own_round = 1
+    apply_effects(_xq248c, None, _cjh246, [_xq248c], [], own_turn=True)
+    assert abs(_xq248c.eff("force") / _xq248c.force - 1.0) < 1e-6, "248c: 僅自己一人時(其他友軍在場條件不成立)不應觸發"
+    TACTICS["_test_b2_cjh_active248"] = _cjh246
+    TACTICS["_test_b2_fire248"] = {"type": "active", "kind": "phys", "coef": 0, "rate": 1.0, "n": 1, "prep": 0, "effects": []}
+    _raw_xq248d = {"name": "_test_b2_xq248d", "faction": "test", "gender": "Female", "cost": 5,
+                    "affinity": {"騎": "D", "盾": "D", "弓": "D", "槍": "D", "器": "D"},
+                    "stats": {"武力": 100, "智力": 74, "統率": 40, "速度": 200, "魅力": 92}}
+    _raw_hc248d = {"name": "_test_b2_hc248d", "faction": "test", "gender": "Male", "cost": 9,
+                    "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                    "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 100, "魅力": 60}}
+    _raw_foe248d = {"name": "_test_b2_foe248d", "faction": "test", "gender": "Male",
+                     "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                     "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 1, "魅力": 60}}
+    POOL["_test_b2_xq248d"] = General(_raw_xq248d)
+    POOL["_test_b2_hc248d"] = General(_raw_hc248d)
+    POOL["_test_b2_foe248d"] = General(_raw_foe248d)
+    random.seed(20260714)
+    _crash248d = 0
+    for _ in range(150):
+        _expose248d = []
+        try:
+            fight(["_test_b2_xq248d", "_test_b2_hc248d"], ["_test_b2_foe248d"],
+                  inhA=[["_test_b2_cjh_active248"], ["_test_b2_fire248"]], inhB=[None], expose=_expose248d)
+        except Exception as _ex248d:  # noqa: BLE001
+            _crash248d += 1
+    assert _crash248d == 0, f"248d: 純潔之花(cost值最高觸發+strike+thenAmp)端到端fight()應零崩潰, 實測{_crash248d}次崩潰"
+    for _k248 in ("_test_b2_cjh_active248", "_test_b2_fire248"):
+        TACTICS.pop(_k248, None)
+    for _k248 in ("_test_b2_xq248d", "_test_b2_hc248d", "_test_b2_foe248d"):
+        POOL.pop(_k248, None)
+    print("    [無雙CO批2 248] 純潔之花(CO小喬)真實資料端到端: 適性最低+其他友軍在場時全屬性+15%與"
+          "untargetable同步觸發(a)/適性非最低時不觸發(b)/僅自己一人時不觸發(c)/"
+          "cost值最高觸發+strike+thenAmp完整fight()150場零崩潰(d) 驗證通過")
 
     # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
     # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。
