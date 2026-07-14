@@ -2047,6 +2047,15 @@ ENGINE_CAPABILITY_ALIASES = {
                 "整軍經武首次落地。「scale只支援固定單一屬性, 無法表達取最高者」這類措辭是"
                 "maxStat落地前的舊近似說明, 落地後應改寫並補上 scale:\"maxStat\"。",
     "受最高屬性影響": "scale:\"maxStat\"(同上)",
+    "持續傷害受屬性影響": "dot 分支消費 e.scale/e.scaleDiv(批60新增)——k===\"dot\"結算時 dotCoef *= "
+                "scaleOf(caster, e.scale, e.scaleDiv)(於push階段呼叫damage()前一次性摺入coef, 與"
+                "amp/mitig/heal既有scale消費慣例對稱, 天然滿足「施放時快照/刷新用新施放的快照」"
+                "語意, 無需額外鎖定機制), 見 engine.js/sgz.py 的 k===\"dot\" 分支(applyEffects/"
+                "apply_effects函式)。批59發現此分支過去從未消費e.scale, 全庫20+筆戰法(據水斷橋/"
+                "熯天熾地/累世立名/用武通神/獅子奮迅等)資料已設scale欄位但從未生效(死欄位), 批60"
+                "逐筆本文查證「本文是否明寫『受X屬性影響』」後接線(19筆確認保留/15筆反向漏標"
+                "補上)。「dot不讀scale/scale對dot無效/持續傷害不受屬性影響/dot分支從未消費scale」"
+                "這類措辭是批60接線前的舊近似說明, 落地後應改寫。",
     "自身最高屬性": "e.stat===\"maxStat\"(批I新增, k===\"stat\"效果動態解析為施放者當下四維最高"
                 "一項的欄位名, 見 sgz.py resolve_stat_field()/engine.js resolveStatField(); 與"
                 "scale===\"maxStat\"共用「四維中最高一項」判斷但消費端不同(一個回傳倍數, 一個回傳"

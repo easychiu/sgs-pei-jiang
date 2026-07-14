@@ -4248,6 +4248,18 @@
             const layers = (caster.ampLayersById && caster.ampLayersById[e.coefFromStack.id]) || 0;
             dotCoef = (e.coefFromStack.base ?? 0) + (e.coefFromStack.per ?? 0) * layers;
           }
+          // 批60: e.scale(可選) —— dot 段「受X屬性影響」縮放旋鈕, 對稱amp/mitig/heal既有
+          // scaleOf(caster,e.scale,e.scaleDiv)消費慣例(全域SCALE_G, 除數預設350)。批59發現
+          // k==="dot"分支過去從未消費e.scale, 全庫20+筆戰法(據水斷橋/熯天熾地/累世立名/
+          // 用武通神/獅子奮迅等)資料已設scale欄位但從未生效(死欄位), 批60逐筆本文查證「本文
+          // 是否明寫『受X屬性影響』」後接線。乘算時點=本次push呼叫下方damage()之前(dotCoef
+          // 定案的最後一步), damage()呼叫本身就是「用caster當下eff()值算出最終傷害數字並存入
+          // dots[0]」的唯一寫入點(見下方dotEntry), 天然滿足「施放/刷新時快照施放者屬性」語意
+          // (dotSettle()逐回合只重播dots[0]這個已算定的數字, 不會重新讀取caster屬性或重算
+          // scaleOf; 同名DoT刷新覆蓋時, 本段落又會重新執行一次、重新取當下caster.eff()快照,
+          // 自然對應「刷新用新施放的快照」, 無需額外鎖定機制)。缺省(無e.scale)=scaleOf()
+          // 回傳1, 乘1=pass-through, 對全庫其餘20+筆無scale的既有dot戰法零回歸。
+          if (e.scale) dotCoef *= scaleOf(caster, e.scale, e.scaleDiv);
           // 禁近似令-批K: e.pierce:true —— 「無視防禦」(獅子奮迅叛逃狀態), 強制本段 dot 傷害
           // 完全無視目標 mitig(見 damage() 的 forcePierce 第9參數), 與 caster 自身的 pierce
           // 累加值(會影響caster所有傷害來源)無關, 只影響這一個dot段本身。
