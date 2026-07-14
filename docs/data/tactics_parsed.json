@@ -1783,10 +1783,11 @@
   "nameZh": "同戰身先",
   "type": "active",
   "kind": "phys",
-  "coef": 0.2,
+  "coef": 0,
   "rate": 0.7,
-  "n": 3,
+  "n": 1,
   "prep": 0,
+  "rateDecayStep": 0.1,
   "effects": [
    {
     "k": "block",
@@ -1802,13 +1803,25 @@
     "stat": "speed",
     "mult": 1.2,
     "dur": 99,
-    "_note": "批26 B2覆核: 原文「自身速度提升10%→20%」為固定值(依戰法星級決定10%或20%, 非每次發動疊加), 取升滿值20%單次常駐, 建模本身已正確(先前_note誤稱「每次發動+10→20%速度可疊」, 已於本次修正措辭——重新核對原文句構「該戰法每次發動後發動率降低10%，但自身速度提升10%→20%」, 「每次發動後發動率降低10%」與「自身速度提升10%→20%」是並列的兩個獨立子句, 速度提升本身不含「每次」修飾詞, 不是疊加語意)。"
+    "_note": "批26 B2覆核: 原文「自身速度提升10%→20%」為固定值(依戰法星級決定10%或20%, 非每次發動疊加), 取升滿值20%單次常駐, 建模本身已正確(先前_note誤稱「每次發動+10→20%速度可疊」, 已於本次修正措辭——重新核對原文句構「該戰法每次發動後發動率降低10%，但自身速度提升10%→20%」, 「每次發動後發動率降低10%」與「自身速度提升10%→20%」是並列的兩個獨立子句, 速度提升本身不含「每次」修飾詞, 不是疊加語意)。批62覆核維持: 見頂層rateDecayStep_note, 兩子句主詞皆為施放者(caster)自己, 本效果who:\"self\"讀法不變。"
+   },
+   {
+    "k": "counter",
+    "who": "ally",
+    "n": 1,
+    "dur": 1,
+    "normalOnly": true,
+    "coef": 0.2,
+    "kind": "phys",
+    "prob": 0.35,
+    "rateScale": "command",
+    "_note": "批62建: 「使我軍隨機武將1回合內受到普通攻擊後有17.5%→35%機率（受統率影響）對敵軍單體造成一次兵刃傷害（傷害率10%→20%）」——批26/37/38三次複核揭露的兩個缺口本批新建: (1)「目標=受普攻隊友的攻擊者」——復核engine.js hit()既有counter消費端(dst.counters逐筆結算段)發現「反擊: 直接還擊src」本就是「還擊觸發本次事件的攻擊者」, 此原語其實已存在(批26/37/38誤判為缺, 因為當時著眼在「觸發者=持有者固定, 無法轉移給被普攻的隨機武將」——但反過來看, 若直接把counter效果掛在『隨機挑中的那個隊友』身上(who:\"ally\"+n:1, 而非掛在caster自己身上), 該隊友從此擁有自己的counter實例, 之後『他』受普攻時, hit()既有機制自然是『他』還手, 不需要額外的『目標轉移』機制——關鍵洞察是把授予對象從caster換成隨機隊友, 而非改造counter本身)。(2)「rate自我遞減計數器」——不屬於這條反擊機率本身(此機率是flat 17.5%→35%受統率縮放, 不隨觸發次數遞減, 見rateScale), 而是屬於「該戰法每次發動後發動率降低10%」這個獨立並列子句, 詳見頂層rateDecayStep欄位_note。欄位刻意用\"prob\"而非\"rate\"(對稱全庫既有counter效果一致慣例——覆核tactics_parsed.json全庫其餘counter效果無一例外皆用prob非rate)——因為applyEffects()通用前置閘門(eRate計算段)會讀e.rate(若存在)在k派發前先擲骰一次決定「本效果本次是否套用」, 若counter效果誤用\"rate\"欄位, 會被這層通用閘門重複消費同一個機率值(先擲一次決定要不要授予counter, 授予後counter本身存的prob在hit()時又擲第二次), 導致實際命中率變成0.35×0.35≈0.1225的平方值, 嚴重低估——本效果的X%機率語意應是「已授予的counter, 受普攻時觸發反擊」的單一道閘門(hit()內prob擲骰), 而非「是否授予」的閘門(授予本身應為同戰身先發動當下無條件執行), 故正確欄位是prob(不吃通用eRate前置閘門, 只在下方counter專屬程式碼區塊讀取)。rateScale:\"command\"套用e.rateScale/e.rateScaleDiv新支援(批62, 於施放/授予當下用caster當時統率一次性算出縮放後的prob並存入counters條目, 對稱block既有「準備階段鎖定」慣例; e.rateScale本身不受通用eRate前置閘門影響, 只被counter專屬程式碼讀取, 故與prob搭配不會有雙重擲骰問題)。dur:1對應「1回合內」(該隨機隊友的counter實例只維持1回合, 每次同戰身先重新發動會重新挑1位隊友並重新授予)。normalOnly:true對應「受到普通攻擊後」。coef:0.2取「傷害率10%→20%」滿級值。殘餘近似(誠實揭露): 原文「可觸發由普通攻擊觸發的效果」——復核hit()既有counter消費端發現該分支呼叫onDeal()時isNormal參數硬編碼為false(engine.js「onDeal(dst, src, false, ck, cd)」), 意味此反擊本身不會被下游『需要isNormal===true』的其餘反應式效果(如e.normalOnly限定/stackPer:\"attack\"疊層)辨識為『普通攻擊』——此為counter原語全庫共用的既有簡化(還擊/千里走單騎/古之惡來/虎衛軍等全部counter使用者皆共享同一份消費端程式碼), 修正需改動hit()核心共用邏輯並對全庫既有counter資料逐一回歸測試, 風險與範圍皆超出本戰法單筆修復, 保留為已知殘餘近似, 未來若有多筆戰法皆卡在此點可另案評估。"
    }
   ],
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_todo": "「隨機武將1回合內受普攻後17.5%→35%機率對敵軍單體造成兵刃傷害(10%→20%)」為「受普攻觸發的反擊式傷害」機制完全未建模(頂層coef=0.2/rate=0.7/n=3被誤用為「每次發動時對n=3敵軍直接打一輪」, 但原文其實是「隨機我軍單位受普攻後才觸發, 對單體敵人造成一次小額傷害」的條件反應式機制, 觸發門檻(需先被普攻)與目標數量(單體非群體)均與現行coef/n編碼不符, 高估輸出且時機錯誤)。批26 B2核對: 「該戰法每次發動後發動率降低10%」是遞減語意(隨每次發動使rate本身逐次縮小, 自我節流), 與批26新增的stack.stackPer:'cast'(遞增某個效果數值層數)方向相反且概念不同——stack是「效果值隨發動次數變大」, 這裡要的是「發動機率本身隨發動次數變小」, 現有stack機制無法讀寫t0本身的rate欄位(stack只影響caster.amp(), 與rate擲骰判定完全獨立的兩個資料通道), 需要全新的「rate自我遞減計數器」原語(讀取id(t0)對應的觸發次數, 動態調整下次rate擲骰的機率), 超出本批stack.stackPer的擴充範圍, 維持未建模, 已誠實揭露具體阻塞點與批26新原語不適用的原因。【批37複核仍成立】「rate自我遞減計數器」原語與「監聽隊友受普攻」跨單位廣播至批37皆仍不存在(stackPer批37僅新增attack模式, 仍不讀寫t.rate; on_hit仍限持有者自身受擊), 停損決策維持。【批38複核仍成立】引擎已於批38新增when.who(\"ally\"/\"enemy\")跨單位事件廣播, 對本戰法核心缺口(「隨機武將1回合內受普攻後才觸發」的反應式機制與「rate自我遞減計數器」)無直接幫助: who:ally廣播能表達「隊友受普攻時我方持有者觸發」的方向性監聽, 但本戰法的觸發者與被觸發者是同一個(自己), 只是「哪個隨機隊友(可能含自己)被普攻」這個目標選擇仍缺——即使掛上when:{on:\"attacked\",who:\"ally\"}, 也只能表達「持有者對『任一隊友受普攻』這件事本身」觸發, 無法表達原文「隨機武將受普攻後,由該隨機武將自己(而非固定的持有者)對敵軍造成兵刃傷害」的目標轉移語意(觸發者=持有者固定, 但原文的『反擊』動作應該由『被普攻的那個隨機武將』執行, 兩者不是同一個Unit)。加上「該戰法每次發動後發動率降低10%」的rate自我遞減計數器原語仍不存在(批38未新增此原語, 不在本批範圍), 兩項阻塞皆與跨單位事件廣播無關, 停損決策維持。",
+  "_note": "批62建(圖文不符稽核第一級真錯第二組): 頂層coef=0.2/n=3(原誤用為「每次發動直接對3名敵軍打一輪20%傷害」, 原文並無此instant群體攻擊語意, 見effects[2]._note詳述『目標=攻擊者』洞察)歸零改為coef:0/n:1(移除幽靈群攻, 不影響任何真實輸出, 因原coef段從未對應本文任何真實子句)。新增頂層rateDecayStep:0.1精確表達「該戰法每次發動後發動率降低10%」——語意判讀: 「該戰法」=同戰身先整個ACTIVE戰法自身(與effects[1]stat效果「自身速度提升」同一主詞, 見該效果_note已確認的「兩個並列獨立子句, 同一主詞(施放者自己)」判讀), 「發動」用詞對應fight()主迴圈「戰法發動幾率」既有術語(t.rate/activationRate), 非「觸發」(觸發通常指反應式效果, 如上面effects[2]counter的反擊)——故「發動率降低」指的是同戰身先自身未來被選中施放的機率永久降低, 非反擊機率遞減。刻意設計為終身單調遞增、不隨own_round重置(見engine.js/sgz.py Unit建構式rateDecayCount/rate_decay_count詳細docstring): 若比照批4 contestPre的「每回合重置」設計, 該戰法是ACTIVE型每own_round至多判定1次的主動戰法(非contestPre那種單回合內可能被多次觸發的反應式事件), 回合重置會讓遞減值在下一次判定前必已歸零, 「降低10%」將是永遠不可觀測的no-op——故本戰法刻意選擇「終身累計遞減」的方向, 與批4 contestPre的『每回合重置』設計不同但同屬rateDecayStep欄位家族(不同層級消費, 見lint_tactics.py ENGINE_CAPABILITY_ALIASES「發動率自我遞減」條目技術說明)。此為本戰法語意判讀的核心決策, 已充分揭露供工程覆核。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -2900,12 +2913,6 @@
   "prep": 0,
   "effects": [
    {
-    "k": "extra",
-    "who": "self",
-    "val": 0.33,
-    "dur": 99
-   },
-   {
     "k": "pierce",
     "who": "self",
     "val": 0.33,
@@ -2914,15 +2921,30 @@
     "everyRound": true,
     "_note": "原文「每回合...持續1回合」, 批9因無everyRound機制只能開戰套用一次, dur改99以反映常駐(見批9分項註解)。每回合自參照時序修正批: everyRound機制(批30)上線後回頭遷移本段——改回dur:1(對應原文字面「持續1回合」)+補everyRound:true, 使其依own_round每回合重新套用(而非prep一次性套用後靠dur:99撐住整場)。scale:speed現會每回合用當下即時速度重算(而非鎖死在prep當下的速度值), 亦使本效果不再被單次驅散後永久失效(每回合重新授予, 對稱其餘everyRound效果慣例)。無rate欄位(原文無機率修飾詞, 確定觸發, 頂層t.rate=1亦確認無條件)。",
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+   },
+   {
+    "k": "enemyLeaderStrike",
+    "when": {
+     "on": "enemyLeaderAction"
+    },
+    "coef": 1.0,
+    "kind": "phys",
+    "rate": 0.33,
+    "rateCompare": {
+     "stat": "speed"
+    },
+    "judgeCount": 3,
+    "selfSpeedIfLeader": true,
+    "selfSpeedVal": 9,
+    "selfSpeedDur": 99,
+    "_note": "批62建: 「敵軍主將每回合行動前，自身有33%概率（受雙方速度差影響）對敵軍速度低於自身的武將發動1次普通攻擊（每回合最多判定3次）；若自身為主將，每次判定成功後提升自身9點速度（受雙方速度差影響，可疊加）」。取代舊版k:\"extra\"(val:0.33, 誤把「追加普攻」近似成「自身每回合33%連擊」——連擊(extra)是『自己普攻時』額外多打一次同一目標的既有機制, 與本文『敵軍主將行動前, 對速度較低的另一個敵人主動追加一次攻擊』的時點/目標完全不符, 見舊_todo/_real「[引擎]以extra 0.33近似追擊機制」的既有承認)。新建k:\"enemyLeaderStrike\"+when.on:\"enemyLeaderAction\"(批62, 純資料容器, 由resolveEnemyLeaderAction()/resolve_enemy_leader_action()直接消費, 不經applyEffects()通用k派發, 見engine.js/sgz.py同名函式docstring/lint_tactics.py ENGINE_CAPABILITY_ALIASES「敵軍主將行動前」條目)。語意判讀(逐項揭露供工程覆核): (1)「每回合最多判定3次」——敵軍主將每回合僅行動1次(引擎own_round逐單位遞增, 不會同回合多次行動), 若解讀成3個不同判定時機會與「行動前」單一時點矛盾, 改採「同一行動前時點上, 連續做judgeCount(3)次各自獨立33%擲骰, 各自獨立重新選標」的詮釋, 對稱『最多』二字(找不到合格目標池時提前跳出, 未必真的擲滿3次)。(2)「對敵軍速度低於自身的武將」——每次判定各自從『速度低於holder』的候選池重新隨機挑一位, 非固定鎖定同一目標(原文未明示是否鎖定); 目標選取本身不需要新增TARGETSEL_KEY.minSpeed(那是『全體候選中最低』的絕對排名, 與本文『低於自身』的相對比較不同語意), resolveEnemyLeaderAction()內建的x.eff(\"speed\")<holder.eff(\"speed\")過濾即精確對應(對稱既有ifStatCompare:{stat,op:\"gt\",vs:\"caster\"}的比較方向, 只是這裡走專屬函式而非通用ifStatCompare派發, 見lint_tactics.py「速度較低敵軍」條目)。(3)「受雙方速度差影響」——復用既有scaleCompareOf/scale_compare_of(批I既有函式, 施放者vs目標同一屬性差值代入縮放曲線), rateCompare:{stat:\"speed\"}同時套用在33%基礎機率(rate)與主將速度+9點(selfSpeedVal)兩處, 對應原文兩處皆標此修飾語。(4)「若自身為主將，每次判定成功後提升自身9點速度…可疊加」——selfSpeedIfLeader:true時, 每次judgeCount判定成功皆呼叫pushStatAdd/push_stat_add且不傳src(達成真正無上限疊加, 而非同src刷新覆蓋), selfSpeedDur:99(持續到戰鬥結束, 原文未明示回合數, 比照本戰法其餘常駐buff的99慣例)。coef:1.0對應「發動1次普通攻擊」(以完整100%普攻公式輸出, 非額外縮放的百分比傷害率, 原文本身未給傷害率修飾詞)。舊版_conf:\"med\"/_real近似說明隨本次重建移除(不再適用)。"
    }
   ],
   "_src": "https://m.7724.com/sgzzlbyx/news/140194.html",
-  "_real": "被動。每回合自身獲得33%看破（無視目標受傷降低效果之33%比例，受速度影響），持續1回合；敵主將每回合行動前，自身有33%機率（受雙方速度差影響）對速度低於自身的敵方武將發動1次普通攻擊；自身為主將時，每次觸發成功後速度+9點（可疊，受速度差影響）。看破用enemy amp -0.33近似；追加普攻引擎暫無法完整表達（追加後額外攻擊）。 [引擎] 以 extra 0.33(每回合33%追加普攻)近似追擊機制。",
-  "_conf": "med",
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INNATE",
-  "_todo": "批17核對everyN是否可表達「主將時每次判定成功後速度+9可疊加」: 不適用——everyN.on僅支援\"attack\"(自身第N次普通攻擊觸發), 而本條款的觸發條件是「每回合行動前的16.5%→33%機率判定(受雙方速度差影響)成功」, 屬機率性回合觸發而非攻擊次數計數, everyN無法表達; 且「鎖定速度較低敵軍」的目標選取與「自身為主將時」的身份判定亦非本次任何新原語(ifTargetHas/hpBelow/immune/dispel/choices/fakeReport/healBoost/healGiven/everyN/parity)涵蓋範圍。維持_todo, 主段之「敵軍主將每回合行動前,33%機率追加普攻」由既有extra(effects[0])近似代表(非逐字精確, 詳見該效果無_note揭露之既有近似); pierce段(effects[1], 「自身每回合獲得33%看破」)的cadence缺口已於每回合自參照時序修正批修復(見effects[1]._note補everyRound), 「主將時速度+9可疊加」子句本身(本_todo的核心缺口)仍未建模, 維持不變。",
+  "_note": "批62建(圖文不符稽核第一級真錯第二組, C3): 「敵軍主將行動前33%機率追加普攻」整段重建(見effects[1]._note逐項語意判讀), 取代舊版extra近似; 「自身每回合33%看破」段(effects[0])維持既有everyRound精確表達不變。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -5405,15 +5427,34 @@
     "per": 0.1,
     "max": 3,
     "stackPer": "cast",
-    "_note": "批26 B2: 原文「第二次及之後施放前，使敵軍群體受到兵刃傷害提升10%→20%」——這是「每次發動後傷害率提升X」的疊加語意(過去無stackPer:'cast'原語, 只能完全不建模或用固定值近似), 現用stack(stackPer:'cast', 批26新增)精確表達: 每次本戰法成功發動+1層, 每層+10%(per=0.1取升滿值20%的近似折半, 因為per是每層增量, 2次疊加後即達20%封頂), max:3對應原文「第二/三/四次施放」的疊加上限(3層, 對應第四次施放時已疊滿); 首次施放(第1次)不應有此加成, stackPer:'cast'的n初始為0(見apply_stack_cast()文檔), 首次fire後才變成1層, 與「第二次及之後」語意吻合(第1次發動時n仍是0層, 尚未産生加成, 第2次發動時已variable為1層)。"
+    "_note": "批26 B2: 原文「第二次及之後施放前，使敵軍群體受到兵刃傷害提升10%→20%」——這是「每次發動後傷害率提升X」的疊加語意(過去無stackPer:'cast'原語, 只能完全不建模或用固定值近似), 現用stack(stackPer:'cast', 批26新增)精確表達: 每次本戰法成功發動+1層, 每層+10%(per=0.1取升滿值20%的近似折半, 因為per是每層增量, 2次疊加後即達20%封頂), max:3對應原文「第二/三/四次施放」的疊加上限(3層, 對應第四次施放時已疊滿); 首次施放(第1次)不應有此加成, stackPer:'cast'的n初始為0(見apply_stack_cast()文檔), 首次fire後才變成1層, 與「第二次及之後」語意吻合(第1次發動時n仍是0層, 尚未産生加成, 第2次發動時已variable為1層)。批62覆核: stack.n計數序列與effects[4]/extraHits[0]共用同一個caster.stack, 語意銜接一致(n>=2=第3次+, n>=3=第4次+)。"
+   },
+   {
+    "k": "dotBurstNow",
+    "who": "enemy",
+    "statusName": "水攻",
+    "rate": 0.4,
+    "rateScale": "force",
+    "ifCasterStackAtLeast": 2,
+    "_note": "批62建: 「第三次及之後施放時，有40%機率（受武力影響）立即結算敵軍全體的水攻傷害（不清除狀態）」。新建k:\"dotBurstNow\"(批62, 見engine.js/sgz.py同名分支docstring)——把敵軍身上「水攻」dot(dots[3]==\"水攻\", 由DOT_NAME_BY_TACTIC[\"水淹七軍\"]解析, 見effects[0]/[1]兩段dot)的剩餘總傷害(每回合傷害×剩餘回合數)提前當下一次性打出, dots陣列本身(含dur)完全不動——之後該water-attack dot仍照常按原排程繼續逐回合掉血, 精確對應原文「不清除狀態」的明文要求(與既有k:\"settle\"結算後清零的語意相反, 故不沿用settle)。ifCasterStackAtLeast:2復用批K既有原語(讀取caster.stack.n, 本戰法stack.n序列已由effects[3]stackPer:'cast'驅動: 第1次施放n=0/第2次n=1/第3次n=2/第4次n=3, 與amp效果注解的『第二次及之後』n>=1判讀相呼應但門檻不同——n>=2對應『第三次及之後』, 見_todo原始記載的判讀依據)。who:\"enemy\"無e.n即「敵軍全體」(default fallback分支), 精確對應「敵軍全體的水攻傷害」。rate:0.4/rateScale:\"force\"對應「40%機率(受武力影響)」, 復用既有e.rate+e.rateScale通用機率縮放前置區塊(批59六通道之一, applyEffects()eRate計算段)。"
+   }
+  ],
+  "extraHits": [
+   {
+    "coef": 2.08,
+    "kind": "phys",
+    "who": "enemy",
+    "n": 3,
+    "ifTargetHas": "水攻",
+    "ifCasterStackAtLeast": 3,
+    "_note": "批62建: 「第四次施放後，對有水攻狀態的敵軍造成兵刃攻擊104%→208%」。改用extraHits段(取代原_todo設想的effects[]陣列方案, 因effects[]陣列無現成的「群體一次性直接傷害(非dot)」k類型, 而extraHits既有ifTargetHas(group目標池過濾, 見gatePool)+n(命中人數上限)組合恰可精確表達「對有水攻狀態的敵軍(至多3人)造成一次性兵刃攻擊」, 見fireExtraHits()/fire_extra_hits()既有group選標path)。ifCasterStackAtLeast:3(批62新增, extraHits段級, 對稱effects[]陣列既有同名原語, 見engine.js/sgz.py fireExtraHits()新增判斷式)——第4次施放時caster.stack.n=3, 精確對應「第四次施放後」。coef:2.08取「104%→208%」滿級值, n:3(隊伍上限, 搭配ifTargetHas過濾天然只命中『當下實際持有水攻狀態』的敵軍, 不足3人時extraHits既有pickTargets邏輯天然只打實際符合的數量)。"
    }
   ],
   "_src": " +整批重解(15原語)",
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_todo": "以下段落仍未建模(誠實揭露; 批37 B停損重審: 原項(1)主將加成已重建關閉, 見effects[1], 其餘兩項複核仍成立): (2)「第三次及之後施放時40%機率立即結算水攻傷害(不清除狀態)」settle式即時結算, 需要「發動次數>=3」的條件判斷, 現有stack.n可提供這個計數(n>=2層時代表第3次+發動), 但settle觸發判斷目前無法讀取stack.n作為條件, 需要engine擴充; (3)「第四次施放後，對有水攻狀態的敵軍造成兵刃攻擊104%→208%」同理需要stack.n>=3的條件判斷觸發extraHits, 現有ifTargetHas只認目標身上的狀態(如'dot'), 不認施放者自身的stack層數, 需要新增「ifCasterStack」一類條件原語。批26已解決「每次發動遞增的漸增傷害本身」(見stack效果), 但「特定次數觸發額外結算/額外傷害」這種「跨越某個層數門檻才觸發全新效果」的複合語意仍需engine擴充讀取stack.n作為觸發條件(批37複核: ifCasterStack原語仍不存在, 此兩項停損仍成立)。",
-  "_note": "批26 B2: 新增stack(stackPer:'cast')段落地「每次發動遞增」語意(見stack效果_note), 取代舊_todo「皆待引擎新增戰法施放次數計數器」的部分缺口(此段已解決, 其餘段落仍缺, 見更新後_todo)。批37 B: 主將加成已用ifLeader top-up dot重建(見effects[1]_note), _todo項(1)關閉。 | 批28 A2: lint R4新現形——「對敵軍群體施加水攻效果...傷害率提升至54%→108%,持續2回合」子句裡的「提升」二字是「傷害率提升至(主將加成後的滿級值)」的敘述, 非獨立的amp/stat增益動詞; R4的_candidate_kinds_near把這個「提升」誤判成amp/stat候選關鍵字, 綁到本戰法amp效果(dur=1, 屬於下一個子句「第二次及之後施放前...提升10%→20%,持續1回合」的效果, 已正確對應自己的持續1回合), 而非該子句真正對應的dot效果(dur=2, 已正確匹配「持續2回合」)。屬規則關鍵字過寬的限制, 非資料缺口——dot.dur=2/amp.dur=1皆已各自對應正確的持續回合數。",
+  "_note": "批62建(圖文不符稽核第一級真錯第二組, B11): 「第三次及之後施放40%機率立即結算」新建k:\"dotBurstNow\"(見effects[4]._note)+「第四次施放後104%→208%兵刃攻擊」新建extraHits段搭配eh.ifCasterStackAtLeast(批62新增, 見extraHits[0]._note), 取代舊_todo兩項停損(原文: 「(2)第三次及之後施放時40%機率立即結算水攻傷害settle式即時結算,需要發動次數>=3的條件判斷,現有stack.n可提供這個計數(n>=2層時代表第3次+發動),但settle觸發判斷目前無法讀取stack.n作為條件,需要engine擴充;(3)第四次施放後對有水攻狀態的敵軍造成兵刃攻擊104%→208%同理需要stack.n>=3的條件判斷觸發extraHits,現有ifTargetHas只認目標身上的狀態(如dot),不認施放者自身的stack層數,需要新增ifCasterStack一類條件原語」, 兩項皆已於本批補齊)。批26 B2 stack段/批37 B主將top-up dot段維持既有實作不變。| 附帶發現(誠實揭露, 非本批修復範圍): 覆核engine.js/sgz.py既有dotKey同名覆蓋機制(狀態疊加語意對齊批)時發現effects[0](基礎dot,coef0.96)與effects[1](主將top-up dot,coef0.12,ifLeader)兩者resolveDotName()皆解析為同一具名狀態「水攻」, 導致u.dots以dotKey=\"水攻\"去重時, 主將施放情形effects[1]會直接覆蓋effects[0]寫入的條目(而非按_note聲稱的96%+12%=108%並存疊加)——實測驗證(sgz.py apply_effects, 主將情形)enemy.dots最終只留下對應約12%coef的單一小額條目, 主將反而比非主將輸出更低, 與批37 B _note「兩條dot並行逐回合各自結算」的預期矛盾。此為dotKey去重機制與『base+top-up雙dot』模式碰撞產生的既有缺陷(可能影響其餘採用相同base+top-up雙dot寫法的戰法, 非水淹七軍獨有), 修法方向初步判斷應改用單一dot+e.coefLeader(戰法既有支援coefLeader欄位, 見PER_KIND_FIELDS[\"dot\"])取代雙dot並存寫法, 但此修正涉及重新設計既有已上線資料且需要逐一核對是否有其餘戰法受影響, 超出本批(批62)範圍, 已提交spawn_task另案處理, 此處僅誠實揭露供工程覆核。| 批26 B2(歷史保留): 新增stack(stackPer:'cast')段落地「每次發動遞增」語意(見stack效果_note), 取代舊_todo「皆待引擎新增戰法施放次數計數器」的部分缺口。批37 B: 主將加成已用ifLeader top-up dot重建(見effects[1]_note), _todo項(1)關閉。| 批28 A2(歷史保留): lint R4新現形——「對敵軍群體施加水攻效果...傷害率提升至54%→108%,持續2回合」子句裡的「提升」二字是「傷害率提升至(主將加成後的滿級值)」的敘述, 非獨立的amp/stat增益動詞; R4的_candidate_kinds_near把這個「提升」誤判成amp/stat候選關鍵字, 綁到本戰法amp效果(dur=1, 屬於下一個子句「第二次及之後施放前...提升10%→20%,持續1回合」的效果, 已正確對應自己的持續1回合), 而非該子句真正對應的dot效果(dur=2, 已正確匹配「持續2回合」)。屬規則關鍵字過寬的限制, 非資料缺口——dot.dur=2/amp.dur=1皆已各自對應正確的持續回合數。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -9348,12 +9389,33 @@
     "who": "self",
     "val": 0.75,
     "dur": 99
+   },
+   {
+    "k": "stackCounter",
+    "who": "enemy",
+    "n": 1,
+    "maxStacks": 3,
+    "resetOnMax": true,
+    "when": {
+     "on": "dealtDamage",
+     "normalOnly": true
+    },
+    "onMaxStacks": [
+     {
+      "k": "amp",
+      "who": "self",
+      "val": 0.33,
+      "dur": 99,
+      "normalOnly": true
+     }
+    ],
+    "_note": "批62建: 「普通攻擊之後對目標造成酣斗效果，每回合最多觸發1次，若目標身上存在3次酣斗效果，消耗全部酣斗效果額外提高自身（5.5%→11%×酣斗次數）普通攻擊傷害，額外提升效果不可疊加，持續到戰鬥結束」。新建k:\"stackCounter\"(批62, 對稱既有k:\"stat\"+e.stackKey/exploitLayers疊層家族, 見engine.js/sgz.py k==\"stackCounter\"分支docstring)——與傲睨王侯式stackKey差異: 這裡疊層本身不對目標套用任何漸增數值效果(酣斗純粹是計數門檻, 目標身上不會因為疊了1~2層就受到任何屬性/傷害變化), 滿3層才一次性消耗並對『自身』(施放者, 非目標)套用增傷buff, 故獨立建k而非沿用k:\"stat\"分支。掛在e.when={on:\"dealtDamage\",normalOnly:true}(普攻確實命中造成傷害後, 對稱奮突/傲睨王侯等既有dealtDamage+normalOnly反應式慣例)——「每回合最多觸發1次」由引擎既有hitFlags機制天然滿足(同回合每效果最多觸發1次的預設節流, 除非顯式e.everyHit/e.maxStack, 本效果未設此二旗標, 見engine_limitations.md/text_impl_verdicts.md方法論第2點), 不需額外欄位。who:\"enemy\"+n:1使dests精確落在『這次普攻命中的那個敵人』(tgt-follow既有慣例, 見dealtDamageFor()呼叫端傳入tgt=dst)。maxStacks:3+resetOnMax:true(批62新增欄位)——滿3層觸發onMaxStacks後歸零重新累積, 對應「消耗全部酣斗效果」(消耗動作使其可重新從0疊起, 而非傲睨王侯式一次性capstone永久封頂)。onMaxStacks子效果(k:\"amp\",who:\"self\",val:0.33,normalOnly:true)——酣斗恰在達3層那一刻觸發(非3層以上的變動值), 故5.5%→11%×3層=固定16.5%→33%(取滿級11%×3=0.33), 非動態層數公式; who:\"self\"精確指向『施放者自己』(而非目標, 見onMaxStacks消費端caster仍傳原持有者holder, 目標靠who:\"eventTarget\"另外指定, 這裡不需要evtTarget, who:\"self\"天然解析為caster); normalOnly:true對應「普通攻擊傷害」限定; dur:99+同src(nameZh)刷新覆蓋慣例精確對應「額外提升效果不可疊加，持續到戰鬥結束」(重複觸發時同一src的pushAdd天然刷新覆蓋而非疊加, 且99回合實質等同戰鬥全程)。"
    }
   ],
   "quality": "S",
   "cat": "PASSIVE",
   "src": "EVENT",
-  "_todo": "缺酣斗疊層機制: 普攻後對目標疊酣斗(每回合限1次), 滿3層消耗後額外+5.5→11%×酣斗次數普攻傷害(最高約+33%), 無對應'目標身上疊層消耗'原語, 暫僅表達基礎+75%普攻傷害",
+  "_note": "批62建(圖文不符稽核第一級真錯第二組, C7): 酣斗疊層機制整套新建(見effects[1]._note), 復用既有hitFlags每回合1次節流+新建stackCounter原語(計數+可重複consume, 對稱既有exploitLayers家族但拿掉逐層數值效果)。effects[0]既有+75%基礎普攻傷害維持不變。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

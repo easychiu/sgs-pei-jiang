@@ -808,7 +808,12 @@ PER_KIND_FIELDS = {
     "dmgShare": {"val", "scale"},
     # 批K7: engine_wiring_gaps_misc族 —— 目標受傷後額外對其隊友分攤傷害, 消費於hit(), 連環計
     # 首次落地, 見上方別名「受傷回饋隊友」條目。
-    "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind", "maxPerRound"},
+    "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind", "maxPerRound", "normalOnly"},
+    # 批62: normalOnly(批G既有引擎能力, 對稱既有redirect/amp/mitig已支援的normalOnly慣例,
+    # 見engine.js「批G: e.normalOnly」註解)——限定此反擊只在受到普通攻擊(isNormal=true)時
+    # 觸發, 引擎自批G即支援但全庫過去無任何counter效果實際使用過此欄位, 故PER_KIND_FIELDS
+    # registration 缺口延遲至今才現形(非新能力, 純粹補登記)。同戰身先「1回合內受到普通攻擊
+    # 後...對敵軍單體造成一次兵刃傷害」首次在counter上實際使用此欄位。
     # 行為稽核修復(批M): dynamicKind —— 反擊傷害類型改用觸發本次事件的「來襲攻擊」kind參數
     # (而非counter物件自身儲存的固定kind), 對稱既有normalOnly/ofDamage同層級旗標, 溯江搖櫓
     # 首次落地, 見engine.js/sgz.py hit()內counter消費端註解。
@@ -1003,6 +1008,38 @@ PER_KIND_FIELDS = {
     # applyTeamSplit()/apply_team_split()(掛在hit()內dst最終應承受troop的結算點)。
     # who/dur/scale/scaleDiv皆全域欄位, 不重複列出; 本k僅專屬val(分攤比例, 對稱amp/mitig/
     # extra等其餘k各自登記val的既有慣例)。
+    # 批62新原語(圖文不符稽核第一級真錯4筆, 第二組: 反擊/疊層族) ------------------------
+    "stackCounter": {"maxStacks", "resetOnMax", "onMaxStacks"},
+    # 血刃爭鋒「酣斗」——持有者對目標累積純計數疊層(無伴隨數值效果), 滿層消耗並觸發
+    # onMaxStacks(子效果陣列, 見k=="stat"+stackKey既有onMaxStacks同名慣例), resetOnMax
+    # (選填, truthy)——消耗後歸零重新累積(可重複觸發), 省略時維持既有exploitCapped一次性
+    # 封頂語意(對稱傲睨王侯k=="stat"+stackKey既有行為)。見engine.js/sgz.py k=="stackCounter"
+    # 分支, 對稱既有k=="stat"+e.stackKey(exploitLayers, 批42)但拿掉「每層立即套用漸增數值
+    # debuff」的部分。who/n/when/everyRound等皆全域欄位, 不重複列出。
+    "dotBurstNow": {"statusName"},
+    # 水淹七軍「第三次及之後施放時,40%機率(受武力影響)立即結算敵軍全體的水攻傷害(不清除
+    # 狀態)」——把目標u.dots中(dots[0]×dots[1], 即每回合傷害×剩餘回合數)提前當下一次性
+    # 扣血, dots陣列本身(含dur)完全不動, 與既有k=="settle"(結算後清除/歸零)語意相反。
+    # statusName(選填)——只結算u.dots中具名狀態符合此名稱者(dots[3]), 省略時結算該目標
+    # 身上全部dot。who/rate/rateScale/ifCasterStackAtLeast皆全域欄位, 不重複列出。見
+    # engine.js/sgz.py k=="dotBurstNow"分支。
+    "enemyLeaderStrike": {"coef", "kind", "judgeCount", "rateCompare",
+                           "selfSpeedIfLeader", "selfSpeedVal", "selfSpeedDur"},
+    # 威武並昭「敵軍主將每回合行動前，自身有33%概率（受雙方速度差影響）對敵軍速度低於自身的
+    # 武將發動1次普通攻擊（每回合最多判定3次）；若自身為主將，每次判定成功後提升自身9點速度
+    # （受雙方速度差影響，可疊加）」——本k本身不經apply_effects()/applyEffects()的通用k派發
+    # (掛在e.when.on=="enemyLeaderAction"時, 從通用前置閘門即被跳過, 見批23現有
+    # 「非opt.reactive時e.when.on一律跳過」慣例), 純作為enemy_leader_action_effect_tacs/
+    # enemyLeaderActionEffectTacs的資料容器, 由resolveEnemyLeaderAction()/
+    # resolve_enemy_leader_action()直接讀取effects[]結算(對稱preAttackHook/preDmgHook等
+    # 既有「純資料容器k, 由專屬函式消費」慣例, 見其docstring)。judgeCount(選填,預設3)——
+    # 「每回合最多判定3次」詮釋為3次獨立擲骰(見上方函式docstring語意判讀第1點); rateCompare
+    # (選填,{stat,div})——scaleCompareOf/scale_compare_of的spec, 表達「受雙方速度差影響」
+    # (施放者vs本次選定目標的差值縮放, 同時套用在基礎機率與selfSpeedVal兩處); coef/kind——
+    # 追加普攻的傷害參數(對稱dot/counter/strike等其他k各自登記coef/kind的既有慣例);
+    # selfSpeedIfLeader/selfSpeedVal/selfSpeedDur——「若自身為主將,每次判定成功後提升自身X
+    # 點速度,持續Y回合,可疊加」。rate(基礎機率, 全域欄位, 不重複列出)。見engine.js/sgz.py
+    # k=="enemyLeaderStrike"資料/resolveEnemyLeaderAction()消費端。
 }
 # 資料撰寫慣例裡與戰鬥語意無關的雜項欄位(揭露/註解/來源標記), 任何 k 都可能帶, 不算幽靈:
 MISC_DISCLOSURE_FIELDS = {"note", "name"}
@@ -2819,6 +2856,75 @@ ENGINE_CAPABILITY_ALIASES = {
                 "(cnt<=1分支)。溯江搖櫓「自身造成傷害時...機率使隨機敵軍單體進入計窮或震懾"
                 "狀態」首次落地(此句過去雖已用eitherK表達「計窮或震懾擇一」, 但反應式本身"
                 "退化成prep-once且未考慮randomTarget, 本批一併補上)。",
+    # 批62新原語登記(圖文不符稽核第一級真錯4筆, 第二組: 反擊/疊層族——同戰身先/血刃爭鋒/
+    # 威武並昭/水淹七軍) ---------------------------------------------------------------
+    "發動率自我遞減": "t.rateDecayStep(批62新增, 頂層欄位, active/command/passive共用)——"
+                "「該戰法每次發動後, 自身未來發動率永久降低X」的終身(不隨own_round重置)自我"
+                "遞減計數器, 讀取u.rateDecayCount/u.rate_decay_count(鍵=戰法物件本身, 值=本場"
+                "戰鬥累計成功發動次數), 見engine.js/sgz.py fight()主迴圈fire判定式(baseRate"
+                "消費點)。與批4 contestPre的rateDecayStep(掛在preAttackHook, 每own_round重置)"
+                "刻意不同: 後者服務的是「單回合內可能多次觸發」的反應式事件(角力), 本欄位服務"
+                "的是ACTIVE戰法本身「每own_round至多判定1次」的發動機率, 若比照contestPre"
+                "回合重置設計, 遞減值必在下次判定前已歸零、「降低X%」將是不可觀測的no-op——"
+                "同戰身先「該戰法每次發動後發動率降低10%,但自身速度提升10%→20%」首次落地。"
+                "「戰法自我遞減發動率無對應原語, 只能維持固定rate」這類措辭是rateDecayStep"
+                "落地前的舊近似說明, 落地後應改寫。",
+    "反擊機率受屬性影響": "counter效果e.rateScale/e.rateScaleDiv(批62新增)——counter的觸發"
+                "機率(prob)本身受屬性縮放, 對稱既有頂層t.rateScale/effects[]通用e.rateScale"
+                "(批59「機率閘門屬性縮放系統性修」6通道), 但counter是常駐存入u.counters+"
+                "hit()事後消費, 不經過那6條反應式eRate即時擲骰前置區塊, 過去是漏接的第7個"
+                "通道。比照block既有「準備階段鎖定」慣例: 施放/授予當下用施放者(caster)當時"
+                "屬性一次性算出縮放後的prob並存入counters條目, 見engine.js/sgz.py"
+                "k==\"counter\"分支/hit()消費端。同戰身先「17.5%→35%機率（受統率影響）...對"
+                "敵軍單體造成一次兵刃傷害」首次落地。",
+    "疊層滿層可重複消耗": "k:\"stackCounter\"+e.resetOnMax(批62新增)——「持有者對目標累積"
+                "純計數疊層(無伴隨數值效果), 滿層消耗並可歸零重新累積(可重複觸發)」, 對稱既有"
+                "k:\"stat\"+e.stackKey(exploitLayers, 批42)但拿掉「每層立即套用漸增數值"
+                "debuff」的部分, 且與傲睨王侯式exploitCapped「一次性封頂, 之後永遠不再觸發」"
+                "相反——e.resetOnMax:true時, 消耗onMaxStacks後歸零重新累積, 見engine.js/"
+                "sgz.py k==\"stackCounter\"分支。血刃爭鋒「普通攻擊之後對目標造成酣斗效果,"
+                "每回合最多觸發1次(此節流由既有hitFlags反應式派發預設機制天然滿足, 見"
+                "on_deal_effect_tacs), 若目標身上存在3次酣斗效果, 消耗全部酣斗效果額外提高"
+                "自身...普通攻擊傷害」首次落地。「無對應目標身上疊層消耗原語」這類措辭是"
+                "stackCounter落地前的舊近似說明, 落地後應改寫。",
+    "立即結算不清除狀態": "k:\"dotBurstNow\"(批62新增, effect欄位statusName選填)——把目標"
+                "u.dots中(每回合傷害×剩餘回合數)提前當下一次性扣血, dots陣列本身(含dur)"
+                "完全不動, 之後仍照常按原排程逐回合繼續扣血——與既有k:\"settle\"(猛毒/密計"
+                "誅逆疊層爆發, 結算後歸零清除)語意相反, 精確對應「不清除狀態」的明文要求。"
+                "見engine.js/sgz.py k==\"dotBurstNow\"分支。搭配既有e.ifCasterStackAtLeast"
+                "(批K既有原語, 讀取caster.stack.n作為觸發門檻)+e.rate/e.rateScale(施放次數"
+                "門檻+機率縮放, 皆全域既有欄位)。水淹七軍「第三次及之後施放時,有40%機率(受"
+                "武力影響)立即結算敵軍全體的水攻傷害(不清除狀態)」首次落地。「settle觸發判斷"
+                "無法讀取stack.n作為條件」這類措辭是ifCasterStackAtLeast+dotBurstNow組合"
+                "落地前的舊近似說明, 落地後應改寫。",
+    "施放次數觸發群體傷害": "eh.ifCasterStackAtLeast(批62新增, extraHits段級)——對稱"
+                "effects[]陣列既有e.ifCasterStackAtLeast(批K), 過去只接線在effects[]的通用"
+                "前置檢查段, extraHits(fireExtraHits/fire_extra_hits, 獨立派發路徑)未讀取此"
+                "欄位。搭配既有eh.ifTargetHas(group目標池過濾)+eh.n(命中人數上限)組合, 表達"
+                "「施放次數達門檻時, 對所有具名狀態符合的敵軍造成一次性群體傷害」, 見"
+                "engine.js/sgz.py fireExtraHits()/fire_extra_hits()。水淹七軍「第四次施放"
+                "後，對有水攻狀態的敵軍造成兵刃攻擊104%→208%」首次落地。「需要新增"
+                "ifCasterStack一類條件原語」這類措辭(當時僅涵蓋effects[]陣列, 未涵蓋"
+                "extraHits段)是本次擴充前的舊近似說明, 落地後應改寫。",
+    "敵軍主將行動前": "when.on:\"enemyLeaderAction\"(批62新增反應式事件, k:\"enemyLeaderStrike\""
+                "純資料容器)——「敵軍主將每回合行動前」時點, 與既有dealtDamage(施加者視角)/"
+                "attacked(受擊者視角)/activeFired(自身發動視角)/dealtHeal(施放治療視角)皆不"
+                "同錨點: 觸發時機不取決於「持有者自己」的任何動作, 而是取決於「持有者的敵方"
+                "隊伍主將」即將行動這一事件。掛在fight()主迴圈resolveEnemyLeaderAction()/"
+                "resolve_enemy_leader_action()呼叫端(每個單位own_round-before-action既有"
+                "掛點, 對稱resolvePendingShieldStrike/resolve_pending_shield_strike但檢查"
+                "主體相反), 見其docstring語意判讀(judgeCount「每回合最多判定3次」詮釋為3次"
+                "獨立擲骰/rateCompare「受雙方速度差影響」復用scaleCompareOf)。威武並昭首次"
+                "落地。「時點/最多次數判定/目標選取皆未建模」這類措辭是本原語落地前的舊近似"
+                "說明, 落地後應改寫。",
+    "速度較低敵軍": "ifStatCompare:{stat:\"speed\",op:\"gt\",vs:\"caster\"}(批I既有原語重新"
+                "應用, 非新欄位)——威武並昭「對敵軍速度低於自身的武將」選標, 復用既有"
+                "statCompareOk()/stat_compare_ok()的「參照方(caster) op 目標」比較方向"
+                "(op:\"gt\"即caster.speed>target.speed), 不需新增TARGETSEL_KEY.minSpeed"
+                "(那是「全體候選中最低」的絕對排名, 與本文「低於自身(相對比較)」語意不同,"
+                "TARGETSEL_KEY家族currently無此比較方向, 改用ifStatCompare精確表達)。「查"
+                "TARGETSEL_KEY有無minSpeed」這類措辭若聲稱「無任何選標原語可用」屬舊近似"
+                "說明, 落地後應改寫並指向ifStatCompare。",
 }
 
 # =============================================================================
@@ -2946,6 +3052,12 @@ CAPABILITY_INVENTORY_IGNORE = {
     # ifLeader/主將時那樣是常見措辭), 比照rigorous/huchen/capture等同類窄用欄位慣例列入
     # 忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
     "alwaysOn", "dynamicKind",
+    # 批62: selfSpeedIfLeader/selfSpeedVal/selfSpeedDur(威武並昭k:"enemyLeaderStrike"專屬,
+    # 見PER_KIND_FIELDS["enemyLeaderStrike"]已登記)——「若自身為主將,每次判定成功後提升自身
+    # X點速度,持續Y回合」單一戰法目前唯一使用案例的窄欄位組合, 沒有「戰法撰寫者可能誤稱引擎
+    # 不支援」的通用自然語言對照措辭(judgeCount/rateCompare已在「敵軍主將行動前」別名條目
+    # 內文提及, 不重複登記), 比照alwaysOn/dynamicKind等同類窄用欄位慣例列入忽略清單。
+    "selfSpeedIfLeader", "selfSpeedVal", "selfSpeedDur",
 }
 
 
@@ -3918,6 +4030,11 @@ R32_UNIVERSAL_TOP_FIELDS = {
 _ACPA_SHARED = {
     "cd", "rateLeader", "rateScale", "rateScaleDiv", "scaleDiv", "whenLeader",
     "ammo", "ammoReloadLeader", "sameSrcCoef", "rateScaleIfGender",
+    # 批62: rateDecayStep(頂層) —— 「該戰法每次發動後, 自身未來發動率永久降低X」的終身自我
+    # 遞減欄位(同戰身先), 消費於 fight() 主迴圈 fire 判定式(baseRate -= rateDecayStep×
+    # u.rateDecayCount, 見engine.js/sgz.py同名段落), active/command/passive三形狀共用同一段
+    # baseRate計算(不分type), 故比照既有rateScale同層級登記進_ACPA_SHARED。
+    "rateDecayStep",
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel", "hitsRepeat", "effectsPerHit"}
 PER_SHAPE_TOP_FIELDS = {

@@ -888,6 +888,20 @@
       // own_round週期內)已觸發次數。與hitFlags(Set, 只記「有沒有」)不同, 這裡要記「幾次」
       // (maxPerRound可能>1), 故用Map。見hit()內counters消費迴圈與decayDurations()重置。
       this.counterFireCount = new Map();
+      // 批62新原語: rateDecayStep族 —— 「該戰法每次發動後, 自身未來發動率永久降低X」的
+      // 終身(不隨回合重置)自我遞減計數器, 鍵=ACTIVE戰法物件本身(t0, 同counterFireCount
+      // 慣例用物件參考當鍵, 支援多戰法/多持有者各自獨立計數), 值=本場戰鬥累計成功發動次數。
+      // 同戰身先「該戰法每次發動後發動率降低10%，但自身速度提升10%→20%」——語意判讀(_note
+      // 詳細揭露於tactics_parsed.json): 「自身速度提升」段(effects[]的k:"stat")批26 B2已
+      // 確認「自身」=施放者本人、且為單次滿級flat值(非疊加), 與本欄位處理的「發動率降低」
+      // 段是並列的兩個獨立子句, 同一主詞(施放者自己), 故本欄位比照掛在施放者(caster/u)
+      // 身上, 而非隨機受益隊友。與批4 contestPre的contestCount刻意不同: contestCount「每
+      // 回合重置」是因其掛在「即將受到普攻」這種單回合內可能多次觸發的反應式事件上(角力);
+      // 而本欄位掛的是ACTIVE戰法本身的「本回合是否發動」判定, 全場每個own_round至多判定
+      // 1次, 若採回合重置設計, 遞減值在下一次判定前必已歸零, 「降低10%」將永遠是不可觀測
+      // 的no-op——故本欄位刻意設計為終身單調遞增、不隨own_round重置, 見fight()主迴圈
+      // fire判定式消費端(baseRate -= rateDecayStep×count)與fire成功後遞增點。
+      this.rateDecayCount = new Map();
       // 批31 A 修復: 過去只檢查 t.when.on 是否為真(truthy), 未限定具體事件值, onHit() 內部
       // 迴圈也只用 t0.when.on==="attacked" 排除普攻限定的不符情形, 對其餘任何 on 值(包含
       // 批27新增的"dealtDamage"/本批"activeFired")一概放行當成"damaged"處理——潛伏bug,
@@ -1023,6 +1037,15 @@
       // 事件式t.when)仍然排除, 避免與那些戰法級反應式清單(onDealTacs/onHealTacs等)重複收錄
       // 同一戰法。
       this.onDealHealEffectTacs = this.tactics.filter(t => !(t.when && t.when.on) && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "dealtHeal"));
+      // 批62新原語: on:"enemyLeaderAction" —— 「敵軍主將每回合行動前」反應式掛鉤(威武並昭),
+      // 與既有 onHitTacs(受擊視角)/onDealTacs(造成傷害視角)/activeFiredTacs(自身發動視角)/
+      // onDealHealEffectTacs(自身造成治療視角) 皆不同錨點: 這裡的觸發時點不取決於「持有者
+      // 自己」的任何動作, 而是取決於「持有者的敵方隊伍主將」即將行動這一事件, 見fight()主
+      // 迴圈resolveEnemyLeaderAction()呼叫端(掛在每個單位own_round-before-action既有掛點,
+      // 對稱resolvePendingShieldStrike, 但檢查主體從「u自己」換成「u的敵方持有者」, 詳見該
+      // 函式docstring)。收集「戰法本身無t.when(不走戰法級整段反應式), 但至少一個效果帶
+      // e.when.on==="enemyLeaderAction"」的戰法, 供resolveEnemyLeaderAction()逐一結算。
+      this.enemyLeaderActionEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "enemyLeaderAction"));
       // 批52h: on:"controlled" —— 友軍被施加控制時反彈(機鑑先識)
       this.onCtrlEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "controlled"));
       // 禁近似令-批L: on:"dmgThreshold"(自身累計受傷達門檻)/on:"ctrlImmune"(自身免疫控制事件)
@@ -1900,6 +1923,56 @@
     if (TRACE) lg(`　▸ ${u.nm} 護盾仍存在，〔${rec.nameZh || "?"}〕觸發延遲反擊`);
     for (const v of dests) hit(u, v, rec.coef, rec.kind, false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal);
   }
+  // 批62新原語: resolveEnemyLeaderAction(u, alliesOfU, enemiesOfU) —— 威武並昭「敵軍主將
+  // 每回合行動前，自身有33%概率（受雙方速度差影響）對敵軍速度低於自身的武將發動1次普通攻擊
+  // （每回合最多判定3次）；若自身為主將，每次判定成功後提升自身9點速度（受雙方速度差影響，
+  // 可疊加）」完整反應式落地。與resolvePendingShieldStrike()同一own_round-before-action掛點
+  // (見fight()主迴圈呼叫序), 但檢查主體相反: 後者是「u自己」的pending記錄, 本函式是「u的
+  // 敵方隊伍」是否有人持有本效果——u是即將行動的單位, 只在u恰為其隊伍主將
+  // (alliesOfU[0]===u)時才是「敵軍主將即將行動」這個事件本身, 此時掃描enemiesOfU(u的敵方
+  // 隊伍, 即持有者holder所在的那一隊)裡是否有人掛enemyLeaderActionEffectTacs, 逐一結算。
+  //
+  // 語意判讀(_note詳細揭露於tactics_parsed.json「威武並昭」, 此處只重述技術要點, 供工程覆核):
+  // 1) 「每回合最多判定3次」: 敵軍主將每回合只行動1次(本引擎own_round逐單位遞增, 不會同回合
+  //    多次行動), 若解讀成「3個不同判定時機」會與「行動前」單一時點矛盾。改採「同一個行動前
+  //    時點上, 連續做e.judgeCount(預設3)次各自獨立的33%擲骰, 各自獨立選標」的詮釋——對稱
+  //    「最多」二字(找不到合格目標池時提前跳出, 未必真的擲滿3次)。
+  // 2) 「對敵軍速度低於自身的武將」: 每次判定各自從當下「速度低於holder」的候選池(alliesOfU
+  //    全體)重新隨機挑一位, 非固定鎖定同一目標——原文未明示是否鎖定, 採每次判定各自獨立選標
+  //    (與「各自獨立判定」的精神一致)。
+  // 3) 「受雙方速度差影響」: 復用既有scaleCompareOf(施放者vs本次選定目標的速度差值代入縮放
+  //    曲線, 批I新增), 同時套用在33%基礎機率與主將速度+9點兩處(原文兩處皆標此修飾語)。
+  // 4) 「每次判定成功後提升自身9點速度…可疊加」: pushStatAdd 不傳 src(對稱既有「src為假值時
+  //    略過去重, 每次呼叫皆新增獨立實例」慣例, 見 Unit.pushStatAdd), 達成真正無上限疊加,
+  //    而非同src刷新覆蓋。
+  function resolveEnemyLeaderAction(u, alliesOfU, enemiesOfU) {
+    if (!u.alive || alliesOfU[0] !== u) return;   // 只在u是自己隊伍主將時才是「敵軍主將行動前」事件本身
+    for (const holder of enemiesOfU) {
+      if (!holder.alive) continue;
+      for (const t of holder.enemyLeaderActionEffectTacs) {
+        for (const e of t.effects) {
+          if (!e.when || e.when.on !== "enemyLeaderAction") continue;
+          const judgeCount = e.judgeCount ?? 3;
+          for (let i = 0; i < judgeCount && holder.alive; i++) {
+            const pool = alliesOfU.filter(x => x.alive && x.eff("speed") < holder.eff("speed"));
+            if (!pool.length) continue;   // 本次判定找不到合格目標: 不擲骰, 不佔用計數(對稱既有「未中不留痕跡」慣例)
+            const v = pool[Math.floor(rnd() * pool.length)];
+            const sc = e.rateCompare ? scaleCompareOf(holder, v, e.rateCompare) : 1;
+            const rate = Math.max(0, Math.min(1, (e.rate ?? 0.33) * sc));
+            if (rnd() >= rate) continue;
+            hit(holder, v, e.coef ?? 1, e.kind || t.kind || "phys", false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal);
+            if (TRACE) lg(`　▸ ${holder.nm}〔${t.nameZh}〕敵軍主將行動前判定成功(第${i + 1}次, 機率${(rate * 100).toFixed(1)}%) → 追加普攻 ${v.nm}`);
+            if (e.selfSpeedIfLeader && enemiesOfU[0] === holder) {
+              const spdBase = e.selfSpeedVal ?? 9;
+              const spd = e.rateCompare ? spdBase * sc : spdBase;
+              holder.pushStatAdd("speed", spd, e.selfSpeedDur ?? 99, undefined);
+              if (TRACE) lg(`　▸ ${holder.nm} 主將身分, 判定成功速度+${spd.toFixed(1)}(可疊加)`);
+            }
+          }
+        }
+      }
+    }
+  }
   function targetHas(u, type) {
     if (!u) return false;
     // 批I(禁近似令-scale/比較族): type 可為陣列 —— OR語意, 只要命中其中任一單一type即算
@@ -2533,6 +2606,15 @@
       // 批52续: eh.when 回合窗口。時序徹底一致化批: 改用u(持有者)自己ownRound, 取代全局CUR_R
       // (單一持有者自參照進程, 非團隊廣播)。
       if (eh.when && !roundOk({ when: eh.when }, u.ownRound)) continue;
+      // 批62: eh.ifCasterStackAtLeast —— extraHits段級對稱 applyEffects() 的
+      // e.ifCasterStackAtLeast(批K既有原語, 見其詳細註解), 過去只接線在effects[]陣列的
+      // 通用前置檢查段, extraHits段(fireExtraHits, 獨立於applyEffects的另一條派發路徑)完全
+      // 未讀取此欄位。水淹七軍「第四次施放後,對有水攻狀態的敵軍造成兵刃攻擊」需要extraHits
+      // 段(group目標+ifTargetHas過濾水攻狀態, 見下方既有ifTargetHas支援)搭配「施放次數
+      // (u.stack.n)達門檻才觸發」的條件閘門, effects[]陣列無法表達「一次性群體傷害(非dot)
+      // 命中所有具名狀態符合的敵軍」這種語意(需要n>1的group選標+ifTargetHas pool過濾組合,
+      // 只有extraHits有此能力, 見下方dests解析), 故本欄位補齊此通道而非另建新k。
+      if (eh.ifCasterStackAtLeast != null && !(u.stack && u.stack.n >= eh.ifCasterStackAtLeast)) continue;
       // 批44 A: eh.ifLeaderIs —— extraHits 段級「隊伍主將(allies[0])的武將名須匹配指定值」
       // 條件閘門, 對稱 applyEffects() 的 e.ifLeaderIs(見其詳細註解)。用於白毦兵等「若XX統領,
       // 主段傷害更高」家族的 base(頂層coef, 無條件)+top-up(extraHits段, sameTarget+
@@ -4406,6 +4488,42 @@
             caster.exploitGlobal.set(e, g);
           }
         }
+        // 批62新原語: stackCounter —— 「持有者對目標累積純計數疊層(無伴隨數值效果), 滿層
+        // 消耗(可選歸零重新累積)並觸發onMaxStacks」, 血刃爭鋒「酣斗」首次落地。與既有
+        // k==="stat"+e.stackKey(exploitLayers, 批42)的差異: 那族每疊1層都立即對目標套用
+        // 漸增的stat mult/add數值效果(傲睨王侯「該目標降3%可疊」), 而「酣斗」本身疊層時
+        // 不對目標產生任何屬性/傷害效果, 純粹是「集滿3層」的計數門檻——若強行沿用k=="stat"
+        // 分支(e.perStack:0的零效果stat mod), 每層仍會憑空push一筆毫無意義的stat mod(語意
+        // 不乾淨), 故獨立新k, 只做計數+onMaxStacks觸發, 不寫入任何mods/adds/statAdds。
+        // 共用同一個 u.exploitLayers Map儲存(鍵=效果物件本身, 與k=="stat"+stackKey/
+        // k=="amp"+stackKey/k=="critUp"+stackKey等既有per-target疊層家族天然不互相干擾,
+        // 不同k各自的效果物件是不同的鍵), 但完全獨立分支(不觸碰既有k=="stat"+stackKey程式碼,
+        // 零回歸風險)。
+        //
+        // e.resetOnMax(選填, truthy) —— 滿層觸發onMaxStacks後, 是否歸零重新累積(可重複觸發)。
+        // 與既有exploitCapped「一次性封頂, 之後永遠不再觸發」(傲睨王侯語意)相反: 血刃爭鋒
+        // 「消耗全部酣斗效果」明確是消耗動作(疊滿3層→清空→可從0重新疊起), 「額外提升效果不可
+        // 疊加」指的是後續onMaxStacks授予的自身增傷buff本身不逐次累加(靠onMaxStacks子效果
+        // 沿用既有pushAdd同src「刷新覆蓋」慣例天然滿足, 非本欄位職責), 不是「疊層計數只能
+        // 觸發一次」。省略e.resetOnMax時維持既有exploitCapped一次性封頂語意(向後相容, 供未來
+        // 若有其餘戰法需要「純計數無數值效果+一次性capstone」組合可沿用)。
+        else if (k === "stackCounter") {
+          if (!u.exploitLayers) u.exploitLayers = new Map();
+          const already = u.exploitLayers.get(e) || 0;
+          const maxN = e.maxStacks ?? 99;
+          if (!e.resetOnMax && u.exploitCapped && u.exploitCapped.has(e)) continue;  // 一次性封頂語意(向後相容exploitCapped慣例): 已觸發過就不再累積/不再重複觸發
+          const layers = Math.min(maxN, already + 1);
+          u.exploitLayers.set(e, layers);
+          if (TRACE) lg(`　▸ ${u.nm} 累積〔${effectSrcName(t, e) || t.nameZh || "?"}〕層數 第${layers}層`);
+          if (layers >= maxN) {
+            if (TRACE) lg(`　▸ ${u.nm} 疊層已滿(${layers}/${maxN})，觸發消耗效果`);
+            if (e.onMaxStacks) {
+              for (const sub of e.onMaxStacks) applyEffects(caster, null, { effects: [sub], kind: t.kind || "phys", nameZh: t.nameZh }, allies, enemies, { reactive: true, evtTarget: u });
+            }
+            if (e.resetOnMax) u.exploitLayers.set(e, 0);
+            else { if (!u.exploitCapped) u.exploitCapped = new Set(); u.exploitCapped.add(e); }
+          }
+        }
         else if (k === "stat") {
           const ms = e.maxStack; const statField = resolveStatField(u, e.stat);
           // 禁近似令-批K: e.addPerBuffType({types,per}) —— rate_self_dynamic族的stat版本
@@ -4501,6 +4619,29 @@
           // 遊戲式戰報批: DoT施加瞬間過去無TRACE(見上方dotSettle()逐回合掉血的對應補充), 用
           // effectSrcName(既有函式, 供未來戰報「執行來自X的狀態」的來源顯示名)組訊息。
           if (TRACE) lg(`　▸ ${u.nm} 陷入【${dotStatusName || "持續傷害"}】狀態（來源:${effectSrcName(t, e) || "?"}，每回合${Math.round(dotEntry[0])}，持續${e.dur}回合）`, { etype: "status", status: dotStatusName || null, src: effectSrcName(t, e) || null });
+        }
+        // 批62新原語: dotBurstNow —— 「立即結算(剩餘回合×每回合傷害一次打出), 不清除狀態」
+        // (水淹七軍「第三次及之後施放時,有40%機率(受武力影響)立即結算敵軍全體的水攻傷害(不
+        // 清除狀態)」)。與既有k=="settle"(猛毒/密計誅逆疊層爆發, 結算後u.settle=null清除)
+        // 語意相反——這裡是「把DoT剩餘總傷害提前支付一次, 但DoT本身完全不受影響, 之後仍照常
+        // 按原排程逐回合繼續扣血」, 等同一次性額外bonus傷害(而非「兌現後歸零」的結算), 精確
+        // 對應原文「不清除狀態」的明文要求。e.statusName(選填)——只結算u.dots中具名狀態符合
+        // 此名稱者(dots[3], 見dot k-type施加處dotStatusName), 省略時結算該目標身上全部dot。
+        // 讀u.dots既有[damage,dur,undispellable,statusName,dotKey]結構(每格皆已是k=="dot"
+        // 分支push階段用caster當下屬性算定的快照數字, 見dotSettle()逐回合只重播dots[0]的既有
+        // 慣例), 不新增任何欄位, 只是把「dots[0]×dots[1]」(每回合傷害×剩餘回合數=尚未結算的
+        // 總傷害)提前當下一次性扣血, dots陣列本身(含dur)完全不動, 之後dotSettle()/
+        // decayDurations()仍按原節奏繼續運作。
+        else if (k === "dotBurstNow") {
+          let burst = 0;
+          for (const d of u.dots) {
+            if (e.statusName && d[3] !== e.statusName) continue;
+            const amt = d[0] * d[1];
+            if (amt <= 0) continue;
+            u.troop -= amt; u.wounded += amt * woundedRate(CUR_R); fireSelfReactive(u, "dmgThreshold", bumpDmgAccum(u, amt));
+            burst += amt;
+          }
+          if (TRACE && burst > 0) lg(`　▸ ${u.nm}【${e.statusName || "持續傷害"}】狀態提前結算(剩餘回合傷害一次打出,狀態不清除) -${Math.round(burst)}`, { etype: "dot", status: e.statusName || null });
         }
         else if (k === "extra") u.pushAdd("extra", e.val, e.dur, src);
         // 禁近似令-批K: splash(splash_aoe_primitive族) —— 「普攻命中目標時, 濺射傷害給目標
@@ -4612,8 +4753,17 @@
             // 一筆(不無限疊加), 不同來源(不同戰法/兵書/裝備各自的counter效果, e 物件參考
             // 天然不同)各自獨立新增一筆、全部並存, hit() 逐筆結算(見其對應段落)。srcName/
             // statusName 供未來戰報「執行來自【X】的【反擊】」顯示用。
+            // 批62: e.rateScale/e.rateScaleDiv —— counter 的觸發機率(prob)本身受屬性影響縮放
+            // (同戰身先「17.5%→35%機率（受統率影響）...反擊」), 過去 counter 只讀 e.prob/e.rate
+            // 的裸值, 無任何縮放通道(對稱批59「機率閘門屬性縮放系統性修」6通道之外的第7個殘留
+            // 缺口, 該批未涵蓋counter是因為counter是upsertNamedStatus常駐儲存+hit()事後消費,
+            // 不像其餘6通道走反應式eRate即時擲骰前置區塊)。比照block既有「準備階段鎖定」慣例:
+            // 於施放/授予當下用施放者(caster)當時的屬性一次性算出縮放後的prob並存入counters
+            // 條目, 之後hit()消費時直接讀這個已算定的prob(不隨戰鬥中屬性浮動重算), 對無
+            // e.rateScale的既有全庫counter資料(下方 ?? 1 fallback)零回歸。
+            const counterProb = (e.prob ?? e.rate ?? 1) * (e.rateScale ? rateScaleOf(caster, e.rateScale, e.rateScaleDiv) : 1);
             upsertNamedStatus(u.counters, ["反擊", e], {
-              coef: e.coef ?? e.val ?? 1, kind: e.kind || "phys", prob: e.prob ?? e.rate ?? 1, dur: e.dur ?? 99,
+              coef: e.coef ?? e.val ?? 1, kind: e.kind || "phys", prob: Math.max(0, Math.min(1, counterProb)), dur: e.dur ?? 99,
               normalOnly: !!e.normalOnly, statusName: "反擊", srcName: effectSrcName(t, e),
               // 行為稽核修復(批M): dynamicKind —— 見hit()消費端註解(溯江搖櫓「對應類型的傷害」)
               dynamicKind: !!e.dynamicKind,
@@ -5498,6 +5648,12 @@
         // 無雙CO批5: ifShieldSurvives延遲結算, 對稱settleTick掛點(u自己行動前), 見該函式docstring
         resolvePendingShieldStrike(u, foesOf(u));
         if (!u.alive) continue;  // 理論上此擊不會反彈致caster死亡(hit()只傷敵方), 比照既有慣例保留覆核
+        // 批62: 威武並昭「敵軍主將行動前」時點——u即將行動, 若u是自己隊伍主將, 檢查u的敵方
+        // 隊伍是否有人持有本效果並結算(對稱resolvePendingShieldStrike同一掛點, 見其函式定義
+        // 詳細docstring)。此追加普攻可能擊殺u本人(u若恰好是速度較低的一方), 故其後同樣需要
+        // alive覆核, 死亡不行動(與DoT/settle致死同語意)。
+        resolveEnemyLeaderAction(u, alliesOf(u), foesOf(u));
+        if (!u.alive) continue;
         if (u.stun || u.captured) {
           if (TRACE) lg(`【${u.side}】${u.nm} 被控制(${u.captured ? "捕獲" : "震懾"})，無法行動`);
           u.decayDurations();  // 雖跳過行動, 持續仍需遞減(否則震懾永不解除)
@@ -5528,6 +5684,11 @@
           if (isLeader && t0.rateLeader != null) baseRate = t0.rateLeader;
           // 批52i: rateScale 頂層發動率受屬性縮放
           if (t0.rateScale) baseRate = Math.min(1, baseRate * rateScaleOf(u, t0.rateScale, t0.scaleDiv));
+          // 批62新原語: t0.rateDecayStep —— 「該戰法每次發動後, 自身未來發動率永久降低X」
+          // (同戰身先「該戰法每次發動後發動率降低10%」), 讀取u.rateDecayCount(見Unit建構式
+          // 詳細docstring, 終身單調遞增、不隨own_round重置)算出本次動態baseRate, 地板0(對稱
+          // contestPre既有「地板0」慣例)。命中後的遞增見下方fire成功分支。
+          if (t0.rateDecayStep) baseRate = Math.max(0, baseRate - t0.rateDecayStep * (u.rateDecayCount.get(t0) || 0));
           // 批52续: when + whenLeader(主將專屬額外回合)
           // 禁近似令-批K: firedViaLeaderWindow(leader_dual_base_coef族) —— 記錄本次fire是
           // 「透過whenLeader額外開放的回合視窗」通過, 而非base t.when本身通過, 供下方
@@ -5575,6 +5736,9 @@
             // 不補償會讓 cd=1 完全失效(下個行動輪立即可再發), 故此欄位維持既有 +1 寫法, 不在
             // 本次移除範圍內(已標記待user確認, 見交接文件時序重構節)。
             if (t0.cd && t0.nameZh) u.tacCd[t0.nameZh] = (t0.cd | 0) + 1;
+            // 批62: t0.rateDecayStep 命中後遞增終身計數(見上方baseRate消費點/Unit建構式
+            // rateDecayCount詳細docstring), 使下次判定的baseRate進一步降低。
+            if (t0.rateDecayStep) u.rateDecayCount.set(t0, (u.rateDecayCount.get(t0) || 0) + 1);
             // 批26 B2: stack.stackPer=="cast" —— 本戰法本次成功發動(fire), 若 u 身上已有
             // stackPer=="cast" 的疊層狀態則遞增1層(見 applyStackCast() 定義)。與round模式
             // (上方主迴圈逐回合遞增)互斥判斷, 不會重複遞增。
@@ -5801,7 +5965,8 @@
     resolveDur, selfAllyRankOk, doNormalAttack,
     fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf, rateScaleOf,
     rollShieldCtrlImmune, resolvePendingShieldStrike,
-    rollNextCtrlImmune, rollCtrlImmuneGate, rollAutoUndispel, applyTeamSplit, dealtHealFor, setFightCtxForTest };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
+    rollNextCtrlImmune, rollCtrlImmuneGate, rollAutoUndispel, applyTeamSplit, dealtHealFor, setFightCtxForTest,
+    resolveEnemyLeaderAction, scaleCompareOf };  // 批62: resolveEnemyLeaderAction供測試腳本直接驗證威武並昭「敵軍主將行動前」時點+3次獨立判定統計+minSpeed(ifStatCompare)選標(同sgz.py resolve_enemy_leader_action直接測); scaleCompareOf(批I既有函式, 過去未匯出)本批一併補上供parity腳本直接呼叫同一條「雙方屬性差值縮放」公式比對  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

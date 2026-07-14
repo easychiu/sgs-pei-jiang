@@ -1120,6 +1120,16 @@ class Unit:
         # 週期內)已觸發次數。與hit_flags(set, 只記「有沒有」)不同, 這裡要記「幾次」
         # (maxPerRound可能>1), 故用dict。見hit()內counters消費迴圈與decay_durations()重置。
         self.counter_fire_count = {}
+        # 批62新原語: rate_decay_step族(對稱engine.js rateDecayCount, 見其詳細docstring) ——
+        # 「該戰法每次發動後, 自身未來發動率永久降低X」的終身(不隨own_round重置)自我遞減
+        # 計數器, 鍵=id(ACTIVE戰法物件本身), 值=本場戰鬥累計成功發動次數。同戰身先「該戰法
+        # 每次發動後發動率降低10%，但自身速度提升10%→20%」——與批4 contest_count刻意不同:
+        # contest_count「每回合重置」是因其掛在「即將受到普攻」這種單回合內可能多次觸發的
+        # 反應式事件上(角力); 本欄位掛的是ACTIVE戰法本身的「本回合是否發動」判定, 全場每個
+        # own_round至多判定1次, 若採回合重置設計, 遞減值在下一次判定前必已歸零, 「降低10%」
+        # 將永遠是不可觀測的no-op——故刻意終身單調遞增、不隨own_round重置, 見fight()主迴圈
+        # fire判定式消費端。
+        self.rate_decay_count = {}
         # 批31 A 修復: 過去 on_hit_tacs 只檢查 t.when.on 是否為真(truthy), 沒有限定具體事件值,
         # on_hit() 內部迴圈(見下方)也只用 t0["when"]["on"]=="attacked" 排除普攻限定的不符情形,
         # 對其餘任何 on 值(包含批27新增的"dealtDamage"/本批"activeFired")一概放行當成
@@ -1270,6 +1280,14 @@ class Unit:
         self.on_deal_heal_effect_tacs = [t for t in self.tactics
                                         if not (t.get("when") and t["when"].get("on")) and t["type"] in ("passive", "command", "active")
                                         and any((e.get("when") or {}).get("on") == "dealtHeal" for e in t.get("effects", []))]
+        # 批62新原語: on:"enemyLeaderAction" —— 「敵軍主將每回合行動前」反應式掛鉤(威武並昭),
+        # 對稱engine.js同名precompute filter(見其詳細docstring)。觸發時點取決於「持有者的
+        # 敵方隊伍主將」即將行動這一事件, 掛在fight()主迴圈resolve_enemy_leader_action()
+        # 呼叫端(每個單位own_round-before-action既有掛點, 對稱resolve_pending_shield_strike,
+        # 但檢查主體從「u自己」換成「u的敵方持有者」)。
+        self.enemy_leader_action_effect_tacs = [t for t in self.tactics
+                                                if not t.get("when") and t["type"] in ("passive", "command", "active")
+                                                and any((e.get("when") or {}).get("on") == "enemyLeaderAction" for e in t.get("effects", []))]
         # 批52h: on:"controlled" —— 友軍被施加控制(震懾/計窮/繳械/混亂)時反彈(機鑑先識)
         self.on_ctrl_effect_tacs = [t for t in self.tactics
                                     if not t.get("when") and t["type"] in ("passive", "command", "active")
@@ -2246,6 +2264,59 @@ def resolve_pending_shield_strike(u, enemies):
         hit(u, v, rec["coef"], rec["kind"], False, _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
 
 
+def resolve_enemy_leader_action(u, allies_of_u, enemies_of_u):
+    """批62新原語: 威武並昭「敵軍主將每回合行動前，自身有33%概率（受雙方速度差影響）對敵軍
+    速度低於自身的武將發動1次普通攻擊（每回合最多判定3次）；若自身為主將，每次判定成功後
+    提升自身9點速度（受雙方速度差影響，可疊加）」完整反應式落地。對稱engine.js
+    resolveEnemyLeaderAction()同名函式(見其詳細docstring), 與resolve_pending_shield_strike()
+    同一own_round-before-action掛點(見fight()主迴圈呼叫序), 但檢查主體相反: 後者是「u自己」
+    的pending記錄, 本函式是「u的敵方隊伍」是否有人持有本效果——u是即將行動的單位, 只在u恰
+    為其隊伍主將(allies_of_u[0] is u)時才是「敵軍主將即將行動」這個事件本身, 此時掃描
+    enemies_of_u(u的敵方隊伍, 即持有者holder所在的那一隊)裡是否有人掛
+    enemy_leader_action_effect_tacs, 逐一結算。
+
+    語意判讀(_note詳細揭露於tactics_parsed.json「威武並昭」, 此處只重述技術要點, 供工程覆核):
+    1) 「每回合最多判定3次」: 敵軍主將每回合只行動1次(本引擎own_round逐單位遞增, 不會同回合
+       多次行動), 若解讀成「3個不同判定時機」會與「行動前」單一時點矛盾。改採「同一個行動前
+       時點上, 連續做e["judgeCount"](預設3)次各自獨立的33%擲骰, 各自獨立選標」的詮釋——對稱
+       「最多」二字(找不到合格目標池時提前跳出, 未必真的擲滿3次)。
+    2) 「對敵軍速度低於自身的武將」: 每次判定各自從當下「速度低於holder」的候選池
+       (allies_of_u全體)重新隨機挑一位, 非固定鎖定同一目標。
+    3) 「受雙方速度差影響」: 復用既有scale_compare_of(施放者vs本次選定目標的速度差值代入
+       縮放曲線), 同時套用在33%基礎機率與主將速度+9點兩處(原文兩處皆標此修飾語)。
+    4) 「每次判定成功後提升自身9點速度…可疊加」: push_stat_add 不傳 src(對稱既有「src為假值
+       時略過去重, 每次呼叫皆新增獨立實例」慣例), 達成真正無上限疊加, 而非同src刷新覆蓋。
+    """
+    if not u.alive or allies_of_u[0] is not u:
+        return
+    for holder in enemies_of_u:
+        if not holder.alive:
+            continue
+        for t in holder.enemy_leader_action_effect_tacs:
+            for e in t.get("effects", []):
+                ew = e.get("when") or {}
+                if ew.get("on") != "enemyLeaderAction":
+                    continue
+                judge_count = e.get("judgeCount", 3)
+                i = 0
+                while i < judge_count and holder.alive:
+                    pool = [x for x in allies_of_u if x.alive and x.eff("speed") < holder.eff("speed")]
+                    if not pool:
+                        i += 1
+                        continue  # 本次判定找不到合格目標: 不擲骰, 不佔用計數(對稱既有「未中不留痕跡」慣例)
+                    v = random.choice(pool)
+                    sc = scale_compare_of(holder, v, e["rateCompare"]) if e.get("rateCompare") else 1.0
+                    rate = max(0.0, min(1.0, e.get("rate", 0.33) * sc))
+                    if random.random() < rate:
+                        hit(holder, v, e.get("coef", 1.0), e.get("kind") or t.get("kind", "phys"), False,
+                            _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
+                        if e.get("selfSpeedIfLeader") and enemies_of_u[0] is holder:
+                            spd_base = e.get("selfSpeedVal", 9)
+                            spd = spd_base * sc if e.get("rateCompare") else spd_base
+                            holder.push_stat_add("speed", spd, e.get("selfSpeedDur", 99), None)
+                    i += 1
+
+
 def target_has(u, ctype):
     """批16: ifTargetHas —— 效果/extraHits 段條件: 只對「已有該狀態」的目標生效/結算。
     dot: dots 陣列非空(=正在持續掉血); 控制類(stun/silence/disarm/chaos/insight): 對應欄位>0。
@@ -2896,6 +2967,16 @@ def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
         # 批52续: eh.when 回合窗口(如燕人咆哮主將第6回合)。時序一致化本批: 改用u(持有者/
         # 施放者)自己的own_round —— 此為單一持有者自參照進程(B2), 非團隊廣播, 取代全局CUR_ROUND。
         if eh.get("when") and not round_ok({"when": eh["when"]}, u.own_round):
+            continue
+        # 批62: eh["ifCasterStackAtLeast"] —— extraHits段級對稱 apply_effects() 的
+        # e["ifCasterStackAtLeast"](批K既有原語), 過去只接線在effects[]陣列的通用前置檢查段,
+        # extraHits段(fire_extra_hits, 獨立於apply_effects的另一條派發路徑)完全未讀取此欄位。
+        # 水淹七軍「第四次施放後,對有水攻狀態的敵軍造成兵刃攻擊」需要extraHits段(group目標+
+        # ifTargetHas過濾水攻狀態, 見下方既有ifTargetHas支援)搭配「施放次數(u.stack["n"])達
+        # 門檻才觸發」的條件閘門, effects[]陣列無法表達「一次性群體傷害(非dot)命中所有具名
+        # 狀態符合的敵軍」這種語意(需要n>1的group選標+ifTargetHas pool過濾組合, 只有extraHits
+        # 有此能力), 故本欄位補齊此通道而非另建新k。
+        if eh.get("ifCasterStackAtLeast") is not None and not (u.stack and u.stack["n"] >= eh["ifCasterStackAtLeast"]):
             continue
         # 批44 A: eh["ifLeaderIs"] —— 對稱 engine.js 同名分支(見其詳細註解)。extraHits 段級
         # 「隊伍主將(allies_of(u)[0])的武將名須匹配指定值」條件閘門, 用於白毦兵等「若XX統領,
@@ -5010,6 +5091,70 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                             for sub in e["globalEffects"]:
                                 apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys")}, allies, enemies, reactive=True)
                     caster.exploit_global[ekey] = g
+            elif k == "stackCounter":
+                # 批62新原語: stackCounter —— 對稱engine.js同名分支(見其詳細docstring)。
+                # 「持有者對目標累積純計數疊層(無伴隨數值效果), 滿層消耗(可選歸零重新累積)
+                # 並觸發onMaxStacks」, 血刃爭鋒「酣斗」首次落地。與既有k=="stat"+e["stackKey"]
+                # (exploit_layers, 批42)的差異: 那族每疊1層都立即對目標套用漸增的stat mult/
+                # add數值效果(傲睨王侯「該目標降3%可疊」), 而「酣斗」本身疊層時不對目標產生
+                # 任何屬性/傷害效果, 純粹是「集滿3層」的計數門檻——若強行沿用k=="stat"分支
+                # (perStack:0的零效果stat mod), 每層仍會憑空append一筆毫無意義的stat mod
+                # (語意不乾淨), 故獨立新k, 只做計數+onMaxStacks觸發, 不寫入任何mods/adds/
+                # stat_adds。共用同一個 u.exploit_layers dict儲存(鍵=id(效果物件), 與
+                # k=="stat"+stackKey/k=="amp"+stackKey/k=="critUp"+stackKey等既有per-target
+                # 疊層家族天然不互相干擾), 但完全獨立分支(不觸碰既有k=="stat"+stackKey程式碼,
+                # 零回歸風險)。
+                #
+                # e["resetOnMax"](選填, truthy) —— 滿層觸發onMaxStacks後, 是否歸零重新累積
+                # (可重複觸發)。與既有exploit_capped「一次性封頂, 之後永遠不再觸發」(傲睨王侯
+                # 語意)相反: 血刃爭鋒「消耗全部酣斗效果」明確是消耗動作(疊滿3層→清空→可從0
+                # 重新疊起), 「額外提升效果不可疊加」指的是後續onMaxStacks授予的自身增傷buff
+                # 本身不逐次累加(靠onMaxStacks子效果沿用既有push_add同src「刷新覆蓋」慣例天然
+                # 滿足, 非本欄位職責), 不是「疊層計數只能觸發一次」。省略e["resetOnMax"]時維持
+                # 既有exploit_capped一次性封頂語意(向後相容)。
+                if u.exploit_layers is None:
+                    u.exploit_layers = {}
+                ekey = id(e)
+                if not e.get("resetOnMax") and u.exploit_capped and ekey in u.exploit_capped:
+                    continue  # 一次性封頂語意(向後相容exploit_capped慣例): 已觸發過就不再累積/不再重複觸發
+                already = u.exploit_layers.get(ekey, 0)
+                max_n = e.get("maxStacks", 99)
+                layers = min(max_n, already + 1)
+                u.exploit_layers[ekey] = layers
+                if layers >= max_n:
+                    if e.get("onMaxStacks"):
+                        for sub in e["onMaxStacks"]:
+                            apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")}, allies, enemies, reactive=True, evt_target=u)
+                    if e.get("resetOnMax"):
+                        u.exploit_layers[ekey] = 0
+                    else:
+                        if u.exploit_capped is None:
+                            u.exploit_capped = set()
+                        u.exploit_capped.add(ekey)
+            elif k == "dotBurstNow":
+                # 批62新原語: dotBurstNow —— 對稱engine.js同名分支(見其詳細docstring)。
+                # 「立即結算(剩餘回合×每回合傷害一次打出), 不清除狀態」(水淹七軍「第三次及
+                # 之後施放時,有40%機率(受武力影響)立即結算敵軍全體的水攻傷害(不清除狀態)」)。
+                # 與既有k=="settle"(猛毒/密計誅逆疊層爆發, 結算後u.settle=None清除)語意相反
+                # ——這裡是「把DoT剩餘總傷害提前支付一次, 但DoT本身完全不受影響, 之後仍照常
+                # 按原排程逐回合繼續扣血」, 等同一次性額外bonus傷害(而非「兌現後歸零」的結算),
+                # 精確對應原文「不清除狀態」的明文要求。e["statusName"](選填)——只結算
+                # u.dots中具名狀態符合此名稱者(dots[3], 見dot k-type施加處_dot_status_name),
+                # 省略時結算該目標身上全部dot。讀u.dots既有
+                # [damage,dur,undispellable,statusName,dotKey]結構(每格皆已是k=="dot"分支
+                # push階段用caster當下屬性算定的快照數字), 只是把「dots[0]×dots[1]」(每回合
+                # 傷害×剩餘回合數=尚未結算的總傷害)提前當下一次性扣血, dots陣列本身(含dur)
+                # 完全不動, 之後dot_settle()/decay_durations()仍按原節奏繼續運作。
+                _status_filter = e.get("statusName")
+                for _d in u.dots:
+                    if _status_filter and (len(_d) <= 3 or _d[3] != _status_filter):
+                        continue
+                    _burst_amt = _d[0] * _d[1]
+                    if _burst_amt <= 0:
+                        continue
+                    u.troop -= _burst_amt
+                    u.wounded += _burst_amt * wounded_rate(CUR_ROUND)
+                    fire_self_reactive(u, "dmgThreshold", bump_dmg_accum(u, _burst_amt))
             elif k == "stat":                         # 裝備平加(add)與乘算(mult)擇一; add 為戰報所示「裝備獨立平加階段」
                 ms = e.get("maxStack")
                 # 批I: e["stat"]=="maxStat" —— 動態解析為u當下四維最高一項的欄位名(形一陣
@@ -5234,10 +5379,18 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # 戰法/兵書/裝備各自的counter效果, id(e)天然不同)各自獨立新增一筆、全部
                     # 並存, hit() 逐筆結算(見其對應段落)。src_name/status_name 供未來戰報
                     # 「執行來自【X】的【反擊】」顯示用。
+                    # 批62: e["rateScale"]/e["rateScaleDiv"] —— counter 的觸發機率(prob)本身
+                    # 受屬性影響縮放(同戰身先「17.5%→35%機率（受統率影響）...反擊」), 對稱
+                    # engine.js同名分支。比照block既有「準備階段鎖定」慣例: 於施放/授予當下用
+                    # 施放者(caster)當時的屬性一次性算出縮放後的prob並存入counters條目, 之後
+                    # hit()消費時直接讀這個已算定的prob, 對無e["rateScale"]的既有全庫counter
+                    # 資料零回歸。
+                    _counter_prob_raw = e["prob"] if e.get("prob") is not None else e.get("rate", 1.0)
+                    _counter_prob = _counter_prob_raw * (rate_scale_of(caster, e["rateScale"], e.get("rateScaleDiv")) if e.get("rateScale") else 1.0)
                     upsert_named_status(u.counters, ("反擊", id(e)), {
                         "coef": e["coef"] if e.get("coef") is not None else e.get("val", 1.0),
                         "kind": e.get("kind", "phys"),
-                        "prob": e["prob"] if e.get("prob") is not None else e.get("rate", 1.0),
+                        "prob": max(0.0, min(1.0, _counter_prob)),
                         "dur": e.get("dur", 99),
                         "normalOnly": bool(e.get("normalOnly")),
                         "status_name": "反擊", "src_name": effect_src_name(t, e),
@@ -6287,6 +6440,13 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
             resolve_pending_shield_strike(u, foes_of(u))
             if not u.alive:
                 continue  # 理論上此擊不會反彈致caster死亡(hit()只傷敵方), 比照既有慣例保留覆核
+            # 批62: 威武並昭「敵軍主將行動前」時點——u即將行動, 若u是自己隊伍主將, 檢查u的
+            # 敵方隊伍是否有人持有本效果並結算(對稱resolve_pending_shield_strike同一掛點,
+            # 見其函式定義詳細docstring)。此追加普攻可能擊殺u本人(u若恰好是速度較低的一方),
+            # 故其後同樣需要alive覆核, 死亡不行動(與DoT/settle致死同語意)。
+            resolve_enemy_leader_action(u, allies_of(u), foes_of(u))
+            if not u.alive:
+                continue
             if u.stun or getattr(u, "captured", 0):
                 u.decay_durations()  # 批52j: 捕獲同震懾無法行動, 但持續仍需遞減(否則永不解除)
                 continue
@@ -6324,6 +6484,13 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 批52i: rateScale —— 頂層發動率受屬性縮放(垂心萬物 70%受智力影響)
                     if t0.get("rateScale"):
                         _base_rate = min(1.0, _base_rate * rate_scale_of(u, t0["rateScale"], t0.get("scaleDiv")))
+                    # 批62新原語: t0["rateDecayStep"] —— 「該戰法每次發動後, 自身未來發動率
+                    # 永久降低X」(同戰身先「該戰法每次發動後發動率降低10%」), 讀取
+                    # u.rate_decay_count(見Unit.__init__詳細docstring, 終身單調遞增、不隨
+                    # own_round重置)算出本次動態_base_rate, 地板0。命中後的遞增見下方fire
+                    # 成功分支。
+                    if t0.get("rateDecayStep"):
+                        _base_rate = max(0.0, _base_rate - t0["rateDecayStep"] * u.rate_decay_count.get(id(t0), 0))
                     # 批52续: when 窗口; whenLeader 為主將專屬額外回合(燕人咆哮第6回合)
                     # 禁近似令-批K: _fired_via_leader_window(leader_dual_base_coef族) —— 對稱
                     # engine.js firedViaLeaderWindow, 記錄本次fire是否透過whenLeader額外視窗
@@ -6389,6 +6556,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         # 見交接文件時序重構節)。
                         if t0.get("cd") and t0.get("nameZh"):
                             u.tac_cd[t0["nameZh"]] = int(t0["cd"]) + 1
+                        # 批62: t0["rateDecayStep"] 命中後遞增終身計數(見上方_base_rate消費點/
+                        # Unit.__init__ rate_decay_count詳細docstring), 使下次判定的_base_rate
+                        # 進一步降低。
+                        if t0.get("rateDecayStep"):
+                            u.rate_decay_count[id(t0)] = u.rate_decay_count.get(id(t0), 0) + 1
                         # 批26 B2: stack.stackPer=="cast" —— 本戰法本次成功發動(擲骰命中fire),
                         # 若 u 身上已有 stackPer=="cast" 的疊層狀態(該狀態由本戰法或其他戰法的
                         # k=="stack"效果段套用而來), 在此遞增1層(見 apply_stack_cast() 定義)。
@@ -14331,6 +14503,207 @@ def demo():
         TACTICS.pop(_k, None)
     for _k in ("_test_recast_甲237", "_test_recast_乙237", "_test_yjhm_238"):
         POOL.pop(_k, None)
+
+    # =========================================================================
+    # 批62: 第一級整段機制修II(反擊/疊層組) —— 同戰身先/血刃爭鋒/威武並昭/水淹七軍
+    # 四筆四新原語: rateDecayStep(頂層, 戰法自我遞減發動率)/counter.rateScale(反擊機率受
+    # 屬性縮放)/stackCounter(純計數疊層+可重複consume)/dotBurstNow(DoT立即結算不清除)/
+    # enemyLeaderStrike+when.on:"enemyLeaderAction"(敵軍主將行動前反應式)/
+    # eh.ifCasterStackAtLeast(extraHits段施放次數門檻)。
+    # =========================================================================
+    print("\n--- 批62: 第一級整段機制修II(反擊/疊層組) ---")
+
+    # 275) 同戰身先 —— rateDecayStep(戰法自我遞減發動率) + counter.rateScale(反擊機率受統率影響)
+    # (a) rateDecayStep終身遞減序列(不隨own_round重置, 見Unit.__init__ rate_decay_count
+    #     詳細docstring技術理由: 本戰法ACTIVE型每own_round至多判定1次, 若比照contestPre
+    #     回合重置設計, 遞減值必在下次判定前已歸零, 將是不可觀測的no-op)。
+    tzsx_tac275 = TACTICS["同戰身先"]
+    assert abs(tzsx_tac275.get("rateDecayStep", 0) - 0.1) < 1e-9, "275前置: 同戰身先頂層應有rateDecayStep:0.1"
+    assert tzsx_tac275["coef"] == 0 and tzsx_tac275["rate"] == 0.7, \
+        "275前置: coef應歸零(移除誤用的instant群攻), rate應維持0.7(ACTIVE本身發動率)"
+    _u275a = Unit(POOL["張飛"], "盾", inherit=["同戰身先"])
+    _seq275a = []
+    for _ in range(6):
+        _decayed = max(0.0, tzsx_tac275["rate"] - tzsx_tac275["rateDecayStep"] * _u275a.rate_decay_count.get(id(tzsx_tac275), 0))
+        _seq275a.append(round(_decayed, 4))
+        _u275a.rate_decay_count[id(tzsx_tac275)] = _u275a.rate_decay_count.get(id(tzsx_tac275), 0) + 1
+    assert _seq275a == [0.7, 0.6, 0.5, 0.4, 0.3, 0.2], f"275a: 終身遞減序列應為0.7,0.6,...,0.2, 實得{_seq275a}"
+    _u275a.own_round = 5  # 模擬跨回合: 終身計數不應因own_round變動而重置
+    _decayed_after_round275a = max(0.0, tzsx_tac275["rate"] - tzsx_tac275["rateDecayStep"] * _u275a.rate_decay_count.get(id(tzsx_tac275), 0))
+    assert abs(_decayed_after_round275a - 0.1) < 1e-9, "275a: own_round改變不應重置rate_decay_count(終身遞減設計, 與批4 contestPre回合重置刻意不同)"
+
+    # (b) counter.prob(對稱既有counter效果全庫慣例用prob非rate, 見k=="counter"分支_note
+    #     技術理由: 若誤用rate會被applyEffects通用eRate前置閘門重複消費, 機率被平方低估)
+    #     +e.rateScale受統率縮放統計驗證。
+    _counter_e275 = next(e for e in tzsx_tac275["effects"] if e["k"] == "counter")
+    assert _counter_e275.get("rateScale") == "command", "275b前置: counter效果應有rateScale:command"
+    assert abs(_counter_e275["prob"] - 0.35) < 1e-9, "275b前置: counter效果應為滿級值prob:0.35(非rate, 見_note)"
+    _low_cmd275b = _b60_mk_unit_exact("_low_cmd275b", command=100)
+    _hi_cmd275b = _b60_mk_unit_exact("_hi_cmd275b", command=450)
+    apply_effects(_low_cmd275b, None, {"effects": [_counter_e275], "kind": "phys", "nameZh": "測試275b"}, [_low_cmd275b], [])
+    apply_effects(_hi_cmd275b, None, {"effects": [_counter_e275], "kind": "phys", "nameZh": "測試275b"}, [_hi_cmd275b], [])
+    assert _low_cmd275b.counters and _hi_cmd275b.counters, "275b: 唯一我軍成員(自己)應獲得counter"
+    _expect_low275b = 0.35 * rate_scale_of(_low_cmd275b, "command")
+    _expect_hi275b = 0.35 * rate_scale_of(_hi_cmd275b, "command")
+    assert abs(_low_cmd275b.counters[0]["prob"] - _expect_low275b) < 1e-6, \
+        f"275b: 統率100(scale≈1.0)下prob應≈{_expect_low275b:.4f}, 實得{_low_cmd275b.counters[0]['prob']:.4f}"
+    assert abs(_hi_cmd275b.counters[0]["prob"] - _expect_hi275b) < 1e-6, \
+        f"275b: 統率450下prob應≈{_expect_hi275b:.4f}(受rate_scale_of縮放), 實得{_hi_cmd275b.counters[0]['prob']:.4f}"
+
+    # (c) 端到端: 真實資料(block+stat+counter三效果)完整fight()不崩潰。
+    random.seed(20260714275)
+    _crashes275c = 0
+    for _ in range(60):
+        try:
+            fight(["張飛"], ["曹操", "劉備", "孫權"])
+        except Exception as _ex275c:
+            _crashes275c += 1
+    assert _crashes275c == 0, f"275c: 端到端應零崩潰, 實得{_crashes275c}次"
+    print(f"    [批62 275] 同戰身先: rateDecayStep終身遞減序列(不隨own_round重置)(a)/"
+          f"counter.prob(非rate, 避免通用eRate重複消費)+rateScale統率縮放精確驗證"
+          f"(統率100→{_low_cmd275b.counters[0]['prob']:.4f}/統率450→{_hi_cmd275b.counters[0]['prob']:.4f})(b)/"
+          f"端到端60場零崩潰(c) 驗證通過")
+
+    # 276) 血刃爭鋒 —— stackCounter(酣斗疊層: 純計數+滿3層消耗+resetOnMax可重複觸發)
+    xrzf_tac276 = TACTICS["血刃爭鋒"]
+    _sc_e276 = next(e for e in xrzf_tac276["effects"] if e["k"] == "stackCounter")
+    assert _sc_e276["maxStacks"] == 3 and _sc_e276.get("resetOnMax") is True, \
+        "276前置: stackCounter應maxStacks:3+resetOnMax:true"
+    _caster276 = Unit(POOL["孫策"], "騎", inherit=["血刃爭鋒"])
+    _enemy276 = Unit(POOL["曹操"], "騎")
+    _allies276, _enemies276 = [_caster276], [_enemy276]
+    for _ in range(2):
+        apply_effects(_caster276, _enemy276, {"effects": [_sc_e276], "kind": "phys", "nameZh": "血刃爭鋒"},
+                      _allies276, _enemies276, reactive=True, rate_checked=True)
+    assert _caster276.addbonus("amp") == 0, "276a: 疊2層(未滿3層)不應觸發自身增傷"
+    apply_effects(_caster276, _enemy276, {"effects": [_sc_e276], "kind": "phys", "nameZh": "血刃爭鋒"},
+                  _allies276, _enemies276, reactive=True, rate_checked=True)
+    _amp_after3_276 = _caster276.addbonus("amp", None, True)
+    assert abs(_amp_after3_276 - 0.33) < 1e-6, f"276b: 滿3層應觸發自身+33%普攻傷害(5.5%→11%×3層), 實得{_amp_after3_276}"
+    assert _enemy276.exploit_layers[id(_sc_e276)] == 0, "276b: resetOnMax應使層數消耗歸零(可重複觸發, 非傲睨王侯式一次性capstone)"
+    for _ in range(3):  # 第二輪重新疊滿3層: 驗證可重複觸發+不重複疊加(同src刷新覆蓋)
+        apply_effects(_caster276, _enemy276, {"effects": [_sc_e276], "kind": "phys", "nameZh": "血刃爭鋒"},
+                      _allies276, _enemies276, reactive=True, rate_checked=True)
+    _amp_after6_276 = _caster276.addbonus("amp", None, True)
+    assert abs(_amp_after6_276 - 0.33) < 1e-6, f"276c: 第二輪再次滿3層應可重複觸發, 但增傷值不應疊加(同src刷新覆蓋), 實得{_amp_after6_276}"
+    # (d) 端到端: 真實資料(amp基礎+75% + stackCounter酣斗)完整fight()不崩潰。
+    random.seed(20260714276)
+    _crashes276d = 0
+    for _ in range(60):
+        try:
+            fight(["孫策"], ["曹操", "劉備", "孫權"])
+        except Exception:
+            _crashes276d += 1
+    assert _crashes276d == 0, f"276d: 端到端應零崩潰, 實得{_crashes276d}次"
+    print(f"    [批62 276] 血刃爭鋒 stackCounter: 疊2層不觸發(a)/滿3層觸發自身+33%普攻傷害且歸零(b)/"
+          f"可重複觸發第二輪同src刷新不疊加(c)/端到端60場零崩潰(d) 驗證通過")
+
+    # 277) 威武並昭 —— k:"enemyLeaderStrike"+when.on:"enemyLeaderAction"(敵軍主將行動前
+    # 3次獨立判定追加普攻+主將速度疊加)
+    wwbz_tac277 = TACTICS["威武並昭"]
+    _els_e277 = next(e for e in wwbz_tac277["effects"] if e["k"] == "enemyLeaderStrike")
+    assert _els_e277["judgeCount"] == 3 and _els_e277.get("rateCompare") == {"stat": "speed"}, \
+        "277前置: enemyLeaderStrike應judgeCount:3+rateCompare:{stat:speed}"
+    _holder277 = Unit(POOL["張飛"], "盾", inherit=["威武並昭"])
+    _holder277.speed = 300
+    assert len(_holder277.enemy_leader_action_effect_tacs) == 1, "277前置: 應正確收錄進enemy_leader_action_effect_tacs"
+    _slow277 = _b60_mk_unit_exact("_slow277", speed=100)   # 位於fast_leader隊伍, 速度低於holder277 -> 合格目標
+    _fastleader277 = _b60_mk_unit_exact("_fastleader277", speed=400)  # 敵軍主將本人, 速度高於holder277 -> 不應被選中
+
+    # (a) 只在u是自己隊伍主將時才觸發(對稱resolvePendingShieldStrike「own_round-before-action」掛點)
+    _holder277b_noop = Unit(POOL["張飛"], "盾", inherit=["威武並昭"])
+    _other_leader277 = _b60_mk_unit_exact("_other_leader277", speed=50)
+    resolve_enemy_leader_action(_fastleader277, [_other_leader277, _fastleader277], [_holder277b_noop])
+    assert _holder277b_noop.troop == START_TROOP, "277a: fastleader非隊伍主將(index0)時應完全no-op"
+
+    # (b)(c) 統計: 每回合最多3次獨立判定, 目標恆限速度低於holder277者(fastleader不應被選中);
+    #     判定成功率統計應為非平凡值(至少1次命中/300回合的機率遠高於10%)。
+    random.seed(20260714277)
+    _hits277 = 0
+    for _ in range(300):
+        _slow277.troop = START_TROOP
+        _fastleader277.troop = START_TROOP
+        _holder277.stat_adds = []  # 隔離獨立試驗: 不讓速度疊加跨試驗累積影響選標結果
+        resolve_enemy_leader_action(_fastleader277, [_fastleader277, _slow277], [_holder277])
+        if _slow277.troop < START_TROOP:
+            _hits277 += 1
+        assert _fastleader277.troop == START_TROOP, "277c: 速度更高的敵軍主將自己不應被選中(僅速度低於holder的武將合格)"
+    _rate277 = _hits277 / 300
+    assert _rate277 > 0.1, f"277b: 300回合中至少1次命中(最多3次獨立判定)的機率應遠高於10%, 實得{_rate277:.3f}"
+
+    # (d) 若自身為主將, 每次判定成功後速度+9點(受速度差縮放), 可疊加(不隨src刷新覆蓋)。
+    _holder277.stat_adds = []
+    _holder277.troop = START_TROOP
+    _base_speed277 = _holder277.eff("speed")
+    for _ in range(20):
+        _slow277.troop = START_TROOP
+        resolve_enemy_leader_action(_fastleader277, [_fastleader277, _slow277], [_holder277])
+    assert _holder277.eff("speed") > _base_speed277, \
+        f"277d: 主將身分應隨判定成功累積疊加速度(可疊加, 非刷新覆蓋), 基準{_base_speed277:.1f}→{_holder277.eff('speed'):.1f}"
+    print(f"    [批62 277] 威武並昭 enemyLeaderStrike: 非隊伍主將行動時完全no-op(a)/"
+          f"300回合命中率{_rate277:.3f}(每回合最多3次獨立判定, >10%)且速度較高的敵軍主將自己恆不被選中(b)(c)/"
+          f"主將身分速度可疊加(基準{_base_speed277:.1f}→{_holder277.eff('speed'):.1f})(d) 驗證通過")
+
+    # 278) 水淹七軍 —— dotBurstNow(第三次+施放40%機率立即結算水攻不清除狀態) +
+    # eh.ifCasterStackAtLeast(extraHits段第四次+施放對水攻敵軍造成兵刃攻擊)
+    syqj_tac278 = TACTICS["水淹七軍"]
+    _burst_e278 = next(e for e in syqj_tac278["effects"] if e["k"] == "dotBurstNow")
+    _eh278 = syqj_tac278["extraHits"][0]
+    assert _burst_e278["statusName"] == "水攻" and _burst_e278["ifCasterStackAtLeast"] == 2, \
+        "278前置: dotBurstNow應statusName:水攻+ifCasterStackAtLeast:2(第三次+施放, stack.n=2)"
+    assert _eh278["ifCasterStackAtLeast"] == 3 and _eh278.get("ifTargetHas") == "水攻", \
+        "278前置: extraHits應ifCasterStackAtLeast:3(第四次+施放)+ifTargetHas:水攻"
+    _caster278 = Unit(POOL["關羽"], "騎", inherit=["水淹七軍"])
+    _enemy278 = Unit(POOL["曹操"], "騎")
+    _allies278, _enemies278 = [_caster278], [_enemy278]
+
+    # (a) stack.n=1(第二次施放)不應立即結算; stack.n=2(第三次施放)起才可能觸發, 觸發後dots
+    #     陣列(含dur)完全不變(不清除狀態, 與既有settle結算後歸零語意相反)。
+    _caster278.stack = {"n": 1, "max": 3, "per": 0.1, "stackPer": "cast"}
+    _enemy278.dots = [[100.0, 2, False, "水攻", "水攻"]]
+    _troop_before278a = _enemy278.troop
+    apply_effects(_caster278, None, {"effects": [_burst_e278], "kind": "phys", "nameZh": "水淹七軍"}, _allies278, _enemies278)
+    assert _troop_before278a == _enemy278.troop, "278a: stack.n=1(僅第二次施放)不應立即結算"
+    _caster278.stack["n"] = 2  # 第三次施放
+    _burst_e278_forced = dict(_burst_e278, rate=1.0)  # 強制必中, 便於決定性驗證結算數學
+    apply_effects(_caster278, None, {"effects": [_burst_e278_forced], "kind": "phys", "nameZh": "水淹七軍"}, _allies278, _enemies278)
+    assert _enemy278.dots == [[100.0, 2, False, "水攻", "水攻"]], "278a: 立即結算後dots陣列(含dur)應完全不變(不清除狀態)"
+    assert abs((_troop_before278a - _enemy278.troop) - 100.0 * 2) < 1e-6, \
+        f"278a: 立即結算金額應=每回合傷害×剩餘回合數=100×2=200, 實得{_troop_before278a - _enemy278.troop}"
+
+    # (b) extraHits.ifCasterStackAtLeast: stack.n=2(第三次)不應觸發, stack.n=3(第四次)才觸發,
+    #     且只命中「當下實際持有水攻狀態」的敵軍(ifTargetHas過濾)。
+    _enemy278b = Unit(POOL["曹操"], "騎")
+    _enemy278b.dots = [[50.0, 2, False, "水攻", "水攻"]]
+    _troop_before278b = _enemy278b.troop
+    fire_extra_hits(_caster278, syqj_tac278, None, lambda u: _allies278, lambda u: [_enemy278b], None, None)
+    assert _enemy278b.troop == _troop_before278b, "278b: stack.n=2(第三次施放)不應觸發第四次+extraHits段"
+    _caster278.stack["n"] = 3  # 第四次施放
+    fire_extra_hits(_caster278, syqj_tac278, None, lambda u: _allies278, lambda u: [_enemy278b], None, None)
+    assert _enemy278b.troop < _troop_before278b, "278b: stack.n=3(第四次施放)起應觸發對水攻敵軍的兵刃攻擊"
+    _enemy278c = Unit(POOL["劉備"], "槍")  # 無水攻狀態
+    _troop_before278c = _enemy278c.troop
+    fire_extra_hits(_caster278, syqj_tac278, None, lambda u: _allies278, lambda u: [_enemy278c], None, None)
+    assert _enemy278c.troop == _troop_before278c, "278b: ifTargetHas應過濾掉無水攻狀態的敵軍(不誤傷)"
+
+    # (c) 端到端: 真實資料(dot×2+amp+stack+dotBurstNow+extraHits六效果)完整fight()不崩潰。
+    random.seed(20260714278)
+    _crashes278c = 0
+    for _ in range(60):
+        try:
+            fight(["關羽"], ["曹操", "劉備", "孫權"])
+        except Exception:
+            _crashes278c += 1
+    assert _crashes278c == 0, f"278c: 端到端應零崩潰, 實得{_crashes278c}次"
+    print(f"    [批62 278] 水淹七軍: dotBurstNow第三次+施放立即結算(剩餘回合傷害一次打出)且dots陣列"
+          f"(含dur)完全不變(a)/extraHits.ifCasterStackAtLeast第四次+施放才對水攻敵軍造成兵刃攻擊, "
+          f"ifTargetHas正確過濾無水攻狀態者(b)/端到端60場零崩潰(c) 驗證通過")
+
+    print("批62 demo自檢: 275-278全數通過(同戰身先rateDecayStep終身自我遞減發動率+counter.prob/"
+          "rateScale統率縮放反擊/血刃爭鋒stackCounter酣斗純計數疊層可重複consume/威武並昭"
+          "enemyLeaderStrike敵軍主將行動前3次獨立判定+主將速度疊加/水淹七軍dotBurstNow立即結算"
+          "不清除狀態+extraHits.ifCasterStackAtLeast施放次數門檻群體傷害, 圖文不符稽核第一級真錯"
+          "第二組4筆補建原語)")
 
     print("self-check OK")
 
