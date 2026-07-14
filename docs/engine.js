@@ -893,6 +893,19 @@
       // own_round週期內)已觸發次數。與hitFlags(Set, 只記「有沒有」)不同, 這裡要記「幾次」
       // (maxPerRound可能>1), 故用Map。見hit()內counters消費迴圈與decayDurations()重置。
       this.counterFireCount = new Map();
+      // 批64: reactFireCount —— 對稱counterFireCount, 但通用化為「跨k類型/跨反應式派發函式」
+      // 皆可共用的e.maxPerRound計數器(鍵=效果物件本身, 值=本回合已觸發次數), 供healedFor()
+      // (離月C8圖文不符覆核: 本文「每回合最多觸發5次」, 過去healedFor()只有hitFlags布林節流
+      // 死鎖在「每回合最多1次」, 較本文更嚴格, 屬反向圖文不符)首次使用; 未來其餘反應式派發
+      // 函式(onHitFor/dealtDamageFor/activeFiredFor/dealtHealFor)若也需要「每回合最多N次」
+      // 皆可比照沿用同一個Map, 不需各自另建專屬計數器。
+      this.reactFireCount = new Map();
+      // 批64: buffExtendCount —— 奉令平虜「此效果每觸發3次」的終身觸發次數計數器(鍵=效果物件
+      // 本身, 值=本場戰鬥累計成功觸發(延長)次數), 對稱批62 rateDecayCount「終身不隨回合重置」
+      // 慣例(「每觸發3次」是全場累計語意, 非每回合歸零), 見buffedFor()消費端(n % counterEvery
+      // === 0時套用e.onEveryN)。與per-target的stackKey(exploitLayers)計數方向不同: 這裡是
+      // 「持有者自己這個buff-extend機制被啟動的次數」(舊_todo所稱selfTriggerCount缺口)。
+      this.buffExtendCount = new Map();
       // 批62新原語: rateDecayStep族 —— 「該戰法每次發動後, 自身未來發動率永久降低X」的
       // 終身(不隨回合重置)自我遞減計數器, 鍵=ACTIVE戰法物件本身(t0, 同counterFireCount
       // 慣例用物件參考當鍵, 支援多戰法/多持有者各自獨立計數), 值=本場戰鬥累計成功發動次數。
@@ -1022,7 +1035,18 @@
       // 不強制一次補齊裝備/兵書層級掛鉤(activeFired當年也未補onHitEq/onHitBs同款), 此處
       // onHealEffectTacs 僅涵蓋戰法效果層級, 現無資料需要裝備/兵書層級的heal反應式。
       this.onHealTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && t.when.on === "healed");
-      this.onHealEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "healed"));
+      // 批64(離月C8覆核附帶發現的dead-path修復): 篩選條件由嚴格!t.when放寬為
+      // !(t.when && t.when.on)(比照批61 onDealHealEffectTacs同款放寬與安全性論證)——
+      // 離月(t.when={from:3}, 只該閘控頂層coef「第3回合起謀略傷害」段)與竊幸乘寵
+      // (t.when={rounds:[1,3,5,7]}, 只該閘控奇數回合傷害段)兩戰法的效果級on:"healed"監聽
+      // 因嚴格篩選被整戰法排除, 反應式heal/mitig段自批K/批M重建以來從未真正觸發過(實跑
+      // C8覆核時發現real-unit的onHealEffectTacs為空)。兩戰法本文的healed監聽子句皆無回合
+      // 閘門(離月_note早已聲明「heal不受when閘控」的設計意圖), 放寬後恢復本意。安全性:
+      // t.when窗口路徑(applyOwnTurnEffects(3))呼叫applyEffects未傳reactive, 內部通用
+      // 「非reactive時e.when.on一律跳過」閘門本就排除這些效果; healOnly路徑同樣被該閘門
+      // 排除——兩條channel天然互斥不重複觸發, 與批61論證完全相同。事件式t.when(on)仍排除
+      // (避免與onHealTacs戰法級清單重複收錄)。
+      this.onHealEffectTacs = this.tactics.filter(t => !(t.when && t.when.on) && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "healed"));
       // 批61新原語: on:"dealtHeal" —— 「自身造成治療效果時」反應式掛鉤(caster-framed, 對稱
       // dealtDamage「自己造成傷害時」, 與on:"healed"receiver-framed「自己受到治療時」方向相反,
       // 見批43 engine_limitations.md「義心昭烈需要的是caster-framed方向, healed事件是
@@ -1042,6 +1066,17 @@
       // 事件式t.when)仍然排除, 避免與那些戰法級反應式清單(onDealTacs/onHealTacs等)重複收錄
       // 同一戰法。
       this.onDealHealEffectTacs = this.tactics.filter(t => !(t.when && t.when.on) && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "dealtHeal"));
+      // 批64新原語: on:"buffed" —— 「(自身/我軍)獲得功能性增益時」receiver-framed反應式事件
+      // (奉令平虜「友軍獲得功能性增益時有17.5%→35%機率(受統率影響,主將時20%→40%)延長1回合」
+      // 首次落地, 46筆圖文不符稽核B5「實作完成度全庫最低」戰法)。「功能性增益」範圍=引擎具名
+      // 增益狀態家族(洞察insight/先攻first/必中surehit/規避dodge/嚴密rigorous/連擊extra/破陣
+      // pierce/休整regen/攻心倒戈lifesteal, 對稱countActiveBuffTypes()既有分類學), 刻意排除:
+      // (a)純heal(已有獨立on:"healed"事件不重複); (b)amp/mitig/stat等數值型增益(遊戲語境
+      // 「功能性增益」指具名狀態, 非數值加成, 對稱弓腰姬addPerBuffType.types既有判讀);
+      // (c)block抵禦/警戒(次數型無回合時長, 「延長1回合」語意不適用, 見buffedFor()註解)。
+      // 篩選條件比照批61 onDealHealEffectTacs的放寬形式!(t.when && t.when.on)(排除事件式
+      // t.when避免與戰法級反應式清單重複收錄, 但容許t.when.hpBelow等回合視窗共存)。
+      this.onBuffedEffectTacs = this.tactics.filter(t => !(t.when && t.when.on) && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "buffed"));
       // 批62新原語: on:"enemyLeaderAction" —— 「敵軍主將每回合行動前」反應式掛鉤(威武並昭),
       // 與既有 onHitTacs(受擊視角)/onDealTacs(造成傷害視角)/activeFiredTacs(自身發動視角)/
       // onDealHealEffectTacs(自身造成治療視角) 皆不同錨點: 這裡的觸發時點不取決於「持有者
@@ -1175,14 +1210,19 @@
     }
     // 同來源(戰法名)同種效果預設刷新而非疊加。批52 maxStack: 允許同 src 追加至多 N 層。
     // src=null/undefined(兵書/裝備/緣分, 開戰只套一次) 不做去重, 維持原行為。
+    // 批64: 回傳寫入的entry陣列(過去無回傳值, 全部既有呼叫端皆不讀取回傳值, 零回歸)——供
+    // buffedFor()(奉令平虜「延長1回合」)取得剛寫入的加成條目直接entry[2]+=1延長剩餘回合;
+    // maxStack滿層refresh路徑回傳same[0](該來源第一層, 延長語意上任一層皆等價代表)。
     pushAdd(kind, val, dur, src, flags, maxStack) {
       if (src) {
         const same = this.adds.filter(a => a[0] === kind && a[3] === src);
         if (maxStack) {
-          if (same.length >= maxStack) { for (const a of same) a[2] = Math.max(a[2], dur); return; }
+          if (same.length >= maxStack) { for (const a of same) a[2] = Math.max(a[2], dur); return same[0]; }
         } else this.adds = this.adds.filter(a => !(a[0] === kind && a[3] === src));
       }
-      this.adds.push([kind, val, dur, src, flags]);
+      const entry = [kind, val, dur, src, flags];
+      this.adds.push(entry);
+      return entry;
     }
     pushMod(stat, mult, dur, src, flags, maxStack) {
       if (src) {
@@ -1492,6 +1532,7 @@
       if (this.dmgShare && --this.dmgShare.dur <= 0) this.dmgShare = null;  // 禁近似令-批K: dmgShare 到期清除(對稱counter既有慣例)
       this.hitFlags.clear();                           // 受擊觸發(when.on) 每回合各戰法重置一次觸發額度
       this.counterFireCount.clear();                   // 批58: counter maxPerRound 計數, 每回合(own_round週期)重置, 與 hitFlags 同cadence
+      this.reactFireCount.clear();                      // 批64: 通用化maxPerRound計數(healedFor等), 每回合重置, 與 hitFlags/counterFireCount 同cadence
       if (this.immune.length) this.immune = this.immune.filter(a => --a[1] > 0);  // 批16: immuneTo 逐回合遞減
       this.fakeReportDur = Math.max(0, this.fakeReportDur - 1);  // 批16: 偽報 逐回合遞減
       // 批52: 戰法冷卻逐回合遞減
@@ -2082,11 +2123,14 @@
   // 找到相同 key 的既有實例則整筆取代(保留最新來源/數值, 對應 user 規則「再施加同名狀態會
   // 覆蓋舊的」); 找不到則新增。就地修改 lst(不回傳新陣列), 對稱既有 pushAdd/pushMod 等呼叫慣例。
   function upsertNamedStatus(lst, key, payload) {
+    // 批64: 回傳寫入的實例p(過去無回傳值, 全部既有呼叫端皆不讀取回傳值, 零回歸)——供
+    // buffedFor()(奉令平虜「延長1回合」)取得剛寫入的具名狀態實例直接p.dur+=1延長。
     const p = Object.assign({}, payload, { _key: key });
     for (let i = 0; i < lst.length; i++) {
-      if (lst[i] && keyEq(lst[i]._key, key)) { lst[i] = p; return; }
+      if (lst[i] && keyEq(lst[i]._key, key)) { lst[i] = p; return p; }
     }
     lst.push(p);
+    return p;
   }
   // 狀態疊加語意對齊批: 具名狀態實例的來源顯示名(供未來戰報「執行來自【X】的【狀態】」,
   // 對稱 sgz.py effect_src_name)。優先序: 效果自帶的裝備/兵書標名(_eqNm/_bsNm, 見 Unit 建構子
@@ -2927,7 +2971,14 @@
             if ((eWho || undefined) !== wantWho) continue;
             // 時序徹底一致化批: 改用holder(反應式效果持有者)自己ownRound, 取代全局CUR_R。
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
-            if (holder.hitFlags.has(e)) continue;   // 同回合每單位每效果最多觸發1次(防無限鏈), 沿用 onHit/dealtDamage 共用的 hitFlags 慣例
+            // 批64(離月C8圖文不符覆核): e.maxPerRound —— 對稱批58 counter.maxPerRound, 通用化
+            // 為healedFor()也可用的「每回合最多觸發N次」上限(reactFireCount, 計數而非布林)。
+            // 過去healedFor()一律用hitFlags(布林, 每回合最多1次)節流, 但離月本文明寫「每回合
+            // 最多觸發5次」——實跑engine覆核後確認hitFlags確實把5次上限鎖死成1次(比本文更嚴格,
+            // 反向圖文不符, 非誤報)。帶e.maxPerRound的效果改走reactFireCount計數節流; 未帶此
+            // 欄位的既有on:"healed"效果(權僭九鼎等)沿用hitFlags(向後相容, 零回歸)。
+            if (e.maxPerRound != null) { if ((holder.reactFireCount.get(e) || 0) >= e.maxPerRound) continue; }
+            else if (holder.hitFlags.has(e)) continue;   // 同回合每單位每效果最多觸發1次(防無限鏈), 沿用 onHit/dealtDamage 共用的 hitFlags 慣例
             let evRate = e.rate ?? t.rate ?? 1;
             // 批59: e.rateScale —— healedFor()是獨立於applyEffects()通用eRate前置區塊的另一條
             // rate判定路徑(呼叫applyEffects時rateChecked:true, 見下方), 過去完全未消費此欄位,
@@ -2935,7 +2986,8 @@
             // 統率影響)」/離月「機率(受智力影響)」首次使用此通道的屬性縮放。
             if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
             if (rnd() >= evRate) continue;
-            holder.hitFlags.add(e);
+            if (e.maxPerRound != null) holder.reactFireCount.set(e, (holder.reactFireCount.get(e) || 0) + 1);
+            else holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（受到治療觸發）發動`);
             applyEffects(holder, hurt, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, al, en, { rateChecked: true, reactive: true, healAmt: actual });
           }
@@ -2983,6 +3035,82 @@
             holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（自身造成治療觸發）發動`);
             applyEffects(holder, hurt, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, al, en, { rateChecked: true, reactive: true, healAmt: actual });
+          }
+        }
+      }
+    }
+  }
+  // 批64新原語: buffedFor —— 「(自身/我軍)獲得功能性增益時」receiver-framed反應式派發
+  // (on:"buffed"), 對稱healedFor(receiver-framed on:"healed")以gained(剛獲得增益的單位)為
+  // 錨點廣播。奉令平虜「友軍獲得功能性增益時有17.5%→35%機率(受統率影響, 自身為主將時基礎值
+  // 提升至20%→40%)延長1回合: 此效果每觸發3次, 治療友軍單體(治療率20%→40%, 受已損兵力影響)
+  // 且若友軍智力高於武力則獲得5%→10%攻心, 否則獲得5%→10%倒戈, 持續1回合」首次落地——46筆
+  // 圖文不符稽核B5判定「實作完成度全庫最低」(effects=[]全空白, 4缺口環環相扣), 本批以下列
+  // 對應關係逐缺口補齊: (1)「友軍獲得功能性增益時」=本事件(on:"buffed", 廣播點見applyEffects
+  // 各具名增益k分支的buffedFor()呼叫); (2)「延長1回合」=extendFn閉包(呼叫端逐k類型提供
+  // 「+1剩餘回合」的具體操作: adds條目entry[2]+=1/具名狀態實例.dur+=1/insight等_ctrl scalar
+  // setter+=1——批63 per-instance重構後setter保留undispellable/src恰好使「延長現有」有乾淨
+  // 介面, 見_setCtrlDur()「延長現有vs施加新的」註解段的預言落點); (3)「此效果每觸發3次」=
+  // holder.buffExtendCount終身計數器(見Unit建構式註解, 舊_todo所稱selfTriggerCount);
+  // (4)「若友軍智力高於武力則攻心否則倒戈」=引擎中攻心/倒戈本就是同一個k:"lifesteal"原語
+  // (見NAMED_STATUS「攻心」/「倒戈」條目: 兩者engine欄位完全相同, statusName統一"攻心/倒戈"),
+  // 兩分支數值又完全相同(5%→10%,持續1回合), 屬性互比只決定顯示名——機械上單一lifesteal效果
+  // 即精確表達(非近似!), 不需ifSelfStatCompare分支(該原語批K已存在, 若未來兩分支數值分岔
+  // 可隨時掛上)。
+  //
+  // 消費端語意(僅k:"extendBuff"效果, 其餘k暫不支援本事件, 比照批31 activeFired/批43 healed
+  // precedent「新事件類型不強制一次補齊所有粒度」, 未來有資料需要時再走applyEffects generic
+  // 路由): 擲骰(e.rate+e.rateLeader+e.rateScale/rateScaleDiv, 對稱applyEffects通用eRate
+  // 前置區塊的欄位語意)→命中則extendFn(e.extendBy預設1)延長該增益+計數器+1→累計每滿
+  // e.counterEvery次, 對隨機存活我軍1人(「治療友軍單體」無選標準則, 依批F慣例隨機1人; 由
+  // 本函式自行pick再以evtTarget傳入, 使onEveryN內heal與lifesteal兩效果以who:"eventTarget"
+  // 精確綁定同一人——對稱strike.thenAmp「atomic綁定同一目標」的既有設計動機)套用e.onEveryN
+  // 效果陣列。
+  //
+  // 節流設計(刻意無hitFlags/maxPerRound): 本文無「每回合最多N次」措辭, 且每個buff事件各自
+  // 獨立擲骰是原文語意本身(prep階段各戰法開場增益齊發時逐一判定亦屬之); 遞迴安全由
+  // opt.noBuffedEvent斷路保證——onEveryN授予的攻心/倒戈本身也是功能性增益, 若任其再廣播
+  // buffed事件會形成「增益→事件→每3次→新增益→事件...」自我餵養鏈(收斂級數但深度不定),
+  // 統一在onEveryN的applyEffects呼叫傳noBuffedEvent:true, 其內部所有增益k分支的buffedFor()
+  // 呼叫直接早退, 鏈長恆為1, 無遞迴(此narrowing僅影響「奉令平虜自己授予的攻心/倒戈不再
+  // 觸發自己的延長判定」這一極窄自我參照角落, 已於tactics_parsed.json _note揭露)。
+  //
+  // uAllies/uEnemies重定向: 呼叫端傳入的allies/enemies是「施放增益的caster」視角, 增益
+  // 受益者gained絕大多數與caster同隊(who:self/ally/leader/subs), 但保守起見仍以gained實際
+  // 所屬隊伍重定向(對稱healedFor的enemy組「對holder而言方向相反需對調傳入」同款考量)。
+  function buffedFor(gained, allies, enemies, buffKind, extendFn, opt) {
+    if (opt && opt.noBuffedEvent) return;           // 遞迴斷路(見上方節流設計註解)
+    const uAllies = (allies && allies.includes(gained)) ? allies : enemies;
+    const uEnemies = uAllies === allies ? enemies : allies;
+    if (!uAllies || !uAllies.length) return;
+    const groups = [
+      { holders: [gained], wantWho: undefined },     // self: holder===gained本人(未指定who或"self")
+      { holders: uAllies, wantWho: "ally" },         // ally: gained同隊(含自己), 奉令平虜「友軍」用此組
+    ];
+    for (const { holders, wantWho } of groups) {
+      for (const holder of holders) {
+        if (!holder.alive || !holder.onBuffedEffectTacs || !holder.onBuffedEffectTacs.length) continue;
+        if (holder.fakeReportDur) continue;         // 批16: 偽報 —— 抑制反應式觸發, 同 onHit/dealtDamage/healed 慣例
+        for (const t of holder.onBuffedEffectTacs) {
+          for (const e of t.effects) {
+            if (!e.when || e.when.on !== "buffed" || e.k !== "extendBuff") continue;
+            const eWho = e.when.who === "self" ? undefined : e.when.who;
+            if ((eWho || undefined) !== wantWho) continue;
+            if (!roundOk({ when: e.when }, holder.ownRound)) continue;
+            let evRate = e.rate ?? t.rate ?? 1;
+            if (e.rateLeader != null && uAllies[0] === holder) evRate = e.rateLeader;  // 主將時基礎值替代(奉令平虜20%→40%)
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            if (rnd() >= evRate) continue;
+            if (extendFn) extendFn(e.extendBy ?? 1);
+            if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（友軍獲得增益觸發）發動: 延長 ${gained.nm} 的增益(${buffKind}) ${e.extendBy ?? 1} 回合`);
+            const n = (holder.buffExtendCount.get(e) || 0) + 1;
+            holder.buffExtendCount.set(e, n);
+            if (e.counterEvery && e.onEveryN && n % e.counterEvery === 0) {
+              const pool = uAllies.filter(a => a.alive);
+              const picked = pool.length ? pool[Math.floor(rnd() * pool.length)] : null;
+              if (TRACE && picked) lg(`　▸ ${holder.nm}【${t.nameZh}】累計觸發${n}次, 對 ${picked.nm} 施放追加效果`);
+              if (picked) applyEffects(holder, picked, { effects: e.onEveryN, kind: t.kind || "phys", nameZh: t.nameZh }, uAllies, uEnemies, { rateChecked: true, reactive: true, evtTarget: picked, noBuffedEvent: true });
+            }
           }
         }
       }
@@ -3715,7 +3843,16 @@
           const before = hurt.troop;
           const boostMult = Math.max(0, 1 + hurt.addbonus("healBoost")) * Math.max(0, 1 + caster.addbonus("healGiven"));
           if (shared && (remain == null || remain <= 0)) break;
-          const want = shared ? remain * boostMult : poolWant * boostMult;
+          // 批64: e.ofMissingTroop —— 「治療率X%, 受已損兵力影響」(奉令平虜)的治療基準: 治療量
+          // =coef×(受療者已損兵力), 取代屬性公式基準(healTroopBase×scale)——受療者越殘血治療
+          // 越多, 逐目標各自計算(與coef/scale屬性公式、ofDamage事件量比例互斥擇一, 三者分別
+          // 對應「屬性基準/事件量基準/已損兵力基準」三種本文措辭)。語意判讀: 「已損兵力」=
+          // 受療者(治療對象)的已損失兵力(START_TROOP-troop), 非施放者的——本文「治療友軍單體
+          // (治療率20%→40%, 受已損兵力影響)」的修飾對象是該次治療本身, 遊戲慣例此措辭指
+          // 受療者傷勢(對稱「傷勢越重補越多」的急救型設計), 已於tactics_parsed.json _note揭露
+          // 此判讀。實際回復仍受既有wounded傷兵池/滿編雙重clamp(見下方actual計算), 不變。
+          const perWant = e.ofMissingTroop ? (e.coef ?? 0.8) * Math.max(0, START_TROOP - hurt.troop) : poolWant;
+          const want = shared ? remain * boostMult : perWant * boostMult;
           const actual = Math.max(0, Math.min(want, hurt.wounded, START_TROOP - hurt.troop));
           hurt.troop += actual; hurt.wounded -= actual;
           if (shared) remain -= boostMult > 0 ? actual / boostMult : actual;
@@ -3756,6 +3893,9 @@
           const rgIdx = v.regens.findIndex(rg => rg.length > 2 && rg[2] === "休整");
           if (rgIdx >= 0) v.regens[rgIdx] = rgPayload; else v.regens.push(rgPayload);
           if (TRACE) lg(`　▸ ${v.nm} 獲得休整(每回合恢復${Math.round(amtR)}, 持續${e.dur ?? 2}回合)`);
+          // 批64: 休整(regen)為具名功能性增益, 廣播on:"buffed"(奉令平虜); 延長閉包對本次寫入
+          // 的regens條目rgPayload[1]+=1(dur欄, 見decayDurations()/dotSettle()消費端讀取格位)。
+          buffedFor(v, allies, enemies, "休整", by => { rgPayload[1] += by; }, opt);
         }
         continue;
       }
@@ -4486,16 +4626,21 @@
         // 行為不變(不檢查stun/silence/disarm/chaos/ambush的undispellable旗標——
         // undispellable語意上只保護against dispelUnit()這類明確的「驅散」效果, 不延伸到
         // 洞察這個不同機制的副作用, 屬本批明確的實作取捨, 非user另有明文裁決)。
-        else if (k === "insight") { if (applyControlDur(u, "insight", e.dur ?? 1, "insight", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e))) { u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.ambush = 0; } }
+        // 批64: 洞察為具名功能性增益, 成功套用(applyControlDur回傳true)後廣播on:"buffed"事件
+        // (奉令平虜); 延長閉包經_ctrl setter(+=1保留undispellable/src, 見_setCtrlDur()註解)。
+        else if (k === "insight") { if (applyControlDur(u, "insight", e.dur ?? 1, "insight", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e))) { u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.ambush = 0; buffedFor(u, allies, enemies, "洞察", by => { u.insight = u.insight + by; }, opt); } }
         else if (k === "immune") { u.pushImmune(e.types, e.dur); if (TRACE) lg(`　▸ ${u.nm} 獲得控制免疫〔${(e.types || []).join("、")}〕`); }  // 批16: immuneTo
         // 狀態疊加精修批(追加規則): 先攻比照unique_strongest
         // 批63: 先攻同insight, 是buff, 刻意不傳caster(見上方insight分支註解同理)
-        else if (k === "first") applyControlDur(u, "first", e.dur ?? 1, "first", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e));
+        // 批64: 先攻同insight廣播on:"buffed"(成功套用時)。
+        else if (k === "first") { if (applyControlDur(u, "first", e.dur ?? 1, "first", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e))) buffedFor(u, allies, enemies, "先攻", by => { u.first = u.first + by; }, opt); }
         // 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見 Unit 建構子 this.rigorous 欄位註解) —— 純
         // 偵測旗標buff, 對稱既有first/insight單值buff慣例(取max, 不套用unique_strongest,
         // 非user規則列舉的9個具名狀態之一, 屬本批為實作抵禦conditional例外開關新增的輔助
         // 欄位)。
-        else if (k === "rigorous") u.rigorous = Math.max(u.rigorous, e.dur ?? 1);
+        // 批64: 嚴密同屬具名增益, 廣播on:"buffed"(max()刷新無「是否真的套用」訊號, 每次施加
+        // 皆廣播——「獲得」語意涵蓋刷新, 見buffedFor()註解)。
+        else if (k === "rigorous") { u.rigorous = Math.max(u.rigorous, e.dur ?? 1); buffedFor(u, allies, enemies, "嚴密", by => { u.rigorous += by; }, opt); }
         // 批18: ambush(遇襲, 先攻的反面/遲緩) —— 不鎖行動(仍可行動), 只影響排序(見 fight() 的
         // effFirst 三檔排序鍵)。insight(全免)/immuneTo(單項免疫)可免, 同其他控制類慣例。
         // 狀態疊加精修批(追加規則): 遇襲比照控制類同套unique_strongest(唯一+同等或更強擋新)
@@ -4771,7 +4916,9 @@
           }
           if (TRACE && burst > 0) lg(`　▸ ${u.nm}【${e.statusName || "持續傷害"}】狀態提前結算(剩餘回合傷害一次打出,狀態不清除) -${Math.round(burst)}`, { etype: "dot", status: e.statusName || null });
         }
-        else if (k === "extra") u.pushAdd("extra", e.val, e.dur, src);
+        // 批64: 連擊(extra)為具名功能性增益, 廣播on:"buffed"(奉令平虜); 延長閉包對pushAdd
+        // 回傳的adds條目entry[2]+=1(僅在dur為有限數字時, 防undefined dur的NaN污染)。
+        else if (k === "extra") { const bEnt = u.pushAdd("extra", e.val, e.dur, src); buffedFor(u, allies, enemies, "連擊", by => { if (Number.isFinite(bEnt[2])) bEnt[2] += by; }, opt); }
         // 禁近似令-批K: splash(splash_aoe_primitive族) —— 「普攻命中目標時, 濺射傷害給目標
         // 同部隊其他武將」的真群攻, 取代extra(額外傷害輸出, 施放者視角常駐加成)近似(瞋目橫矛/
         // 象兵「群攻(普攻時對同部隊其他武將濺射70%/50%傷害)」)。val=濺射傷害率(相對於普攻本身
@@ -4837,7 +4984,8 @@
         // 「如果擊敗目標，會使自身獲得破陣狀態，直到戰鬥結束」精確表達條件觸發時機(取代舊有
         // 「首回合即常駐生效, 無條件全程無視減傷」的高估)。
         else if (k === "pierce" && e.onKill) { u.onKillGrants = u.onKillGrants || []; u.onKillGrants.push({ kind: "pierce", val: e.val, dur: 9999 }); }
-        else if (k === "pierce") u.pushAdd("pierce", e.val, e.dur, src);
+        // 批64: 破陣(pierce)為具名功能性增益, 廣播on:"buffed"(奉令平虜), 同extra分支慣例。
+        else if (k === "pierce") { const bEnt = u.pushAdd("pierce", e.val, e.dur, src); buffedFor(u, allies, enemies, "破陣", by => { if (Number.isFinite(bEnt[2])) bEnt[2] += by; }, opt); }
         // 批A(11筆高嚴重重建): chargeAdd —— 「可消耗資源池」的獲得端(死戰不退「自身受到傷害時,
         // 有80%機率獲得一層蓄威效果,可累積20層」), 對稱既有stack但語意不同(見Unit建構式
         // this.charge註解: charge是「剩餘可消耗次數」的資源池, 非傷害增益倍率)。掛在
@@ -4969,7 +5117,7 @@
           u.pendingShieldStrike = { coef: e.coef ?? 1, n: e.n || 1, nMax: e.nMax, kind: e.kind || "phys", nameZh: t.nameZh };
           if (TRACE) lg(`　▸ ${u.nm} 註記〔${t.nameZh || "?"}〕延遲判定: 下回合行動前若護盾仍存在則反擊`);
         }
-        else if (k === "dodge") { u.dodgeProb = e.prob ?? e.val ?? 0.2; u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; }  // 批G: e.dmgType限定規避類型; 英雄命世: dodge 別名 prob←val
+        else if (k === "dodge") { u.dodgeProb = e.prob ?? e.val ?? 0.2; u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; buffedFor(u, allies, enemies, "規避", by => { u.dodgeDur += by; }, opt); }  // 批G: e.dmgType限定規避類型; 英雄命世: dodge 別名 prob←val; 批64: 規避為具名功能性增益, 廣播on:"buffed"(奉令平虜)
         // 無雙CO批2新原語: untargetable(免被普攻選中) —— u.untargetableDur 剩餘回合數旗標
         // (對稱dodge的max-merge慣例, 同源/異源皆取較大dur, 不疊加), 消費端見doNormalAttack()
         // 頂端「排除出普攻隨機目標池」過濾(含全隊皆不可選時的退化回退, 詳見該處註解)。純潔之花
@@ -4998,7 +5146,8 @@
           u.pushBlock(bVal, e.times ?? 1, src, e.dmgType, roundExpireAt);  // 批G: e.dmgType 限定格擋類型(榮光「受謀略傷害時完全免疫」等), 省略時向後相容(不分類型)
           if (TRACE) lg(`　▸ ${u.nm} 獲得${bVal >= 1 ? "抵禦" : `警戒(減傷${Math.round(bVal * 100)}%)`}(${e.times ?? 1}次)` + (roundExpireAt != null ? `（限本回合內使用, 逾期作廢）` : ""));
         }
-        else if (k === "surehit") u.surehitDur = Math.max(u.surehitDur, e.dur ?? 1);
+        // 批64: 必中(surehit)為具名功能性增益, 廣播on:"buffed"(奉令平虜)。
+        else if (k === "surehit") { u.surehitDur = Math.max(u.surehitDur, e.dur ?? 1); buffedFor(u, allies, enemies, "必中", by => { u.surehitDur += by; }, opt); }
         else if (k === "healblock") { if (!u.isImmuneTo("healblock")) u.healblock = Math.max(u.healblock, e.dur ?? 1); }  // 批8: 禁療 —— heal 套用處(applyEffects 開頭)已排除 healblock 中的目標; 批C: isImmuneTo("healblock")查詢方法自批16即存在但施加端從未讀取(對稱ambush的既有寫法, 見上方k==="ambush"分支), 補上判斷式使k=="immune"(types含healblock)真正生效
         // 批8: 倒戈 —— 實際回血在 hit() 結算傷害後(見 hit() 內 lifesteal 段), 這裡只掛加成值。
         // 狀態疊加精修批(user追加規則): 攻心/倒戈為multi(可共存)具名狀態, 改走
@@ -5009,9 +5158,13 @@
         // 寫法; 對稱上方 k==="counter" 分支同款 upsertNamedStatus 慣例, 用效果物件參考而非
         // effectSrcName當鍵——後者可能重複, 只有物件本身參考天然唯一)。
         else if (k === "lifesteal") {
-          upsertNamedStatus(u.lifesteals, ["攻心倒戈", e], {
+          // 批64: 攻心/倒戈為具名功能性增益, 廣播on:"buffed"(奉令平虜); upsertNamedStatus現
+          // 回傳寫入實例(批64新增回傳值), 延長閉包直接lsEnt.dur+=1。注意奉令平虜自己onEveryN
+          // 授予的攻心/倒戈不會再廣播(opt.noBuffedEvent斷路, 見buffedFor()節流設計註解)。
+          const lsEnt = upsertNamedStatus(u.lifesteals, ["攻心倒戈", e], {
             val: e.val, dur: e.dur ?? 99, statusName: "攻心/倒戈", srcName: effectSrcName(t, e),
           });
+          buffedFor(u, allies, enemies, "攻心/倒戈", by => { lsEnt.dur += by; }, opt);
         }
         else if (k === "rateup") {                       // 提高(自身或對象)主動戰法發動機率
           // 無雙CO批2新原語: e.valLeader —— 效果級「施放者為隊伍主將時, 整個改用此替代值」,
@@ -6104,7 +6257,8 @@
     rollShieldCtrlImmune, resolvePendingShieldStrike,
     rollNextCtrlImmune, rollCtrlImmuneGate, rollAutoUndispel, applyTeamSplit, dealtHealFor, setFightCtxForTest,
     resolveEnemyLeaderAction, scaleCompareOf,
-    applyControlDur, collectDebuffTokens, ctrlNotUD };  // 批63: applyControlDur/collectDebuffTokens/ctrlNotUD供測試腳本直接驗證控制狀態per-instance結構重構(gate通過才roll全新覆蓋/transferDebuff排除undispellable候選/逐欄位undispellable查詢, 同sgz.py apply_control_dur/collect_debuff_tokens/ctrl_not_ud直接測); 批62: resolveEnemyLeaderAction供測試腳本直接驗證威武並昭「敵軍主將行動前」時點+3次獨立判定統計+minSpeed(ifStatCompare)選標(同sgz.py resolve_enemy_leader_action直接測); scaleCompareOf(批I既有函式, 過去未匯出)本批一併補上供parity腳本直接呼叫同一條「雙方屬性差值縮放」公式比對  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
+    applyControlDur, collectDebuffTokens, ctrlNotUD,
+    buffedFor, healedFor };  // 批64: buffedFor/healedFor供parity測試腳本直接驗證on:"buffed"事件(奉令平虜extendBuff延長/counterEvery計數/onEveryN套用)與on:"healed"的e.maxPerRound每回合N次上限(離月C8修正), 同sgz.py buffed_for/healed_for(模組層級函式向來可直接呼叫)直接測  // 批63: applyControlDur/collectDebuffTokens/ctrlNotUD供測試腳本直接驗證控制狀態per-instance結構重構(gate通過才roll全新覆蓋/transferDebuff排除undispellable候選/逐欄位undispellable查詢, 同sgz.py apply_control_dur/collect_debuff_tokens/ctrl_not_ud直接測); 批62: resolveEnemyLeaderAction供測試腳本直接驗證威武並昭「敵軍主將行動前」時點+3次獨立判定統計+minSpeed(ifStatCompare)選標(同sgz.py resolve_enemy_leader_action直接測); scaleCompareOf(批I既有函式, 過去未匯出)本批一併補上供parity腳本直接呼叫同一條「雙方屬性差值縮放」公式比對  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -1250,6 +1250,17 @@ class Unit:
         # 週期內)已觸發次數。與hit_flags(set, 只記「有沒有」)不同, 這裡要記「幾次」
         # (maxPerRound可能>1), 故用dict。見hit()內counters消費迴圈與decay_durations()重置。
         self.counter_fire_count = {}
+        # 批64: react_fire_count —— 對稱counter_fire_count, 但通用化為「跨k類型/跨反應式派發
+        # 函式」皆可共用的e["maxPerRound"]計數器(鍵=id(效果物件), 值=本回合已觸發次數), 供
+        # healed_for()(離月C8圖文不符覆核: 本文「每回合最多觸發5次」, 過去healed_for()只有
+        # hit_flags布林節流死鎖在「每回合最多1次」, 較本文更嚴格, 屬反向圖文不符)首次使用;
+        # 對稱engine.js reactFireCount。
+        self.react_fire_count = {}
+        # 批64: buff_extend_count —— 奉令平虜「此效果每觸發3次」的終身觸發次數計數器(鍵=
+        # id(效果物件), 值=本場戰鬥累計成功觸發(延長)次數), 對稱批62 rate_decay_count「終身
+        # 不隨回合重置」慣例(「每觸發3次」是全場累計語意, 非每回合歸零), 見buffed_for()消費端;
+        # 對稱engine.js buffExtendCount。
+        self.buff_extend_count = {}
         # 批62新原語: rate_decay_step族(對稱engine.js rateDecayCount, 見其詳細docstring) ——
         # 「該戰法每次發動後, 自身未來發動率永久降低X」的終身(不隨own_round重置)自我遞減
         # 計數器, 鍵=id(ACTIVE戰法物件本身), 值=本場戰鬥累計成功發動次數。同戰身先「該戰法
@@ -1385,8 +1396,15 @@ class Unit:
         # 比照批31 active_fired precedent, 新事件類型不強制一次補齊所有粒度)。
         self.on_heal_tacs = [t for t in self.tactics
                              if t["type"] in ("passive", "command") and (t.get("when") or {}).get("on") == "healed"]
+        # 批64(離月C8覆核附帶發現的dead-path修復): 篩選條件由嚴格not t.get("when")放寬為
+        # not (t.get("when") and t["when"].get("on"))(比照批61 on_deal_heal_effect_tacs同款
+        # 放寬)——離月(t.when={from:3})與竊幸乘寵(t.when={rounds:[1,3,5,7]})的效果級
+        # on:"healed"監聽因嚴格篩選被整戰法排除, 反應式heal/mitig段自批K/批M重建以來從未
+        # 真正觸發過(兩戰法本文的healed監聽子句皆無回合閘門, t.when只該閘控各自的傷害段)。
+        # 安全性論證同批61: t.when窗口/heal_only路徑內部的「非reactive時e.when.on一律跳過」
+        # 通用閘門本就排除這些效果, 兩channel天然互斥, 詳見engine.js同處批64註解。
         self.on_heal_effect_tacs = [t for t in self.tactics
-                                    if not t.get("when") and t["type"] in ("passive", "command", "active")
+                                    if not (t.get("when") and t["when"].get("on")) and t["type"] in ("passive", "command", "active")
                                     and any((e.get("when") or {}).get("on") == "healed" for e in t.get("effects", []))]
         # 批61新原語: on:"dealtHeal" —— 「自身造成治療效果時」反應式掛鉤(caster-framed, 對稱
         # dealtDamage「自己造成傷害時」, 與on:"healed"receiver-framed「自己受到治療時」方向
@@ -1410,6 +1428,14 @@ class Unit:
         self.on_deal_heal_effect_tacs = [t for t in self.tactics
                                         if not (t.get("when") and t["when"].get("on")) and t["type"] in ("passive", "command", "active")
                                         and any((e.get("when") or {}).get("on") == "dealtHeal" for e in t.get("effects", []))]
+        # 批64新原語: on:"buffed" —— 「(自身/我軍)獲得功能性增益時」receiver-framed反應式事件
+        # (奉令平虜首次落地), 對稱engine.js onBuffedEffectTacs(見其詳細docstring: 「功能性增益」
+        # 範圍=引擎具名增益狀態家族insight/first/surehit/dodge/rigorous/extra/pierce/regen/
+        # lifesteal, 排除純heal(已有on:"healed")/數值型amp,mitig,stat/次數型block)。篩選條件
+        # 比照批61 on_deal_heal_effect_tacs放寬形式(排除事件式t.when, 容許回合視窗t.when共存)。
+        self.on_buffed_effect_tacs = [t for t in self.tactics
+                                      if not (t.get("when") and t["when"].get("on")) and t["type"] in ("passive", "command", "active")
+                                      and any((e.get("when") or {}).get("on") == "buffed" for e in t.get("effects", []))]
         # 批62新原語: on:"enemyLeaderAction" —— 「敵軍主將每回合行動前」反應式掛鉤(威武並昭),
         # 對稱engine.js同名precompute filter(見其詳細docstring)。觸發時點取決於「持有者的
         # 敵方隊伍主將」即將行動這一事件, 掛在fight()主迴圈resolve_enemy_leader_action()
@@ -1619,17 +1645,23 @@ class Unit:
         """同來源(戰法名)同種效果預設刷新而非疊加。src=None(兵書/裝備/緣分)不去重。
         flags: {"prepOnly":bool, "nativeOnly":bool}, 供 addbonus_for() 篩選(見批7 太平道法)。
         批52: max_stack —— 原文「最多疊加N次」時允許同 src 追加至多 N 層(每層獨立 val/dur),
-        達上限時刷新既有層 duration 而不再加層。"""
+        達上限時刷新既有層 duration 而不再加層。
+        批64: 回傳寫入的entry(過去無回傳值, 全部既有呼叫端皆不讀取回傳值, 零回歸)——供
+        buffed_for()(奉令平虜「延長1回合」)取得剛寫入的加成條目直接entry[2]+=1延長剩餘回合;
+        max_stack滿層refresh路徑回傳same[0](該來源第一層, 延長語意上任一層皆等價代表),
+        對稱engine.js pushAdd同批新增回傳值。"""
         if src:
             same = [a for a in self.adds if a[0] == kind and a[3] == src]
             if max_stack:
                 if len(same) >= max_stack:
                     for a in same:
                         a[2] = max(a[2], dur)
-                    return
+                    return same[0]
             else:
                 self.adds = [a for a in self.adds if not (a[0] == kind and a[3] == src)]
-        self.adds.append([kind, val, dur, src, flags])
+        entry = [kind, val, dur, src, flags]
+        self.adds.append(entry)
+        return entry
 
     def push_mod(self, stat, mult, dur, src=None, flags=None, max_stack=None):
         """批52: max_stack 同 push_add(乘算層以「再 append 一層 mult」表達, 達上限刷新 dur)。"""
@@ -1895,6 +1927,7 @@ class Unit:
                 settle_huchen(self, early=False)
         self.hit_flags.clear()                         # 受擊觸發(when.on) 每回合各戰法重置一次觸發額度
         self.counter_fire_count.clear()                # 批58: counter maxPerRound 計數, 每回合(own_round週期)重置, 與 hit_flags 同cadence
+        self.react_fire_count.clear()                  # 批64: 通用化maxPerRound計數(healed_for等), 每回合重置, 與 hit_flags/counter_fire_count 同cadence
         if self.immune:                                 # 批16: immuneTo 逐回合遞減(修正: 與 engine.js tick() 對齊, 此前 sgz.py 遺漏此行, 雙引擎不同步)
             self.immune = [[ty, l - 1] for ty, l in self.immune if l - 1 > 0]
         self.fake_report_dur = max(0, self.fake_report_dur - 1)  # 批16: 偽報 逐回合遞減(修正: 與 engine.js tick() 對齊, 此前 sgz.py 遺漏此行, 雙引擎不同步)
@@ -2515,13 +2548,17 @@ def upsert_named_status(lst, key, payload):
     覆蓋舊的」); 找不到則新增。就地修改 lst(不回傳新 list), 對稱既有 push_add/push_mod 等
     呼叫慣例。payload 會被淺拷貝一份並補上 "_key" 欄位(供下次施加時比對用, 不影響既有讀取端
     只認 index 0/1 等既有慣例, 因為是額外新增欄位, 非取代既有欄位)。"""
+    # 批64: 回傳寫入的實例payload(過去無回傳值, 全部既有呼叫端皆不讀取回傳值, 零回歸)——供
+    # buffed_for()(奉令平虜「延長1回合」)取得剛寫入的具名狀態實例直接payload["dur"]+=1延長,
+    # 對稱engine.js upsertNamedStatus同批新增回傳值。
     payload = dict(payload)
     payload["_key"] = key
     for i, item in enumerate(lst):
         if isinstance(item, dict) and item.get("_key") == key:
             lst[i] = payload
-            return
+            return payload
     lst.append(payload)
+    return payload
 
 
 def effect_src_name(t, e):
@@ -3301,7 +3338,18 @@ def healed_for(hurt, caster, actual, allies, enemies):
                     # (holder自參照進程, 非長焰類團隊廣播)。
                     if not round_ok({"when": ew}, holder.own_round):
                         continue
-                    if id(e) in holder.hit_flags:        # 同回合每單位每效果最多觸發1次(防無限鏈)
+                    # 批64(離月C8圖文不符覆核): e["maxPerRound"] —— 對稱批58 counter.maxPerRound,
+                    # 通用化為healed_for()也可用的「每回合最多觸發N次」上限(react_fire_count,
+                    # 計數而非布林)。過去healed_for()一律用hit_flags(set, 每回合最多1次)節流,
+                    # 但離月本文明寫「每回合最多觸發5次」——實跑engine覆核後確認hit_flags確實把
+                    # 5次上限鎖死成1次(比本文更嚴格, 反向圖文不符, 非誤報)。帶e["maxPerRound"]
+                    # 的效果改走react_fire_count計數節流; 未帶此欄位的既有on:"healed"效果(權僭
+                    # 九鼎等)沿用hit_flags(向後相容, 零回歸)。
+                    max_per_round = e.get("maxPerRound")
+                    if max_per_round is not None:
+                        if holder.react_fire_count.get(id(e), 0) >= max_per_round:
+                            continue
+                    elif id(e) in holder.hit_flags:      # 同回合每單位每效果最多觸發1次(防無限鏈)
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
                     # 批59: e["rateScale"] —— healed_for()是獨立於apply_effects()通用_e_rate前置
@@ -3313,7 +3361,10 @@ def healed_for(hurt, caster, actual, allies, enemies):
                         ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                     if random.random() >= ev_rate:
                         continue
-                    holder.hit_flags.add(id(e))
+                    if max_per_round is not None:
+                        holder.react_fire_count[id(e)] = holder.react_fire_count.get(id(e), 0) + 1
+                    else:
+                        holder.hit_flags.add(id(e))
                     apply_effects(holder, hurt, {"effects": [e], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
                                   al, en, rate_checked=True, reactive=True, heal_amt=actual)
 
@@ -3366,6 +3417,68 @@ def dealt_heal_for(hurt, caster, actual, allies, enemies):
                     holder.hit_flags.add(id(e))
                     apply_effects(holder, hurt, {"effects": [e], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
                                   al, en, rate_checked=True, reactive=True, heal_amt=actual)
+
+
+def buffed_for(gained, allies, enemies, buff_kind, extend_fn, no_buffed_event=False):
+    """批64新原語: 「(自身/我軍)獲得功能性增益時」receiver-framed反應式派發(on:"buffed"),
+    對稱engine.js buffedFor()(見其完整docstring: 奉令平虜4缺口對應關係/攻心倒戈同原語論證/
+    節流設計/noBuffedEvent遞迴斷路/uAllies重定向理由)。
+
+    gained: 剛獲得增益的單位; buff_kind: 增益顯示名(TRACE用); extend_fn: 呼叫端逐k類型提供的
+    「+N剩餘回合」具體操作閉包(adds條目entry[2]+=N / 具名狀態實例["dur"]+=N / insight等
+    _ctrl scalar property+=N); no_buffed_event: 遞迴斷路旗標(apply_effects同名kwarg透傳,
+    對稱engine.js opt.noBuffedEvent——sgz.py apply_effects用具名kwargs而非opt物件, 故此處
+    簽章形狀採boolean參數, 語意完全對稱)。
+
+    消費端語意(僅k=="extendBuff"效果): 擲骰(e.rate+e.rateLeader+e.rateScale)→命中則
+    extend_fn(e.extendBy預設1)+終身計數器+1→累計每滿e.counterEvery次, 對隨機存活我軍1人
+    (以evt_target傳入, 使onEveryN內heal/lifesteal以who:"eventTarget"精確綁定同一人)套用
+    e.onEveryN效果陣列(該次apply_effects傳no_buffed_event=True斷路)。"""
+    if no_buffed_event:
+        return                                          # 遞迴斷路(見engine.js節流設計註解)
+    u_allies = allies if (allies and gained in allies) else enemies
+    u_enemies = enemies if u_allies is allies else allies
+    if not u_allies:
+        return
+    groups = [
+        ([gained], None),                               # self: holder是gained本人(未指定who或"self")
+        (u_allies, "ally"),                             # ally: gained同隊(含自己), 奉令平虜「友軍」用此組
+    ]
+    for holders, want_who in groups:
+        for holder in holders:
+            if not holder.alive or not getattr(holder, "on_buffed_effect_tacs", None):
+                continue
+            if holder.fake_report_dur:                  # 批16: 偽報 —— 抑制反應式觸發, 同 on_hit/dealt_damage/healed 慣例
+                continue
+            for t in holder.on_buffed_effect_tacs:
+                for e in t["effects"]:
+                    ew = e.get("when") or {}
+                    if ew.get("on") != "buffed" or e.get("k") != "extendBuff":
+                        continue
+                    e_who = None if ew.get("who") == "self" else ew.get("who")
+                    if e_who != want_who:
+                        continue
+                    if not round_ok({"when": ew}, holder.own_round):
+                        continue
+                    ev_rate = e.get("rate", t.get("rate", 1))
+                    if e.get("rateLeader") is not None and u_allies and u_allies[0] is holder:
+                        ev_rate = e["rateLeader"]       # 主將時基礎值替代(奉令平虜20%→40%)
+                    if e.get("rateScale"):
+                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                    if random.random() >= ev_rate:
+                        continue
+                    if extend_fn:
+                        extend_fn(e.get("extendBy", 1))
+                    n = holder.buff_extend_count.get(id(e), 0) + 1
+                    holder.buff_extend_count[id(e)] = n
+                    if e.get("counterEvery") and e.get("onEveryN") and n % e["counterEvery"] == 0:
+                        pool = [a for a in u_allies if a.alive]
+                        picked = random.choice(pool) if pool else None
+                        if picked is not None:
+                            apply_effects(holder, picked,
+                                          {"effects": e["onEveryN"], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
+                                          u_allies, u_enemies, rate_checked=True, reactive=True,
+                                          evt_target=picked, no_buffed_event=True)
 
 
 def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired_fn=None,
@@ -3848,7 +3961,10 @@ def resolve_dur(e, caster, allies):
 def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=False, skip_when_effects=False,
                    rate_checked=False, reactive=False, dmg=None, evt_target=None, heal_amt=None, main_hit_tgts=None,
                    no_ctrl_reflect=False, only_kinds=None, own_turn=False, broadcast_only=False,
-                   only_always_on=False):
+                   only_always_on=False, no_buffed_event=False):
+    # 批64: no_buffed_event(可選) —— 對稱engine.js opt.noBuffedEvent遞迴斷路旗標: buffed_for()
+    # 套用e["onEveryN"]追加效果(奉令平虜每3次觸發的攻心/倒戈授予)時傳True, 使該次呼叫內部
+    # 所有具名增益k分支的buffed_for()廣播直接早退, 鏈長恆為1無遞迴(見buffed_for()docstring)。
     # 時序一致化(2026-07 批次) A.3: own_turn(可選) —— 對稱 heal_only, 但用於 everyRound(逐回合
     # 重擲) 效果的「該持有者自己行動輪」cadence 通道(見 fight() 主迴圈新增
     # apply_own_turn_effects() 呼叫端), 取代舊「apply_passives(heal_only=True) 全局回合頂端」
@@ -4312,7 +4428,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         break
                     want = remain * boost_mult
                 else:
-                    want = pool_want * boost_mult
+                    # 批64: e["ofMissingTroop"] —— 「治療率X%, 受已損兵力影響」(奉令平虜)的
+                    # 治療基準: 治療量=coef×(受療者已損兵力), 取代屬性公式基準, 逐目標各自
+                    # 計算(受療者越殘血治療越多), 對稱engine.js同分支perWant(語意判讀「已損
+                    # 兵力」=受療者的已損失兵力, 詳見該處註解與tactics_parsed.json _note)。
+                    per_want = (e.get("coef", 0.8) * max(0.0, START_TROOP - hurt.troop)) if e.get("ofMissingTroop") else pool_want
+                    want = per_want * boost_mult
                 actual = max(0.0, min(want, hurt.wounded, START_TROOP - hurt.troop))
                 hurt.troop += actual
                 hurt.wounded -= actual
@@ -4361,6 +4482,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         break
                 else:
                     v.regens.append(_rg_payload)
+                # 批64: 休整(regen)為具名功能性增益, 廣播on:"buffed"(奉令平虜); 延長閉包對本次
+                # 寫入的regens條目[1](dur欄)+=N, 對稱engine.js同分支。
+                buffed_for(v, allies, enemies, "休整",
+                           lambda by, _pl=_rg_payload: _pl.__setitem__(1, _pl[1] + by), no_buffed_event)
             continue
         if k == "settle":                             # 結算傷害(猛毒): 掛統率最高敵將, 觸發見 fight
             # 禁近似令-批K: e["perStackFrom"](dynamic_coef_from_counter族) —— 對稱 engine.js
@@ -5202,18 +5327,31 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 if apply_control_dur(u, "insight", e.get("dur", 1), "insight", allies, enemies, no_ctrl_reflect,
                                       ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e)):
                     u.stun = u.silence = u.disarm = u.chaos = u.ambush = 0
+                    # 批64: 洞察為具名功能性增益, 成功套用後廣播on:"buffed"事件(奉令平虜);
+                    # 延長閉包經_ctrl property setter(+=1保留undispellable/src)。用預設參數
+                    # 技巧(_u=u)鎖定當前迴圈變數, 避免Python閉包late-binding陷阱(對稱下方
+                    # 各分支同款寫法; engine.js const塊級作用域天然無此問題)。
+                    buffed_for(u, allies, enemies, "洞察",
+                               lambda by, _u=u: setattr(_u, "insight", _u.insight + by), no_buffed_event)
             elif k == "immune":                       # 批16: immuneTo —— 單項控制免疫
                 u.push_immune(e.get("types"), e.get("dur"))
             elif k == "first":                        # 先攻: 本回合旗標, 優先於速度排序
                 # 狀態疊加精修批(追加規則): 先攻比照unique_strongest
                 # 批63: 先攻同insight, 是buff, 刻意不傳caster(見上方insight分支註解同理)
-                apply_control_dur(u, "first", e.get("dur", 1), "first", allies, enemies, no_ctrl_reflect,
-                                   ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e))
+                # 批64: 先攻同insight廣播on:"buffed"(成功套用時)。
+                if apply_control_dur(u, "first", e.get("dur", 1), "first", allies, enemies, no_ctrl_reflect,
+                                      ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e)):
+                    buffed_for(u, allies, enemies, "先攻",
+                               lambda by, _u=u: setattr(_u, "first", _u.first + by), no_buffed_event)
             elif k == "rigorous":                     # 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見
                 # Unit.__init__ self.rigorous 欄位註解) —— 純偵測旗標buff, 對稱既有first/
                 # insight單值buff慣例(取max, 不套用unique_strongest, 非user規則列舉的9個
                 # 具名狀態之一, 屬本批為實作抵禦conditional例外開關新增的輔助欄位)。
+                # 批64: 嚴密同屬具名增益, 廣播on:"buffed"(max()刷新無「是否真的套用」訊號,
+                # 每次施加皆廣播——「獲得」語意涵蓋刷新, 對稱engine.js同分支)。
                 u.rigorous = max(u.rigorous, e.get("dur", 1))
+                buffed_for(u, allies, enemies, "嚴密",
+                           lambda by, _u=u: setattr(_u, "rigorous", _u.rigorous + by), no_buffed_event)
             # 禁近似令-批K: e["fromStack"](dynamic_coef_from_counter族, stat版, 對稱engine.js
             # 同名分支) —— 本效果不自己疊層, 改為註記同一持有者身上既有k=="stack"計數器
             # (u.stack, 由stack效果驅動amp的既有per-caster疊層通道)額外驅動一個stat屬性,
@@ -5450,7 +5588,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 else:
                     u.dots.append(_dot_entry)
             elif k == "extra":                        # 連擊/追擊: 普攻後追加普攻的預算
-                u.push_add("extra", e["val"], e["dur"], src)
+                # 批64: 連擊為具名功能性增益, 廣播on:"buffed"(奉令平虜); 延長閉包對push_add
+                # 回傳的adds條目entry[2]+=N(僅在dur為數字時, 防None dur污染), 對稱engine.js。
+                _b_ent = u.push_add("extra", e["val"], e["dur"], src)
+                buffed_for(u, allies, enemies, "連擊",
+                           lambda by, _en=_b_ent: _en.__setitem__(2, _en[2] + by) if isinstance(_en[2], (int, float)) else None,
+                           no_buffed_event)
             elif k == "splash":                        # 禁近似令-批K: splash_aoe_primitive族, 對稱 engine.js 同名分支
                 u.push_add("splash", e["val"], e["dur"], src)
             elif k == "preDmgHook":                    # 禁近似令-批K: pre_damage_intercept族, 對稱 engine.js 同名分支
@@ -5521,7 +5664,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     u.on_kill_grants = []
                 u.on_kill_grants.append({"kind": "pierce", "val": e["val"], "dur": 9999})
             elif k == "pierce":                       # 看破: 無視目標 val 比例的減傷
-                u.push_add("pierce", e["val"], e["dur"], src)
+                # 批64: 破陣(pierce)為具名功能性增益, 廣播on:"buffed"(奉令平虜), 同extra分支慣例。
+                _b_ent = u.push_add("pierce", e["val"], e["dur"], src)
+                buffed_for(u, allies, enemies, "破陣",
+                           lambda by, _en=_b_ent: _en.__setitem__(2, _en[2] + by) if isinstance(_en[2], (int, float)) else None,
+                           no_buffed_event)
             # 批A(11筆高嚴重重建): chargeAdd —— 「可消耗資源池」的獲得端(死戰不退「自身受到傷害
             # 時, 有80%機率獲得一層蓄威效果, 可累積20層」), 對稱既有stack但語意不同(見Unit
             # 建構式self.charge註解)。掛在on:"damaged"反應式, e["rate"]已在外層(反應式擲骰通道)
@@ -5659,6 +5806,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 u.dodge_prob = e["prob"] if e.get("prob") is not None else e.get("val", 0.2)
                 u.dodge_dur = max(u.dodge_dur, e.get("dur", 1))
                 u.dodge_dmg_type = e.get("dmgType")   # 批G: 限定規避只對此類型(phys/intel)傷害生效, 對稱amp/mitig/block既有dmgType過濾慣例(榮光「受謀略傷害時完全免疫」需要只免疫intel傷害); 省略時None=向後相容既有全域規避(不分類型)
+                # 批64: 規避為具名功能性增益, 廣播on:"buffed"(奉令平虜), 對稱engine.js同分支。
+                buffed_for(u, allies, enemies, "規避",
+                           lambda by, _u=u: setattr(_u, "dodge_dur", _u.dodge_dur + by), no_buffed_event)
             # 無雙CO批2新原語: untargetable(免被普攻選中) —— 對稱engine.js同名分支, u.untargetable_dur
             # 剩餘回合數旗標(max-merge慣例, 不疊加), 消費端見do_normal_attack()頂端「排除出普攻
             # 隨機目標池」過濾(含全隊皆不可選時的退化回退)。純潔之花(CO小喬)首次落地。
@@ -5679,7 +5829,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 round_expire_at = (CUR_ROUND + e["expireRounds"]) if e.get("expireRounds") is not None else None
                 u.push_block(b_val, e.get("times", 1), src, dmg_type=e.get("dmgType"), round_expire_at=round_expire_at)  # 批G: e["dmgType"]限定格擋類型(榮光「受謀略傷害時完全免疫」等), 省略時向後相容(不分類型)
             elif k == "surehit":                       # 必中: 無視對方 dodge
+                # 批64: 必中為具名功能性增益, 廣播on:"buffed"(奉令平虜), 對稱engine.js同分支。
                 u.surehit_dur = max(u.surehit_dur, e.get("dur", 1))
+                buffed_for(u, allies, enemies, "必中",
+                           lambda by, _u=u: setattr(_u, "surehit_dur", _u.surehit_dur + by), no_buffed_event)
             elif k == "healblock":                     # 批8: 禁療 —— heal 套用處(apply_effects 開頭)已排除 healblock 中的目標
                 # 批C: is_immune_to("healblock") 查詢方法自批16 immuneTo落地起即存在(單元測試
                 # 也涵蓋healblock在內的清單, 見demo()斷言), 但施加healblock的這個分支從未真正
@@ -5697,10 +5850,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 清單+addbonus加總單一標量的寫法; 對稱上方 k=="counter" 分支同款 upsert 慣例,
                 # 用 id(e) 而非 effect_src_name 當鍵——後者可能重複(如兩個無nameZh的裝備效果
                 # 皆解析出None), 只有物件本身id天然唯一)。
-                upsert_named_status(u.lifesteals, ("攻心倒戈", id(e)), {
+                # 批64: 攻心/倒戈為具名功能性增益, 廣播on:"buffed"(奉令平虜); upsert_named_status
+                # 現回傳寫入實例(批64新增回傳值), 延長閉包直接["dur"]+=N。奉令平虜自己onEveryN
+                # 授予的攻心/倒戈不會再廣播(no_buffed_event斷路, 見buffed_for()docstring)。
+                _ls_ent = upsert_named_status(u.lifesteals, ("攻心倒戈", id(e)), {
                     "val": e["val"], "dur": e.get("dur", 99),
                     "status_name": "攻心/倒戈", "src_name": effect_src_name(t, e),
                 })
+                buffed_for(u, allies, enemies, "攻心/倒戈",
+                           lambda by, _en=_ls_ent: _en.__setitem__("dur", _en["dur"] + by), no_buffed_event)
             elif k == "rateup":                        # 提高(自身或對象)主動戰法發動機率
                 # 無雙CO批2新原語: e["valLeader"] —— 效果級「施放者為隊伍主將時, 整個改用此
                 # 替代值」, 對稱既有rateLeader(e["rate"]的主將替代值)/coefLeader(t["coef"]的
@@ -15106,6 +15264,353 @@ def demo():
           "zero-diff/apply_control_dur()gate通過才roll全新覆蓋/dispel_unit()與collect_debuff_tokens()"
           "逐欄位undispellable檢查/端到端5控制欄位功不唐捐wiring+src捕捉/嘲諷自訂鏡像邏輯同接功不唐捐/"
           "first・insight排除(buff非負面狀態)/金城湯池自disarm真實資料bug修復實據)")
+
+    # =========================================================================
+    # 批64: 第一級收官(至柔動剛/奉令平虜) + 稽核小雷清理 + 離月C8覆核
+    # 新原語: on:"buffed"事件+k:"extendBuff"(buffedFor/buffed_for派發)/heal.ofMissingTroop/
+    # heal.maxPerRound(healedFor通道, reactFireCount計數)。小雷修: 水淹七軍coefLeader合併/
+    # 沉沙決水coef 1.4/金城湯池dur:1/興雲佈雨孤兒移除/十面埋伏・圍師必闕dot.pierce。
+    # =========================================================================
+    print("\n--- 批64: 第一級收官(至柔動剛/奉令平虜)+稽核小雷清理+離月C8覆核 ---")
+
+    # 287) 水淹七軍 —— 批62附帶發現的dotKey去重bug修復: 舊base(0.96)+top-up(0.12,ifLeader)雙dot
+    # 同名「水攻」dotKey互相覆蓋(主將施放反而只留12%條目, 比非主將96%更弱), 批64改單一dot+
+    # e.coefLeader(0.96/1.08整段替代值), 驗證主將>非主將。
+    syqj_tac287 = TACTICS["水淹七軍"]
+    _dots287 = [e for e in syqj_tac287["effects"] if e["k"] == "dot"]
+    assert len(_dots287) == 1, f"287前置: 水淹七軍應只剩單一dot效果(批64合併), 實得{len(_dots287)}筆"
+    assert abs(_dots287[0]["coef"] - 0.96) < 1e-9 and abs(_dots287[0].get("coefLeader", 0) - 1.08) < 1e-9, \
+        "287前置: dot應coef:0.96(非主將)+coefLeader:1.08(主將整段替代值, =舊0.96+0.12加總)"
+    assert not any(e.get("ifLeader") for e in _dots287), "287前置: 不應再有ifLeader top-up dot殘留"
+
+    def _b64_syqj_dot_dmg(as_leader):
+        caster = _b64_c = _b60_mk_unit("_b64_syqj_caster")
+        other = _b60_mk_unit("_b64_syqj_other")
+        allies_ = [caster, other] if as_leader else [other, caster]
+        foe = _b60_mk_unit("_b64_syqj_foe")
+        apply_effects(caster, None, {"effects": [_dots287[0]], "kind": "phys", "nameZh": "水淹七軍"},
+                      allies_, [foe], no_heal=True)
+        assert foe.dots and len(foe.dots) == 1, "287: 應恰有1筆水攻dot條目(無同名覆蓋殘影)"
+        return foe.dots[0][0]
+    _dmg_ldr287 = _b64_syqj_dot_dmg(True)
+    _dmg_sub287 = _b64_syqj_dot_dmg(False)
+    assert _dmg_ldr287 > _dmg_sub287, \
+        f"287: 主將施放水攻每回合傷害({_dmg_ldr287:.1f})應大於非主將({_dmg_sub287:.1f})——bug修復前主將反而更弱"
+    assert abs(_dmg_ldr287 / _dmg_sub287 - 1.08 / 0.96) < 1e-9, \
+        f"287: 主將/非主將傷害比應精確=1.125(1.08/0.96, 同stats下damage()確定性), 實得{_dmg_ldr287 / _dmg_sub287:.6f}"
+    print(f"    [批64 287] 水淹七軍 coefLeader合併修復: 單一dot條目(dotKey去重無殘影)/主將{_dmg_ldr287:.1f}>"
+          f"非主將{_dmg_sub287:.1f}(比值精確1.125)——批62發現的「主將施放反而更弱」bug關閉 驗證通過")
+
+    # 288) 金城湯池 —— dur:99→1修正(本文「持續1回合」): dur:1的灼燒dot套用當回合結算1次後
+    # decay即移除(不延續到下一奇數回合), when.parity:even重套機制天然維持「每偶數回合1回合灼燒」。
+    jctc_tac288 = TACTICS["金城湯池"]
+    _dot288 = next(e for e in jctc_tac288["effects"] if e["k"] == "dot")
+    assert _dot288["dur"] == 1 and (_dot288.get("when") or {}).get("parity") == "even", \
+        "288前置: 金城湯池灼燒dot應dur:1(批64修正, 原99)+when.parity:even"
+    _caster288 = _b60_mk_unit("_b64_jctc_caster")
+    _foe288 = _b60_mk_unit("_b64_jctc_foe")
+    apply_effects(_caster288, None, {"effects": [_dot288], "kind": "phys", "nameZh": "金城湯池"},
+                  [_caster288], [_foe288], no_heal=True, reactive=True)
+    assert _foe288.dots and _foe288.dots[0][1] == 1, "288: 灼燒dot套用後剩餘回合應為1"
+    _troop_b288 = _foe288.troop
+    _foe288.dot_settle()
+    assert _foe288.troop < _troop_b288, "288: 套用當回合應結算1次灼燒傷害"
+    _foe288.decay_durations()
+    assert not _foe288.dots, "288: dur:1的灼燒應在該回合結束後移除(修正前dur:99會常駐到99回合, 含奇數回合)"
+    assert round_ok({"when": {"parity": "even"}}, 2) and round_ok({"when": {"parity": "even"}}, 4) \
+        and not round_ok({"when": {"parity": "even"}}, 3), \
+        "288: parity:even視窗應每偶數回合開啟(重套)、奇數回合關閉——apply_own_turn_effects(5)掃描對parity型" \
+        "e.when不進when_fired去重(僅rounds型去重), 每偶數回合重新套用即天然對應「持續1回合」交替語意"
+    print("    [批64 288] 金城湯池 dur:99→1修正: dot套用後dur=1/當回合結算1次/decay後即移除(不延續奇數回合)/"
+          "parity:even視窗每偶數回合重套 驗證通過")
+
+    # 289) 小雷資料修正三筆: 沉沙決水coef 1.4 / 十面埋伏・圍師必闕dot.pierce / 興雲佈雨孤兒移除
+    # + pierce行為驗證(帶pierce的dot無視目標mitig)。
+    ccjs_tac289 = TACTICS["沉沙決水"]
+    _dot_ccjs289 = next(e for e in ccjs_tac289["effects"] if e["k"] == "dot")
+    assert abs(_dot_ccjs289["coef"] - 1.4) < 1e-9, "289a: 沉沙決水dot.coef應為本文滿級值1.4(批64修正, 原1.26誤值)"
+    smhf_tac289 = TACTICS["十面埋伏"]
+    _dot_smhf289 = next(e for e in smhf_tac289["effects"] if e["k"] == "dot")
+    assert _dot_smhf289.get("pierce") is True, "289b: 十面埋伏dot應補pierce:true(本文「無視防禦」)"
+    wsbq_tac289 = TACTICS["圍師必闕"]
+    _dot_wsbq289 = next(e for e in wsbq_tac289["effects"] if e["k"] == "dot")
+    assert _dot_wsbq289.get("pierce") is True, "289b: 圍師必闕dot應補pierce:true(本文「無視防禦」)"
+    assert "興雲佈雨" not in TACTICS and "興雲布雨" in TACTICS, \
+        "289c: 興雲佈雨(佈, 異體字)孤兒條目應已移除, 僅存興雲布雨(data/tactics.json唯一收錄寫法)"
+    # pierce行為: 帶pierce的dot傷害應精確等於damage(force_pierce=True)參考值(無視mitig**與**
+    # 統率/智力防禦項——engine既有force_pierce語意雙重無視, 見damage()「英雄命世」註解), 且
+    # 嚴格大於無pierce(受目標50%mitig+防禦項雙重減免)的參考值。
+    _pc289 = _b60_mk_unit("_b64_pierce_caster")
+
+    def _b64_pierce_dot_dmg(with_pierce):
+        foe = _b60_mk_unit("_b64_pierce_foe")
+        foe.push_add("mitig", 0.5, 99, "測試289mitig")
+        e = dict(_dot_smhf289)
+        if not with_pierce:
+            e.pop("pierce", None)
+        apply_effects(_pc289, None, {"effects": [e], "kind": "intel", "nameZh": "十面埋伏"},
+                      [_pc289], [foe], no_heal=True, main_hit_tgts=[foe])
+        assert foe.dots, "289: dot應命中(sameTargets沿用main_hit_tgts)"
+        # 參考值: 直接呼叫damage()同參數重算(damage()無隨機項——fear/pre_dmg_hooks本測試皆
+        # 不存在——兩次呼叫確定性一致)
+        _coef_scaled = _dot_smhf289["coef"] * scale_of(_pc289, _dot_smhf289.get("scale"))
+        ref = damage(_pc289, foe, _coef_scaled, "intel", None, None, None, None, with_pierce,
+                     None if not foe.dots[0][3] else foe.dots[0][3])
+        return foe.dots[0][0], ref
+    _dmg_p289, _ref_p289 = _b64_pierce_dot_dmg(True)
+    _dmg_np289, _ref_np289 = _b64_pierce_dot_dmg(False)
+    assert abs(_dmg_p289 - _ref_p289) < 1e-6, \
+        f"289: pierce dot傷害應精確等於damage(force_pierce=True)參考值, 實得{_dmg_p289:.2f} vs {_ref_p289:.2f}"
+    assert abs(_dmg_np289 - _ref_np289) < 1e-6, \
+        f"289: 無pierce dot傷害應精確等於damage(force_pierce=False)參考值, 實得{_dmg_np289:.2f} vs {_ref_np289:.2f}"
+    assert _dmg_p289 > _dmg_np289 * 2.0 - 1e-9, \
+        f"289: pierce至少應消除50%mitig的減免(比值>=2.0, 另加防禦項無視故更高), 實得{_dmg_p289 / _dmg_np289:.4f}"
+    print(f"    [批64 289] 小雷資料修: 沉沙決水coef1.26→1.4(a)/十面埋伏・圍師必闕dot補pierce且行為驗證"
+          f"(pierce={_dmg_p289:.1f}恰=force_pierce參考值, 比無pierce{_dmg_np289:.1f}高{_dmg_p289 / _dmg_np289:.2f}×, "
+          f"無視mitig+防禦項)(b)/興雲佈雨孤兒條目移除(c) 驗證通過")
+
+    # 290) 至柔動剛 —— 「我軍全體進行普通攻擊後, 自身50%機率(受智力影響)對敵軍單體造成106%
+    # 謀略傷害」整段補建: 既有k:"strike"掛effects級when:{on:"dealtDamage",who:"ally",normalOnly}
+    # 反應式(批B/批M認定的「effects級dealtDamage反應式無法直接造成瞬間傷害」架構缺口, 覆核後
+    # 確認k:"strike"本就是applyEffects內的即時傷害k類型且不限定ifArmed, 零引擎變更純資料接線)。
+    zrdg_tac290 = TACTICS["至柔動剛"]
+    _strike290 = next(e for e in zrdg_tac290["effects"] if e["k"] == "strike")
+    _sw290 = _strike290.get("when") or {}
+    assert _sw290.get("on") == "dealtDamage" and _sw290.get("who") == "ally" and _sw290.get("normalOnly") is True, \
+        "290前置: strike應掛when:{on:\"dealtDamage\",who:\"ally\",normalOnly:true}(我軍全體普攻後)"
+    assert abs(_strike290["rate"] - 0.5) < 1e-9 and _strike290.get("rateScale") == "intel", \
+        "290前置: rate:0.5+rateScale:intel(50%機率受智力影響)"
+    assert abs(_strike290["coef"] - 1.06) < 1e-9 and _strike290.get("kind") == "intel", \
+        "290前置: coef:1.06+kind:intel(106%謀略傷害)"
+    assert zrdg_tac290["coef"] == 0, "290前置: 頂層coef應維持0(批M修正不回退, 傷害整段由strike反應式承載)"
+    assert not _strike290.get("sameTarget") and not _strike290.get("targetSel"), \
+        "290前置: 不帶sameTarget/targetSel(隨機敵軍單體, 相容broadcast情形tgt=None)"
+    # (b) on_deal_effect_tacs收錄: 至柔動剛無戰法級t.when, effects帶dealtDamage應被效果級清單收錄,
+    #     且同戰法mitig×2常駐段於prep正常套用(反應式與常駐共存——批B認定不可能的核心命題)。
+    _zrdg_u290 = Unit(POOL["張飛"], "盾", inherit=["至柔動剛"])
+    assert any(t.get("nameZh") == "至柔動剛" for t in _zrdg_u290.on_deal_effect_tacs), \
+        "290b: 至柔動剛應被on_deal_effect_tacs收錄"
+    _mate290 = _b60_mk_unit("_b64_zrdg_mate")
+    _foe290pre = _b60_mk_unit("_b64_zrdg_foe_pre")
+    _mitig_b290 = _foe290pre.addbonus("mitig", is_normal=True)
+    apply_effects(_zrdg_u290, None, zrdg_tac290, [_zrdg_u290, _mate290], [_foe290pre],
+                  no_heal=True, skip_when_effects=True)
+    assert _zrdg_u290.addbonus("mitig", is_normal=True) > 0 and \
+        _foe290pre.addbonus("mitig", is_normal=True) > _mitig_b290, \
+        "290b: prep套用後我方/敵方皆應獲得35%普攻減傷(常駐mitig與反應式strike共存, 互不連坐)"
+    assert _foe290pre.troop == START_TROOP, "290b: prep階段strike(帶when.on)不應誤觸發瞬間傷害"
+    # (c) 統計: 直接命中k派發(reactive=True, 通用eRate前置閘門消費rate×rateScale), intel=100
+    #     (rate_scale_of=1.0)下敵軍損血率應≈0.5。先清空_FIGHT_CTX(移除先前fight()殘留閉包,
+    #     strike的hit()呼叫傳入None callbacks, hit()既有None-safe慣例)。
+    for _k290 in list(_FIGHT_CTX):
+        _FIGHT_CTX[_k290] = None
+    random.seed(20260714290)
+    _holder290 = _b60_mk_unit_exact("_b64_zrdg_holder", intel=100)
+    _hits290, _n290 = 0, 3000
+    for _ in range(_n290):
+        _foe290 = None
+        _foe290 = _b60_mk_unit("_b64_zrdg_foe") if _hits290 == 0 and _ == 0 else _foe290_reuse
+        break
+    # (為避免每輪重建Unit的效能負擔, 重用單一foe並重置troop)
+    _foe290_reuse = _b60_mk_unit("_b64_zrdg_foe")
+    for _ in range(_n290):
+        _foe290_reuse.troop = START_TROOP
+        apply_effects(_holder290, None, {"effects": [_strike290], "kind": "intel", "nameZh": "至柔動剛"},
+                      [_holder290], [_foe290_reuse], reactive=True)
+        if _foe290_reuse.troop < START_TROOP:
+            _hits290 += 1
+    _rate290 = _hits290 / _n290
+    assert abs(_rate290 - 0.5) < 0.03, f"290c: intel=100下strike觸發率應≈0.5, 實得{_rate290:.3f}(N={_n290})"
+    # (d) normalOnly過濾: 效果級when.normalOnly由dealt_damage_for()消費(is_normal=False跳過),
+    #     結構斷言(dispatcher行為已被既有批37 normalOnly測試涵蓋, 此處確認資料面接線完整)。
+    print(f"    [批64 290] 至柔動剛 106%謀略反擊: strike資料結構(dealtDamage+ally+normalOnly+rate0.5+"
+          f"rateScale:intel)(a)/on_deal_effect_tacs收錄+mitig×2常駐共存(prep套用, strike不誤觸發)(b)/"
+          f"統計觸發率{_rate290:.3f}≈0.5(c)——批B「常駐與反應式傷害無法共存」架構限制以既有strike原語"
+          f"零引擎變更解除 驗證通過")
+
+    # 291) 離月C8覆核 —— 實跑驗證: healed_for()過去hitFlags鎖死「每回合最多1次」(本文寫5次,
+    # 實作比本文嚴, 反向圖文不符成立), 批64新增e.maxPerRound通道(reactFireCount計數)修正至5次。
+    liyue_tac291 = TACTICS["離月"]
+    _heal_e291 = next(e for e in liyue_tac291["effects"] if e["k"] == "heal")
+    assert _heal_e291.get("maxPerRound") == 5, "291前置: 離月heal效果應補maxPerRound:5(本文「每回合最多觸發5次」)"
+
+    def _b64_liyue_fires(max_per_round, n_events):
+        holder = _b60_mk_unit("_b64_liyue_holder")
+        mate = _b60_mk_unit("_b64_liyue_mate")
+        holder.healblock = 99                      # 排除holder出heal目標池, 使內部heal恆命中mate(便於計數)
+        mate.troop = START_TROOP * 0.2
+        mate.wounded = START_TROOP * 0.7
+        e = {"k": "heal", "who": "ally", "coef": 0.05, "n": 1, "when": {"on": "healed"}, "rate": 1.0}
+        if max_per_round is not None:
+            e["maxPerRound"] = max_per_round
+        t = {"nameZh": "測試291", "type": "command", "kind": "intel", "rate": 1, "effects": [e]}
+        holder.tactics = [t]
+        holder.on_heal_effect_tacs = [t]
+        fires = 0
+        for _ in range(n_events):
+            _before = mate.troop
+            healed_for(holder, holder, 100, [holder, mate], [])
+            if mate.troop > _before:
+                fires += 1
+        return holder, e, mate, fires
+    _h291a, _e291a, _m291a, _fires291a = _b64_liyue_fires(None, 8)
+    assert _fires291a == 1, \
+        f"291a(C8覆核裁定): 無maxPerRound時, 同回合8次受治療事件應僅觸發1次(hitFlags既有節流, " \
+        f"證實「實作比本文嚴」反向不符非誤報), 實得{_fires291a}次"
+    _h291b, _e291b, _m291b, _fires291b = _b64_liyue_fires(5, 8)
+    assert _fires291b == 5, f"291b: maxPerRound:5時, 同回合8次受治療事件應恰觸發5次(本文上限), 實得{_fires291b}次"
+    # 換回合重置: decay_durations()清reactFireCount, 下一回合恢復可觸發。
+    _h291b.decay_durations()
+    _before291c = _m291b.troop
+    healed_for(_h291b, _h291b, 100, [_h291b, _m291b], [])
+    assert _m291b.troop > _before291c, "291c: 換回合(decay_durations)後reactFireCount應重置, 恢復可觸發"
+    # 向後相容: 權僭九鼎(既有on:"healed"無maxPerRound)結構不變。
+    _qsjd291 = TACTICS.get("權僭九鼎")
+    if _qsjd291:
+        assert not any(e.get("maxPerRound") for e in _qsjd291.get("effects", [])), \
+            "291d: 權僭九鼎等既有on:healed效果不應被本批加上maxPerRound(向後相容hitFlags節流)"
+    # (e) dead-path修復(C8實跑覆核附帶發現): 離月(t.when={from:3})/竊幸乘寵(t.when=
+    #     {rounds:[1,3,5,7]})的效果級on:"healed"監聽, 過去被on_heal_effect_tacs嚴格!t.when
+    #     預篩整戰法排除(反應式heal/mitig段自批K/批M重建以來從未真正觸發), 批64比照批61
+    #     on_deal_heal_effect_tacs precedent放寬為!(t.when&&t.when.on)——real-unit收錄驗證。
+    _liyue_u291 = Unit(POOL["張飛"], "盾", inherit=["離月"])
+    assert any(t.get("nameZh") == "離月" for t in _liyue_u291.on_heal_effect_tacs), \
+        "291e: 離月(頂層t.when={from:3})應被on_heal_effect_tacs收錄(批64放寬預篩, 修復dead-path)"
+    _qxcc_u291 = Unit(POOL["張飛"], "盾", inherit=["竊幸乘寵"])
+    assert any(t.get("nameZh") == "竊幸乘寵" for t in _qxcc_u291.on_heal_effect_tacs), \
+        "291e: 竊幸乘寵(頂層t.when={rounds:[1,3,5,7]})應被on_heal_effect_tacs收錄(批64放寬預篩)"
+    assert not any((t.get("when") or {}).get("on") for t in _liyue_u291.on_heal_effect_tacs), \
+        "291e: 事件式t.when戰法仍應被排除(避免與on_heal_tacs戰法級清單重複收錄)"
+    print(f"    [批64 291] 離月C8覆核: 無maxPerRound時8事件僅觸發{_fires291a}次(hitFlags鎖死1次/回合, "
+          f"反向圖文不符證實)/maxPerRound:5恰觸發{_fires291b}次(修正至本文)/換回合重置恢復/既有效果向後相容/"
+          f"dead-path修復(離月+竊幸乘寵real-unit監聽收錄, 批61放寬precedent)(e) 驗證通過")
+
+    # 292) 奉令平虜 —— 全戰法重建端到端: on:"buffed"事件廣播/extendFn延長/rateLeader主將替代/
+    # buffExtendCount終身計數每3次觸發onEveryN(heal ofMissingTroop+lifesteal同一目標)/
+    # noBuffedEvent遞迴斷路。
+    flpl_tac292 = TACTICS["奉令平虜"]
+    assert len(flpl_tac292["effects"]) == 1 and flpl_tac292["effects"][0]["k"] == "extendBuff", \
+        "292前置: 奉令平虜應恰有1個extendBuff效果(effects=[]全空白狀態結束)"
+    _ext292 = flpl_tac292["effects"][0]
+    _ew292 = _ext292.get("when") or {}
+    assert _ew292.get("on") == "buffed" and _ew292.get("who") == "ally", \
+        "292前置: extendBuff應掛when:{on:\"buffed\",who:\"ally\"}(友軍獲得功能性增益時)"
+    assert abs(_ext292["rate"] - 0.35) < 1e-9 and abs(_ext292.get("rateLeader", 0) - 0.4) < 1e-9 \
+        and _ext292.get("rateScale") == "command" and _ext292.get("counterEvery") == 3 \
+        and _ext292.get("extendBy") == 1, \
+        "292前置: rate:0.35/rateLeader:0.4/rateScale:command/counterEvery:3/extendBy:1"
+    _onN292 = _ext292.get("onEveryN") or []
+    assert any(s["k"] == "heal" and s.get("ofMissingTroop") and s.get("who") == "eventTarget" for s in _onN292) \
+        and any(s["k"] == "lifesteal" and s.get("who") == "eventTarget" for s in _onN292), \
+        "292前置: onEveryN應含heal(ofMissingTroop, eventTarget)+lifesteal(eventTarget)兩效果"
+    # (a) on_buffed_effect_tacs收錄。
+    _flpl_u292 = Unit(POOL["張飛"], "盾", inherit=["奉令平虜"])
+    assert any(t.get("nameZh") == "奉令平虜" for t in _flpl_u292.on_buffed_effect_tacs), \
+        "292a: 奉令平虜應被on_buffed_effect_tacs收錄"
+    # (b) 端到端(rate=1.0確定性克隆): 對3名我軍施加insight(dur:2) → 每次施加廣播buffed事件 →
+    #     holder延長各自insight至3 → 第3次觸發onEveryN → 恰1名我軍獲得heal(0.4×已損)+攻心/倒戈。
+    _e292 = dict(_ext292)
+    _e292["rate"] = 1.0
+    _e292.pop("rateLeader", None)
+    _e292.pop("rateScale", None)
+    _t292 = {"nameZh": "奉令平虜", "type": "command", "kind": "intel", "rate": 1, "effects": [_e292]}
+    _holder292 = _b60_mk_unit("_b64_flpl_holder")
+    _m1_292 = _b60_mk_unit("_b64_flpl_m1")
+    _m2_292 = _b60_mk_unit("_b64_flpl_m2")
+    _allies292 = [_holder292, _m1_292, _m2_292]
+    _holder292.tactics = [_t292]
+    _holder292.on_buffed_effect_tacs = [_t292]
+    _caster292 = _b60_mk_unit("_b64_flpl_ins_caster")
+    for _u292 in [_caster292] + _allies292:           # 4名我軍(含施法者)皆設為半血, 使heal probe基準一致
+        _u292.troop = START_TROOP * 0.5
+        _u292.wounded = START_TROOP * 0.5
+    random.seed(20260714292)
+    apply_effects(_caster292, None, {"effects": [{"k": "insight", "who": "ally", "dur": 2}], "nameZh": "測試292洞察"},
+                  [_caster292] + _allies292, [], no_heal=True)
+    # 注意: who:"ally"套用到caster+3名allies共4單位, 但caster不在holder的u_allies…caster292與
+    # holder292同隊(allies陣列=[caster]+allies292傳入), 故4次insight施加=4次buffed事件, 第3次
+    # 事件觸發onEveryN(counter 3), 第4次事件counter=4不觸發。
+    for _u292 in [_caster292] + _allies292:
+        assert _u292.insight == 3, f"292b: 每名獲得insight者皆應被延長至3(2+extendBy1), 實得{_u292.insight}"
+    assert _holder292.buff_extend_count.get(id(_e292)) == 4, \
+        f"292b: 4次insight施加=4次成功延長(rate1.0), 終身計數應=4, 實得{_holder292.buff_extend_count.get(id(_e292))}"
+    _healed292 = [u for u in [_caster292] + _allies292 if u.troop > START_TROOP * 0.5 + 1e-9]
+    _ls292 = [u for u in [_caster292] + _allies292 if u.lifesteals]
+    assert len(_healed292) == 1 and len(_ls292) == 1 and _healed292[0] is _ls292[0], \
+        f"292b: 第3次觸發應恰對1名我軍套用heal+攻心/倒戈且為同一人(eventTarget綁定), 實得healed={len(_healed292)}/ls={len(_ls292)}"
+    # heal量精確驗證: 0.4×已損兵力(0.5×START_TROOP)=0.2×START_TROOP(wounded池0.5充足不觸clamp)。
+    _exp_heal292 = 0.4 * (START_TROOP * 0.5)
+    _got_heal292 = _healed292[0].troop - START_TROOP * 0.5
+    assert abs(_got_heal292 - _exp_heal292) < 1e-6, \
+        f"292b: ofMissingTroop治療量應精確=0.4×已損({_exp_heal292:.1f}), 實得{_got_heal292:.1f}"
+    assert _ls292[0].lifesteals[0]["dur"] == 1 and abs(_ls292[0].lifesteals[0]["val"] - 0.1) < 1e-9, \
+        "292b: 攻心/倒戈應val:0.1(5%→10%滿級)+dur:1"
+    # (c) noBuffedEvent遞迴斷路: onEveryN授予的lifesteal(具名增益)不再廣播——計數維持4(未被
+    #     自我餵養推進到5), 且lifesteal的dur未被自我延長(維持1)。
+    assert _holder292.buff_extend_count.get(id(_e292)) == 4 and _ls292[0].lifesteals[0]["dur"] == 1, \
+        "292c: noBuffedEvent斷路——onEveryN授予的攻心/倒戈不觸發新buffed事件(計數不推進/dur不自我延長)"
+    # (d) rateLeader主將替代: rate:0.0+rateLeader:1.0克隆, holder為主將時必觸發, 非主將時永不觸發。
+    def _b64_flpl_leader_case(holder_is_leader):
+        e = dict(_ext292)
+        e["rate"] = 0.0
+        e["rateLeader"] = 1.0
+        e.pop("rateScale", None)
+        t = {"nameZh": "奉令平虜", "type": "command", "kind": "intel", "rate": 1, "effects": [e]}
+        h = _b60_mk_unit("_b64_flpl_ldr_h")
+        m = _b60_mk_unit("_b64_flpl_ldr_m")
+        h.tactics = [t]
+        h.on_buffed_effect_tacs = [t]
+        al = [h, m] if holder_is_leader else [m, h]
+        c = _b60_mk_unit("_b64_flpl_ldr_c")
+        apply_effects(c, None, {"effects": [{"k": "insight", "who": "ally", "dur": 2}], "nameZh": "測試292d"},
+                      al, [], no_heal=True)
+        return al[0].insight if holder_is_leader else al[0].insight  # 主將位單位的insight
+    assert _b64_flpl_leader_case(True) == 3, "292d: holder為主將時rateLeader:1.0應必觸發延長(insight 2→3)"
+    assert _b64_flpl_leader_case(False) == 2, "292d: holder非主將時走rate:0.0應永不觸發(insight維持2)"
+    # (e) 9類具名增益廣播覆蓋抽測: 先攻(scalar)/破陣(adds條目)/休整(regens條目)/攻心倒戈
+    #     (lifesteals實例)四種不同儲存形態的延長皆正確+1。
+    def _b64_flpl_kind_case(effect, check):
+        e = dict(_ext292)
+        e["rate"] = 1.0
+        e.pop("rateLeader", None)
+        e.pop("rateScale", None)
+        e.pop("counterEvery", None)  # 只測延長, 不觸發onEveryN
+        t = {"nameZh": "奉令平虜", "type": "command", "kind": "intel", "rate": 1, "effects": [e]}
+        h = _b60_mk_unit("_b64_flpl_k_h")
+        h.tactics = [t]
+        h.on_buffed_effect_tacs = [t]
+        c = _b60_mk_unit("_b64_flpl_k_c")
+        apply_effects(c, None, {"effects": [effect], "nameZh": "測試292e", "kind": "phys"},
+                      [c, h], [], no_heal=True)
+        check(h if effect.get("who") in ("ally", None) else c)
+    _b64_flpl_kind_case({"k": "first", "who": "ally", "dur": 2},
+                        lambda u: (_ for _ in ()).throw(AssertionError(f"292e先攻: 應延長至3, 實得{u.first}")) if u.first != 3 else None)
+    _b64_flpl_kind_case({"k": "pierce", "who": "ally", "val": 0.2, "dur": 2},
+                        lambda u: (_ for _ in ()).throw(AssertionError("292e破陣: adds條目dur應延長至3")) if not any(a[0] == "pierce" and a[2] == 3 for a in u.adds) else None)
+    _b64_flpl_kind_case({"k": "regen", "who": "ally", "coef": 0.1, "dur": 2},
+                        lambda u: (_ for _ in ()).throw(AssertionError("292e休整: regens條目dur應延長至3")) if not (u.regens and u.regens[0][1] == 3) else None)
+    _b64_flpl_kind_case({"k": "lifesteal", "who": "ally", "val": 0.1, "dur": 2},
+                        lambda u: (_ for _ in ()).throw(AssertionError("292e攻心倒戈: lifesteals實例dur應延長至3")) if not (u.lifesteals and u.lifesteals[0]["dur"] == 3) else None)
+    print(f"    [批64 292] 奉令平虜 全戰法重建: extendBuff資料結構+on_buffed_effect_tacs收錄(a)/端到端4次"
+          f"insight施加→4次延長(各insight 2→3)+第3次觸發onEveryN恰1人獲heal(精確0.4×已損={_exp_heal292:.0f})+"
+          f"攻心倒戈同一人(eventTarget綁定)(b)/noBuffedEvent遞迴斷路(計數不自我餵養)(c)/rateLeader主將替代"
+          f"(主將必觸發/非主將0%)(d)/先攻・破陣・休整・攻心倒戈四種儲存形態延長皆+1(e) 驗證通過")
+
+    # 293) 批64回歸面: 具名增益k分支新增buffedFor()廣播對「無buffed監聽者」的全庫既有戰鬥
+    # 完全pass-through(無監聽者時早退, 零行為變化)——端到端60場fight()零崩潰+既有側點抽查。
+    random.seed(20260714293)
+    _crashes293 = 0
+    for _ in range(60):
+        try:
+            fight(["張飛", "關羽", "劉備"], ["曹操", "夏侯惇", "許褚"])
+        except Exception:
+            _crashes293 += 1
+    assert _crashes293 == 0, f"293: 端到端60場應零崩潰, 實得{_crashes293}次"
+    print(f"    [批64 293] 回歸面: buffedFor廣播對無監聽者pass-through, 端到端60場零崩潰 驗證通過")
+
+    print("批64 demo自檢: 287-293全數通過(水淹七軍coefLeader主將修復/金城湯池dur:1/小雷資料三筆(沉沙決水"
+          "1.4+pierce×2+興雲佈雨孤兒)/至柔動剛strike反應式謀略反擊(常駐共存架構限制解除)/離月C8覆核"
+          "maxPerRound:5(反向圖文不符修正)/奉令平虜on:\"buffed\"事件全戰法重建(4缺口收官)/回歸零崩潰)")
 
     print("self-check OK")
 

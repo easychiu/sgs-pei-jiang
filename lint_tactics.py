@@ -872,7 +872,24 @@ PER_KIND_FIELDS = {
     # 各k的dedup key機制是否相容, 非本批範圍)。
     "chargeup": {"val", "prepOnly", "nativeOnly", "leaderBonus"}, "healBoost": {"val"},
     "healGiven": {"val"}, "fakeReport": set(), "dispel": {"what"}, "heal": {"coef", "once", "rate", "ofDamage",
-                                                                              "all", "preferLowest", "sharedPool"},
+                                                                              "all", "preferLowest", "sharedPool", "maxPerRound",
+                                                                              "ofMissingTroop"},
+    # 批64(離月C8圖文不符覆核): maxPerRound(僅on:"healed"反應式heal生效) —— 對稱既有counter
+    # 的同名欄位(見PER_KIND_FIELDS["counter"]), 通用化為healed_for()「每回合最多觸發N次」
+    # 上限(react_fire_count計數器, 取代過去healed_for()一律用hit_flags(每回合最多1次)節流的
+    # 較嚴格預設)。離月「自身受到治療時...每回合最多觸發5次」首次使用。
+    # 批64(奉令平虜): ofMissingTroop(truthy) —— 「治療率X%, 受已損兵力影響」的治療基準:
+    # 治療量=coef×受療者已損兵力(START_TROOP-troop), 取代屬性公式基準(coef×healBase×scale),
+    # 與ofDamage(事件量基準)互斥擇一, 見engine.js/sgz.py heal分支perWant/per_want計算與
+    # 「已損兵力=受療者的」語意判讀註解。奉令平虜onEveryN內heal首次使用。
+    "extendBuff": {"extendBy", "counterEvery", "onEveryN"},
+    # 批64(奉令平虜全戰法重建): k=="extendBuff" —— on:"buffed"事件(友軍獲得功能性增益時)的
+    # 唯一消費k類型, 由buffedFor()/buffed_for()派發函式inline處理(不經applyEffects的k分派,
+    # 對稱既有counter掛在hit()消費的「派發函式自持語意」慣例): 擲骰(rate/rateLeader/rateScale
+    # 皆為既有全域欄位)命中則延長「觸發本次事件的那個增益」extendBy回合(預設1), 持有者終身
+    # 計數器(buffExtendCount/buff_extend_count)每滿counterEvery次, 對隨機存活我軍1人(以
+    # evtTarget傳入)套用onEveryN效果陣列(各效果掛who:"eventTarget"精確綁定同一人)。見
+    # engine.js/sgz.py buffedFor()/buffed_for() docstring與奉令平虜tactics_parsed.json _note。
     # 批22: heal 的 rate 欄位 —— 效果級 e.when.on(急救類反應式治療, 如陷陣營/雲聚影從/長健/
     # 三軍之眾)專用的「本次觸發機率」(區分於戰法整體 t.rate), 見 engine.js/sgz.py 的
     # onHitEffectTacs/onHitEq/onHitBs 註解。
@@ -2933,6 +2950,33 @@ ENGINE_CAPABILITY_ALIASES = {
                 "TARGETSEL_KEY家族currently無此比較方向, 改用ifStatCompare精確表達)。「查"
                 "TARGETSEL_KEY有無minSpeed」這類措辭若聲稱「無任何選標原語可用」屬舊近似"
                 "說明, 落地後應改寫並指向ifStatCompare。",
+    # 批64新原語登記(圖文不符稽核第一級收官: 奉令平虜/離月C8) --------------------------
+    "友軍獲得功能性增益時": "when:{on:\"buffed\"}(批64新增receiver-framed反應式事件, 以剛"
+                "獲得增益的單位為錨點廣播, 對稱on:\"healed\")+k:\"extendBuff\"消費端(效果欄位"
+                "e.extendBy延長回合數/e.counterEvery觸發計數門檻/e.onEveryN追加效果陣列,"
+                "持有者終身計數器buffExtendCount/buff_extend_count)——奉令平虜「友軍獲得功能性"
+                "增益時...延長1回合: 此效果每觸發3次...」全戰法首次落地, 見engine.js/sgz.py"
+                "buffedFor()/buffed_for()與各具名增益k分支(insight/first/surehit/dodge/"
+                "rigorous/extra/pierce/regen/lifesteal共9類)的廣播呼叫點。「無buffed事件」"
+                "「receiver-framed事件廣播不存在」這類措辭落地後應改寫(結盟等鏡像複製需求為"
+                "不同消費端, 該複製語意仍缺, 非本事件涵蓋, 見結盟_todo)。",
+    "延長增益持續回合": "extendFn延長閉包(批64, buffedFor()/buffed_for()呼叫端逐k類型提供"
+                "「+N剩餘回合」具體操作: adds條目entry[2]+=N/具名狀態實例.dur+=N/insight等"
+                "_ctrl scalar setter+=N——批63 per-instance重構的「只改dur保留undispellable/"
+                "src」setter恰好提供乾淨介面)——「無『延長現有效果剩餘時長』的操作」這類措辭"
+                "落地後應改寫(與無雙CO批1 e.extendDur『施加時自延長』語意不同, 這是第三方"
+                "延長別的戰法剛套用的buff)。",
+    "受已損兵力影響": "heal效果e.ofMissingTroop(批64新增, truthy)——治療量=coef×受療者已損"
+                "兵力(START_TROOP-troop), 取代屬性公式基準, 見engine.js/sgz.py heal分支"
+                "perWant/per_want計算。奉令平虜「治療率20%→40%, 受已損兵力影響」首次落地。"
+                "(依我軍整體兵力損失比例動態縮放『傷害輸出』的措辭是不同機制, 該縮放仍缺,"
+                "非本欄位涵蓋。)",
+    "on:\"healed\"效果每回合最多觸發N次": "heal效果e.maxPerRound(批64新增, int, 對稱批58"
+                "counter.maxPerRound)——healedFor()/healed_for()帶此欄位者改走reactFireCount/"
+                "react_fire_count計數節流(每回合own_round週期重置), 未帶者沿用hitFlags(每回合"
+                "最多1次)既有預設。離月「自身受到治療時...每回合最多觸發5次」首次落地(稽核C8"
+                "反向圖文不符修正)。「healed反應式被hitFlags鎖每回合1次」這類措辭若指無法"
+                "放寬, 落地後應改寫。",
 }
 
 # =============================================================================
