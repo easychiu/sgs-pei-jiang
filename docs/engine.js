@@ -553,6 +553,11 @@
   }
   class Unit {
     constructor(g, ttype, bsName, eqName, add, inherit, season, teamFactions, campLv, isCampHolder) {
+      // 批63(控制狀態per-instance結構重構, user裁決「控制族也要重構,全建令照做」): 必須是
+      // 建構子第一件事——下面this.stun=0等賦值會立刻觸發下方set stun()等setter讀取this._ctrl。
+      // 見class尾端get/set accessor pair群組的大段註解(對稱sgz.py _make_ctrl_property()
+      // 模組層級註解, 兩處文字對應)。
+      this._ctrl = {};
       this.g = g; this.ttype = ttype; this.troop = START_TROOP; this.stun = 0;
       this.campLv = campLv || 0;                   // 批36: 兵種營等級(0~10, 隊伍級, 見 fight() 呼叫端), 0=不啟用(向後相容既有全部呼叫點)
       // 批33: healBase —— 準備階段鎖定的治療基準兵力快照(troop×HEAL_TROOP_C), 供指揮/兵種/
@@ -1272,6 +1277,64 @@
     // stun/silence/disarm/chaos。isImmuneTo(type) 供控制施加處查詢(同 insight 判斷點並列)。
     isImmuneTo(type) { return this.immune.some(([ty]) => ty === type); }
     pushImmune(types, dur) { for (const ty of (types || [])) this.immune.push([ty, dur ?? 1]); }
+    // 批63(控制狀態per-instance結構重構, user裁決「控制族也要重構,全建令照做」, 承批61
+    // rollAutoUndispel()「僅接dot族, 控制欄位為裸標量無per-instance儲存」的範圍限定揭露):
+    // stun/silence/disarm/chaos/ambush/first/insight/tauntDur共8個NAMED_STATUS
+    // "unique_strongest"(唯一+同等或更強擋新)族成員(見805afb3狀態疊加精修批六類清單; 虛弱
+    // weak不在此列——它走amp/this.adds清單既有機制, 早已是「有結構的多實例儲存」而非裸標量,
+    // 見sgz.py NAMED_STATUS["虛弱"]note, 排除於本次重構範圍外), 從「裸duration數字」改為
+    // per-instance結構{dur,undispellable,src}(或該key不存在於this._ctrl=未生效/0), 使
+    // autoUndispel能對這8個欄位標記「這個實例不可被驅散」(對稱dot既有dots[2]布林旗標)。
+    //
+    // 相容層設計(「最小改動面、最大相容」, 對稱sgz.py _make_ctrl_property()): 對外仍以
+    // 「純數字duration」getter/setter介面讀寫每個欄位——讀透過getter回傳this._ctrl[field].dur
+    // 或0, 讓全庫既有`u.stun > 0`/`if (!u.silence)`等讀點完全零改動即可運作。寫: 一般「純量
+    // 賦值」(u.stun = 3、u.stun = Math.max(0, u.stun - 1)、decayDurations()逐回合遞減/insight
+    // 解控副作用/collectDebuffTokens() transferDebuff搬移/demo()測試harness字面賦值等既有
+    // 寫法)一律走下方_setCtrlDur()產生的setter: 若目標欄位「已有」現存instance, 只更新其
+    // .dur(保留undispellable/src不變, decay逐回合倒數計時所需語意); 若「沒有」現存instance,
+    // 建立全新預設instance({dur,undispellable:false,src:null})。
+    //
+    // 真正「這是一次全新施加, 應套用全新來源/驅散旗標, 完全取代舊實例」的語意, 只有
+    // applyControlDur()(stun/silence/disarm/chaos/ambush/first/insight共用的upsert入口)與
+    // taunt自己的客製鏡像邏輯(k==="taunt"分支, 因taunt是tauntBy/tauntDur雙欄位組, 不直接
+    // 呼叫applyControlDur())兩處需要, 改呼叫下方_writeCtrlInstance()直接寫入全新dict(略過
+    // setter的preserve語意)。此外dispelUnit()(驅散)/collectDebuffTokens()(transferDebuff
+    // 收集候選)這兩處「讀」undispellable旗標決定要不要處理該欄位, 見ctrlNotUD()。全庫其餘
+    // 讀寫點(含decayDurations()/測試harness/insight解控副作用等)完全不需要感知新結構, 純粹
+    // 透過getter/setter介面透明運作。
+    //
+    // 順帶收益(非本批必要交付, 供未來參考): 未來監統震軍extendDur控制延長(「普攻後延長友軍
+    // 身上已有的一個控制/負面狀態1回合」, 見applyControlDur()註解「不包含...延長既有持續時間
+    // 語意本身」段落既有揭露)若要落地, 落點會是: 讀this._ctrl[field]取得該欄位當下的instance
+    // (若存在), 對其.dur直接+1(不透過applyControlDur()的「唯一+同等或更強擋新」比較邏輯,
+    // 因為這是「延長現有」而非「施加新的」), 保留原.undispellable/.src不變。per-instance結構
+    // 恰好使這個「只改dur, 不動其餘欄位」的操作有明確且乾淨的資料介面可以直接寫(批63之前,
+    // 純數字欄位下, 「延長現有」與「施加新的」在寫入端完全無法區分, 是同一個`u.stun = X`
+    // 賦值, 這正是extendDur遲遲無法落地的結構性障礙之一)。此段純粹記錄落點供未來實作者參考,
+    // 非本批交付範圍。
+    _setCtrlDur(field, val) {
+      if (val == null || val <= 0) { delete this._ctrl[field]; return; }
+      const inst = this._ctrl[field];
+      if (inst) inst.dur = val;                 // 保留現有undispellable/src(倒數計時/純量賦值語意, 見上方大段註解)
+      else this._ctrl[field] = { dur: val, undispellable: false, src: null };
+    }
+    get stun() { const i = this._ctrl.stun; return i ? i.dur : 0; }
+    set stun(v) { this._setCtrlDur("stun", v); }
+    get silence() { const i = this._ctrl.silence; return i ? i.dur : 0; }
+    set silence(v) { this._setCtrlDur("silence", v); }
+    get disarm() { const i = this._ctrl.disarm; return i ? i.dur : 0; }
+    set disarm(v) { this._setCtrlDur("disarm", v); }
+    get chaos() { const i = this._ctrl.chaos; return i ? i.dur : 0; }
+    set chaos(v) { this._setCtrlDur("chaos", v); }
+    get ambush() { const i = this._ctrl.ambush; return i ? i.dur : 0; }
+    set ambush(v) { this._setCtrlDur("ambush", v); }
+    get first() { const i = this._ctrl.first; return i ? i.dur : 0; }
+    set first(v) { this._setCtrlDur("first", v); }
+    get insight() { const i = this._ctrl.insight; return i ? i.dur : 0; }
+    set insight(v) { this._setCtrlDur("insight", v); }
+    get tauntDur() { const i = this._ctrl.tauntDur; return i ? i.dur : 0; }
+    set tauntDur(v) { this._setCtrlDur("tauntDur", v); }
     // 批16: everyN —— 自身每第N次普攻觸發指定戰法效果的計數器。傳回是否達標(達標即歸零重計)。
     tickEveryN(t) {
       const cfg = t.everyN; if (!cfg) return false;
@@ -2051,6 +2114,16 @@
   // 本地閉包), 供新增的 collectDebuffTokens 一併重用同一份「是否可被驅散/轉移」判斷, 避免
   // 兩處各自維護一份 undispellable 判斷式而日後改動時彼此漂移。
   function notUD(entry) { return !(entry[4] && entry[4].undispellable); }
+  // 批63: 控制狀態(stun/silence/disarm/chaos/ambush/first/insight/tauntDur)per-instance
+  // undispellable旗標查詢, 回傳true=可被驅散/轉移(對稱既有notUD()服務adds/mods/statAdds/dots
+  // 的判斷慣例, 兩者刻意同款命名風格但參數形狀不同——notUD(entry)吃扁平[.,.,.,src,flags]陣列,
+  // 這裡吃(unit,field名稱字串)因為控制族底層是_ctrl物件而非扁平陣列)。供dispelUnit()/
+  // collectDebuffTokens()共用, 避免兩處各自維護一份判斷式而日後改動時彼此漂移(同notUD()自己
+  // 的註解設計理由)。對稱sgz.py ctrl_not_ud()。
+  function ctrlNotUD(u, field) {
+    const inst = u._ctrl[field];
+    return !(inst && inst.undispellable);
+  }
   function dispelUnit(u, what) {
     const isBuff = a => (a[0] === "amp" || a[0] === "mitig") ? a[1] > 0 : true;   // 除 amp/mitig 外的 adds 種類(rateup/chargeup/healBoost/healGiven/lifesteal/pierce/extra)一律視為buff
     if (what === "buffs") {
@@ -2065,7 +2138,13 @@
       u.statAdds = u.statAdds.filter(a => !((a[1] < 0) && notUD(a)));
       u.dots = u.dots.filter(d => d[2]);                 // 保留 undispellable(d[2]=true)的 dot, 清除其餘
       u.huchen = null;                                   // 批52d: 虎嗔為負面狀態, 草船/刮骨可清
-      u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.healblock = 0; u.fakeReportDur = 0; u.ambush = 0;
+      // 批63: stun/silence/disarm/chaos/ambush改per-instance結構{dur,undispellable,src},
+      // 逐欄位檢查undispellable後才清零(功不唐捐等來源標記的實例應跳過, 對稱上方adds/mods/
+      // statAdds/dots既有notUD()判斷慣例, 見ctrlNotUD())。healblock/fakeReportDur/fearDur
+      // 維持既有無條件歸零(裸標量, 不在本次控制族重構範圍——它們不屬於805afb3「唯一+同等或
+      // 更強擋新」六類清單的unique_strongest族, 見rollAutoUndispel()註解技術理由揭露)。
+      for (const cf of ["stun", "silence", "disarm", "chaos", "ambush"]) if (ctrlNotUD(u, cf)) u[cf] = 0;
+      u.healblock = 0; u.fakeReportDur = 0;
       u.fearDur = 0;  // 英雄命世: 恐懼為負面狀態, 可被驅散
       // 批52j: captured 不清除(無法被淨化)
     }
@@ -2181,13 +2260,17 @@
         // 若不保留, 轉移後的DoT會退化成「無鍵」永遠不參與同名覆蓋比對(保守起見延續既有鍵)。
         out.push({ kind: "dot:" + (d[3] || "?"), unit: u, move: (dest, dur) => { u.dots.splice(u.dots.indexOf(d), 1); dest.dots.push([d[0], dur, d[2], d[3], d[4]]); } });
       }
-      if (u.stun > 0) out.push({ kind: "stun", unit: u, move: (dest, dur) => { u.stun = 0; dest.stun = Math.max(dest.stun, dur ?? 1); } });
-      if (u.silence > 0) out.push({ kind: "silence", unit: u, move: (dest, dur) => { u.silence = 0; dest.silence = Math.max(dest.silence, dur ?? 1); } });
-      if (u.disarm > 0) out.push({ kind: "disarm", unit: u, move: (dest, dur) => { u.disarm = 0; dest.disarm = Math.max(dest.disarm, dur ?? 1); } });
-      if (u.chaos > 0) out.push({ kind: "chaos", unit: u, move: (dest, dur) => { u.chaos = 0; dest.chaos = Math.max(dest.chaos, dur ?? 1); } });
+      // 批63: stun/silence/disarm/chaos/ambush(per-instance結構)新增ctrlNotUD()守門——對稱
+      // 本函式上方大段註解原本就聲明的「與dispelUnit同樣略過undispellable旗標的條目」承諾,
+      // 過去這幾個欄位是裸標量無per-instance儲存, 該承諾對它們形同虛設; 本批補上結構後才真正
+      // 兌現。healblock/fakeReport維持既有無條件可轉移(不在本次控制族重構範圍)。
+      if (u.stun > 0 && ctrlNotUD(u, "stun")) out.push({ kind: "stun", unit: u, move: (dest, dur) => { u.stun = 0; dest.stun = Math.max(dest.stun, dur ?? 1); } });
+      if (u.silence > 0 && ctrlNotUD(u, "silence")) out.push({ kind: "silence", unit: u, move: (dest, dur) => { u.silence = 0; dest.silence = Math.max(dest.silence, dur ?? 1); } });
+      if (u.disarm > 0 && ctrlNotUD(u, "disarm")) out.push({ kind: "disarm", unit: u, move: (dest, dur) => { u.disarm = 0; dest.disarm = Math.max(dest.disarm, dur ?? 1); } });
+      if (u.chaos > 0 && ctrlNotUD(u, "chaos")) out.push({ kind: "chaos", unit: u, move: (dest, dur) => { u.chaos = 0; dest.chaos = Math.max(dest.chaos, dur ?? 1); } });
       if (u.healblock > 0) out.push({ kind: "healblock", unit: u, move: (dest, dur) => { u.healblock = 0; dest.healblock = Math.max(dest.healblock, dur ?? 1); } });
       if (u.fakeReportDur > 0) out.push({ kind: "fakeReport", unit: u, move: (dest, dur) => { u.fakeReportDur = 0; dest.fakeReportDur = Math.max(dest.fakeReportDur, dur ?? 1); } });
-      if (u.ambush > 0) out.push({ kind: "ambush", unit: u, move: (dest, dur) => { u.ambush = 0; dest.ambush = Math.max(dest.ambush, dur ?? 1); } });
+      if (u.ambush > 0 && ctrlNotUD(u, "ambush")) out.push({ kind: "ambush", unit: u, move: (dest, dur) => { u.ambush = 0; dest.ambush = Math.max(dest.ambush, dur ?? 1); } });
       if (u.huchen) out.push({ kind: "huchen", unit: u, move: (dest) => { dest.huchen = u.huchen; u.huchen = null; } });
     }
     return out;
@@ -3036,10 +3119,36 @@
   // "ambush"/"insight"等非四大控制類型時, fireControlled() 內部既有的
   // `!["stun","silence","disarm","chaos"].includes(kind)` 守門會直接no-op, 不會誤廣播,
   // 故可安全重用同一份「同等或更強比較」邏輯)。
-  // 回傳 true=已套用(dur嚴格提升), false=被同等或更強的既有狀態擋下(無任何變化)。
-  function applyControlDur(target, field, dur, ctype, allies, enemies, noCtrlReflect) {
+  //
+  // 批63(控制狀態per-instance結構重構)追加: target._ctrl[field] 現為per-instance結構
+  // {dur,undispellable,src}(見class Unit尾端get/set accessor群組大段註解), 本函式是這7個
+  // 欄位(stun/silence/disarm/chaos/ambush/first/insight, taunt另有自己的客製鏡像邏輯見
+  // k==="taunt"分支)共用的「新實例覆蓋」upsert入口——gate通過後改呼叫_writeCtrlInstance()
+  // 直接寫入全新instance(取代setter的preserve語意, 因為這是一次全新的施加, 不是既有實例在
+  // 倒數計時)。新增可選參數(對稱dot k==="dot"分支既有rollAutoUndispel(caster)接線慣例,
+  // 見該函式註解): caster——功不唐捐「自身施加的負面狀態機率不可驅散」的施法者, gate通過後
+  // 才會rollAutoUndispel(caster)(短路: caster為null/undefined或未持有autoUndispelChance時
+  // 該函式不消耗rnd(), 對既有全部呼叫端zero regression)。first/insight呼叫端刻意留caster
+  // 未傳(undefined)——這兩個是buff而非「自身施加的負面狀態」, 功不唐捐語意上不應套用(見
+  // k==="insight"/k==="first"呼叫端註解)。udStatic——對稱dot的e.undispellable靜態旗標,
+  // 與caster的動態roll以||合併(任一命中即undispellable=true)。src——來源顯示名
+  // (effectSrcName(t,e)), 供未來戰報「執行來自X的狀態」/「已處於X狀態」使用(現況尚無消費端
+  // 讀取, 純粹bookkeeping, 對稱反擊/攻心倒戈/休整既有srcName欄位「供未來戰報」的同款不阻塞
+  // 先行落地慣例, 見effectSrcName()註解)。
+  // 回傳 true=已套用(dur嚴格提升), false=被同等或更強的既有狀態擋下(無任何變化, 未消費
+  // caster的autoUndispelChance判定、未寫入新src, 對稱「被擋下不觸發fireControlled」語意的
+  // 延伸)。
+  function _writeCtrlInstance(target, field, dur, ud, src) {
+    // 批63: 控制狀態「全新實例覆蓋」共用寫入, 供applyControlDur()與k==="taunt"分支共用
+    // (taunt不走applyControlDur(), 見其註解)——直接寫入全新{dur,undispellable,src}, 略過
+    // setter的preserve語意(那是給「既有實例只是duration在倒數/純量賦值」場景用的, 這裡是
+    // 「一次全新施加, 應該有全新來源/驅散旗標, 完全取代舊實例」)。
+    target._ctrl[field] = { dur, undispellable: !!ud, src: src ?? null };
+  }
+  function applyControlDur(target, field, dur, ctype, allies, enemies, noCtrlReflect, caster, udStatic, src) {
     if (dur <= target[field]) return false;
-    target[field] = dur;
+    const ud = !!udStatic || rollAutoUndispel(caster);
+    _writeCtrlInstance(target, field, dur, ud, src);
     if (!noCtrlReflect) fireControlled(target, ctype, dur, allies, enemies);
     return true;
   }
@@ -3091,19 +3200,25 @@
   // undispellable)不同, 本函式是runtime依caster當下是否持有autoUndispelChance動態擲骰,
   // 每次呼叫(=每次真的有一個負面狀態正被施加)各自獨立判定。
   //
-  // 範圍(僅接線k==="dot", 未接線amp/mitig/statAdds數值型debuff與stun/silence/disarm/chaos/
-  // ambush等控制欄位) ——技術理由: dot已有現成per-instance undispellable儲存欄位(dots[2]
-  // 布林, dispelUnit()既有讀取), 是「負面狀態」中最乾淨可對應的家族(具名持續傷害狀態,
-  // 遊戲用語慣例明確稱其為「狀態」)。amp/mitig/statAdds雖然透過pushAdd/pushMod/pushStatAdd
-  // 的flags參數也有undispellable儲存位, 但「是否為debuff」需視效果簽章(正負號/who目標)逐
-  // k類型判斷(如k==="amp"分支本身依who==="enemy"&&v>0時會轉譯成負mitig, 同一段程式碼有
-  // 多重簽章分岔), 統一在一處(udFlags計算點)注入會需要逐分支複製「是否為debuff」的判斷式,
-  // 誤判風險高(這類數值型buff/debuff在本引擎慣例上也較少被稱為「狀態」, 多是「傷害提升/
-  // 降低」的直接敘述)。stun/silence/disarm/chaos/ambush/fear/healblock等控制類欄位則是
-  // 裸duration數值(u.stun=3之類), dispelUnit()目前無條件歸零, 完全沒有per-instance旗標
-  // 儲存空間(不像dot有陣列可掛第3欄)——要支援需要把這些欄位從純數字改造成{dur,undispellable}
-  // 結構, 牽動全庫數十處直接讀寫u.stun/u.silence等純量的既有程式碼, 是不成比例的結構性改造,
-  // 非本批範圍(若未來有戰法明確需要「控制狀態機率不可驅散」才需再評估)。
+  // 範圍(批61落地時僅接線k==="dot"; 批63(控制狀態per-instance結構重構, user裁決「控制族也要
+  // 重構,全建令照做」)擴大接線stun/silence/disarm/chaos/ambush/taunt共6個控制族欄位, 見
+  // applyControlDur()/k==="taunt"分支呼叫端)——技術理由回顧: dot當時已有現成per-instance
+  // undispellable儲存欄位(dots[2]布林), 是「負面狀態」中最乾淨可對應的家族; stun/silence/
+  // disarm/chaos/ambush/first/insight/tauntDur等控制類欄位當時是裸duration數值(u.stun=3
+  // 之類), dispelUnit()對它們無條件歸零, 完全沒有per-instance旗標儲存空間——批63已將這8個
+  // 欄位(對稱805afb3狀態疊加精修批「唯一+同等或更強擋新」六類清單全部成員, 虛弱除外——它走
+  // amp/adds既有機制, 非裸標量, 見sgz.py NAMED_STATUS["虛弱"]note)從純數字改造成
+  // {dur,undispellable,src}結構(見class Unit尾端get/set accessor群組+applyControlDur()新增
+  // 註解段落), dispelUnit()/collectDebuffTokens()亦已改為逐欄位檢查undispellable(見
+  // ctrlNotUD())。本函式接線範圍現況: stun/silence/disarm/chaos/ambush(經applyControlDur()
+  // 的udStatic/caster參數)/taunt(經k==="taunt"分支自己的鏡像邏輯)共6個「自身施加的負面
+  // 狀態」欄位會roll本函式; first/insight(buff, 非負面狀態)刻意不傳caster給
+  // applyControlDur(), 使本函式短路回傳false(見兩者呼叫端註解)。amp/mitig/statAdds數值型
+  // debuff仍未接線——「是否為debuff」需視效果簽章(正負號/who目標)逐k類型判斷(如k==="amp"
+  // 分支本身依who==="enemy"&&v>0時會轉譯成負mitig, 同一段程式碼有多重簽章分岔), 統一在
+  // 一處(udFlags計算點)注入會需要逐分支複製「是否為debuff」的判斷式, 誤判風險高(這類數值型
+  // buff/debuff在本引擎慣例上也較少被稱為「狀態」, 多是「傷害提升/降低」的直接敘述), 維持
+  // 批61揭露的範圍限定, 非本批範圍。
   function rollAutoUndispel(caster) {
     const c = caster && caster.autoUndispelChance;
     if (!c) return false;
@@ -4335,10 +4450,13 @@
         else if (k === "critDmgUp") u.pushAdd("critDmgUp", svVal(e.val), e.dur, dtSrc, udFlags, e.maxStack);
         // 批16: immuneTo(單項控制免疫) —— isImmuneTo(k) 只免疫清單內控制類型, 與 insight(全免) 並列判斷
         // 批52h: 成功施加後 fireControlled(機鑑反彈); opt.noCtrlReflect 時跳過
-        else if (k === "stun") { if (fearBlocksControl(caster)) { /* 恐懼: 施加控制失敗 */ } else if (!u.insight && !u.isImmuneTo("stun") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
-        else if (k === "silence") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("silence") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
-        else if (k === "disarm") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("disarm") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
-        else if (k === "chaos") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("chaos") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
+        // 批63: applyControlDur()呼叫新增caster/udStatic/src三參數(見其上方大段註解)——
+        // caster持有autoUndispelChance(功不唐捐)時, 成功套用的實例會標記undispellable;
+        // src供未來戰報來源顯示(effectSrcName(t,e))。
+        else if (k === "stun") { if (fearBlocksControl(caster)) { /* 恐懼: 施加控制失敗 */ } else if (!u.insight && !u.isImmuneTo("stun") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
+        else if (k === "silence") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("silence") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
+        else if (k === "disarm") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("disarm") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
+        else if (k === "chaos") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("chaos") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
         // 英雄命世/柳沁: 恐懼 —— 本文「造成傷害或施加控制時有20%失敗(叛逃/潰逃40%)」, 絕非混亂
         // 施加恐懼本身不走 fearBlocksControl(恐懼非震懾/計窮等硬控列表; 本文括號定義的是持有者失敗率)
         else if (k === "fear") {
@@ -4361,10 +4479,18 @@
         // 狀態疊加精修批(追加規則): 洞察比照unique_strongest——只有本次施加確實「同等或
         // 更強」而真的套用(applyControlDur回傳true)時, 才觸發解除既有控制的副作用; 較弱的
         // 洞察施加完全跳過(不解控、不覆蓋dur)。
-        else if (k === "insight") { if (applyControlDur(u, "insight", e.dur ?? 1, "insight", allies, enemies, opt.noCtrlReflect)) { u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.ambush = 0; } }
+        // 批63: 洞察是buff(非「自身施加的負面狀態」), 刻意不傳caster(留undefined)——
+        // rollAutoUndispel(undefined)恆回傳false不消耗rnd(), 洞察實例的undispellable只能靠
+        // udStatic(資料若明確標記)決定, 不會因caster持有功不唐捐而自動獲得(見
+        // applyControlDur()新增註解)。「施加時同時解除既有控制」這個副作用維持既有無條件
+        // 行為不變(不檢查stun/silence/disarm/chaos/ambush的undispellable旗標——
+        // undispellable語意上只保護against dispelUnit()這類明確的「驅散」效果, 不延伸到
+        // 洞察這個不同機制的副作用, 屬本批明確的實作取捨, 非user另有明文裁決)。
+        else if (k === "insight") { if (applyControlDur(u, "insight", e.dur ?? 1, "insight", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e))) { u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.ambush = 0; } }
         else if (k === "immune") { u.pushImmune(e.types, e.dur); if (TRACE) lg(`　▸ ${u.nm} 獲得控制免疫〔${(e.types || []).join("、")}〕`); }  // 批16: immuneTo
         // 狀態疊加精修批(追加規則): 先攻比照unique_strongest
-        else if (k === "first") applyControlDur(u, "first", e.dur ?? 1, "first", allies, enemies, opt.noCtrlReflect);
+        // 批63: 先攻同insight, 是buff, 刻意不傳caster(見上方insight分支註解同理)
+        else if (k === "first") applyControlDur(u, "first", e.dur ?? 1, "first", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e));
         // 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見 Unit 建構子 this.rigorous 欄位註解) —— 純
         // 偵測旗標buff, 對稱既有first/insight單值buff慣例(取max, 不套用unique_strongest,
         // 非user規則列舉的9個具名狀態之一, 屬本批為實作抵禦conditional例外開關新增的輔助
@@ -4373,7 +4499,9 @@
         // 批18: ambush(遇襲, 先攻的反面/遲緩) —— 不鎖行動(仍可行動), 只影響排序(見 fight() 的
         // effFirst 三檔排序鍵)。insight(全免)/immuneTo(單項免疫)可免, 同其他控制類慣例。
         // 狀態疊加精修批(追加規則): 遇襲比照控制類同套unique_strongest(唯一+同等或更強擋新)
-        else if (k === "ambush") { if (!u.insight && !u.isImmuneTo("ambush") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }
+        // 批63: 傳caster/udStatic/src(遇襲屬「自身施加的負面狀態」, 接功不唐捐, 同stun/
+        // silence/disarm/chaos)
+        else if (k === "ambush") { if (!u.insight && !u.isImmuneTo("ambush") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }
         // 批61新原語: k==="ctrlImmuneChance" —— 以逸待勞「下次受到控制狀態時25%→40%機率(受
         // 智力影響)免疫」, 設定u.ctrlImmuneChance(一次性pending), 消費見rollNextCtrlImmune()/
         // rollCtrlImmuneGate()(已接線於上方stun/silence/disarm/chaos/ambush五個施加點)。
@@ -4797,7 +4925,16 @@
             // 不因較弱的新嘲諷施加而變更目標)。
             const newTauntDur = e.dur ?? 1;
             if (newTauntDur > u.tauntDur) {
-              u.tauntBy = forceTarget; u.tauntDur = newTauntDur;
+              u.tauntBy = forceTarget;
+              // 批63: 嘲諷不走applyControlDur()(tauntBy/tauntDur雙欄位客製寫法, 見上方
+              // 註解), 但tauntDur底層現與其餘7個控制族欄位共用per-instance結構(class Unit
+              // 尾端get/set accessor群組), 這裡是它自己的「upsert入口」, 對稱
+              // applyControlDur()內部同一套_writeCtrlInstance()全新覆蓋寫法(而非走setter的
+              // preserve語意)——功不唐捐(caster.autoUndispelChance)一併接線, 嘲諷屬「自身
+              // 施加的負面狀態」(強制攻擊指定目標對受害者不利), 故照樣傳caster(與stun/
+              // silence/disarm/chaos/ambush同一待遇, 不同於insight/first)。
+              const tauntUd = !!e.undispellable || rollAutoUndispel(caster);
+              _writeCtrlInstance(u, "tauntDur", newTauntDur, tauntUd, effectSrcName(t, e));
               if (TRACE) lg(`　▸ ${u.nm} 被迫優先攻擊 ${forceTarget.nm}`);
             } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的嘲諷效果，本次不覆蓋`);
           }
@@ -5966,7 +6103,8 @@
     fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf, rateScaleOf,
     rollShieldCtrlImmune, resolvePendingShieldStrike,
     rollNextCtrlImmune, rollCtrlImmuneGate, rollAutoUndispel, applyTeamSplit, dealtHealFor, setFightCtxForTest,
-    resolveEnemyLeaderAction, scaleCompareOf };  // 批62: resolveEnemyLeaderAction供測試腳本直接驗證威武並昭「敵軍主將行動前」時點+3次獨立判定統計+minSpeed(ifStatCompare)選標(同sgz.py resolve_enemy_leader_action直接測); scaleCompareOf(批I既有函式, 過去未匯出)本批一併補上供parity腳本直接呼叫同一條「雙方屬性差值縮放」公式比對  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
+    resolveEnemyLeaderAction, scaleCompareOf,
+    applyControlDur, collectDebuffTokens, ctrlNotUD };  // 批63: applyControlDur/collectDebuffTokens/ctrlNotUD供測試腳本直接驗證控制狀態per-instance結構重構(gate通過才roll全新覆蓋/transferDebuff排除undispellable候選/逐欄位undispellable查詢, 同sgz.py apply_control_dur/collect_debuff_tokens/ctrl_not_ud直接測); 批62: resolveEnemyLeaderAction供測試腳本直接驗證威武並昭「敵軍主將行動前」時點+3次獨立判定統計+minSpeed(ifStatCompare)選標(同sgz.py resolve_enemy_leader_action直接測); scaleCompareOf(批I既有函式, 過去未匯出)本批一併補上供parity腳本直接呼叫同一條「雙方屬性差值縮放」公式比對  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

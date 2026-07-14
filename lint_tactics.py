@@ -999,8 +999,10 @@ PER_KIND_FIELDS = {
     "autoUndispel": {"prob"},  # 功不唐捐「戰鬥第2回合起，自身施加的負面狀態有35%→70%機率
     # (受智力影響)不可被驅散」——施加時(而非資料撰寫時e.undispellable靜態旗標)動態擲骰決定
     # 該次施加是否加上undispellable旗標, 掛u.autoUndispelChance/u.auto_undispel_chance,
-    # 消費見engine.js/sgz.py rollAutoUndispel()/roll_auto_undispel()(現僅接線k=="dot"施加
-    # 點)。who/scale/scaleDiv/when皆全域欄位, 不重複列出; 本k僅專屬prob。
+    # 消費見engine.js/sgz.py rollAutoUndispel()/roll_auto_undispel()(批61落地時僅接線
+    # k=="dot"施加點; 批63控制狀態per-instance結構重構後已擴大接線stun/silence/disarm/
+    # chaos/ambush/taunt共6個控制族欄位, 見apply_control_dur()/applyControlDur()新增
+    # caster/ud_static/src參數)。who/scale/scaleDiv/when皆全域欄位, 不重複列出; 本k僅專屬prob。
     "teamDamageSplit": {"val"},  # 義心昭烈「當自身兵力首次低於30%→40%時，使我軍全體受到
     # 傷害時會分攤25%→50%傷害，持續1回合」——N人平均分攤團隊傷害(對比既有dmgShare純加成/
     # guardian單一固定代承者), 廣播套用u.teamSplitDur/teamSplitRatio(u.team_split_dur/
@@ -2812,13 +2814,19 @@ ENGINE_CAPABILITY_ALIASES = {
                 "who:\"self\")——caster持有autoUndispelChance/auto_undispel_chance時,"
                 "每次真的施加負面狀態各自獨立擲骰, 命中則該次施加加上undispellable旗標(與"
                 "資料撰寫時靜態e.undispellable不同, 這是runtime動態決定), 見engine.js/sgz.py"
-                "rollAutoUndispel()/roll_auto_undispel()。現僅接線k==\"dot\"施加點(dotEntry"
-                "構築處), 未擴及amp/mitig/statAdds數值型debuff與stun/silence/disarm/chaos/"
-                "ambush等控制欄位(後者為裸duration數值, 無per-instance旗標儲存空間, 見該函式"
-                "docstring技術理由), 功不唐捐「自身施加的負面狀態有35%→70%機率不可被驅散」"
-                "首次落地(dot範圍)。「engine無法在runtime依機率決定某次debuff是否加上"
-                "undispellable」這類措辭應視為autoUndispel落地前的舊近似說明, 落地後(至少"
-                "dot範圍)應改寫。",
+                "rollAutoUndispel()/roll_auto_undispel()。批61落地時僅接線k==\"dot\"施加點"
+                "(控制欄位stun/silence/disarm/chaos/ambush/first/insight/taunt當時為裸"
+                "duration數值, 無per-instance旗標儲存空間); 批63(控制狀態per-instance結構"
+                "重構, user裁決「控制族也要重構,全建令照做」)已將這8個欄位改造成"
+                "{dur,undispellable,src}結構(虛弱除外, 它走amp/adds既有機制非裸標量), 並擴大"
+                "接線stun/silence/disarm/chaos/ambush/嘲諷共6個「自身施加的負面狀態」控制"
+                "欄位(first/insight是buff, 刻意排除, 見apply_control_dur()呼叫端註解), "
+                "dispel_unit()/collect_debuff_tokens()亦已改為逐欄位檢查undispellable(見"
+                "ctrl_not_ud()/ctrlNotUD())。amp/mitig/statAdds數值型debuff仍未接線(「是否為"
+                "debuff」需視效果簽章逐k類型判斷, 誤判風險高, 見roll_auto_undispel()"
+                "docstring), 維持批61揭露的範圍限定。「engine無法在runtime依機率決定某次"
+                "debuff是否加上undispellable」這類措辭應視為autoUndispel落地前的舊近似說明,"
+                "落地後(dot族+批63擴大的控制族6欄位範圍)應改寫。",
     "自身施加的負面狀態有機率不可驅散": "autoUndispel(同上「施加時機率標記不可驅散」條目)",
     "自身造成治療效果時": "when:{on:\"dealtHeal\"}(批61新增反應式事件, who省略=self)——"
                 "caster-framed「自身造成治療時」方向, 對稱既有dealtDamage「自己造成傷害時」,"

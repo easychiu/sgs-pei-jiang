@@ -65,6 +65,14 @@ COUNTER = {"騎": "盾", "盾": "弓", "弓": "槍", "槍": "騎"}  # 騎>盾>�
 # (維持現行行為不變, 純粹記錄以供未來裁決/lint參照, R36對pending狀態不作結構核對, 不阻塞
 # 現行行為)。禁止不擅自歸類: pending 項下的 note 只記錄現行觀察到的引擎行為, 不代表已裁決
 # 的規則。
+#
+# 批63(2026-07-14, user裁決「控制族也要重構,全建令照做」)追加: 上述"unique_strongest"族
+# 全部9個成員(計窮/繳械/震懾/混亂/先攻/遇襲/洞察/嘲諷/虛弱)的「mode」分類本身不變, 但其中
+# 8個(虛弱除外, 見其note)的底層儲存從「裸duration數字」改造成per-instance結構
+# {dur,undispellable,src}(對外仍以純數字duration的property介面讀寫, 全庫既有讀寫點零改動,
+# 見_make_ctrl_property()/apply_control_dur()新增docstring段落), 使批61功不唐捐
+# (autoUndispel)得以對這些欄位標記「這個實例不可被驅散」(當時因裸標量無per-instance儲存
+# 空間, 範圍限定僅接dot族, 見roll_auto_undispel()docstring)。
 NAMED_STATUS = {
     # ---- 已確認 overwrite_fallback(覆蓋+到期回退) ----
     "急救": {
@@ -149,60 +157,79 @@ NAMED_STATUS = {
     # ---- 已確認 unique_strongest(唯一+同等或更強擋新, 偽報same-or-stronger規則的推廣) ----
     "計窮": {
         "mode": "unique_strongest",
-        "engine": "u.silence(單一剩餘回合數欄位), apply_control_dur() 統一處理: 新dur須"
-                  "嚴格大於現有值才覆蓋+觸發fire_controlled反彈廣播, 同等或更弱完全失效"
-                  "(不覆蓋/不疊加/不延長/不重新廣播)",
+        "engine": "u.silence(批63前為單一剩餘回合數裸標量; 批63後為per-instance相容property,"
+                  "底層self._ctrl[\"silence\"]={dur,undispellable,src}, 對外讀寫介面不變),"
+                  "apply_control_dur() 統一處理: 新dur須嚴格大於現有值才覆蓋+觸發"
+                  "fire_controlled反彈廣播, 同等或更弱完全失效(不覆蓋/不疊加/不延長/不重新"
+                  "廣播)",
         "note": "user規則(control_status_rule_20260712): 控制類「不動作」狀態(繳械/計窮/"
                 "震懾/混亂)= 唯一+「同等或更強擋新」, 是既有偽報(fakeReport)same-or-stronger"
                 "規則的推廣, 以dur近似強度。不含監統震軍機變「繳械狀態增加1回合」的extendDur"
-                "延長機制(需新原語, 待後批)",
+                "延長機制(需新原語, 待後批; 批63per-instance重構已為此留好落點, 見"
+                "_make_ctrl_property()模組層級註解「未來監統震軍extendDur控制延長」段)。"
+                "批63(user裁決「控制族也要重構,全建令照做」): 底層改per-instance結構, 使"
+                "功不唐捐(autoUndispel, 批61)得以對此欄位標記undispellable, dispel_unit()/"
+                "collect_debuff_tokens()已改為逐欄位檢查(見ctrl_not_ud())",
     },
     "繳械": {
         "mode": "unique_strongest",
-        "engine": "u.disarm(同計窮, 單一欄位), apply_control_dur() 同上",
-        "note": "同計窮",
+        "engine": "u.disarm(同計窮, per-instance相容property), apply_control_dur() 同上",
+        "note": "同計窮(含批63 per-instance重構+功不唐捐接線)",
     },
     "震懾": {
         "mode": "unique_strongest",
-        "engine": "u.stun(同計窮, 單一欄位), apply_control_dur() 同上",
-        "note": "同計窮",
+        "engine": "u.stun(同計窮, per-instance相容property), apply_control_dur() 同上",
+        "note": "同計窮(含批63 per-instance重構+功不唐捐接線)",
     },
     "混亂": {
         "mode": "unique_strongest",
-        "engine": "u.chaos(同計窮, 單一欄位), apply_control_dur() 同上",
-        "note": "同計窮",
+        "engine": "u.chaos(同計窮, per-instance相容property), apply_control_dur() 同上",
+        "note": "同計窮(含批63 per-instance重構+功不唐捐接線)",
     },
     # ---- 追加規則(coordinator訊息, 2026-07-12): 先攻/遇襲/洞察/嘲諷/虛弱 比照控制類同套
     # unique_strongest規則(唯一+同等或更強擋新), 由pending轉正 ----
     "先攻": {
         "mode": "unique_strongest",
-        "engine": "u.first(單一剩餘回合數欄位), 改用 apply_control_dur() 統一處理(fire_"
-                  "controlled 對 kind=\"first\" 本就no-op不廣播, 只借用其「新dur須嚴格大於"
-                  "現有值才覆蓋」判斷, 不影響其餘語意)",
+        "engine": "u.first(per-instance相容property), 改用 apply_control_dur() 統一處理"
+                  "(fire_controlled 對 kind=\"first\" 本就no-op不廣播, 只借用其「新dur須嚴格"
+                  "大於現有值才覆蓋」判斷, 不影響其餘語意)",
         "note": "user規則(2026-07-12追加): 先攻/遇襲/洞察/嘲諷/虛弱與繳械/計窮/震懾/混亂"
-                "同規則(唯一+同等或更強擋新), 由pending轉正",
+                "同規則(唯一+同等或更強擋新), 由pending轉正。批63: 底層同步per-instance"
+                "重構(對外讀寫property介面不變), 但先攻是buff(非「自身施加的負面狀態」),"
+                "apply_control_dur()呼叫端刻意不傳caster, 不接功不唐捐(autoUndispel)——"
+                "永遠不會因caster持有功不唐捐而自動獲得undispellable, 見apply_control_dur()"
+                "呼叫端註解",
     },
     "遇襲": {
         "mode": "unique_strongest",
-        "engine": "u.ambush(同first, 單一欄位), apply_control_dur() 同上(insight/immuneTo"
-                  "免疫邏輯不變, 只有通過免疫檢查後才進入同等或更強比較)",
-        "note": "同先攻",
+        "engine": "u.ambush(同first, per-instance相容property), apply_control_dur() 同上"
+                  "(insight/immuneTo免疫邏輯不變, 只有通過免疫檢查後才進入同等或更強比較)",
+        "note": "同計窮(含批63 per-instance重構+功不唐捐接線——遇襲屬「自身施加的負面狀態」,"
+                "與先攻/洞察不同, apply_control_dur()呼叫端有傳caster)",
     },
     "洞察": {
         "mode": "unique_strongest",
-        "engine": "u.insight(單一剩餘回合數欄位, 免控buff), apply_control_dur() 同上——"
+        "engine": "u.insight(per-instance相容property, 免控buff), apply_control_dur() 同上——"
                   "「施加時同時解除既有控制(stun/silence/disarm/chaos/ambush歸零)」這個"
                   "副作用現在也隨主判斷gate: 只有本次insight施加確實通過『同等或更強』"
                   "檢查(回傳True, 真的套用了)才觸發解除控制, 較弱的insight施加完全跳過"
-                  "(不解控、不覆蓋)",
-        "note": "同先攻",
+                  "(不解控、不覆蓋)。批63: 此解控副作用維持既有無條件行為(不檢查stun/"
+                  "silence/disarm/chaos/ambush的undispellable旗標)——undispellable語意上"
+                  "只保護against dispel_unit()這類明確的「驅散」效果, 不延伸到洞察這個不同"
+                  "機制的副作用, 屬本批明確實作取捨(非user另有明文裁決)",
+        "note": "同先攻(洞察是buff, 不接功不唐捐, 理由同先攻)",
     },
     "嘲諷": {
         "mode": "unique_strongest",
-        "engine": "u.taunt_by/u.taunt_dur(單一欄位組) —— 新dur須嚴格大於現有taunt_dur"
-                  "才會同時更新taunt_by(改指向新施加者)與taunt_dur, 否則兩者皆維持原值"
-                  "(taunt_by不因較弱的新嘲諷施加而變更目標)",
-        "note": "同先攻",
+        "engine": "u.taunt_by(一般屬性)/u.taunt_dur(批63起為per-instance相容property) ——"
+                  "新dur須嚴格大於現有taunt_dur才會同時更新taunt_by(改指向新施加者)與"
+                  "taunt_dur, 否則兩者皆維持原值(taunt_by不因較弱的新嘲諷施加而變更目標)。"
+                  "taunt不像其餘7個欄位直接呼叫apply_control_dur()(taunt_by/taunt_dur"
+                  "雙欄位客製寫法, dur比較邏輯就地內嵌), 但taunt_dur底層與其餘欄位共用同一套"
+                  "_make_ctrl_property()/_write_ctrl_instance()機制",
+        "note": "同計窮(含批63 per-instance重構+功不唐捐接線——嘲諷屬「自身施加的負面"
+                "狀態」, k==\"taunt\"分支自己複製一份roll_auto_undispel(caster)呼叫, 見其"
+                "註解)",
     },
     "虛弱": {
         "mode": "unique_strongest",
@@ -214,7 +241,12 @@ NAMED_STATUS = {
                 "最晚到期者, 兩種實作方式算出的『weak還剩幾回合』結果相同, 見報告與"
                 "engine_limitations.md詳細分析)——本批因此未改動push_add/amp底層機制,"
                 "只重新歸類mode為unique_strongest並記錄此判斷供覆核; 若日後改為非clamp"
-                "的可疊加虛弱效果, 需重新檢視此結論",
+                "的可疊加虛弱效果, 需重新檢視此結論。批63(控制狀態per-instance結構重構):"
+                "虛弱不在本批範圍內——它從未是「裸標量」, 早已透過push_add()走u.adds多實例"
+                "清單(每筆本就是獨立dict, 天然支援per-entry undispellable, 見push_add()"
+                "flags參數), 與stun/silence/disarm/chaos/ambush/first/insight/taunt_dur"
+                "這8個真正的裸duration數字欄位不同類, 故本批盤點805afb3六類清單全部成員後"
+                "確認排除虛弱於重構範圍外(見roll_auto_undispel()docstring/交接文件)",
     },
     # ---- 已確認 refresh(刷新覆蓋, 唯一/非共存) ----
     "灼燒": {
@@ -748,8 +780,106 @@ def count_active_buff_types(u, types):
     return n
 
 
+# 批63(控制狀態per-instance結構重構, user裁決「控制族也要重構,全建令照做」, 承批61功不唐捐
+# roll_auto_undispel()「僅接dot族, 控制欄位為裸標量無per-instance儲存」的範圍限定揭露):
+# stun/silence/disarm/chaos/ambush/first/insight/taunt_dur 共8個NAMED_STATUS
+# "unique_strongest"(唯一+同等或更強擋新)族成員(見805afb3狀態疊加精修批六類清單; 虛弱
+# weak不在此列——它走amp/u.adds清單既有機制, 早已是「有結構的多實例儲存」而非裸標量, 見
+# NAMED_STATUS["虛弱"]note, 排除於本次重構範圍外), 從「裸duration數字」改為per-instance結構
+# {"dur","undispellable","src"}(或該key不存在於self._ctrl=未生效/0), 使功不唐捐(autoUndispel)
+# 能對這8個欄位標記「這個實例不可被驅散」(對稱dot既有dots[2]布林旗標)。
+#
+# 相容層設計(「最小改動面、最大相容」, 見交接文件): 對外仍以「純數字duration」property介面
+# 讀寫每個欄位——讀(u.stun等)透過getter回傳self._ctrl[field]["dur"]或0, 讓全庫既有
+# `u.stun > 0`/`getattr(u, ctype)`/`if not u.silence:`等讀點/target_has()等泛用getattr讀取
+# 完全零改動即可運作(property對getattr/setattr等內建函式完全透明, 行為與plain屬性一致)。
+# 寫: 一般「純量賦值」(u.stun = 3、u.stun = max(0, u.stun-1)、u.stun = u.silence = ... = 0
+# 等既有寫法, 涵蓋decay_durations()逐回合遞減/insight解控副作用/collect_debuff_tokens()
+# transferDebuff搬移/demo()測試harness字面賦值等全部既有呼叫點)一律走下方
+# _make_ctrl_property()產生的setter: 若目標欄位「已有」現存instance, 只更新其"dur"(保留
+# undispellable/src不變, 這正是decay逐回合倒數計時、或transferDebuff搬移時「同一份效果只是
+# 數值變動」所需要的語意); 若目標欄位「沒有」現存instance, 建立一個全新的預設instance
+# ({"dur":val,"undispellable":False,"src":None})。這個「preserve-if-exists, 否則給預設值」
+# 規則對全庫既有「純量賦值」寫法是zero-diff相容的(它們讀不到、也從不關心undispellable/src,
+# 沿用預設值False/None即可)。
+#
+# 真正「這是一次全新施加, 應該套用全新來源/驅散旗標(可能來自功不唐捐擲骰), 完全取代舊實例」
+# 的語意, 只有「唯一+同等或更強擋新」判斷通過後的「upsert入口」需要——即
+# apply_control_dur()(stun/silence/disarm/chaos/ambush/first/insight共用)與taunt自己的客製
+# 鏡像邏輯(k=="taunt"分支, 因taunt是taunt_by/taunt_dur雙欄位組, 不直接呼叫
+# apply_control_dur(), 見其docstring)兩處, 改呼叫下方_write_ctrl_instance()直接寫入全新dict
+# (略過property setter的preserve語意)。此外dispel_unit()(驅散)/collect_debuff_tokens()
+# (transferDebuff收集候選)這兩處「讀」undispellable旗標決定要不要處理該欄位, 見
+# ctrl_not_ud()。全庫其餘讀寫點(含decay_durations()/測試harness/insight解控副作用等)完全
+# 不需要感知新結構, 純粹透過property介面透明運作——這就是「只有施加/衰減/驅散/免疫閘門相關
+# 寫點觸碰新結構, 其餘零改動」的具體落地。
+#
+# 順帶收益(非本批必要交付, 供未來參考): 未來監統震軍extendDur控制延長(「普攻後延長友軍身上
+# 已有的一個控制/負面狀態1回合」, 見apply_control_dur()docstring「不包含...延長既有持續時間
+# 語意本身」段落既有揭露)若要落地, 落點會是: 讀target._ctrl[field]取得該欄位當下的instance
+# (若存在), 對其["dur"]直接+1(不透過apply_control_dur()的「唯一+同等或更強擋新」比較邏輯,
+# 因為這是「延長現有」而非「施加新的」, 語意上更接近decay_durations()的「同一實例, 數值變動」
+# 而非「全新覆蓋」), 保留原["undispellable"]/["src"]不變(延長不應改變這個debuff原本的來源/
+# 驅散保護狀態)——per-instance結構恰好使這個「只改dur, 不動其餘欄位」的操作有明確且乾淨的
+# 資料介面可以直接寫(批63之前, 純數字欄位下, 「延長現有」與「施加新的」在寫入端完全無法區分,
+# 是同一個`u.stun = X`賦值, 這正是extendDur遲遲無法落地的結構性障礙之一, 見805afb3/批61既有
+# 揭露); 若「延長」對象也需要重新judge是否仍在fear/immune保護下才可生效, 需額外設計, 非本段
+# 範圍。此段純粹記錄落點供未來實作者參考, 非本批交付範圍。
+def _make_ctrl_property(field):
+    """批63: 產生一對(getter,setter), 供8個控制族欄位(stun/silence/disarm/chaos/ambush/
+    first/insight/taunt_dur)共用, 取代逐欄位手寫8遍幾乎相同的property樣板(降低複製貼上打錯
+    欄位名的風險)。底層真正儲存於 self._ctrl[field] = {"dur","undispellable","src"}(或該鍵
+    不存在=0/未生效)。完整語意見上方模組層級註解區塊。"""
+    def getter(self):
+        inst = self._ctrl.get(field)
+        return inst["dur"] if inst else 0
+
+    def setter(self, val):
+        if val is None or val <= 0:
+            self._ctrl.pop(field, None)
+            return
+        inst = self._ctrl.get(field)
+        if inst is not None:
+            inst["dur"] = val               # 保留現有undispellable/src(倒數計時/純量賦值語意, 見上方模組註解)
+        else:
+            self._ctrl[field] = {"dur": val, "undispellable": False, "src": None}
+    return property(getter, setter)
+
+
+def _write_ctrl_instance(target, field, dur, ud, src):
+    """批63: 控制狀態「全新實例覆蓋」共用寫入, 供apply_control_dur()與k=="taunt"分支共用
+    (taunt不走apply_control_dur(), 見其註解)——直接寫入全新{"dur","undispellable","src"},
+    略過property setter的preserve語意(那是給「既有實例只是duration在倒數/純量賦值」場景用
+    的, 這裡是「一次全新施加, 應該有全新來源/驅散旗標, 完全取代舊實例」, 兩者語意不同, 見
+    _make_ctrl_property()上方模組層級註解對比說明)。"""
+    target._ctrl[field] = {"dur": dur, "undispellable": bool(ud), "src": src}
+
+
+def ctrl_not_ud(u, field):
+    """批63: 控制狀態(stun/silence/disarm/chaos/ambush/first/insight/taunt_dur)per-instance
+    undispellable旗標查詢, 回傳True=可被驅散/轉移(對稱既有not_ud()服務adds/mods/stat_adds/
+    dots的判斷慣例——刻意同款命名風格但參數形狀不同: not_ud(entry)吃扁平[.,.,.,src,flags]
+    tuple/list, 這裡吃(unit,field名稱字串)因為控制族底層是_ctrl字典而非扁平list)。供
+    dispel_unit()/collect_debuff_tokens()共用, 避免兩處各自維護一份判斷式而日後改動時彼此
+    漂移(同not_ud()自己的docstring設計理由)。"""
+    inst = u._ctrl.get(field)
+    return not (inst and inst.get("undispellable"))
+
+
 class Unit:
+    # 批63: stun/silence/disarm/chaos/ambush/first/insight/taunt_dur —— 8個控制族欄位的
+    # per-instance相容property(見上方模組層級大段註解+_make_ctrl_property()docstring)。
+    stun = _make_ctrl_property("stun")
+    silence = _make_ctrl_property("silence")
+    disarm = _make_ctrl_property("disarm")
+    chaos = _make_ctrl_property("chaos")
+    ambush = _make_ctrl_property("ambush")
+    first = _make_ctrl_property("first")
+    insight = _make_ctrl_property("insight")
+    taunt_dur = _make_ctrl_property("taunt_dur")
+
     def __init__(self, g, ttype, bingshu=None, equip=None, add=None, inherit=None, season=None, team_factions=None, camp_lv=0, is_camp_holder=False):
+        self._ctrl = {}    # 批63: 控制狀態per-instance儲存後端(見上方property定義), 必須是本建構式第一件事——下面self.stun=0等賦值會立刻觸發setter讀取self._ctrl
         self.g, self.ttype, self.troop, self.stun = g, ttype, START_TROOP, 0
         self.camp_lv = camp_lv or 0                   # 批36: 兵種營等級(0~10, 隊伍級, 見 fight() 呼叫端), 0=不啟用(向後相容既有全部呼叫點)
         # 批33: heal_base —— 準備階段鎖定的治療基準兵力快照(troop×HEAL_TROOP_C), 供指揮/兵種/
@@ -2465,9 +2595,17 @@ def dispel_unit(u, what):
         u.stat_adds = [a for a in u.stat_adds if not (a[1] < 0 and not_ud(a))]
         u.dots = [d for d in u.dots if len(d) > 2 and d[2]]   # 保留 undispellable(dots[2]=True)的 dot, 清除其餘
         u.huchen = None                                    # 批52d: 虎嗔為負面狀態, 可被草船/刮骨等清除
-        u.stun = u.silence = u.disarm = u.chaos = u.healblock = 0
+        # 批63: stun/silence/disarm/chaos/ambush改per-instance結構{dur,undispellable,src},
+        # 逐欄位檢查undispellable後才清零(功不唐捐等來源標記的實例應跳過, 對稱上方adds/mods/
+        # stat_adds/dots既有not_ud()判斷慣例, 見ctrl_not_ud())。healblock/fake_report_dur/
+        # fear_dur維持既有無條件歸零(裸標量, 不在本次控制族重構範圍——它們不屬於805afb3
+        # 「唯一+同等或更強擋新」六類清單的unique_strongest族, 見NAMED_STATUS/
+        # roll_auto_undispel()docstring技術理由揭露)。
+        for _cf in ("stun", "silence", "disarm", "chaos", "ambush"):
+            if ctrl_not_ud(u, _cf):
+                setattr(u, _cf, 0)
+        u.healblock = 0
         u.fake_report_dur = 0
-        u.ambush = 0
         u.fear_dur = 0  # 英雄命世: 恐懼為負面狀態, 可被驅散
         # 批52j: captured 刻意不清除 —— 捕獲「無法被淨化」
 
@@ -2583,22 +2721,26 @@ def collect_debuff_tokens(pool):
                     dest.dots.append([d[0], dur, d[2] if len(d) > 2 else False,
                                       d[3] if len(d) > 3 else None, d[4] if len(d) > 4 else None])
                 out.append({"kind": "dot:" + (d[3] if len(d) > 3 and d[3] else "?"), "unit": u, "move": _mv})
-        if u.stun > 0:
+        # 批63: stun/silence/disarm/chaos/ambush(per-instance結構)新增ctrl_not_ud()守門——
+        # 對稱本函式docstring原本就聲明的「與dispel_unit同樣略過undispellable旗標的條目」
+        # 承諾(過去這幾個欄位是裸標量無per-instance儲存, 該承諾對它們形同虛設; 本批補上結構
+        # 後才真正兌現), healblock/fakeReport維持既有無條件可轉移(不在本次控制族重構範圍)。
+        if u.stun > 0 and ctrl_not_ud(u, "stun"):
             def _mv(dest, dur, u=u):
                 u.stun = 0
                 dest.stun = max(dest.stun, dur if dur is not None else 1)
             out.append({"kind": "stun", "unit": u, "move": _mv})
-        if u.silence > 0:
+        if u.silence > 0 and ctrl_not_ud(u, "silence"):
             def _mv(dest, dur, u=u):
                 u.silence = 0
                 dest.silence = max(dest.silence, dur if dur is not None else 1)
             out.append({"kind": "silence", "unit": u, "move": _mv})
-        if u.disarm > 0:
+        if u.disarm > 0 and ctrl_not_ud(u, "disarm"):
             def _mv(dest, dur, u=u):
                 u.disarm = 0
                 dest.disarm = max(dest.disarm, dur if dur is not None else 1)
             out.append({"kind": "disarm", "unit": u, "move": _mv})
-        if u.chaos > 0:
+        if u.chaos > 0 and ctrl_not_ud(u, "chaos"):
             def _mv(dest, dur, u=u):
                 u.chaos = 0
                 dest.chaos = max(dest.chaos, dur if dur is not None else 1)
@@ -2613,7 +2755,7 @@ def collect_debuff_tokens(pool):
                 u.fake_report_dur = 0
                 dest.fake_report_dur = max(dest.fake_report_dur, dur if dur is not None else 1)
             out.append({"kind": "fakeReport", "unit": u, "move": _mv})
-        if u.ambush > 0:
+        if u.ambush > 0 and ctrl_not_ud(u, "ambush"):
             def _mv(dest, dur, u=u):
                 u.ambush = 0
                 dest.ambush = max(dest.ambush, dur if dur is not None else 1)
@@ -3489,7 +3631,7 @@ def fire_controlled(victim, kind, dur, allies, enemies):
                 )
 
 
-def apply_control_dur(target, field, dur, ctype, allies, enemies, no_ctrl_reflect):
+def apply_control_dur(target, field, dur, ctype, allies, enemies, no_ctrl_reflect, caster=None, ud_static=False, src=None):
     """狀態疊加精修批(追加規則6, user權威規則 control_status_rule_20260712): 控制類「不動作」
     狀態(繳械 disarm/計窮 silence/震懾 stun/混亂 chaos) = 唯一 + 「同等或更強擋新」——既有
     偽報(fakeReport, 見 k=="fakeReport" 分支)「身上已存在同等或更強的偽報效果→不覆蓋」
@@ -3514,10 +3656,29 @@ def apply_control_dur(target, field, dur, ctype, allies, enemies, no_ctrl_reflec
     "ambush"/"insight"等非四大控制類型時, fire_controlled() 內部既有的
     `kind not in ("stun","silence","disarm","chaos")` 守門會直接no-op, 不會誤廣播, 故可
     安全重用同一份「同等或更強比較」邏輯, 不需要另外複製一份判斷式)。
-    回傳 True=已套用(dur嚴格提升), False=被同等或更強的既有狀態擋下(無任何變化)。"""
+
+    批63(控制狀態per-instance結構重構)追加: target._ctrl[field] 現為per-instance結構
+    {dur,undispellable,src}(見_make_ctrl_property()模組層級大段註解), 本函式是這7個欄位
+    (stun/silence/disarm/chaos/ambush/first/insight, taunt另有自己的客製鏡像邏輯見k=="taunt"
+    分支)共用的「新實例覆蓋」upsert入口——gate通過後改呼叫_write_ctrl_instance()直接寫入
+    全新instance dict(取代property setter的preserve語意, 因為這是一次全新的施加, 不是既有
+    實例在倒數計時)。新增可選參數(對稱dot k=="dot"分支既有roll_auto_undispel(caster)接線
+    慣例, 見該函式docstring): caster——功不唐捐「自身施加的負面狀態機率不可驅散」的施法者,
+    gate通過後才會roll_auto_undispel(caster)(短路: caster為None或未持有
+    auto_undispel_chance時該函式不消耗random(), 對既有全部呼叫端zero regression)。first/
+    insight呼叫端刻意留caster=None(預設值)不傳——這兩個是buff而非「自身施加的負面狀態」,
+    功不唐捐語意上不應套用(見k=="insight"/k=="first"呼叫端註解)。ud_static——對稱dot的
+    e.get("undispellable")靜態旗標, 與caster的動態roll以or合併(任一命中即undispellable=
+    True)。src——來源顯示名(effect_src_name(t,e)), 供未來戰報「執行來自X的狀態」/「已處於
+    X狀態」使用(現況尚無消費端讀取, 純粹bookkeeping, 對稱反擊/攻心倒戈/休整既有src_name
+    欄位「供未來戰報」的同款不阻塞先行落地慣例, 見effect_src_name()docstring)。
+    回傳 True=已套用(dur嚴格提升), False=被同等或更強的既有狀態擋下(無任何變化, 未消費
+    caster的auto_undispel_chance判定、未寫入新src, 對稱既有「被擋下不觸發fire_controlled」
+    語意的延伸: 被擋下的施加從各個角度看都應該「完全沒發生過」)。"""
     if dur <= getattr(target, field):
         return False
-    setattr(target, field, dur)
+    ud = bool(ud_static) or roll_auto_undispel(caster)
+    _write_ctrl_instance(target, field, dur, ud, src)
     if not no_ctrl_reflect:
         fire_controlled(target, ctype, dur, allies, enemies)
     return True
@@ -3580,20 +3741,25 @@ def roll_auto_undispel(caster):
     本函式是runtime依caster當下是否持有auto_undispel_chance動態擲骰, 每次呼叫(=每次真的有
     一個負面狀態正被施加)各自獨立判定。
 
-    範圍(僅接線k=="dot", 未接線amp/mitig/stat_adds數值型debuff與stun/silence/disarm/chaos/
-    ambush等控制欄位) ——技術理由: dot已有現成per-instance undispellable儲存欄位(dots[2]
-    布林, dispel_unit()既有讀取), 是「負面狀態」中最乾淨可對應的家族(具名持續傷害狀態,
-    遊戲用語慣例明確稱其為「狀態」)。amp/mitig/stat_adds雖然透過push_add/push_mod/
-    push_stat_add的flags參數也有undispellable儲存位, 但「是否為debuff」需視效果簽章(正負號/
-    who目標)逐k類型判斷(如k=="amp"分支本身依who=="enemy" and v>0時會轉譯成負mitig, 同一段
-    程式碼有多重簽章分岔), 統一在一處(ud_flags計算點)注入會需要逐分支複製「是否為debuff」的
-    判斷式, 誤判風險高(這類數值型buff/debuff在本引擎慣例上也較少被稱為「狀態」, 多是「傷害
-    提升/降低」的直接敘述)。stun/silence/disarm/chaos/ambush/fear/healblock等控制類欄位則是
-    裸duration數值(u.stun=3之類), dispel_unit()目前無條件歸零, 完全沒有per-instance旗標
-    儲存空間(不像dot有list可掛第3欄)——要支援需要把這些欄位從純數字改造成{dur,undispellable}
-    結構, 牽動全庫數十處直接讀寫u.stun/u.silence等純量的既有程式碼, 是不成比例的結構性改造,
-    非本批範圍(若未來有戰法明確需要「控制狀態機率不可驅散」才需再評估)。對稱engine.js
-    roll_auto_undispel()。"""
+    範圍(批61落地時僅接線k=="dot"; 批63(控制狀態per-instance結構重構, user裁決「控制族也要
+    重構,全建令照做」)擴大接線stun/silence/disarm/chaos/ambush/taunt共6個控制族欄位, 見
+    apply_control_dur()/k=="taunt"分支呼叫端)——技術理由回顧: dot當時已有現成per-instance
+    undispellable儲存欄位(dots[2]布林), 是「負面狀態」中最乾淨可對應的家族; stun/silence/
+    disarm/chaos/ambush/first/insight/taunt_dur等控制類欄位當時是裸duration數值(u.stun=3
+    之類), dispel_unit()對它們無條件歸零, 完全沒有per-instance旗標儲存空間——批63已將這8個
+    欄位(對稱805afb3狀態疊加精修批「唯一+同等或更強擋新」六類清單全部成員, 虛弱weak除外
+    ——它走amp/adds既有機制, 非裸標量, 見NAMED_STATUS["虛弱"]note)從純數字改造成
+    {dur,undispellable,src}結構(見_make_ctrl_property()/apply_control_dur()新增docstring
+    段落), dispel_unit()/collect_debuff_tokens()亦已改為逐欄位檢查undispellable(見
+    ctrl_not_ud())。本函式接線範圍現況: stun/silence/disarm/chaos/ambush(經
+    apply_control_dur()的ud_static/caster參數)/taunt(經k=="taunt"分支自己的鏡像邏輯)共6個
+    「自身施加的負面狀態」欄位會roll本函式; first/insight(buff, 非負面狀態)刻意不傳caster
+    給apply_control_dur(), 使本函式短路回傳False(見兩者呼叫端註解)。amp/mitig/stat_adds
+    數值型debuff仍未接線——「是否為debuff」需視效果簽章(正負號/who目標)逐k類型判斷(如
+    k=="amp"分支本身依who=="enemy" and v>0時會轉譯成負mitig, 同一段程式碼有多重簽章分岔),
+    統一在一處(ud_flags計算點)注入會需要逐分支複製「是否為debuff」的判斷式, 誤判風險高
+    (這類數值型buff/debuff在本引擎慣例上也較少被稱為「狀態」, 多是「傷害提升/降低」的直接
+    敘述), 維持批61揭露的範圍限定, 非本批範圍。對稱engine.js rollAutoUndispel()。"""
     c = caster and caster.auto_undispel_chance
     if not c:
         return False
@@ -4940,14 +5106,20 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     pass
                 elif not u.insight and not u.is_immune_to("stun") and not roll_ctrl_immune_gate(u):
                     # 狀態疊加精修批(追加規則6): 唯一+同等或更強擋新, 見apply_control_dur()
-                    apply_control_dur(u, "stun", e["dur"], "stun", allies, enemies, no_ctrl_reflect)
+                    # 批63: 傳caster/ud_static/src——功不唐捐(caster.auto_undispel_chance)機率
+                    # 標記本次stun實例undispellable, src供未來戰報來源顯示(見
+                    # apply_control_dur()新增docstring段落)。
+                    apply_control_dur(u, "stun", e["dur"], "stun", allies, enemies, no_ctrl_reflect,
+                                       caster=caster, ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e))
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
             elif k == "silence":
                 if fear_blocks_control(caster):
                     pass
                 elif not u.insight and not u.is_immune_to("silence") and not roll_ctrl_immune_gate(u):
-                    apply_control_dur(u, "silence", e["dur"], "silence", allies, enemies, no_ctrl_reflect)
+                    # 批63: 同stun分支, 見上方註解
+                    apply_control_dur(u, "silence", e["dur"], "silence", allies, enemies, no_ctrl_reflect,
+                                       caster=caster, ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e))
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "disarm":
@@ -4955,14 +5127,18 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     pass
                 elif not u.insight and not u.is_immune_to("disarm") and not roll_ctrl_immune_gate(u):
                     _dur_disarm = resolve_dur(e, caster, allies)
-                    apply_control_dur(u, "disarm", 1 if _dur_disarm is None else _dur_disarm, "disarm", allies, enemies, no_ctrl_reflect)
+                    # 批63: 同stun分支, 見上方註解
+                    apply_control_dur(u, "disarm", 1 if _dur_disarm is None else _dur_disarm, "disarm", allies, enemies, no_ctrl_reflect,
+                                       caster=caster, ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e))
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "chaos":                        # 批12 ModeF: 混亂(敵我不分), 同 insight 免疫規則
                 if fear_blocks_control(caster):
                     pass
                 elif not u.insight and not u.is_immune_to("chaos") and not roll_ctrl_immune_gate(u):
-                    apply_control_dur(u, "chaos", e.get("dur", 1), "chaos", allies, enemies, no_ctrl_reflect)
+                    # 批63: 同stun分支, 見上方註解
+                    apply_control_dur(u, "chaos", e.get("dur", 1), "chaos", allies, enemies, no_ctrl_reflect,
+                                       caster=caster, ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e))
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             # 英雄命世/柳沁: 恐懼 —— 本文「造成傷害或施加控制時有20%失敗(叛逃/潰逃40%)」, 絕非混亂
@@ -4985,7 +5161,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 elif not u.insight and not u.is_immune_to("ambush") and not roll_ctrl_immune_gate(u):
                     # 狀態疊加精修批(追加規則, coordinator訊息): 遇襲比照控制類同套
                     # unique_strongest(唯一+同等或更強擋新), 見apply_control_dur()
-                    apply_control_dur(u, "ambush", e.get("dur", 1), "ambush", allies, enemies, no_ctrl_reflect)
+                    # 批63: 傳caster/ud_static/src, 同stun分支註解
+                    apply_control_dur(u, "ambush", e.get("dur", 1), "ambush", allies, enemies, no_ctrl_reflect,
+                                       caster=caster, ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e))
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             # 批61新原語: k=="ctrlImmuneChance" —— 以逸待勞「下次受到控制狀態時25%→40%機率
@@ -5012,13 +5190,25 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 狀態疊加精修批(追加規則): 洞察比照unique_strongest——只有本次施加確實
                 # 「同等或更強」而真的套用(apply_control_dur回傳True)時, 才觸發解除既有
                 # 控制的副作用; 較弱的洞察施加完全跳過(不解控、不覆蓋dur)。
-                if apply_control_dur(u, "insight", e.get("dur", 1), "insight", allies, enemies, no_ctrl_reflect):
+                # 批63: 洞察是buff(非「自身施加的負面狀態」), 刻意不傳caster(留預設值
+                # None)——roll_auto_undispel(None)恆回傳False不消耗random(), 洞察實例的
+                # undispellable只能靠ud_static(資料若明確標記)決定, 不會因caster持有功不
+                # 唐捐而自動獲得(見apply_control_dur()docstring)。「施加時同時解除既有控制」
+                # 這個副作用維持既有無條件行為不變(不檢查stun/silence/disarm/chaos/ambush的
+                # undispellable旗標)——undispellable語意上只保護against dispel_unit()這類
+                # 明確的「驅散」效果, 不延伸到洞察「獲得免控buff同時自然解除既有控制」這個
+                # 不同機制的副作用, 此為本批明確的實作取捨, 非user另有明文裁決, 見批63交接
+                # 文件/roll_auto_undispel()docstring。
+                if apply_control_dur(u, "insight", e.get("dur", 1), "insight", allies, enemies, no_ctrl_reflect,
+                                      ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e)):
                     u.stun = u.silence = u.disarm = u.chaos = u.ambush = 0
             elif k == "immune":                       # 批16: immuneTo —— 單項控制免疫
                 u.push_immune(e.get("types"), e.get("dur"))
             elif k == "first":                        # 先攻: 本回合旗標, 優先於速度排序
                 # 狀態疊加精修批(追加規則): 先攻比照unique_strongest
-                apply_control_dur(u, "first", e.get("dur", 1), "first", allies, enemies, no_ctrl_reflect)
+                # 批63: 先攻同insight, 是buff, 刻意不傳caster(見上方insight分支註解同理)
+                apply_control_dur(u, "first", e.get("dur", 1), "first", allies, enemies, no_ctrl_reflect,
+                                   ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e))
             elif k == "rigorous":                     # 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見
                 # Unit.__init__ self.rigorous 欄位註解) —— 純偵測旗標buff, 對稱既有first/
                 # insight單值buff慣例(取max, 不套用unique_strongest, 非user規則列舉的9個
@@ -5425,7 +5615,16 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         _new_taunt_dur = e.get("dur", 1)
                         if _new_taunt_dur > u.taunt_dur:
                             u.taunt_by = force_target
-                            u.taunt_dur = _new_taunt_dur
+                            # 批63: 嘲諷不走apply_control_dur()(taunt_by/taunt_dur雙欄位客製
+                            # 寫法, 見上方註解), 但taunt_dur底層現與其餘7個控制族欄位共用
+                            # per-instance結構(_make_ctrl_property()), 這裡是它自己的「upsert
+                            # 入口」, 對稱apply_control_dur()內部同一套_write_ctrl_instance()
+                            # 全新覆蓋寫法(而非走property setter的preserve語意)——功不唐捐
+                            # (caster.auto_undispel_chance)一併接線, 嘲諷屬「自身施加的負面
+                            # 狀態」(強制攻擊指定目標對受害者不利), 故照樣傳caster(與stun/
+                            # silence/disarm/chaos/ambush同一待遇, 不同於insight/first)。
+                            _taunt_ud = bool(e.get("undispellable")) or roll_auto_undispel(caster)
+                            _write_ctrl_instance(u, "taunt_dur", _new_taunt_dur, _taunt_ud, effect_src_name(t, e))
             elif k == "shield":                        # 護盾: 固定量+按施放者兵力係數, 吸滿或到期為止
                 # 英雄命世: shield 別名 pct←val(若 val 像比例 <2, 蕭芷俘兵盾)
                 _sh_pct = e.get("pct") if e.get("pct") is not None else (
@@ -14704,6 +14903,209 @@ def demo():
           "enemyLeaderStrike敵軍主將行動前3次獨立判定+主將速度疊加/水淹七軍dotBurstNow立即結算"
           "不清除狀態+extraHits.ifCasterStackAtLeast施放次數門檻群體傷害, 圖文不符稽核第一級真錯"
           "第二組4筆補建原語)")
+
+    # =============================================================================
+    # 批63: 控制狀態族per-instance結構重構(user裁決「控制族也要重構,全建令照做」, 承批61
+    # 功不唐捐roll_auto_undispel()「僅接dot族, 控制欄位為裸標量無per-instance儲存」的範圍
+    # 限定揭露) —— stun/silence/disarm/chaos/ambush/first/insight/taunt_dur共8個
+    # NAMED_STATUS unique_strongest族成員(虛弱除外, 它走amp/adds既有多實例機制非裸標量,
+    # 見NAMED_STATUS["虛弱"]note)從裸duration數字改為per-instance結構{dur,undispellable,
+    # src}, 對外仍以純數字property介面相容(全庫既有讀寫點零改動), 使功不唐捐得以擴大接線
+    # stun/silence/disarm/chaos/ambush/嘲諷共6個「自身施加的負面狀態」控制欄位(first/insight
+    # 是buff, 刻意排除)。
+    #   279) property相容層: 讀寫介面zero-diff(純量賦值建預設instance/decay式遞減保留
+    #        undispellable+src/歸零與負值賦值皆清除實例)
+    #   280) apply_control_dur(): gate通過才roll+全新覆蓋; 被擋下(較弱)時完全不觸碰既有
+    #        實例; 更強覆蓋時全新取代(非preserve舊undispellable/src)
+    #   281) dispel_unit(): 逐欄位檢查undispellable, 只清可驅散者; healblock/其餘裸欄位
+    #        維持既有無條件清除(out-of-scope零回歸)
+    #   282) collect_debuff_tokens(): undispellable控制實例排除於transferDebuff候選外
+    #   283) 端到端(經真實apply_effects() k分派): stun/silence/disarm/chaos/ambush五個
+    #        施加點統計驗證功不唐捐wiring+src正確捕捉來源戰法名
+    #   284) 嘲諷(taunt)自訂鏡像邏輯: 同接功不唐捐標記undispellable; 既有unique_strongest
+    #        (較弱施加擋下)語意零回歸
+    #   285) first/insight排除: 即使caster持有autoUndispelChance(prob=1.0), 這兩個buff
+    #        欄位的實例仍undispellable=False(buff/debuff分野不因功不唐捐而混淆)
+    #   286) 真實資料回歸: 金城湯池自disarm(undispellable:true, 批D原資料早已標註但因無
+    #        per-instance儲存而長年inert)現正確不可被dispel_unit()驅散(具體bug修復實據)
+    # =============================================================================
+    print("\n--- 批63: 控制狀態族per-instance結構重構 ---")
+
+    # 279) property相容層
+    _u279 = Unit(POOL["張飛"], "盾")
+    assert _u279.stun == 0 and _u279._ctrl.get("stun") is None, "279前置: 新建單位stun應為0且無_ctrl實例"
+    _u279.stun = 3   # 純量賦值(全庫既有寫法, 如demo()測試harness字面賦值/decay_durations()/transferDebuff)
+    assert _u279.stun == 3, "279a: 純量賦值後讀取應為3(property getter透明, 全庫`u.stun>0`式讀點零改動)"
+    assert _u279._ctrl["stun"] == {"dur": 3, "undispellable": False, "src": None}, \
+        "279a: 首次賦值(先前無實例)應建立預設instance(undispellable=False, src=None)"
+    _u279._ctrl["stun"]["undispellable"] = True   # 模擬已有一個undispellable實例(如功不唐捐命中後)
+    _u279._ctrl["stun"]["src"] = "測試來源279"
+    _u279.stun = max(0, _u279.stun - 1)   # 模擬decay_durations()的既有寫法(純量賦值)
+    assert _u279.stun == 2, "279b: decay式純量賦值(preserve-if-exists語意)應正確遞減dur"
+    assert _u279._ctrl["stun"]["undispellable"] is True and _u279._ctrl["stun"]["src"] == "測試來源279", \
+        "279b: decay式純量賦值應保留既有undispellable/src不變(不重置成預設值)——這正是相容層存在的核心設計目的"
+    _u279.stun = 0
+    assert _u279.stun == 0 and "stun" not in _u279._ctrl, "279c: 賦值0應完全清除實例(非留著dur=0的殘留dict)"
+    _u279.stun = -5   # 防禦性: 負值也應視同清除(既有max(0,x-1)不會產生負值, 但setter本身要健壯)
+    assert _u279.stun == 0 and "stun" not in _u279._ctrl, "279c對照: 負值賦值同樣應清除實例"
+    print("    [批63 279] property相容層: 純量賦值建立預設instance(a)/decay式遞減保留undispellable+src(b)/"
+          "歸零與負值賦值皆正確清除實例(c) 驗證通過")
+
+    # 280) apply_control_dur(): gate通過才roll+全新覆蓋; 被擋下時完全不觸碰既有實例
+    _atk280 = Unit(POOL["張飛"], "盾")
+    _atk280.auto_undispel_chance = {"prob": 1.0}   # 模擬持有功不唐捐, 必中
+    _tgt280 = Unit(POOL["關羽"], "騎")
+    assert apply_control_dur(_tgt280, "stun", 3, "stun", [_atk280], [_tgt280], False,
+                              caster=_atk280, ud_static=False, src="測試280") is True, \
+        "280a: 目標無現存stun, 新施加(dur=3>0)應成功套用"
+    assert _tgt280.stun == 3 and _tgt280._ctrl["stun"]["undispellable"] is True and _tgt280._ctrl["stun"]["src"] == "測試280", \
+        "280a: 套用成功時應roll_auto_undispel(caster持有prob=1.0必中)並記錄src"
+    # 較弱的再次施加(dur=2<=3)應被擋下, 且不應觸碰既有實例(既有undispellable/src原樣保留,
+    # 因為連_write_ctrl_instance()都不該被呼叫到——被擋下的施加應「完全沒發生過」)
+    assert apply_control_dur(_tgt280, "stun", 2, "stun", [_atk280], [_tgt280], False,
+                              caster=_atk280, ud_static=False, src="測試280b_不應套用") is False, \
+        "280b: 較弱施加(dur=2<=既有3)應被擋下"
+    assert _tgt280.stun == 3 and _tgt280._ctrl["stun"]["src"] == "測試280", \
+        "280b: 被擋下時dur/src皆應維持原值(280b的src不應覆蓋既有的\"測試280\")"
+    # 更強的施加(dur=5>3)應成功覆蓋, 且用「這一次」的caster/ud_static/src全新取代(非preserve
+    # 舊的undispellable)——這次caster無auto_undispel_chance, ud_static=False, 故新instance
+    # 應變成undispellable=False(即使舊的是True也應被全新覆蓋蓋掉)
+    _atk280_weak = Unit(POOL["劉備"], "槍")   # 無auto_undispel_chance
+    assert apply_control_dur(_tgt280, "stun", 5, "stun", [_atk280_weak], [_tgt280], False,
+                              caster=_atk280_weak, ud_static=False, src="測試280c") is True, \
+        "280c: 更強施加(dur=5>3)應成功覆蓋"
+    assert _tgt280.stun == 5 and _tgt280._ctrl["stun"]["undispellable"] is False and _tgt280._ctrl["stun"]["src"] == "測試280c", \
+        "280c: 全新覆蓋應完全取代舊instance(undispellable應變回False, 非延續舊的True; src應變成新來源)——證明_write_ctrl_instance()是全新覆蓋而非preserve, 每次施加各自獨立判定自己的caster"
+    print("    [批63 280] apply_control_dur(): gate通過才roll+全新覆蓋(a)/被擋下時完全不觸碰既有實例(b)/"
+          "更強施加全新取代undispellable+src(非preserve舊值, 每次施加各自獨立判定)(c) 驗證通過")
+
+    # 281) dispel_unit(): 逐欄位檢查undispellable, 只清可驅散者
+    _d281 = Unit(POOL["張飛"], "盾")
+    _d281._ctrl["stun"] = {"dur": 3, "undispellable": True, "src": "保護來源"}
+    _d281.silence = 2       # 可驅散(預設undispellable=False)
+    _d281._ctrl["chaos"] = {"dur": 4, "undispellable": True, "src": "保護來源2"}
+    _d281.ambush = 1        # 可驅散
+    _d281.healblock = 2     # 不在本次重構範圍, 應無條件清除
+    dispel_unit(_d281, "debuffs")
+    assert _d281.stun == 3, "281a: undispellable的stun應在dispel_unit(debuffs)後仍保留"
+    assert _d281.silence == 0, "281a: 可驅散的silence應被清除"
+    assert _d281.chaos == 4, "281a: undispellable的chaos應仍保留"
+    assert _d281.ambush == 0, "281a: 可驅散的ambush應被清除"
+    assert _d281.healblock == 0, "281a對照: healblock不在本次重構範圍, 應維持既有無條件清除行為(out-of-scope零回歸)"
+    print("    [批63 281] dispel_unit(): 逐欄位檢查undispellable, 只清除可驅散者(stun/chaos保留, silence/ambush清除)/"
+          "healblock維持既有無條件清除(out-of-scope零回歸) 驗證通過")
+
+    # 282) collect_debuff_tokens(): undispellable控制實例應排除於transferDebuff候選外
+    # (對稱本函式docstring原本就聲明的「與dispel_unit同樣略過undispellable旗標的條目」承諾,
+    # 過去這幾個欄位是裸標量無per-instance儲存, 該承諾對它們形同虛設, 批63補上結構後才真正兌現)
+    _c282 = Unit(POOL["張飛"], "盾")
+    _c282._ctrl["stun"] = {"dur": 3, "undispellable": True, "src": None}
+    _c282.silence = 2   # 可轉移
+    _tokens282 = collect_debuff_tokens([_c282])
+    _kinds282 = {tok["kind"] for tok in _tokens282}
+    assert "stun" not in _kinds282, "282a: undispellable的stun不應出現在transferDebuff候選清單中"
+    assert "silence" in _kinds282, "282a: 可驅散的silence應正常出現在候選清單中"
+    print("    [批63 282] collect_debuff_tokens(): undispellable控制實例排除於transferDebuff候選外"
+          "(stun排除/silence正常收錄, 兌現本函式docstring原有承諾) 驗證通過")
+
+    # 283) 端到端(經真實apply_effects() k分派): stun/silence/disarm/chaos/ambush五個施加點
+    # 統計驗證功不唐捐wiring(對稱既有272c/272d對dot族的端到端驗證手法, 現擴及控制族)+src
+    # 正確捕捉來源戰法名(effect_src_name(t,e))。
+    _ctrl_fields_283 = ("stun", "silence", "disarm", "chaos", "ambush")
+    for _cf283 in _ctrl_fields_283:
+        # (a) caster持有auto_undispel_chance(prob=1.0)時, 施加的控制實例應標記undispellable=True
+        _caster283 = Unit(POOL["張飛"], "盾")
+        _caster283.auto_undispel_chance = {"prob": 1.0}
+        _foe283 = Unit(POOL["關羽"], "騎")
+        apply_effects(_caster283, _foe283, {"effects": [{"k": _cf283, "who": "enemy", "dur": 2}],
+                                              "kind": "intel", "nameZh": f"測試283_{_cf283}"},
+                      [_caster283], [_foe283])
+        assert getattr(_foe283, _cf283) == 2, f"283a前置({_cf283}): 應成功施加(dur=2)"
+        assert _foe283._ctrl[_cf283]["undispellable"] is True, \
+            f"283a({_cf283}): caster持有auto_undispel_chance(prob=1.0)時, 施加的{_cf283}實例應標記undispellable=True"
+        assert _foe283._ctrl[_cf283]["src"] == f"測試283_{_cf283}", \
+            f"283a({_cf283}): src應正確捕捉來源戰法nameZh(effect_src_name(t,e))"
+        # (b) 對照組: 無auto_undispel_chance時應維持可驅散
+        _caster283b = Unit(POOL["張飛"], "盾")
+        _foe283b = Unit(POOL["關羽"], "騎")
+        apply_effects(_caster283b, _foe283b, {"effects": [{"k": _cf283, "who": "enemy", "dur": 2}],
+                                                "kind": "intel", "nameZh": f"測試283b_{_cf283}"},
+                      [_caster283b], [_foe283b])
+        assert _foe283b._ctrl[_cf283]["undispellable"] is False, \
+            f"283b對照({_cf283}): 無auto_undispel_chance時應維持可驅散(undispellable=False)"
+        # (c) dispel_unit()整合驗證: (a)的undispellable實例應保留, (b)的應被清除
+        dispel_unit(_foe283, "debuffs")
+        assert getattr(_foe283, _cf283) == 2, f"283c({_cf283}): undispellable的{_cf283}應在dispel_unit(debuffs)後仍保留"
+        dispel_unit(_foe283b, "debuffs")
+        assert getattr(_foe283b, _cf283) == 0, f"283c對照({_cf283}): 可驅散的{_cf283}應在dispel_unit(debuffs)後被清除"
+    print(f"    [批63 283] 端到端(真實apply_effects() k分派): stun/silence/disarm/chaos/ambush五個施加點"
+          f"皆驗證功不唐捐wiring(caster持有auto_undispel_chance時正確標記undispellable, 無則維持可驅散)+"
+          f"src正確捕捉來源戰法名+dispel_unit()整合正確 驗證通過")
+
+    # 284) 嘲諷(taunt)自訂鏡像邏輯: 同接功不唐捐 + 既有unique_strongest語意零回歸
+    _tc284 = Unit(POOL["張飛"], "盾")
+    _tc284.auto_undispel_chance = {"prob": 1.0}
+    _victim284 = Unit(POOL["關羽"], "騎")
+    apply_effects(_tc284, _victim284, {"effects": [{"k": "taunt", "who": "enemy", "dur": 3}], "nameZh": "測試284"},
+                  [_tc284], [_victim284], no_heal=True)
+    assert _victim284.taunt_dur == 3 and _victim284.taunt_by is _tc284, "284a: 嘲諷應成功施加且指向caster"
+    assert _victim284._ctrl["taunt_dur"]["undispellable"] is True, \
+        "284a: caster持有功不唐捐(prob=1.0)時, 嘲諷實例應標記undispellable"
+    assert _victim284._ctrl["taunt_dur"]["src"] == "測試284", "284a: 嘲諷實例src應正確捕捉來源戰法名"
+    # 較弱的新嘲諷(dur=1<=3)應被擋下, taunt_by/taunt_dur/undispellable均不變(既有語意零回歸)
+    _atk284_weak = Unit(POOL["劉備"], "槍")
+    apply_effects(_atk284_weak, _victim284, {"effects": [{"k": "taunt", "who": "enemy", "dur": 1}], "nameZh": "測試284b"},
+                  [_atk284_weak], [_victim284], no_heal=True)
+    assert _victim284.taunt_dur == 3 and _victim284.taunt_by is _tc284, \
+        "284b: 較弱嘲諷施加應完全失效(taunt_by/taunt_dur維持原值), 既有unique_strongest語意零回歸"
+    assert _victim284._ctrl["taunt_dur"]["undispellable"] is True, "284b: 被擋下時undispellable旗標不應被觸碰(仍為True)"
+    print("    [批63 284] 嘲諷(taunt)自訂鏡像邏輯: 接功不唐捐標記undispellable+src捕捉來源(a)/"
+          "較弱新施加仍正確擋下、既有unique_strongest語意零回歸(b) 驗證通過")
+
+    # 285) first/insight排除: buff不接功不唐捐(即使caster持有autoUndispelChance, 這兩個
+    # 欄位的實例仍應是undispellable=False——不因caster持有功不唐捐而自動獲得, 因為它們是
+    # 「buff」而非「自身施加的負面狀態」, apply_control_dur()呼叫端刻意不傳caster)
+    _bc285 = Unit(POOL["張飛"], "盾")
+    _bc285.auto_undispel_chance = {"prob": 1.0}   # 必中(若有接線的話)
+    _rec285 = Unit(POOL["關羽"], "騎")
+    apply_effects(_bc285, _rec285, {"effects": [{"k": "first", "who": "ally", "dur": 2}], "nameZh": "測試285first"},
+                  [_rec285, _bc285], [], no_heal=True)
+    assert _rec285.first == 2, "285a前置: 先攻應成功施加"
+    assert _rec285._ctrl["first"]["undispellable"] is False, \
+        "285a: 先攻是buff, 即使caster持有功不唐捐(prob=1.0)也不應標記undispellable(apply_control_dur()呼叫端刻意不傳caster)"
+    _rec285b = Unit(POOL["劉備"], "槍")
+    apply_effects(_bc285, _rec285b, {"effects": [{"k": "insight", "who": "ally", "dur": 2}], "nameZh": "測試285insight"},
+                  [_rec285b, _bc285], [], no_heal=True)
+    assert _rec285b.insight == 2, "285b前置: 洞察應成功施加"
+    assert _rec285b._ctrl["insight"]["undispellable"] is False, "285b: 洞察同先攻, buff不接功不唐捐"
+    print("    [批63 285] first/insight(buff)排除功不唐捐: 即使caster持有autoUndispelChance(prob=1.0), "
+          "兩者實例仍undispellable=False(buff/debuff分野不因功不唐捐而混淆) 驗證通過")
+
+    # 286) 真實資料回歸: 金城湯池自disarm(undispellable:true, 過去因裸標量無per-instance
+    # 儲存而長年inert的已知bug, 批63結構重構後首次真正生效——見docs/data/tactics_parsed.json
+    # 該戰法_note「批D: 補undispellable:true...過去只建了disarm本體, 漏了這個修飾旗標, 導致
+    # 驅散類戰法能誤將此常駐代價淨化掉」的既有揭露, 本批為此bug的具體修復實據)
+    jcts_tac_286 = TACTICS["金城湯池"]
+    _jcts_disarm_e_286 = next(e for e in jcts_tac_286["effects"] if e["k"] == "disarm")
+    assert _jcts_disarm_e_286.get("who") == "self" and _jcts_disarm_e_286.get("undispellable") is True, \
+        "286前置: 金城湯池disarm效果應為who:self+undispellable:true(既有資料, 批D已標註)"
+    _jcts_u286 = Unit(POOL["張飛"], "盾")
+    apply_effects(_jcts_u286, None, {"effects": [_jcts_disarm_e_286], "nameZh": "金城湯池"}, [_jcts_u286], [])
+    assert _jcts_u286.disarm > 0 and _jcts_u286._ctrl["disarm"]["undispellable"] is True, \
+        "286a: 金城湯池自身disarm應成功施加且正確標記undispellable(來自資料靜態旗標e['undispellable'], 非功不唐捐)"
+    dispel_unit(_jcts_u286, "debuffs")
+    assert _jcts_u286.disarm > 0, \
+        ("286b: dispel_unit(debuffs)後金城湯池的自disarm應仍然存在(批63修復前的bug: 過去因裸標量無"
+         "per-instance儲存, dispel_unit()會無條件清零, 現正確遵守undispellable:true旗標)")
+    print("    [批63 286] 真實資料回歸(金城湯池自disarm undispellable:true): 施加後正確標記undispellable(a)/"
+          "dispel_unit()正確保留(b, 具體bug修復實據——批D原資料早已標註但因裸標量無per-instance儲存長年"
+          "inert) 驗證通過")
+
+    print("批63 demo自檢: 279-286全數通過(控制狀態族stun/silence/disarm/chaos/ambush/first/insight/"
+          "taunt_dur per-instance結構重構(user裁決「控制族也要重構,全建令照做」)——property相容層"
+          "zero-diff/apply_control_dur()gate通過才roll全新覆蓋/dispel_unit()與collect_debuff_tokens()"
+          "逐欄位undispellable檢查/端到端5控制欄位功不唐捐wiring+src捕捉/嘲諷自訂鏡像邏輯同接功不唐捐/"
+          "first・insight排除(buff非負面狀態)/金城湯池自disarm真實資料bug修復實據)")
 
     print("self-check OK")
 
