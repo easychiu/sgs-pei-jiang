@@ -634,13 +634,20 @@
     "val": 0.25,
     "n": 1,
     "scale": "intel"
+   },
+   {
+    "k": "ctrlImmuneChance",
+    "who": "ally",
+    "n": 1,
+    "prob": 0.4,
+    "scale": "intel",
+    "_note": "批61: 補「下次受到控制狀態時有25%→40%機率(受智力影響)免疫」——新原語k:\"ctrlImmuneChance\"(per-instance一次性機率控制免疫, 掛u.ctrlImmuneChance, 消費見engine.js/sgz.py rollNextCtrlImmune()/roll_next_ctrl_immune(), 已接線於stun/silence/disarm/chaos/ambush五個施加點的rollCtrlImmuneGate()/roll_ctrl_immune_gate()組合閘門), 與insight(binary全免疫, dur回合內100%免控)不同語意——本原語是「下一次控制施加嘗試」時擲一次骰, 命中則該次施加被免疫, 未命中則正常受控, 不影響後續其他次控制施加(不像insight是持續dur回合內每次都全免)。取n:1與同戰法3個block效果一致的who:\"ally\"+n:1選標慣例(對稱heal的n:2, 但block/ctrlImmuneChance各自獨立resolve dests, 沿用本戰法既有寫法, 非本批新引入的近似)。語意判讀(禁近似令揭露): 「下次」=下一次控制施加嘗試事件本身(不論該次擲骰是否命中免疫, 此pending旗標皆立即消耗歸null), 而非「下一次成功免疫」——即控制施加嘗試發生時即消耗這一次機會, 見rollNextCtrlImmune()函式docstring詳細技術理由。原_todo稱「insight原語是binary全免疫...引擎無per-instance機率原語可精確表達」已因本批新增ctrlImmuneChance原語落地而過期解決, 舊_todo移除。"
    }
   ],
   "_src": " +整批重解(15原語)",
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_todo": "「下次受控有25%→40%機率完全免疫」未建模: insight原語是binary全免疫(dur回合內100%免控)，與「單次事件X%機率」語意不同，EV折算dur會嚴重失真(不是縮短受控時間而是有機率不受控)，引擎無per-instance機率原語可精確表達，保守不硬湊，誠實揭露待未來擴充機率型insight原語。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -648,7 +655,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_note": " || 批K(A): 「下3次受到傷害分別降低50%/37.5%/25%」原用decay-avg取均值37.5%常駐折算, 改用3個block(次數型格擋)精確表達——block消耗順序=陣列順序,第1次受擊消耗50%那筆, 第2次消耗37.5%那筆, 第3次消耗25%那筆, 恰好對應原文「下3次分別」語意, 且block無時間到期(用光即止, 較原文更貼合「下3次」非回合限定的語意)。「下次受到控制狀態時有25%→40%機率免疫」子句本次未動(原就未建模, 非本次_approx範圍, 維持既有_todo缺口不變)。"
+  "_note": " || 批K(A): 「下3次受到傷害分別降低50%/37.5%/25%」原用decay-avg取均值37.5%常駐折算, 改用3個block(次數型格擋)精確表達——block消耗順序=陣列順序,第1次受擊消耗50%那筆, 第2次消耗37.5%那筆, 第3次消耗25%那筆, 恰好對應原文「下3次分別」語意, 且block無時間到期(用光即止, 較原文更貼合「下3次」非回合限定的語意)。 || 批61(完全解決): 「下次受到控制狀態時有25%→40%機率(受智力影響)免疫」已補k:\"ctrlImmuneChance\"精確落地(見effects[3]_note), 原_todo「insight binary全免疫語意不符/引擎無per-instance機率原語」已過期, 舊_todo移除。至此本戰法3個子句(群體治療/3次遞減格擋/下次受控機率免疫)全數精確落地。"
  },
  {
   "nameZh": "偽書相間",
@@ -1304,12 +1311,21 @@
     "who": "self",
     "val": 0.3,
     "dur": 99
+   },
+   {
+    "k": "autoUndispel",
+    "who": "self",
+    "prob": 0.7,
+    "scale": "intel",
+    "when": {
+     "from": 2
+    },
+    "_note": "批61: 補「戰鬥第2回合起，自身施加的負面狀態有35%→70%機率(受智力影響)不可被驅散」——新原語k:\"autoUndispel\"(runtime依caster.autoUndispelChance動態擲骰, 每次真的施加負面狀態時各自獨立判定命中則加上undispellable旗標, 而非資料撰寫時e.undispellable靜態旗標), 消費見engine.js/sgz.py rollAutoUndispel()/roll_auto_undispel()。when:{from:2}=戰鬥第2回合起生效(第1回合不生效), 沿用e.when泛化非everyRound通道(每回合own_round重新檢查from視窗, 對稱既有amp/mitig帶e.when:{from:N}的既有慣例), 省略dur(此旗標持續整場, 不需回合到期歸零, 一旦round>=2即持續設定, 無需額外decay機制)。範圍(僅接線k==\"dot\", 未擴及amp/mitig/statAdds數值型debuff與stun/silence/disarm/chaos/ambush等控制欄位)之技術理由詳見rollAutoUndispel()函式docstring——dot已有現成per-instance undispellable儲存欄位(dots[2]布林)且是「負面狀態」中最貼合遊戲用語(具名持續傷害狀態)的家族; amp/mitig/statAdds的debuff/buff方向依效果簽章(正負號/who)逐分支判斷, 統一注入誤判風險高且此類數值修飾語較少被稱為「狀態」; stun/silence/disarm/chaos/ambush等控制類欄位是裸duration數值(dispelUnit()無條件歸零), 無per-instance旗標儲存空間, 擴充需結構性改造(牽動全庫數十處直接讀寫u.stun等純量的既有程式碼), 不成比例, 非本批範圍。原_todo稱「engine無法在runtime依機率決定某次debuff是否加上undispellable」已因本批新增autoUndispel原語(dot範圍)落地而過期解決(範圍限定仍誠實保留, 非全稱解決, 見上述技術理由), 舊_todo移除。"
    }
   ],
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INHERITANCE",
-  "_todo": "「戰鬥第2回合起，自身施加的負面狀態有35%→70%機率不可被驅散」(抗驅散/anti-dispel)完全未建模: undispellable是資料撰寫時的靜態旗標(掛在效果物件本身, 由 e.undispellable 決定), 不是「戰法可以動態賦予自己未來施加的debuff」的機制——engine無法在runtime依機率決定某次debuff是否加上undispellable。批24更正: dispel原語本身自批16已存在(舊_todo稱「引擎本身無dispel機制」已過時, 見驅散/識破等已用dispel落地的戰法), 但這不影響本戰法「動態抗驅散」缺口仍然成立, 予以省略並誠實揭露(理由更新, 結論不變)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -5897,7 +5913,12 @@
     ],
     "who": "enemy",
     "dur": 1,
-    "_note": "批K(A): eitherK:[\"silence\",\"stun\"](dynamic_coef_from_counter族鄰居, 本次觸發隨機擇一), 精確表達原文「使隨機敵軍單體進入計窮(silence)或震懾(stun)狀態」的擇一語意, 取代舊有「簡化為固定stun, 未表達擇一」的近似。"
+    "rate": 0.35,
+    "randomTarget": true,
+    "when": {
+     "on": "dealtDamage"
+    },
+    "_note": "批K(A): eitherK:[\"silence\",\"stun\"](dynamic_coef_from_counter族鄰居, 本次觸發隨機擇一), 精確表達原文「使隨機敵軍單體進入計窮(silence)或震懾(stun)狀態」的擇一語意, 取代舊有「簡化為固定stun, 未表達擇一」的近似。 || 批61: 補when:{on:\"dealtDamage\"}+rate:0.35(滿級值)——原文「自身造成傷害時，有17.5%→35%機率使隨機敵軍單體進入計窮或震懾狀態」過去無e.when.on掛鉤, 只在準備階段無條件套用一次(退化成prep-once, 且完全未擲骰, 等同100%觸發, 較原文嚴重高估), 現改用onDealEffectTacs反應式通道(對稱奮突disarm段when:{on:\"dealtDamage\"}+rate:0.35既有precedent)真正做到「自身每次造成傷害時」擲骰判定。「每回合最多觸發1次」由hitFlags內建節流免費滿足(未設e.everyHit/e.maxStack時預設每效果每回合限1次, 見engine.js/sgz.py onDealEffectTacs消費端註解), 不需額外欄位。補randomTarget:true——本文明寫「隨機」敵軍單體, 但反應式dealtDamage派發下dests解析預設沿用tgt(觸發本次事件的攻擊目標, 見applyEffects/apply_effects的CTRL_K單體選標既有慣例), 若不加此旗標「隨機」會被tgt-follow覆蓋, 使受控者恆等於被攻擊者(而非真正獨立於攻擊目標的隨機挑選), 與本文「隨機」語意不符, 故新增e.randomTarget(批61新原語)強制真隨機選標, 忽略ambient tgt。"
    },
    {
     "k": "counter",
@@ -5922,8 +5943,7 @@
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INNATE",
-  "_todo": "「每回合25%→50%機率淨化自身」的機率精確度已於批24用dispel+e.rate落地, 「自身為主將時淨化機率提高」已於批C用rateLeader落地(見effects[2]_note); 回合cadence缺口已於每回合自參照時序修正批補everyRound(見effects[2]_note)。effects[0](反應式stun/silence)仍未改用when.on:\"dealtDamage\"掛鉤(維持prep-once近似), 該反應式改造非everyRound範疇, 留待未來批次(見本戰法頂層_note「批15修正」段)。",
-  "_note": "批15修正: 批14把頂層coef(0.5)+rate(0.6)與effects裡的counter(coef0.5,prob0.6)同時保留, 造成同一句「受到傷害時...造成傷害」被雙重計算(頂層coef+rate每回合額外主動打出一段50%傷害, counter效果本身才是正確映射)。頂層coef歸零消除雙重計算; stun效果因此改為只在準備階段套用一次(不再隨頂層coef每回合重新擲骰套用), 為「自身造成傷害時17.5-35%機率觸發stun」這個反應式機制的簡化近似(開場單次, 較原文的持續反應式觸發保守/低估), 已在stun的_approx更新說明(修正前的_approx誤稱的舊rate值與實際欄位0.6自相矛盾, 已一併修正)。批C: dispel段補rateLeader(見effects[2]._note), 「主將加成」缺口已關閉。 || 批K(A): effects[0]改用e.eitherK隨機擇一silence/stun, 取代固定stun近似, 解決「計窮或震懾」擇一語意缺口。 || 每回合自參照時序修正批: dispel段(effects[2])補everyRound, 見該效果_note詳細更正說明; stun/silence(effects[0])的prep-once近似維持不變, 屬反應式(when.on)缺口非本批範圍。",
+  "_note": "批15修正: 批14把頂層coef(0.5)+rate(0.6)與effects裡的counter(coef0.5,prob0.6)同時保留, 造成同一句「受到傷害時...造成傷害」被雙重計算(頂層coef+rate每回合額外主動打出一段50%傷害, counter效果本身才是正確映射)。頂層coef歸零消除雙重計算; stun效果因此改為只在準備階段套用一次(不再隨頂層coef每回合重新擲骰套用), 為「自身造成傷害時17.5-35%機率觸發stun」這個反應式機制的簡化近似(開場單次, 較原文的持續反應式觸發保守/低估), 已在stun的_approx更新說明(修正前的_approx誤稱的舊rate值與實際欄位0.6自相矛盾, 已一併修正)。批C: dispel段補rateLeader(見effects[2]._note), 「主將加成」缺口已關閉。 || 批K(A): effects[0]改用e.eitherK隨機擇一silence/stun, 取代固定stun近似, 解決「計窮或震懾」擇一語意缺口。 || 每回合自參照時序修正批: dispel段(effects[2])補everyRound, 見該效果_note詳細更正說明; stun/silence(effects[0])的prep-once近似維持不變, 屬反應式(when.on)缺口非本批範圍。 || 批61(完全解決): 「每回合25%→50%機率淨化自身」的機率精確度已於批24用dispel+e.rate落地, 「自身為主將時淨化機率提高」已於批C用rateLeader落地, 回合cadence缺口已於每回合自參照時序修正批補everyRound(以上三項見effects[2]_note)——原_todo稱effects[0]「仍未改用when.on:\"dealtDamage\"掛鉤(維持prep-once近似)」, 本批已補when:{on:\"dealtDamage\"}+rate:0.35+randomTarget:true(見effects[0]_note), 至此本戰法4個子句(淨化/計窮震懾/受傷反擊/主將淨化加成)全數精確落地, 舊_todo已過期移除。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -7968,15 +7988,26 @@
     "val": 0.14,
     "dur": 1,
     "scale": "intel",
-    "_est": true,
-    "_note": "原文為「自身造成治療效果時」觸發(反應式), 以常駐套用近似(較原文寬鬆,可能高估;若自身無治療效果則不應觸發)。批43 B更正: 過去聲稱「engine無治療觸發when.on類型」已stale——批43新增on:\"healed\"事件(見engine.js/sgz.py healedFor/healed_for, 權僭九鼎已用此遷移「自身受到治療時」), 但方向不對應: 本效果要的是「自身造成治療效果時」(caster-framed, 以施法者/健者為主詞, 對稱既有dealtDamage「自己造成傷害時」), 批43 healed事件是receiver-framed(以受治療者為主詞, 對稱onHit「自己受擊時」), 兩者是相反方向的事件, 現有healed事件無法表達「自己是healer」這個條件(除非caster剛好就是hurt本人, 但heal效果的hurt是「allies中最殘一人」, 不保證等於caster), 此限制對本戰法依然真實存在, 只是措辭需更新為精確版本(非完全無治療觸發原語, 而是只有receiver-framed方向, 本戰法需要的是尚未建的caster-framed方向), 已改寫避免被R20誤判為完全stale。",
+    "when": {
+     "on": "dealtHeal"
+    },
+    "_note": "批61(完全解決): 原文「自身造成治療效果時」觸發(反應式)——過去以常駐套用近似(_est:true, 較原文寬鬆,可能高估;若自身無治療效果則不應觸發)。批43 B曾更正措辭: engine當時只有receiver-framed的on:\"healed\"事件(「自己受到治療時」), 本效果需要的caster-framed方向(「自己造成治療時」)尚未建, 兩者不對應。本批新增on:\"dealtHeal\"事件(見engine.js/sgz.py dealtHealFor()/dealt_heal_for(), 對稱dealtDamage以施加傷害的一方為錨點廣播, 掛在heal效果實際結算(hurt.troop已回補)之後對caster本人掃描)——本戰法本身無heal子句, 「其」(使其受到的主動戰法傷害降低)判讀為caster自己: 「每當自身(以其他戰法)治療了某人, 自身獲得1回合的主動戰法減傷」的自我觸發防禦buff, who:\"self\"(省略when.who即對應self組)。移除_est:true, 改用真反應式觸發, 不再無條件常駐套用。範圍保留說明(非本批新增缺口, 沿用既有現狀): 原文「主動戰法傷害」限定, 但mitig效果本身無对稱amp.activeOnly的「僅主動戰法傷害生效」旗標(activeOnly現僅k==\"amp\"支援, 見engine.js/sgz.py k==\"amp\"分支ifLeaderTopup旁註解), 本效果實際對「自身受到的任意傷害」(含普攻/持續傷害)皆生效, 較原文寬鬆——此為mitig原語本身的既有系統性限制(非本戰法獨有, 全庫其餘mitig效果亦同), 非本批「反應式觸發」修復範圍, 誠實揭露維持現狀。",
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+   },
+   {
+    "k": "teamDamageSplit",
+    "who": "ally",
+    "val": 0.5,
+    "dur": 1,
+    "_note": "批61: 補「當自身兵力首次低於30%→40%時，使我軍全體受到傷害時會分攤25%→50%傷害，持續1回合」——新原語k:\"teamDamageSplit\"廣播套用於dests(who:\"ally\"無e.n時預設全體存活我軍, 含caster自己), 消費見engine.js/sgz.py applyTeamSplit()/apply_team_split()(掛在hit()內dst最終應承受troop的兩個結算點, 對稱既有guardian/absorbGuards單一固定代承者機制但這裡是N人平均分攤)。觸發閘門用頂層t.when:{hpBelow:0.4}(見本戰法頂層when欄位)——engine既有hpOk()/hp_ok()+u.hpBelowFired(戰法物件去重)組合天然精確表達「首次低於門檻即觸發, 不重複」語意, 批17/21/37三度複核的『非heal效果無e.when(效果級)支援hpBelow, 只能用t.when(戰法級), 但本戰法已有另一條mitig效果, 加t.when會把整個戰法連坐延後』的舊兩難已因本批同時把mitig改走e.when.on:\"dealtHeal\"反應式通道(不再依賴t.when窗口)而解除——兩個效果現在各自獨立的觸發channel(mitig=dealtHeal反應式, teamDamageSplit=t.when.hpBelow回合視窗), 互不連坐(t.when窗口開啟時呼叫applyEffects未傳reactive:true, 內部通用閘門本就會跳過帶e.when.on的mitig效果, 兩channel天然互斥不重複觸發, 見onDealHealEffectTacs/on_deal_heal_effect_tacs的篩選條件特別放寬為不排除t.when.hpBelow這類非事件式t.when, 僅排除t.when.on事件式—— 詳見engine.js/sgz.py該陣列定義處註解)。分攤數學(語意判讀, 禁近似令揭露): 「分攤」解讀為dst(受傷單位)應承受的份額中, ratio(0.5滿級)比例被均分給「當下存活我軍全體」(含dst自己在內共n人), 即dst自己實付=原傷害×(1-ratio×(n-1)/n), 其餘n-1名隊友各付原傷害×ratio/n——非「額外拉隊友一起挨打」(對比既有dmgShare「回饋X%傷害給1名隊友, 不減少dst自己的份」是純加成語意, 與此處「真正把份額轉移出去、dst自己少付」不同, 見applyTeamSplit()/apply_team_split()詳細docstring)。n動態即時計算(每次受擊當下重新讀取存活我軍數, 非套用時的靜態快照), 若觸發時我軍僅剩1人存活(dst自己)則不分攤(n<=1直接回傳原額)。原_todo「兵力低於閾值時全隊分攤傷害機制維持完全未建模」「onMaxStacks/globalMax不適用(離散次數計數non連續血量閾值)」已因本批補齊hpBelow觸發channel解除+teamDamageSplit分攤原語落地而過期解決, 舊_todo移除。"
    }
   ],
   "quality": "S",
   "cat": "COMMAND",
   "src": "INHERITANCE",
-  "_todo": "批17核對: when.hpBelow語意上適用「當自身兵力首次低於30%→40%時」(caster-self血量條件, 批16新增hpOk確實只檢caster自身, 語意吻合)。但engine限制——非heal效果無e.when(效果級when)支援, 只能用t.when(戰法級), 而本戰法已有另一條mitig效果(對應「自身造成治療效果時」觸發, 現簡化為常駐套用近似); 若加t.when:{hpBelow:0.4}會把整個戰法(含mitig)都延後到兵力<40%才首次套用一次, 破壞現有mitig常駐近似(該clause理論上從戰鬥開始就該持續生效, 不應等到掉血才啟動)。兩害相權, 暫不加hpBelow(會製造新的更嚴重的時序錯誤取代現有較輕微的近似), 待engine支援非heal效果級when後再處理。「兵力低於閾值時全隊分攤傷害」機制維持完全未建模。 批21新確認: e.when(效果級)完全不支援hpBelow/hpAbove(round_ok()不檢查這兩個鍵,只有走t.when路徑的hp_ok()才檢查, 見engine_limitations.md相關章節)——曾評估過「不動t.when、改用e.when」的迂迴方案, 但實測round_ok對hpBelow-only的when一律放行(等同無條件), 若真的這樣寫會變成「看似條件觸發、實則round1就常駐套用」的更嚴重錯誤, 故放棄此方案, 維持完全未建模。【批37複核仍成立】e.when(效果級)至批37仍不支援hpBelow/hpAbove(round_ok僅檢rounds/from/until/parity/every, hp條件僅t.when路徑的hp_ok檢查), 停損決策維持。批43 B核對: 曾評估批42新增的onMaxStacks/globalMax(雙閾值觸發, 見傲睨王侯)能否表達「兵力低於閾值時全隊分攤傷害」——結論不適用: onMaxStacks/globalMax是「離散事件觸發次數計數達門檻」語意(exploitLayers/exploitGlobal皆為整數計數器, 每次符合條件的事件+1直到達maxStacks/globalMax), 本戰法要的是「兵力百分比(連續數值)低於某門檻」語意, 與計數次數完全是不同性質的條件(前者是hp_ok/hpBelow這類連續量閾值判斷, 後者是離散次數累計), 兩者不對應, 此限制依然真實存在, 非新原語可涵蓋。",
+  "when": {
+   "hpBelow": 0.4
+  },
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

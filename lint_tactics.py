@@ -720,6 +720,12 @@ KNOWN_EFFECT_FIELDS = {
     # engine.js/sgz.py applyEffects()/apply_effects()對e.ifNoEnemyHasStatus的判斷式與
     # targetHas()/target_has()既有OR語意(值可為陣列)。坐釣鯨鰲(CO朱然)「每回合若沒有敵軍
     # 處於灼燒狀態, 則獲得1次抵禦」首次落地。
+    # 批61新原語 --------------------------------------------------------------------
+    "randomTarget",  # truthy旗標, 跨k種類通用(目前用於CTRL_K/hasEN選標分支, 見applyEffects/
+    # apply_effects的dests解析cnt<=1分支) —— 強制真隨機選標, 忽略ambient tgt(反應式
+    # dealtDamage/onHit等派發時預設沿用「觸發本次事件的另一方」)。原文明寫「隨機」且該反應式
+    # 效果緊跟在「自身造成傷害時」之後時, tgt天然=本次攻擊命中的敵人, 若不加此旗標「隨機」
+    # 會被tgt-follow default蓋過。溯江搖櫓「隨機敵軍單體」首次落地。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -978,6 +984,25 @@ PER_KIND_FIELDS = {
     # (非遞迴設計, 見該處實作)。dur/who/n等皆全域欄位或本k不使用, 不重複於此列出。坐釣鯨鰲
     # (CO朱然)「每當自身抵禦被消耗時, 若有敵軍處於灼燒狀態, 則對處於灼燒狀態的敵軍造成一次
     # 兵刃傷害」首次落地。
+    # 批61新原語(圖文不符稽核第一級真錯4筆) ------------------------------------------
+    "ctrlImmuneChance": {"prob"},  # 以逸待勞「下次受到控制狀態時25%→40%機率(受智力影響)
+    # 免疫」——per-instance一次性機率控制免疫, 掛u.ctrlImmuneChance/u.ctrl_immune_chance,
+    # 消費見engine.js/sgz.py rollNextCtrlImmune()/roll_next_ctrl_immune()+組合閘門
+    # rollCtrlImmuneGate()/roll_ctrl_immune_gate()(已接線stun/silence/disarm/chaos/ambush
+    # 五個施加點)。who/n/scale/scaleDiv皆全域欄位, 不重複列出; 本k僅專屬prob(觸發機率本身,
+    # 非套用在其他效果值上的縮放對象)。
+    "autoUndispel": {"prob"},  # 功不唐捐「戰鬥第2回合起，自身施加的負面狀態有35%→70%機率
+    # (受智力影響)不可被驅散」——施加時(而非資料撰寫時e.undispellable靜態旗標)動態擲骰決定
+    # 該次施加是否加上undispellable旗標, 掛u.autoUndispelChance/u.auto_undispel_chance,
+    # 消費見engine.js/sgz.py rollAutoUndispel()/roll_auto_undispel()(現僅接線k=="dot"施加
+    # 點)。who/scale/scaleDiv/when皆全域欄位, 不重複列出; 本k僅專屬prob。
+    "teamDamageSplit": {"val"},  # 義心昭烈「當自身兵力首次低於30%→40%時，使我軍全體受到
+    # 傷害時會分攤25%→50%傷害，持續1回合」——N人平均分攤團隊傷害(對比既有dmgShare純加成/
+    # guardian單一固定代承者), 廣播套用u.teamSplitDur/teamSplitRatio(u.team_split_dur/
+    # team_split_ratio)於全體我軍(who:"ally"預設無e.n即全體), 消費見engine.js/sgz.py
+    # applyTeamSplit()/apply_team_split()(掛在hit()內dst最終應承受troop的結算點)。
+    # who/dur/scale/scaleDiv皆全域欄位, 不重複列出; 本k僅專屬val(分攤比例, 對稱amp/mitig/
+    # extra等其餘k各自登記val的既有慣例)。
 }
 # 資料撰寫慣例裡與戰鬥語意無關的雜項欄位(揭露/註解/來源標記), 任何 k 都可能帶, 不算幽靈:
 MISC_DISCLOSURE_FIELDS = {"note", "name"}
@@ -2736,6 +2761,64 @@ ENGINE_CAPABILITY_ALIASES = {
                 "「每回合最多觸發N次」完全無上限的缺口(過去每次受擊各自獨立擲prob, 無視"
                 "回合觸發次數), 千里走單騎首次落地。與counterGuards(guardFor:\"leader\"分支)"
                 "既有hitFlags硬編碼1次/回合上限是不同的兩條counter消費路徑, 各自維護。",
+    # 批61新原語登記(圖文不符稽核第一級真錯4筆: 以逸待勞/功不唐捐/義心昭烈/溯江搖櫓) -----
+    "下次受控免疫": "k:\"ctrlImmuneChance\"(批61新增, effect欄位prob/scale/scaleDiv)——"
+                "per-instance一次性機率控制免疫, 掛u.ctrlImmuneChance/u.ctrl_immune_chance,"
+                "「下一次控制施加嘗試」時消耗(不論命中與否), 見engine.js/sgz.py"
+                "rollNextCtrlImmune()/roll_next_ctrl_immune()+組合閘門rollCtrlImmuneGate()/"
+                "roll_ctrl_immune_gate()(已接線stun/silence/disarm/chaos/ambush五個施加點,"
+                "取代原先只呼叫rollShieldCtrlImmune()單一判定源)。與shieldCtrlImmune(護盾"
+                "存續期間反覆判定, 不消耗pending)不同語意, 以逸待勞「下次受到控制狀態時"
+                "25%→40%機率免疫」首次落地。",
+    "下次受到控制狀態時": "ctrlImmuneChance(同上「下次受控免疫」條目)",
+    "施加時機率標記不可驅散": "k:\"autoUndispel\"(批61新增, effect欄位prob/scale/scaleDiv,"
+                "who:\"self\")——caster持有autoUndispelChance/auto_undispel_chance時,"
+                "每次真的施加負面狀態各自獨立擲骰, 命中則該次施加加上undispellable旗標(與"
+                "資料撰寫時靜態e.undispellable不同, 這是runtime動態決定), 見engine.js/sgz.py"
+                "rollAutoUndispel()/roll_auto_undispel()。現僅接線k==\"dot\"施加點(dotEntry"
+                "構築處), 未擴及amp/mitig/statAdds數值型debuff與stun/silence/disarm/chaos/"
+                "ambush等控制欄位(後者為裸duration數值, 無per-instance旗標儲存空間, 見該函式"
+                "docstring技術理由), 功不唐捐「自身施加的負面狀態有35%→70%機率不可被驅散」"
+                "首次落地(dot範圍)。「engine無法在runtime依機率決定某次debuff是否加上"
+                "undispellable」這類措辭應視為autoUndispel落地前的舊近似說明, 落地後(至少"
+                "dot範圍)應改寫。",
+    "自身施加的負面狀態有機率不可驅散": "autoUndispel(同上「施加時機率標記不可驅散」條目)",
+    "自身造成治療效果時": "when:{on:\"dealtHeal\"}(批61新增反應式事件, who省略=self)——"
+                "caster-framed「自身造成治療時」方向, 對稱既有dealtDamage「自己造成傷害時」,"
+                "與on:\"healed\"(receiver-framed「自己受到治療時」, 批43新增)方向相反、互不"
+                "涵蓋(見engine_limitations.md「義心昭烈需要的是caster-framed方向, healed"
+                "事件是receiver-framed, 兩者不對應」的既有揭露)。掛在heal效果實際結算"
+                "(hurt.troop已回補)之後對caster本人掃描, 見engine.js/sgz.py dealtHealFor()/"
+                "dealt_heal_for()+效果級預篩onDealHealEffectTacs/on_deal_heal_effect_tacs"
+                "(此清單刻意放寬篩選條件, 只排除t.when.on事件式t.when, 不排除hpBelow等回合"
+                "視窗式t.when, 使同一戰法可同時有dealtHeal反應式效果與t.when.hpBelow回合"
+                "視窗效果並存不連坐)。義心昭烈「自身造成治療效果時，使其受到的主動戰法傷害"
+                "降低」首次落地(只支援效果級, 不支援戰法級, 比照批31 activeFired/批43 healed"
+                "precedent)。「engine無治療觸發when.on類型」「healed事件無法表達自己是healer"
+                "這個條件」這類措辭是dealtHeal落地前的舊近似說明(承接自批43既有揭露), 落地後"
+                "應改寫。",
+    "造成治療時": "dealtHeal(同上「自身造成治療效果時」條目)",
+    "全隊分攤傷害": "k:\"teamDamageSplit\"(批61新增, effect欄位val, who:\"ally\"預設廣播全體"
+                "存活我軍)——「我軍全體受到傷害時分攤X%傷害」團隊傷害分攤, 廣播設定"
+                "u.teamSplitDur/teamSplitRatio(u.team_split_dur/team_split_ratio)於全體我軍,"
+                "消費見engine.js/sgz.py applyTeamSplit()/apply_team_split()(掛在hit()內dst"
+                "最終應承受troop的結算點, N人平均分攤: dst自己淨付amt×(1-ratio×(n-1)/n),"
+                "其餘n-1人各付amt×ratio/n, 總和精確等於原始傷害)。與既有dmgShare(隨機拉1名"
+                "隊友回饋X%傷害, 但不減少dst自己的份, 純加成語意)/guardian(單一固定代承者"
+                "%分擔)兩族既有跨單位傷害轉移機制不同, 這是「真正的N人均分」。義心昭烈「使我軍"
+                "全體受到傷害時會分攤25%→50%傷害」首次落地。「兵力低於閾值時全隊分攤傷害機制"
+                "完全未建模」「onMaxStacks/globalMax不適用(離散次數計數non連續血量閾值)」這類"
+                "措辭是teamDamageSplit落地前的舊近似說明, 落地後應改寫。",
+    "分攤傷害": "teamDamageSplit(同上「全隊分攤傷害」條目)",
+    "隨機敵軍單體": "e.randomTarget(批61新增, truthy旗標, 跨k種類通用, 目前用於CTRL_K/hasEN"
+                "選標分支)——強制真隨機選標, 忽略ambient tgt(反應式dealtDamage/onHit等派發"
+                "時預設沿用「觸發本次事件的另一方」)。原文明寫「隨機」且該反應式效果緊跟在"
+                "「自身造成傷害時」之後時, tgt天然=本次攻擊命中的敵人, 若不加此旗標「隨機」"
+                "會被tgt-follow default蓋過, 使受debuff者恆等於被攻擊者(而非真正獨立於攻擊"
+                "目標的隨機挑選), 見engine.js/sgz.py applyEffects/apply_effects的dests解析"
+                "(cnt<=1分支)。溯江搖櫓「自身造成傷害時...機率使隨機敵軍單體進入計窮或震懾"
+                "狀態」首次落地(此句過去雖已用eitherK表達「計窮或震懾擇一」, 但反應式本身"
+                "退化成prep-once且未考慮randomTarget, 本批一併補上)。",
 }
 
 # =============================================================================

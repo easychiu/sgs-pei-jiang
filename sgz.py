@@ -998,6 +998,26 @@ class Unit:
         self.taunt_by = None                          # 嘲諷: 被嘲諷時強制普攻/單體戰法指向 taunt_by
         self.taunt_dur = 0                             # 嘲諷剩餘回合
         self.shield = None                            # 護盾: {amt, dur, undispellable, ctrlImmune} 吸收固定量傷害, 先於兵力扣減; ctrlImmune見k=="shield"分支/roll_shield_ctrl_immune()
+        # 批61新原語: ctrl_immune_chance —— 「下次受到控制狀態時X%機率(可受scale影響)免疫」的
+        # per-instance一次性機率控制免疫(以逸待勞), 與shield_ctrl_immune(護盾存續期間反覆判定,
+        # 不消耗)不同: 本欄位在「下一次控制施加嘗試」當下即消耗歸None(不論本次擲骰命中與否,
+        # 見roll_next_ctrl_immune()/roll_ctrl_immune_gate())。{prob,scale,scaleDiv}或None。
+        self.ctrl_immune_chance = None
+        # 批61新原語: auto_undispel_chance —— 「自身施加的負面狀態有X%機率(可受scale影響)不可
+        # 被驅散」(功不唐捐), 施加時(而非資料撰寫時靜態e["undispellable"])動態擲骰決定該次
+        # 施加是否加上undispellable旗標。現僅接線k=="dot"施加點(見dot_entry構築處
+        # roll_auto_undispel()呼叫), 範圍不含amp/mitig/stat_adds數值型debuff與
+        # stun/silence/disarm/chaos/ambush等控制欄位(後者為裸duration數值, 無per-instance旗標
+        # 儲存空間, 擴充需結構性改造, 見roll_auto_undispel()定義處詳細技術理由)。
+        # {prob,scale,scaleDiv}或None。
+        self.auto_undispel_chance = None
+        # 批61新原語: team_split_dur/team_split_ratio —— 「我軍全體受到傷害時分攤X%傷害」
+        # (義心昭烈)團隊傷害分攤, 對稱既有guard_dur(單一固定代承者%分擔)但這裡是N人(當下存活
+        # 我軍數)平均分攤, 廣播套用在隊伍全體身上(見k=="teamDamageSplit"分支), 消費端見hit()內
+        # apply_team_split()。team_split_dur: 剩餘回合數(0=未啟用), team_split_ratio: 分攤比例
+        # (已滿級scale, 若適用)。
+        self.team_split_dur = 0
+        self.team_split_ratio = 0
         # 無雙CO批5新原語: ifShieldSurvives 的pending記錄(伏盾反攻「下回合行動前若自身護盾仍
         # 存在, 則對敵軍造成傷害」) —— {coef,n,nMax,kind,nameZh}或None, 見k=="ifShieldSurvives"
         # 分支(設定)/resolve_pending_shield_strike()(消費, fight()主迴圈own_round-before-action掛點)。
@@ -1228,6 +1248,28 @@ class Unit:
         self.on_heal_effect_tacs = [t for t in self.tactics
                                     if not t.get("when") and t["type"] in ("passive", "command", "active")
                                     and any((e.get("when") or {}).get("on") == "healed" for e in t.get("effects", []))]
+        # 批61新原語: on:"dealtHeal" —— 「自身造成治療效果時」反應式掛鉤(caster-framed, 對稱
+        # dealtDamage「自己造成傷害時」, 與on:"healed"receiver-framed「自己受到治療時」方向
+        # 相反, 見批43 engine_limitations.md「義心昭烈需要的是caster-framed方向, healed事件
+        # 是receiver-framed, 兩者不對應」的既有揭露, 本批補上這個相反方向)。掛在 heal 效果
+        # 實際結算(apply_effects 的 k=="heal" 分支, hurt.troop 已回補)之後, 對**施放這次
+        # 治療的施法者(caster, 事件的施法者本人)**掃描——對稱dealt_damage以src(造成傷害的
+        # 一方)為錨點廣播(而非healed_for以受治療者hurt為錨點)。
+        #
+        # 篩選條件刻意用 not (t.when and t.when.on)(而非其餘effect_tacs慣例的嚴格
+        # not t.get("when")) ——義心昭烈需要在同一個戰法物件內, 一個效果走本反應式事件
+        # (mitig, e["when"]["on"]=="dealtHeal"), 另一個效果走戰法級t["when"]={"hpBelow":0.4}
+        # 的回合視窗一次性觸發(teamDamageSplit)。若嚴格排除任何t["when"]存在的戰法(如
+        # on_deal_effect_tacs慣例), 則t["when"]["hpBelow"]一設定, 本反應式事件就再也掃描不到
+        # 義心昭烈, mitig效果將完全失效(見apply_own_turn_effects「(3)頂層t.when窗口」呼叫
+        # apply_effects時未傳reactive=True, 該次呼叫內部的通用「非reactive時e.when.on一律
+        # 跳過」閘門本就會排除mitig效果, 不會與本反應式事件衝突/重複觸發——兩條channel天然
+        # 互斥, 放寬篩選條件是安全的)。t["when"]["on"](dealtDamage/healed/activeFired等事件式
+        # t.when)仍然排除, 避免與那些戰法級反應式清單(on_deal_tacs/on_heal_tacs等)重複收錄
+        # 同一戰法。
+        self.on_deal_heal_effect_tacs = [t for t in self.tactics
+                                        if not (t.get("when") and t["when"].get("on")) and t["type"] in ("passive", "command", "active")
+                                        and any((e.get("when") or {}).get("on") == "dealtHeal" for e in t.get("effects", []))]
         # 批52h: on:"controlled" —— 友軍被施加控制(震懾/計窮/繳械/混亂)時反彈(機鑑先識)
         self.on_ctrl_effect_tacs = [t for t in self.tactics
                                     if not t.get("when") and t["type"] in ("passive", "command", "active")
@@ -1662,6 +1704,10 @@ class Unit:
             self.guard_dur = max(0, self.guard_dur - 1)
             if self.guard_dur <= 0:
                 self.guardian, self.guard_share, self.guard_normal_only = None, 0.0, False
+        if self.team_split_dur:                        # 批61: 分攤傷害到期(義心昭烈, 對稱guard_dur慣例)
+            self.team_split_dur = max(0, self.team_split_dur - 1)
+            if self.team_split_dur <= 0:
+                self.team_split_ratio = 0.0
         self.dodge_dur = max(0, self.dodge_dur - 1)
         if self.dodge_dur <= 0:
             self.dodge_prob = 0.0
@@ -1822,6 +1868,46 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
     return max(0, base)
 
 
+def apply_team_split(dst, amt, wr):
+    """批61新原語: 義心昭烈「當自身兵力首次低於30%→40%時，使我軍全體受到傷害時會分攤
+    25%→50%傷害，持續1回合」的團隊傷害分攤(damage-split)機制。設計取捨(見該戰法
+    k=="teamDamageSplit"施加端註解): 廣播套用於我軍全體(每個alive隊友皆設定
+    team_split_dur/team_split_ratio), hit()結算「dst最終應承受的這一份傷害」時呼叫本函式,
+    把其中 ratio 比例的份額除以「當下存活我軍人數」(dst自己也算1人)均攤給包含dst在內的
+    全體隊友, dst自己只淨承受 amt*(1-ratio) + 自己那一份 amt*ratio/n = amt*(1-ratio*(n-1)/n)。
+
+    掛點: hit()內「dst最終要付的這一筆troop」有兩處(guardian分擔後的d_share/無guardian的
+    全額dmg), 皆先經過本函式轉換再真正扣troop——對稱既有guardian/absorb_guards(單一固定
+    代承者)與dmg_share(隨機拉1人分攤, 但不減少dst自己的份, 純加成打法)這兩族「跨單位傷害
+    轉移」precedent, 但這裡是N人平均分攤(true split, 減少dst份額+均攤給隊友), 用
+    _FIGHT_CTX["allies_of"](dst)取得dst自己的隊伍(對稱dmg_share既有寫法), 非遞迴呼叫hit()
+    (直接扣troop, 避免雙方皆持有類似機制時的無窮遞迴風險, 同dmg_share既有設計原則)。
+
+    不影響 on_event/on_deal 回傳的 dmg 參數(呼叫端仍讀原始未分攤的dmg) —— 與guardian/
+    absorb_guards既有行為一致(這兩者也不改動傳給on_event/on_deal的dmg), 語意上「這次攻擊
+    造成了多少傷害」應反映攻擊方的輸出, 不受防守方内部如何分攤影響, 見hit()呼叫端dmg參數
+    用途(e["ofDamage"]等傷害比例效果本就该读攻擊本身的量, 非分攤後的個人承受量)。對稱
+    engine.js applyTeamSplit()。"""
+    if not (amt > 0) or not (dst.team_split_dur > 0) or not _FIGHT_CTX.get("allies_of"):
+        return amt
+    mates = [x for x in _FIGHT_CTX["allies_of"](dst) if x.alive]  # 含dst自己
+    n = len(mates)
+    if n <= 1:
+        return amt  # 只剩自己一人, 無從分攤
+    ratio = max(0.0, min(1.0, dst.team_split_ratio or 0))
+    if ratio <= 0:
+        return amt
+    shared = amt * ratio
+    per_share = shared / n
+    for m in mates:
+        if m is dst:
+            continue
+        m.troop -= per_share
+        m.wounded += per_share * wr
+        fire_self_reactive(m, "dmgThreshold", bump_dmg_accum(m, per_share))
+    return amt - shared + per_share  # dst自己: (1-ratio)份 + 自己那一份per_share
+
+
 def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_active=None, is_charge=None, force_pierce=False):  # 造成傷害(含規避/護盾/代承轉移/反擊), 累積結算層數; 批31 A: is_active(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: is_charge(可選, 對稱is_active)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: force_pierce(可選)透傳damage
     # 禁近似令-批K: was_alive(engine_wiring_gaps_misc族, on-kill事件, 對稱engine.js同名變數)
     # —— 記錄本次命中前dst是否存活, 供下方擊殺判定精準抓「這一下才是致命一擊」, 見虎痴
@@ -1908,17 +1994,19 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
         g = dst.guardian
         if g and g.alive and g is not dst and not (dst.guard_normal_only and not is_normal):  # normalOnly 援護: 戰法傷害(is_normal=False)不轉移
             g_share = dmg * dst.guard_share
-            d_share = dmg * (1 - dst.guard_share)
+            d_share_raw = dmg * (1 - dst.guard_share)
             g.troop -= g_share
             g.wounded += g_share * wr
             fire_self_reactive(g, "dmgThreshold", bump_dmg_accum(g, g_share))  # 禁近似令-批L
+            d_share = apply_team_split(dst, d_share_raw, wr)  # 批61: 義心昭烈team split(見其定義處)
             dst.troop -= d_share
             dst.wounded += d_share * wr
             fire_self_reactive(dst, "dmgThreshold", bump_dmg_accum(dst, d_share))  # 禁近似令-批L
         else:
-            dst.troop -= dmg
-            dst.wounded += dmg * wr
-            fire_self_reactive(dst, "dmgThreshold", bump_dmg_accum(dst, dmg))  # 禁近似令-批L
+            final_dmg = apply_team_split(dst, dmg, wr)  # 批61: 義心昭烈team split(見其定義處)
+            dst.troop -= final_dmg
+            dst.wounded += final_dmg * wr
+            fire_self_reactive(dst, "dmgThreshold", bump_dmg_accum(dst, final_dmg))  # 禁近似令-批L
     # 禁近似令-批K: on_kill_grants(engine_wiring_gaps_misc族, 對稱engine.js同名分支) ——
     # 「這一下」把dst由存活打至陣亡(was_alive且現在troop<=0)時, 消費src身上登記的擊殺獎勵
     # 清單(見k=="pierce"+e["onKill"]註冊端), 取代虎痴「破陣需擊敗鎖定目標才獲得, 約後半場
@@ -3007,6 +3095,56 @@ def healed_for(hurt, caster, actual, allies, enemies):
                                   al, en, rate_checked=True, reactive=True, heal_amt=actual)
 
 
+def dealt_heal_for(hurt, caster, actual, allies, enemies):
+    """批61新原語: 「自身造成治療效果時」反應式派發(caster-framed, on:"dealtHeal"), 對稱
+    healed_for(receiver-framed, on:"healed")但錨點換成caster(施放這次治療的施法者)而非
+    hurt(接受治療的人)。義心昭烈「自身造成治療效果時，使其受到的主動戰法傷害降低7%→14%」——
+    本戰法本身無heal子句(治療來自其他戰法), 「其」判讀為caster自己(「每當我治療了誰, 我
+    自己獲得防禦buff」的自我觸發, 見tactics_parsed.json該戰法_note詳細語意判讀), 掛
+    who:"self"(省略即self)對應self組(holders=[caster])。
+
+    只支援效果級(on_deal_heal_effect_tacs), 不支援戰法級(比照批31 active_fired/批43 C
+    healed precedent「新事件類型不強制一次補齊所有粒度」)。groups沿用healed_for同款
+    self/ally/otherAlly/enemy四組, 但want_who比對的「同隊」關係換成相對caster而非hurt。
+    tgt參數(apply_effects第2參)沿用hurt(對稱on_hit/dealt_damage把「事件的另一方」當tgt
+    傳入的既有慣例, 供未來who=="eventTarget"精確選標使用)。對稱engine.js dealtHealFor()。"""
+    if actual <= 0:
+        return                                          # 未實際回復不觸發, 對應「造成治療」語意本身要求真的有治療發生
+    groups = [
+        ([caster], None, allies, enemies),                          # self: holder是caster本人(未指定who或"self")
+        (allies, "ally", allies, enemies),                          # ally: caster同隊(含自己)
+        ([a for a in allies if a is not caster], "otherAlly", allies, enemies),  # otherAlly: caster同隊, 排除自己
+        (enemies, "enemy", enemies, allies),                        # enemy: caster的敵隊(對holder而言方向相反)
+    ]
+    for holders, want_who, al, en in groups:
+        for holder in holders:
+            if not holder.alive or not holder.on_deal_heal_effect_tacs:
+                continue
+            if holder.fake_report_dur:                  # 批16: 偽報 —— 抑制反應式觸發, 同 on_hit/dealt_damage/active_fired 慣例
+                continue
+            for t in holder.on_deal_heal_effect_tacs:
+                for e in t["effects"]:
+                    ew = e.get("when") or {}
+                    if ew.get("on") != "dealtHeal":
+                        continue
+                    e_who = None if ew.get("who") == "self" else ew.get("who")
+                    if e_who != want_who:
+                        continue
+                    # 時序一致化本批慣例: 改用holder(反應式效果持有者)自己的own_round, 取代全局CUR_ROUND。
+                    if not round_ok({"when": ew}, holder.own_round):
+                        continue
+                    if id(e) in holder.hit_flags:        # 同回合每單位每效果最多觸發1次(防無限鏈)
+                        continue
+                    ev_rate = e.get("rate", t.get("rate", 1))
+                    if e.get("rateScale"):
+                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                    if random.random() >= ev_rate:
+                        continue
+                    holder.hit_flags.add(id(e))
+                    apply_effects(holder, hurt, {"effects": [e], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
+                                  al, en, rate_checked=True, reactive=True, heal_amt=actual)
+
+
 def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired_fn=None,
                      allow_extra=True, allow_charge=True):
     """批52i: 完整普通攻擊管線(垂心萬物代打等)。
@@ -3321,6 +3459,64 @@ def roll_shield_ctrl_immune(u):
     if not ci:
         return False
     p = max(0.0, min(1.0, (ci.get("prob") or 0) * (scale_of(u, ci["scale"], ci.get("scaleDiv")) if ci.get("scale") else 1)))
+    return random.random() < p
+
+
+def roll_next_ctrl_immune(u):
+    """批61新原語: 以逸待勞「下次受到控制狀態時25%→40%機率(受智力影響)免疫」的per-instance
+    一次性機率控制免疫。與roll_shield_ctrl_immune(護盾存續期間可反覆判定, 不消耗)不同:
+    u.ctrl_immune_chance是「下一次控制施加嘗試」專用的一次性pending旗標——本函式一旦被呼叫
+    (代表「這次確實有一個控制狀態正嘗試施加到u身上」這個事件發生了), 不論隨後擲骰是否命中
+    免疫, 都立即消耗歸None(語意解讀: 本文「下次受到控制狀態時X%機率免疫」的「下次」指「下
+    一次控制施加嘗試」這個事件本身, 而非「下一次成功免疫」——事件發生即算數, 見以逸待勞
+    _note揭露此解讀)。未設定時直接回傳False且不消耗random(), 對既有戰法zero regression。
+    對稱engine.js roll_next_ctrl_immune()。"""
+    nc = u.ctrl_immune_chance
+    if not nc:
+        return False
+    u.ctrl_immune_chance = None  # 下次=僅消耗這一次控制施加嘗試, 無論命中與否(見上方docstring)
+    p = max(0.0, min(1.0, (nc.get("prob") or 0) * (scale_of(u, nc["scale"], nc.get("scaleDiv")) if nc.get("scale") else 1)))
+    return random.random() < p
+
+
+def roll_ctrl_immune_gate(u):
+    """批61: 統一「控制施加前置檢查」第三道防線的組合閘門, 取代5個施加點(stun/silence/
+    disarm/chaos/ambush)原本各自單獨呼叫roll_shield_ctrl_immune()。刻意不用
+    `roll_shield_ctrl_immune(u) or roll_next_ctrl_immune(u)`短路寫法直接內嵌在呼叫點——兩個
+    判定源彼此獨立(不同戰法各自的機制), 短路求值會讓「護盾判定已命中免疫」時跳過
+    roll_next_ctrl_immune()的呼叫, 使一次性pending旗標「本次不消耗、留到下次控制施加才
+    判定」, 與「下一次控制施加嘗試即消耗」的設計意圖不符。本函式改用兩個獨立陳述式確保兩者
+    永遠都會被求值(各自的消耗/擲骰副作用皆保證發生), 最後才取or判斷是否免疫。對稱
+    engine.js roll_ctrl_immune_gate()。"""
+    shield_immune = roll_shield_ctrl_immune(u)
+    next_immune = roll_next_ctrl_immune(u)
+    return shield_immune or next_immune
+
+
+def roll_auto_undispel(caster):
+    """批61新原語: 功不唐捐「戰鬥第2回合起，自身施加的負面狀態有35%→70%機率(受智力影響)不可
+    被驅散」。與資料撰寫時的靜態e["undispellable"](作者決定某效果永遠undispellable)不同,
+    本函式是runtime依caster當下是否持有auto_undispel_chance動態擲骰, 每次呼叫(=每次真的有
+    一個負面狀態正被施加)各自獨立判定。
+
+    範圍(僅接線k=="dot", 未接線amp/mitig/stat_adds數值型debuff與stun/silence/disarm/chaos/
+    ambush等控制欄位) ——技術理由: dot已有現成per-instance undispellable儲存欄位(dots[2]
+    布林, dispel_unit()既有讀取), 是「負面狀態」中最乾淨可對應的家族(具名持續傷害狀態,
+    遊戲用語慣例明確稱其為「狀態」)。amp/mitig/stat_adds雖然透過push_add/push_mod/
+    push_stat_add的flags參數也有undispellable儲存位, 但「是否為debuff」需視效果簽章(正負號/
+    who目標)逐k類型判斷(如k=="amp"分支本身依who=="enemy" and v>0時會轉譯成負mitig, 同一段
+    程式碼有多重簽章分岔), 統一在一處(ud_flags計算點)注入會需要逐分支複製「是否為debuff」的
+    判斷式, 誤判風險高(這類數值型buff/debuff在本引擎慣例上也較少被稱為「狀態」, 多是「傷害
+    提升/降低」的直接敘述)。stun/silence/disarm/chaos/ambush/fear/healblock等控制類欄位則是
+    裸duration數值(u.stun=3之類), dispel_unit()目前無條件歸零, 完全沒有per-instance旗標
+    儲存空間(不像dot有list可掛第3欄)——要支援需要把這些欄位從純數字改造成{dur,undispellable}
+    結構, 牽動全庫數十處直接讀寫u.stun/u.silence等純量的既有程式碼, 是不成比例的結構性改造,
+    非本批範圍(若未來有戰法明確需要「控制狀態機率不可驅散」才需再評估)。對稱engine.js
+    roll_auto_undispel()。"""
+    c = caster and caster.auto_undispel_chance
+    if not c:
+        return False
+    p = max(0.0, min(1.0, (c.get("prob") or 0) * (scale_of(caster, c["scale"], c.get("scaleDiv")) if c.get("scale") else 1)))
     return random.random() < p
 
 
@@ -3878,6 +4074,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     used = actual / boost_mult if boost_mult > 0 else actual
                     remain -= used
                 healed_for(hurt, caster, actual, allies, enemies)
+                dealt_heal_for(hurt, caster, actual, allies, enemies)  # 批61: 「自身造成治療效果時」caster-framed事件(義心昭烈), 對稱healed_for(receiver-framed)並列呼叫
             continue
         # 禁近似令-批K: k=="regen"(engine_wiring_gaps_misc族, 對稱engine.js同名分支) ——
         # 「每回合恢復一次兵力,持續N回合」的休整類狀態, 登記到目標的u.regens清單(見tick()
@@ -4366,15 +4563,21 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     n = t.get("n") or 1
                     n_max = t.get("nMax")
                 cnt = n + random.randint(0, n_max - n) if n_max else n
+                # 批61新原語: e["randomTarget"](truthy旗標) —— 強制真隨機選標, 忽略ambient tgt
+                # (反應式dealtDamage/on_hit等派發時預設沿用「觸發本次事件的另一方」)。原文明寫
+                # 「隨機」(如溯江搖櫓「隨機敵軍單體」)且該反應式效果又緊跟在「自身造成傷害時」
+                # 之後時, tgt天然=本次攻擊命中的那個敵人, 若不加此旗標, 「隨機」會被tgt-follow
+                # default蓋過, 使受debuff者恆等於被攻擊者(而非真正獨立於攻擊目標的隨機挑選)——
+                # 與原文「隨機」語意不符, 見溯江搖櫓_note詳細揭露此判讀與旗標用途。
                 if cnt <= 1:
-                    dests = [tgt] if tgt and tgt.alive else pick_targets(enemy_pool, 1)
+                    dests = [tgt] if (tgt and tgt.alive and not e.get("randomTarget")) else pick_targets(enemy_pool, 1)
                 else:
                     dests = pick_targets(enemy_pool, cnt)
             elif has_en:                               # 批23 A1: 非CTRL效果讀 e["n"]/e["nMax"]
                 n = e["n"]
                 cnt = n + random.randint(0, e["nMax"] - n) if e.get("nMax") else n
                 if cnt <= 1:
-                    dests = [tgt] if tgt and tgt.alive else pick_targets(enemy_pool, 1)
+                    dests = [tgt] if (tgt and tgt.alive and not e.get("randomTarget")) else pick_targets(enemy_pool, 1)
                 else:
                     dests = pick_targets(enemy_pool, cnt)
                 # 批45 A: 若本效果本身是「首次」命中群體(cnt>1)的來源(無 coef 段可沿用時, 如
@@ -4392,7 +4595,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             n = e["n"]
             cnt = n + random.randint(0, e["nMax"] - n) if e.get("nMax") else n
             if cnt <= 1:
-                dests = [tgt] if (tgt and tgt.alive and tgt in allies) else pick_targets(ally_pool, 1)
+                dests = [tgt] if (tgt and tgt.alive and tgt in allies and not e.get("randomTarget")) else pick_targets(ally_pool, 1)
             else:
                 dests = pick_targets(ally_pool, cnt)
         else:
@@ -4654,7 +4857,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "stun":
                 if fear_blocks_control(caster):
                     pass
-                elif not u.insight and not u.is_immune_to("stun") and not roll_shield_ctrl_immune(u):
+                elif not u.insight and not u.is_immune_to("stun") and not roll_ctrl_immune_gate(u):
                     # 狀態疊加精修批(追加規則6): 唯一+同等或更強擋新, 見apply_control_dur()
                     apply_control_dur(u, "stun", e["dur"], "stun", allies, enemies, no_ctrl_reflect)
                 else:
@@ -4662,14 +4865,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "silence":
                 if fear_blocks_control(caster):
                     pass
-                elif not u.insight and not u.is_immune_to("silence") and not roll_shield_ctrl_immune(u):
+                elif not u.insight and not u.is_immune_to("silence") and not roll_ctrl_immune_gate(u):
                     apply_control_dur(u, "silence", e["dur"], "silence", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "disarm":
                 if fear_blocks_control(caster):
                     pass
-                elif not u.insight and not u.is_immune_to("disarm") and not roll_shield_ctrl_immune(u):
+                elif not u.insight and not u.is_immune_to("disarm") and not roll_ctrl_immune_gate(u):
                     _dur_disarm = resolve_dur(e, caster, allies)
                     apply_control_dur(u, "disarm", 1 if _dur_disarm is None else _dur_disarm, "disarm", allies, enemies, no_ctrl_reflect)
                 else:
@@ -4677,7 +4880,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "chaos":                        # 批12 ModeF: 混亂(敵我不分), 同 insight 免疫規則
                 if fear_blocks_control(caster):
                     pass
-                elif not u.insight and not u.is_immune_to("chaos") and not roll_shield_ctrl_immune(u):
+                elif not u.insight and not u.is_immune_to("chaos") and not roll_ctrl_immune_gate(u):
                     apply_control_dur(u, "chaos", e.get("dur", 1), "chaos", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
@@ -4698,12 +4901,32 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "ambush":                        # 批18: 遇襲(先攻的反面/遲緩) —— 不鎖行動, 只影響排序; insight/immuneTo可免
                 if fear_blocks_control(caster):
                     pass
-                elif not u.insight and not u.is_immune_to("ambush") and not roll_shield_ctrl_immune(u):
+                elif not u.insight and not u.is_immune_to("ambush") and not roll_ctrl_immune_gate(u):
                     # 狀態疊加精修批(追加規則, coordinator訊息): 遇襲比照控制類同套
                     # unique_strongest(唯一+同等或更強擋新), 見apply_control_dur()
                     apply_control_dur(u, "ambush", e.get("dur", 1), "ambush", allies, enemies, no_ctrl_reflect)
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
+            # 批61新原語: k=="ctrlImmuneChance" —— 以逸待勞「下次受到控制狀態時25%→40%機率
+            # (受智力影響)免疫」, 設定u.ctrl_immune_chance(一次性pending), 消費見
+            # roll_next_ctrl_immune()/roll_ctrl_immune_gate()(已接線於上方stun/silence/
+            # disarm/chaos/ambush五個施加點)。
+            elif k == "ctrlImmuneChance":
+                u.ctrl_immune_chance = {"prob": e.get("prob", 0), "scale": e.get("scale"), "scaleDiv": e.get("scaleDiv")}
+            # 批61新原語: k=="autoUndispel" —— 功不唐捐「自身施加的負面狀態有35%→70%機率(受
+            # 智力影響)不可被驅散」, 設定u.auto_undispel_chance(who=="self"時u即caster), 消費
+            # 見roll_auto_undispel()(現僅接線k=="dot"施加點, 見dot_entry構築處, 範圍/技術理由
+            # 詳見該函式docstring)。
+            elif k == "autoUndispel":
+                u.auto_undispel_chance = {"prob": e.get("prob", 0), "scale": e.get("scale"), "scaleDiv": e.get("scaleDiv")}
+            # 批61新原語: k=="teamDamageSplit" —— 義心昭烈「我軍全體受到傷害時分攤25%→50%
+            # 傷害」, 廣播套用在dests(who=="ally"預設全體存活我軍)身上, 消費見hit()內
+            # apply_team_split()。ratio用caster(施放者)自身屬性縮放(若e["scale"]), 非個別
+            # 受益目標u的屬性。
+            elif k == "teamDamageSplit":
+                _ratio = max(0.0, min(1.0, (e.get("val") or 0) * scale_of(caster, e["scale"], e.get("scaleDiv")))) if e.get("scale") else (e.get("val") or 0)
+                u.team_split_ratio = _ratio
+                u.team_split_dur = max(u.team_split_dur or 0, e.get("dur", 1))
             elif k == "insight":                      # 洞察: 免疫控制, 施加時同時解除既有控制
                 # 狀態疊加精修批(追加規則): 洞察比照unique_strongest——只有本次施加確實
                 # 「同等或更強」而真的套用(apply_control_dur回傳True)時, 才觸發解除既有
@@ -4875,11 +5098,16 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 相同鍵是否覆蓋」的判斷(dots[4], 本批新增第5欄), dots[3](具名狀態本身)欄位
                 # 值不變, 不影響target_has/dmgFromStatus等既有讀取端。
                 _dot_key = _dot_status_name or src
+                # 批61: 功不唐捐「自身施加的負面狀態有X%機率不可被驅散」——caster持有
+                # auto_undispel_chance時, 每次施加dot皆獨立擲骰(見roll_auto_undispel()), 命中
+                # 則OR進本次dot的undispellable旗標(與e["undispellable"]靜態旗標並存, 兩者皆可
+                # 使其undispellable)。
+                _dot_ud = bool(e.get("undispellable")) or roll_auto_undispel(caster)
                 _dot_entry = [damage(caster, u, _dot_coef,
                                      e.get("kind") or t.get("kind", "intel"),
                                      force_pierce=bool(e.get("pierce")),
                                      dot_status=_dot_status_name), e["dur"],
-                              bool(e.get("undispellable")), _dot_status_name, _dot_key]
+                              _dot_ud, _dot_status_name, _dot_key]
                 for _di, _dd in enumerate(u.dots):
                     if len(_dd) > 4 and _dd[4] == _dot_key:
                         u.dots[_di] = _dot_entry
@@ -13827,6 +14055,275 @@ def demo():
     print("批60 demo自檢: 270a/b/c全數通過(據水斷橋scale_of÷350曲線精確驗證/處茲不惑零回歸關鍵斷言/"
           "據水斷橋刷新快照驗證, dot分支e.scale批60接線: 全庫19筆確認保留+15筆反向漏標補上+6筆維持"
           "無scale不動, 對無scale既有dot戰法完全pass-through零回歸)")
+
+    # =============================================================================
+    # 批61: 第一級整段機制修I(反應式/閾值組) —— 圖文不符稽核第一級真錯4筆補建原語:
+    #   271) 以逸待勞 k=="ctrlImmuneChance": per-instance一次性機率控制免疫
+    #   272) 功不唐捐 k=="autoUndispel": 施加時機率標記不可驅散(現接線dot族)
+    #   273) 溯江搖櫓 effects[0] when:{on:"dealtHeal"→實為dealtDamage}: 反應式計窮/震懾+randomTarget
+    #   274) 義心昭烈 on:"dealtHeal"事件 + t.when.hpBelow + k=="teamDamageSplit": 團隊傷害分攤
+    # =============================================================================
+    print("\n--- 批61: 第一級整段機制修I(反應式/閾值組) ---")
+
+    # 271) 以逸待勞 ctrlImmuneChance —— 「下次受到控制狀態時X%機率(受智力影響)免疫」
+    # (a) roll_next_ctrl_immune(): 未設定恆False; 命中/未命中皆消耗pending歸None(「下次」=
+    #     下一次控制施加嘗試事件本身即消耗, 非「下一次成功免疫」)。
+    _u271a = Unit(POOL["張飛"], "盾")
+    assert _u271a.ctrl_immune_chance is None, "271a前置: 新建單位ctrl_immune_chance應為None"
+    assert roll_next_ctrl_immune(_u271a) is False, "271a: 未設定時roll_next_ctrl_immune應恆回傳False"
+    _u271a.ctrl_immune_chance = {"prob": 1.0}
+    assert roll_next_ctrl_immune(_u271a) is True, "271a: prob=1.0應必定命中免疫"
+    assert _u271a.ctrl_immune_chance is None, "271a: 命中後pending應立即消耗歸None"
+    _u271a.ctrl_immune_chance = {"prob": 0.0}
+    assert roll_next_ctrl_immune(_u271a) is False, "271a: prob=0.0應必定不命中"
+    assert _u271a.ctrl_immune_chance is None, "271a: 即使未命中免疫, pending仍應消耗歸None(下次=事件本身即消耗, 非命中才消耗)"
+
+    # (b) scale縮放統計: prob=0.4(以逸待勞滿級值)×scale_of(intel=100)=1.0時, 統計機率應≈0.4。
+    random.seed(20260714271)
+    _u271b = _b60_mk_unit_exact("_u271b", intel=100)
+    _hits271b, _n271b = 0, 3000
+    for _ in range(_n271b):
+        _u271b.ctrl_immune_chance = {"prob": 0.4, "scale": "intel"}
+        if roll_next_ctrl_immune(_u271b):
+            _hits271b += 1
+    _rate271b = _hits271b / _n271b
+    assert abs(_rate271b - 0.4) < 0.03, f"271b: intel=100(scale=1.0)下, prob:0.4統計機率應≈0.4, 實得{_rate271b:.3f}(N={_n271b})"
+
+    # (c) roll_ctrl_immune_gate(): 兩個判定源(shield/next)各自獨立求值(不因shield已命中免疫
+    #     而短路跳過next的消耗)。
+    _u271c = Unit(POOL["張飛"], "盾")
+    _u271c.shield = {"amt": 500, "dur": 1, "undispellable": False, "ctrlImmune": {"prob": 1.0}}
+    _u271c.ctrl_immune_chance = {"prob": 0.0}
+    assert roll_ctrl_immune_gate(_u271c) is True, "271c: shield必中immune, gate應回傳True"
+    assert _u271c.ctrl_immune_chance is None, "271c: 即使shield判定已為True, roll_next_ctrl_immune仍應被求值並消耗pending(不因短路而跳過)"
+
+    # (d) 端到端: 真實資料k=="ctrlImmuneChance"施加 + 5個控制施加點(以stun為例)接線驗證。
+    yidaidailao_tac = TACTICS["以逸待勞"]
+    _cic_e271 = next(e for e in yidaidailao_tac["effects"] if e["k"] == "ctrlImmuneChance")
+    assert abs(_cic_e271["prob"] - 0.4) < 1e-9 and _cic_e271.get("scale") == "intel", \
+        "271d前置: 以逸待勞ctrlImmuneChance效果應為滿級值prob:0.4+scale:intel"
+    _ally1_271d, _ally2_271d = Unit(POOL["關羽"], "騎"), Unit(POOL["劉備"], "槍")
+    _ally1_271d.troop, _ally1_271d.wounded = 5000, 3000
+    _ally2_271d.troop, _ally2_271d.wounded = 6000, 2000
+    _healer271d = Unit(POOL["張飛"], "盾", inherit=["以逸待勞"])
+    apply_effects(_healer271d, None, yidaidailao_tac, [_healer271d, _ally1_271d, _ally2_271d], [], rate_checked=True)
+    _recipient271d = next((u for u in (_ally1_271d, _ally2_271d, _healer271d) if u.ctrl_immune_chance), None)
+    assert _recipient271d is not None, "271d: 施放以逸待勞後應有恰一名我軍成員獲得ctrlImmuneChance(who:ally, n:1)"
+    assert abs(_recipient271d.ctrl_immune_chance["prob"] - 0.4) < 1e-9
+
+    _atk271d = Unit(POOL["曹操"], "騎")
+    random.seed(20260714271271)
+    _recipient271d.ctrl_immune_chance = {"prob": 1.0}  # 強制必中, 便於決定性驗證
+    apply_effects(_atk271d, _recipient271d, {"effects": [{"k": "stun", "who": "enemy", "dur": 1}], "nameZh": "測試271d"},
+                  [_atk271d], [_recipient271d])
+    assert _recipient271d.stun == 0, "271d: prob=1.0應必定免疫這次震懾施加"
+    assert _recipient271d.ctrl_immune_chance is None, "271d: 免疫後pending應消耗歸None"
+    apply_effects(_atk271d, _recipient271d, {"effects": [{"k": "stun", "who": "enemy", "dur": 1}], "nameZh": "測試271d"},
+                  [_atk271d], [_recipient271d])
+    assert _recipient271d.stun > 0, "271d: pending消耗後, 第二次控制施加應恢復正常受控(不再免疫)"
+    print(f"    [批61 271] 以逸待勞 ctrlImmuneChance: 消耗語意(下次=事件即消耗, 不論命中)(a)/"
+          f"intel=100統計機率{_rate271b:.3f}≈0.4(b)/roll_ctrl_immune_gate雙判定源皆求值不短路(c)/"
+          f"端到端k==\"ctrlImmuneChance\"施加+stun接線: 一次性免疫後pending清空、次次施加恢復受控(d) 驗證通過")
+
+    # 272) 功不唐捐 autoUndispel —— 「自身施加的負面狀態X%機率(受智力影響)不可被驅散」
+    # (a) roll_auto_undispel(): 未設定恆False; 持久旗標(非一次性消耗, 每次dot施加各自獨立擲骰)。
+    _u272a = Unit(POOL["張飛"], "盾")
+    assert roll_auto_undispel(_u272a) is False, "272a: 未設定時應恆回傳False"
+    _u272a.auto_undispel_chance = {"prob": 1.0}
+    assert roll_auto_undispel(_u272a) is True and roll_auto_undispel(_u272a) is True, \
+        "272a: prob=1.0應必定命中, 且非一次性消耗(重複呼叫仍應命中)"
+    _u272a.auto_undispel_chance = {"prob": 0.0}
+    assert roll_auto_undispel(_u272a) is False
+
+    # (b) scale縮放統計: prob=0.7(功不唐捐滿級值)×scale_of(intel=100)=1.0, 統計機率應≈0.7。
+    random.seed(20260714272)
+    _u272b = _b60_mk_unit_exact("_u272b", intel=100)
+    _u272b.auto_undispel_chance = {"prob": 0.7, "scale": "intel"}
+    _hits272b, _n272b = 0, 3000
+    for _ in range(_n272b):
+        if roll_auto_undispel(_u272b):
+            _hits272b += 1
+    _rate272b = _hits272b / _n272b
+    assert abs(_rate272b - 0.7) < 0.03, f"272b: intel=100下, prob:0.7統計機率應≈0.7, 實得{_rate272b:.3f}(N={_n272b})"
+
+    # (c) dot施加點接線: caster持有auto_undispel_chance(prob=1.0)時, 施加的dot應標記
+    #     undispellable=True; 對照組(無此旗標)維持False。
+    _caster272c = Unit(POOL["張飛"], "盾")
+    _caster272c.auto_undispel_chance = {"prob": 1.0}
+    _foe272c = Unit(POOL["關羽"], "騎")
+    apply_effects(_caster272c, None, {"effects": [{"k": "dot", "who": "enemy", "coef": 0.5, "dur": 3}],
+                                       "kind": "intel", "nameZh": "測試272c"}, [_caster272c], [_foe272c])
+    assert _foe272c.dots and _foe272c.dots[0][2] is True, \
+        "272c: caster持有auto_undispel_chance(prob=1.0)時, 施加的dot應標記undispellable=True"
+
+    _caster272c2 = Unit(POOL["張飛"], "盾")
+    _foe272c2 = Unit(POOL["關羽"], "騎")
+    apply_effects(_caster272c2, None, {"effects": [{"k": "dot", "who": "enemy", "coef": 0.5, "dur": 3}],
+                                        "kind": "intel", "nameZh": "測試272c"}, [_caster272c2], [_foe272c2])
+    assert _foe272c2.dots and _foe272c2.dots[0][2] is False, "272c對照: 無auto_undispel_chance時dot應維持可驅散"
+
+    # (d) dispel_unit()保留驗證: undispellable的dot應在dispel_unit(debuffs)後仍保留, 可驅散的
+    #     dot則被清除(既有dispel_unit()機制, 驗證本批autoUndispel與其正確整合)。
+    dispel_unit(_foe272c, "debuffs")
+    assert len(_foe272c.dots) == 1 and _foe272c.dots[0][2] is True, "272d: undispellable的dot應在dispel_unit(debuffs)後仍保留"
+    dispel_unit(_foe272c2, "debuffs")
+    assert len(_foe272c2.dots) == 0, "272d對照: 可驅散的dot應在dispel_unit(debuffs)後被清除"
+
+    # (e) 端到端真實資料結構 + 回合視窗(from:2)驗證。
+    gbtj_tac = TACTICS["功不唐捐"]
+    _au_e272 = next(e for e in gbtj_tac["effects"] if e["k"] == "autoUndispel")
+    assert abs(_au_e272["prob"] - 0.7) < 1e-9 and _au_e272.get("scale") == "intel" \
+        and (_au_e272.get("when") or {}).get("from") == 2, \
+        "272e前置: 功不唐捐autoUndispel效果應為滿級值prob:0.7+scale:intel+when.from:2"
+    assert round_ok({"when": _au_e272["when"]}, 1) is False, "272e: 第1回合不應通過when.from:2視窗(戰鬥第2回合起生效)"
+    assert round_ok({"when": _au_e272["when"]}, 2) is True, "272e: 第2回合起應通過when.from:2視窗"
+    print(f"    [批61 272] 功不唐捐 autoUndispel: 持久旗標非一次性消耗(a)/intel=100統計機率{_rate272b:.3f}≈0.7(b)/"
+          f"dot施加點接線精確標記undispellable(c)/dispel_unit()正確保留undispellable dot、清除可驅散dot(d)/"
+          f"真實資料結構+戰鬥第2回合起(when.from:2)視窗驗證(e) 驗證通過")
+
+    # 273) 溯江搖櫓 effects[0] —— 「自身造成傷害時，有17.5%→35%機率使隨機敵軍單體進入計窮或
+    # 震懾狀態」改用when:{on:"dealtDamage"}反應式掛鉤(取代舊prep-once近似), 補randomTarget
+    # 精確表達「隨機」語意(不tgt-follow沿用本次攻擊命中的敵人)。
+    sjyl_tac = TACTICS["溯江搖櫓"]
+    _sjyl_ctrl_e273 = sjyl_tac["effects"][0]
+    assert _sjyl_ctrl_e273.get("eitherK") == ["silence", "stun"], "273前置: 溯江搖櫓effects[0]應維持eitherK擇一"
+    assert abs(_sjyl_ctrl_e273.get("rate", 0) - 0.35) < 1e-9, "273a: 應補rate:0.35(滿級值)"
+    assert _sjyl_ctrl_e273.get("randomTarget") is True, "273a: 應補randomTarget:true(強制真隨機選標)"
+    assert (_sjyl_ctrl_e273.get("when") or {}).get("on") == "dealtDamage", "273a: 應補when:{on:\"dealtDamage\"}反應式掛鉤"
+    assert not _sjyl_ctrl_e273.get("everyHit") and not _sjyl_ctrl_e273.get("maxStack"), \
+        "273a: 不應設everyHit/maxStack, 確保沿用hitFlags預設每回合限1次節流(對應本文『每回合最多觸發1次』)"
+
+    # (b) on_deal_effect_tacs收錄驗證: 溯江搖櫓無t.when, 但effects[0]帶e.when.on=="dealtDamage",
+    #     應被正確收錄進效果級反應式清單。
+    _sjyl_u273 = Unit(POOL["張飛"], "盾", inherit=["溯江搖櫓"])
+    assert any(t.get("nameZh") == "溯江搖櫓" for t in _sjyl_u273.on_deal_effect_tacs), \
+        "273b: 溯江搖櫓應被on_deal_effect_tacs正確收錄"
+
+    # (c) 統計機率+randomTarget分布驗證: 透過apply_effects(reactive=True)直接命中該效果的
+    #     k派發程式碼(通用e.rate前置閘門會消費rate:0.35, 與正式on_deal_effect_tacs dispatcher
+    #     的rate_checked=True+外層自行擲骰在機率上完全等價), 統計觸發率+驗證命中對象跨三名
+    #     敵軍分布(而非恆為傳入的tgt本身)。
+    random.seed(20260714273)
+    _atk273 = Unit(POOL["張飛"], "盾", inherit=["溯江搖櫓"])
+    _foes273 = [Unit(POOL["曹操"], "騎"), Unit(POOL["劉備"], "槍"), Unit(POOL["孫權"], "弓")]
+    _hit_counts273 = {f.g.name: 0 for f in _foes273}
+    _n273, _hits273 = 3000, 0
+    for _ in range(_n273):
+        for _f in _foes273:
+            _f.stun, _f.silence = 0, 0
+        apply_effects(_atk273, _foes273[0], {"effects": [_sjyl_ctrl_e273], "nameZh": "溯江搖櫓"},
+                      [_atk273], _foes273, reactive=True)
+        _any273 = False
+        for _f in _foes273:
+            if _f.stun > 0 or _f.silence > 0:
+                _any273 = True
+                _hit_counts273[_f.g.name] += 1
+        if _any273:
+            _hits273 += 1
+    _rate273c = _hits273 / _n273
+    assert abs(_rate273c - 0.35) < 0.03, f"273c: 統計觸發率應≈0.35, 實得{_rate273c:.3f}(N={_n273})"
+    assert all(v > 0 for v in _hit_counts273.values()), \
+        f"273c: randomTarget應使三名敵軍皆有機會被選中(非恆為傳入的tgt), 實得分布{_hit_counts273}"
+
+    # (c對照) 移除randomTarget後應退回tgt-follow(恆命中傳入的tgt, 不會命中其餘敵軍)——證明
+    # randomTarget旗標確實改變了行為, 非no-op。
+    _e_no_rt273 = dict(_sjyl_ctrl_e273)
+    _e_no_rt273.pop("randomTarget", None)
+    _e_no_rt273["rate"] = 1.0  # 必定觸發, 便於觀察tgt-follow
+    for _ in range(50):
+        for _f in _foes273:
+            _f.stun, _f.silence = 0, 0
+        apply_effects(_atk273, _foes273[0], {"effects": [_e_no_rt273], "nameZh": "測試273對照"},
+                      [_atk273], _foes273, reactive=True)
+        assert _foes273[0].stun > 0 or _foes273[0].silence > 0, "273對照: 無randomTarget時應tgt-follow, 恆命中傳入的tgt"
+        assert _foes273[1].stun == 0 and _foes273[1].silence == 0 and _foes273[2].stun == 0 and _foes273[2].silence == 0, \
+            "273對照: 無randomTarget時不應命中其餘敵軍"
+    print(f"    [批61 273] 溯江搖櫓 反應式計窮/震懾: 真實資料when.on==\"dealtDamage\"+rate:0.35+randomTarget+"
+          f"無everyHit/maxStack(a)/on_deal_effect_tacs正確收錄(b)/統計觸發率{_rate273c:.3f}≈0.35且三名敵軍分布"
+          f"{_hit_counts273}皆>0(c)/對照組移除randomTarget後退回tgt-follow恆命中同一敵人 驗證通過")
+
+    # 274) 義心昭烈 —— 「自身造成治療效果時...傷害降低」改用on:"dealtHeal"反應式(取代常駐近似),
+    # 「兵力首次低於閾值時全隊分攤傷害」新建t.when.hpBelow+k=="teamDamageSplit"。
+    yxzl_tac = TACTICS["義心昭烈"]
+    assert abs((yxzl_tac.get("when") or {}).get("hpBelow", -1) - 0.4) < 1e-9, "274前置: 義心昭烈頂層應補when:{hpBelow:0.4}"
+    _yxzl_mitig_e274 = next(e for e in yxzl_tac["effects"] if e["k"] == "mitig")
+    assert (_yxzl_mitig_e274.get("when") or {}).get("on") == "dealtHeal", "274前置: mitig效果應改掛when:{on:\"dealtHeal\"}"
+    assert not _yxzl_mitig_e274.get("_est"), "274前置: mitig效果應移除_est:true(不再是常駐近似)"
+    _yxzl_split_e274 = next(e for e in yxzl_tac["effects"] if e["k"] == "teamDamageSplit")
+    assert abs(_yxzl_split_e274.get("val", 0) - 0.5) < 1e-9 and _yxzl_split_e274.get("dur") == 1, \
+        "274前置: teamDamageSplit效果應為滿級值val:0.5, dur:1"
+
+    # (b) on_deal_heal_effect_tacs收錄驗證(關鍵架構點): 義心昭烈同時有t.when.hpBelow(回合視窗,
+    #     非事件式)與effects內e.when.on=="dealtHeal"(反應式) —— 應仍被收錄(放寬篩選條件只排除
+    #     t.when.on事件式t.when, 不排除hpBelow這類回合視窗式t.when), 兩channel互不連坐。
+    _yxzl_u274 = Unit(POOL["張飛"], "盾", inherit=["義心昭烈"])
+    assert any(t.get("nameZh") == "義心昭烈" for t in _yxzl_u274.on_deal_heal_effect_tacs), \
+        "274b: 義心昭烈應被on_deal_heal_effect_tacs收錄, 即使t.when.hpBelow已設定"
+
+    # (c) dealt_heal_for()觸發mitig: 施放治療前不應有mitig buff, 呼叫dealt_heal_for(caster=
+    #     hurt=自己)後應獲得mitig減傷(不需_FIGHT_CTX, allies/enemies為直接參數)。
+    assert _yxzl_u274.addbonus("mitig") == 0, "274c前置: 尚未治療前不應有mitig buff"
+    dealt_heal_for(_yxzl_u274, _yxzl_u274, 500, [_yxzl_u274], [])
+    assert _yxzl_u274.addbonus("mitig") > 0, "274c: 施放治療後(caster=自己=hurt), 自身應獲得mitig減傷buff(dealtHeal事件觸發)"
+
+    # (d) hpBelow首次觸發(one-shot): 複製fight()主迴圈「頂層t.when窗口」既有dispatch序列
+    #     (hp_ok檢查→hp_below_fired去重→套用效果→標記), 驗證義心昭烈這筆真實資料的一次性
+    #     觸發語意——首次兵力<40%時套用teamDamageSplit給全體我軍, 第二次(仍<40%)不重複觸發。
+    _yxzl_u274d = Unit(POOL["張飛"], "盾", inherit=["義心昭烈"])
+    _ally274d = Unit(POOL["關羽"], "騎")
+    _team274d = [_yxzl_u274d, _ally274d]
+    _yxzl_u274d.troop = 3000  # 30% < 40%門檻
+    assert hp_ok(yxzl_tac, _yxzl_u274d) is True, "274d前置: 兵力30%應通過hpBelow:0.4門檻"
+    assert id(yxzl_tac) not in _yxzl_u274d.hp_below_fired, "274d前置: 尚未觸發過"
+    if hp_ok(yxzl_tac, _yxzl_u274d) and id(yxzl_tac) not in _yxzl_u274d.hp_below_fired:
+        _yxzl_u274d.hp_below_fired.add(id(yxzl_tac))
+        if random.random() < yxzl_tac.get("rate", 1):
+            apply_effects(_yxzl_u274d, None, yxzl_tac, _team274d, [], no_heal=True)
+    assert _yxzl_u274d.team_split_dur > 0 and _ally274d.team_split_dur > 0, \
+        "274d: 首次跨越門檻應套用teamDamageSplit給全體我軍(含隊友)"
+    _yxzl_u274d.team_split_dur, _yxzl_u274d.team_split_ratio = 0, 0
+    _ally274d.team_split_dur, _ally274d.team_split_ratio = 0, 0
+    if hp_ok(yxzl_tac, _yxzl_u274d) and id(yxzl_tac) not in _yxzl_u274d.hp_below_fired:
+        apply_effects(_yxzl_u274d, None, yxzl_tac, _team274d, [], no_heal=True)  # 不應執行到這裡(hp_below_fired已擋下)
+    assert _yxzl_u274d.team_split_dur == 0 and _ally274d.team_split_dur == 0, \
+        "274d: 已標記hp_below_fired後, 即使兵力仍低於門檻, 也不應重複觸發(首次語意)"
+
+    # (e) 分攤數學精確驗證: 3人隊(dst+2隊友), ratio=0.5, 直接設定team_split_dur/ratio(跳過
+    #     hpBelow觸發本身, 專注驗證apply_team_split()公式) —— dst實付=amt*(1-ratio*(n-1)/n),
+    #     每位隊友各付amt*ratio/n, 總和精確等於原始傷害(真正的"分攤", 非額外拉人挨打)。
+    _dst274e = Unit(POOL["張飛"], "盾")
+    _mate1_274e, _mate2_274e = Unit(POOL["關羽"], "騎"), Unit(POOL["劉備"], "槍")
+    _team274e = [_dst274e, _mate1_274e, _mate2_274e]
+    for _u274e in _team274e:
+        _u274e.team_split_dur, _u274e.team_split_ratio = 1, 0.5
+    _FIGHT_CTX["allies_of"] = lambda u: _team274e
+    _FIGHT_CTX["foes_of"] = lambda u: []
+    try:
+        _atk274e = Unit(POOL["曹操"], "騎")
+        _before_dst, _before_m1, _before_m2 = _dst274e.troop, _mate1_274e.troop, _mate2_274e.troop
+        _dmg274e = hit(_atk274e, _dst274e, 1.0, "phys", True, None, None)
+        _loss_dst = _before_dst - _dst274e.troop
+        _loss_m1 = _before_m1 - _mate1_274e.troop
+        _loss_m2 = _before_m2 - _mate2_274e.troop
+        _expect_dst274e = _dmg274e * (1 - 0.5 * 2 / 3)
+        _expect_mate274e = _dmg274e * 0.5 / 3
+        assert abs(_loss_dst - _expect_dst274e) < 1e-6, \
+            f"274e: dst實付應={_expect_dst274e:.4f}(=amt*(1-ratio*(n-1)/n)), 實得{_loss_dst:.4f}"
+        assert abs(_loss_m1 - _expect_mate274e) < 1e-6 and abs(_loss_m2 - _expect_mate274e) < 1e-6, \
+            f"274e: 每位隊友應各付={_expect_mate274e:.4f}(=amt*ratio/n), 實得m1={_loss_m1:.4f} m2={_loss_m2:.4f}"
+        assert abs((_loss_dst + _loss_m1 + _loss_m2) - _dmg274e) < 1e-6, \
+            "274e: 分攤後總損失應精確等於原始傷害量(真正的分攤, 非額外增傷), 見apply_team_split()與既有dmgShare族的設計區別"
+    finally:
+        _FIGHT_CTX["allies_of"] = None
+        _FIGHT_CTX["foes_of"] = None
+    print(f"    [批61 274] 義心昭烈: 真實資料結構(頂層when.hpBelow:0.4+mitig改掛dealtHeal+teamDamageSplit"
+          f"val:0.5/dur:1)(a)/on_deal_heal_effect_tacs放寬篩選正確收錄(b)/dealt_heal_for()觸發mitig(c)/"
+          f"hpBelow首次觸發+hp_below_fired去重防重複(d)/分攤數學精確驗證(dst損{_loss_dst:.1f}+隊友各"
+          f"{_expect_mate274e:.1f}×2=原傷害{_dmg274e:.1f})(e) 驗證通過")
+
+    print("批61 demo自檢: 271-274全數通過(以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel"
+          "施加時機率標記不可驅散(dot族)/溯江搖櫓反應式計窮震懾when.on==\"dealtDamage\"+randomTarget/"
+          "義心昭烈dealtHeal事件+hpBelow團隊傷害分攤teamDamageSplit, 圖文不符稽核第一級真錯4筆補建原語)")
 
     # 清理: 移除本批測試注入的暫時性POOL/TACTICS項目, 避免污染後續(理論上demo()到此已是
     # 最後一批, 但仍依良好衛生習慣清理, 對稱既有批次結束後不殘留全域測試狀態的慣例)。

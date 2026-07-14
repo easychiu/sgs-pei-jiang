@@ -384,6 +384,17 @@
   let CUR_PHASE = "broadcast", CUR_ACTOR = null;
   // 批52i: fight 期回呼(proxyNormal 代打完整普攻含突擊)
   let _FIGHT_CTX = { onHit: null, onDeal: null, alliesOf: null, foesOf: null, activeFired: null };
+  // 批61: setFightCtxForTest —— 純測試用途, 對稱sgz.py測試腳本直接對_FIGHT_CTX(該檔為模組層級
+  // 可變dict, 天然可由外部逐key賦值, 見roll_ctrl_immune_gate/apply_team_split等測試前置)逐key
+  // 賦值的既有慣例。engine.js的_FIGHT_CTX是模組內閉包變數(非export物件, 外部無法直接觸及),
+  // 且fight()內部是整個重新賦值(`_FIGHT_CTX = {...}`)而非逐key mutate, 若直接export
+  // _FIGHT_CTX參照, 測試腳本拿到的只是模組載入當下那個{onHit:null,...}初始物件的一次性快照,
+  // 之後fight()重新賦值不會反映到測試腳本手上的舊參照。本函式改用Object.assign原地mutate
+  // (不改動fight()內既有的整體賦值寫法, 純粹新增這個輔助函式, 對fight()呼叫路徑零影響),
+  // 讓測試腳本呼叫SGZ.setFightCtxForTest({alliesOf:...})時能穩定影響同一個物件, 供
+  // applyTeamSplit()等依賴_FIGHT_CTX.alliesOf的機制在fight()語境之外也能被直接測試(對稱
+  // sgz.py parity測試腳本手法)。
+  function setFightCtxForTest(overrides) { Object.assign(_FIGHT_CTX, overrides); }
   // 遊戲式戰報批: 依文字內容粗分 etype(供UI分類/顯示, 不影響任何戰鬥邏輯/不改既有文字),
   // 讓既有呼叫點免逐一手動標記; src(來源戰法/特技名)/status(狀態關鍵字)為best-effort擷取,
   // 個別呼叫點若有更精確資訊可用第二參數meta覆蓋(見下方lg定義, Object.assign meta在後)。
@@ -766,6 +777,24 @@
       this.absorbGuards = [];
       this.tauntBy = null; this.tauntDur = 0;      // 嘲諷: 被嘲諷時強制普攻/單體戰法指向 tauntBy, 剩餘回合
       this.shield = null;                          // 護盾: {amt, dur, undispellable, ctrlImmune} 吸收固定量傷害, 先於兵力扣減; ctrlImmune見k==="shield"分支/rollShieldCtrlImmune()
+      // 批61新原語: ctrlImmuneChance —— 「下次受到控制狀態時X%機率(可受scale影響)免疫」的
+      // per-instance一次性機率控制免疫(以逸待勞), 與shieldCtrlImmune(護盾存續期間反覆判定,
+      // 不消耗)不同: 本欄位在「下一次控制施加嘗試」當下即消耗歸null(不論本次擲骰命中與否,
+      // 見rollNextCtrlImmune()/rollCtrlImmuneGate())。{prob,scale,scaleDiv}或null。
+      this.ctrlImmuneChance = null;
+      // 批61新原語: autoUndispelChance —— 「自身施加的負面狀態有X%機率(可受scale影響)不可被
+      // 驅散」(功不唐捐), 施加時(而非資料撰寫時靜態e.undispellable)動態擲骰決定該次施加是否
+      // 加上undispellable旗標。現僅接線k==="dot"施加點(見dotEntry構築處rollAutoUndispel()呼叫),
+      // 範圍不含amp/mitig/statAdds數值型debuff與stun/silence/disarm/chaos/ambush等控制欄位
+      // (後者為裸duration數值, 無per-instance旗標儲存空間, 擴充需結構性改造, 見functionAutoUndispel
+      // 定義處詳細技術理由)。{prob,scale,scaleDiv}或null。
+      this.autoUndispelChance = null;
+      // 批61新原語: teamSplitDur/teamSplitRatio —— 「我軍全體受到傷害時分攤X%傷害」(義心昭烈)
+      // 團隊傷害分攤, 對稱既有guardDur(單一固定代承者%分擔)但這裡是N人(當下存活我軍數)平均
+      // 分攤, 廣播套用在隊伍全體身上(見k==="teamDamageSplit"分支), 消費端見hit()內
+      // applyTeamSplit()。teamSplitDur:剩餘回合數(0=未啟用), teamSplitRatio:分攤比例(已滿級
+      // scale, 若適用)。
+      this.teamSplitDur = 0; this.teamSplitRatio = 0;
       // 無雙CO批5新原語: ifShieldSurvives 的pending記錄(伏盾反攻「下回合行動前若自身護盾仍
       // 存在, 則對敵軍造成傷害」) —— {coef,n,nMax,kind,nameZh}或null, 見k==="ifShieldSurvives"
       // 分支(設定)/resolvePendingShieldStrike()(消費, fight()主迴圈own_round-before-action掛點)。
@@ -975,6 +1004,25 @@
       // onHealEffectTacs 僅涵蓋戰法效果層級, 現無資料需要裝備/兵書層級的heal反應式。
       this.onHealTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && t.when.on === "healed");
       this.onHealEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "healed"));
+      // 批61新原語: on:"dealtHeal" —— 「自身造成治療效果時」反應式掛鉤(caster-framed, 對稱
+      // dealtDamage「自己造成傷害時」, 與on:"healed"receiver-framed「自己受到治療時」方向相反,
+      // 見批43 engine_limitations.md「義心昭烈需要的是caster-framed方向, healed事件是
+      // receiver-framed, 兩者不對應」的既有揭露, 本批補上這個相反方向)。掛在 heal 效果實際
+      // 結算(applyEffects 的 k==="heal" 分支, hurt.troop 已回補)之後, 對**施放這次治療的
+      // 施法者(caster, 事件的施法者本人)**掃描——對稱dealtDamage以src(造成傷害的一方)為
+      // 錨點廣播(而非healed以受治療者hurt為錨點)。
+      //
+      // 篩選條件刻意用 !(t.when && t.when.on)(而非其餘effectTacs慣例的嚴格!t.when) ——
+      // 義心昭烈需要在同一個戰法物件內, 一個效果走本反應式事件(mitig, e.when.on:"dealtHeal"),
+      // 另一個效果走戰法級t.when={hpBelow:0.4}的回合視窗一次性觸發(teamDamageSplit)。若嚴格
+      // 排除任何t.when存在的戰法(如onDealEffectTacs慣例), 則t.when.hpBelow一設定, 本反應式
+      // 事件就再也掃描不到義心昭烈, mitig效果將完全失效(見applyOwnTurnEffects「(3)頂層
+      // t.when窗口」呼叫applyEffects時未傳opt.reactive, 該次呼叫內部的通用「非reactive時
+      // e.when.on一律跳過」閘門本就會排除mitig效果, 不會與本反應式事件衝突/重複觸發——兩條
+      // channel天然互斥, 放寬篩選條件是安全的)。t.when.on(dealtDamage/healed/activeFired等
+      // 事件式t.when)仍然排除, 避免與那些戰法級反應式清單(onDealTacs/onHealTacs等)重複收錄
+      // 同一戰法。
+      this.onDealHealEffectTacs = this.tactics.filter(t => !(t.when && t.when.on) && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "dealtHeal"));
       // 批52h: on:"controlled" —— 友軍被施加控制時反彈(機鑑先識)
       this.onCtrlEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "controlled"));
       // 禁近似令-批L: on:"dmgThreshold"(自身累計受傷達門檻)/on:"ctrlImmune"(自身免疫控制事件)
@@ -1331,6 +1379,7 @@
       this.tauntDur = Math.max(0, this.tauntDur - 1);
       if (this.tauntDur <= 0) this.tauntBy = null;
       if (this.guardDur) { this.guardDur = Math.max(0, this.guardDur - 1); if (this.guardDur <= 0) { this.guardian = null; this.guardShare = 0; this.guardNormalOnly = false; } }  // 代承到期: 清 guardian(如 援助 首回合援護 dur:1)
+      if (this.teamSplitDur) { this.teamSplitDur = Math.max(0, this.teamSplitDur - 1); if (this.teamSplitDur <= 0) this.teamSplitRatio = 0; }  // 批61: 分攤傷害到期(義心昭烈, 對稱guardDur慣例)
       this.dodgeDur = Math.max(0, this.dodgeDur - 1);
       if (this.dodgeDur <= 0) { this.dodgeProb = 0; this.dodgeDmgType = null; }  // 批G: 到期一併清除類型限定, 避免下次無條件dodge誤沿用舊的殘留類型過濾
       this.untargetableDur = Math.max(0, this.untargetableDur - 1);  // 無雙CO批2: 免普攻選中 逐回合遞減(同dodgeDur慣例)
@@ -1490,6 +1539,41 @@
     // (早期存疑保留, 現經user確認遊戲傷害數字不浮動)。會心仍是離散擲骰(上方), 非連續浮動。
     return Math.max(0, base);
   }
+  // 批61新原語: applyTeamSplit —— 義心昭烈「當自身兵力首次低於30%→40%時，使我軍全體受到
+  // 傷害時會分攤25%→50%傷害，持續1回合」的團隊傷害分攤(damage-split)機制。設計取捨(見
+  // 該戰法k==="teamDamageSplit"施加端註解): 廣播套用於我軍全體(每個alive隊友皆設定
+  // teamSplitDur/teamSplitRatio), hit()結算「dst最終應承受的這一份傷害」時呼叫本函式,
+  // 把其中 ratio 比例的份額除以「當下存活我軍人數」(dst自己也算1人)均攤給包含dst在內的
+  // 全體隊友, dst自己只淨承受 amt×(1-ratio) + 自己那一份 amt×ratio/n = amt×(1-ratio×(n-1)/n)。
+  //
+  // 掛點: hit()內「dst最終要付的這一筆troop」有兩處(guardian分擔後的dShare/無guardian的
+  // 全額dmg), 皆先經過本函式轉換再真正扣troop——對稱既有guardian/absorbGuards(單一固定
+  // 代承者)與dmgShare(隨機拉1人分攤, 但不減少dst自己的份, 純加成打法)這兩族「跨單位傷害
+  // 轉移」precedent, 但這裡是N人平均分攤(true split, 減少dst份額+均攤給隊友), 用
+  // _FIGHT_CTX.alliesOf(dst)取得dst自己的隊伍(對稱dmgShare既有寫法), 非遞迴呼叫hit()(直接
+  // 扣troop, 避免雙方皆持有類似機制時的無窮遞迴風險, 同dmgShare既有設計原則)。
+  //
+  // 不影響 onEvent/onDeal 回傳的 dmg 參數(呼叫端仍讀原始未分攤的dmg) —— 與guardian/
+  // absorbGuards既有行為一致(這兩者也不改動傳給onEvent/onDeal的dmg), 語意上「這次攻擊造成
+  // 了多少傷害」應反映攻擊方的輸出, 不受防守方内部如何分攤影響, 見hit()呼叫端dmg參數用途
+  // (e.ofDamage等傷害比例效果本就该读攻擊本身的量, 非分攤後的個人承受量)。
+  function applyTeamSplit(dst, amt, wr) {
+    if (!(amt > 0) || !(dst.teamSplitDur > 0) || !_FIGHT_CTX.alliesOf) return amt;
+    const mates = _FIGHT_CTX.alliesOf(dst).filter(x => x.alive);  // 含dst自己
+    const n = mates.length;
+    if (n <= 1) return amt;  // 只剩自己一人, 無從分攤
+    const ratio = Math.max(0, Math.min(1, dst.teamSplitRatio || 0));
+    if (ratio <= 0) return amt;
+    const shared = amt * ratio;
+    const perShare = shared / n;
+    for (const m of mates) {
+      if (m === dst) continue;
+      m.troop -= perShare; m.wounded += perShare * wr;
+      fireSelfReactive(m, "dmgThreshold", bumpDmgAccum(m, perShare));
+      if (TRACE) lg(`　▸ ${dst.nm} 分攤傷害 ${Math.round(perShare)} 給 ${m.nm}`);
+    }
+    return amt - shared + perShare;  // dst自己: (1-ratio)份 + 自己那一份perShare
+  }
   function hit(src, dst, coef, kind, isNormal, onEvent, onDeal, isActive, isCharge, forcePierce) {  // 批31 A: isActive(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: isCharge(可選, 對稱isActive)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: forcePierce(可選, 第10參)透傳damage
     // 禁近似令-批K: wasAlive(engine_wiring_gaps_misc族, on-kill事件) —— 記錄本次命中前dst是否
     // 存活, 供下方「本次命中後dst.troop<=0」的擊殺判定精準抓「這一下才是致命一擊」(而非對已死
@@ -1577,13 +1661,14 @@
     if (!absorbed) {
       const g = dst.guardian;
       if (g && g.alive && g !== dst && !(dst.guardNormalOnly && !isNormal)) {
-        const gShare = dmg * dst.guardShare, dShare = dmg * (1 - dst.guardShare);
+        const gShare = dmg * dst.guardShare, dShareRaw = dmg * (1 - dst.guardShare);
         g.troop -= gShare; g.wounded += gShare * wr;
         fireSelfReactive(g, "dmgThreshold", bumpDmgAccum(g, gShare));  // 禁近似令-批L
+        const dShare = applyTeamSplit(dst, dShareRaw, wr);  // 批61: 義心昭烈team split(見其定義處)
         dst.troop -= dShare; dst.wounded += dShare * wr;
         fireSelfReactive(dst, "dmgThreshold", bumpDmgAccum(dst, dShare));  // 禁近似令-批L
       }  // normalOnly 援護: 戰法傷害(isNormal=false)不轉移
-      else { dst.troop -= dmg; dst.wounded += dmg * wr; fireSelfReactive(dst, "dmgThreshold", bumpDmgAccum(dst, dmg)); }  // 禁近似令-批L
+      else { const finalDmg = applyTeamSplit(dst, dmg, wr); dst.troop -= finalDmg; dst.wounded += finalDmg * wr; fireSelfReactive(dst, "dmgThreshold", bumpDmgAccum(dst, finalDmg)); }  // 禁近似令-批L; 批61: applyTeamSplit
     }
     if (TRACE) lg(`　→ ${dst.nm} 損兵 ${Math.round(dmg)}，剩餘 ${Math.max(0, Math.round(dst.troop))}` + (dst.troop <= 0 ? " 【擊破】" : ""));
     // 禁近似令-批K: onKillGrants(engine_wiring_gaps_misc族) —— 「這一下」把dst由存活打至
@@ -2693,6 +2778,51 @@
       }
     }
   }
+  // 批61新原語: dealtHealFor —— 「自身造成治療效果時」反應式派發(caster-framed,
+  // on:"dealtHeal"), 對稱healedFor(receiver-framed, on:"healed")但錨點換成caster(施放這次
+  // 治療的施法者)而非hurt(接受治療的人)。義心昭烈「自身造成治療效果時，使其受到的主動戰法
+  // 傷害降低7%→14%」——本戰法本身無heal子句(治療來自其他戰法), 「其」判讀為caster自己
+  // (「每當我治療了誰, 我自己獲得防禦buff」的自我觸發, 見tactics_parsed.json該戰法_note
+  // 詳細語意判讀), 掛who:"self"(省略即self)對應self組(holders:[caster])。
+  //
+  // 只支援效果級(onDealHealEffectTacs, 見Unit建構式), 不支援戰法級(比照批31 activeFired/
+  // 批43 healed precedent「新事件類型不強制一次補齊所有粒度」)。groups沿用healedFor同款
+  // self/ally/otherAlly/enemy四組, 但wantWho比對的「同隊」關係換成相對caster而非hurt(如
+  // who:"ally"這裡表示「與施放這次治療的人同隊」, 不是「與被治療的人同隊」——雖然多數情況
+  // 下两者是同一支隊伍, 但caster/hurt可能分屬不同队伍時語意會分岔, 見dealtDamage同款以src
+  // 為錨點的既有設計原則)。tgt參數(applyEffects第2參)沿用hurt(對稱onHit/dealtDamage把
+  // 「事件的另一方」當tgt傳入的既有慣例, 供未來who:"eventTarget"精確選標使用)。
+  function dealtHealFor(hurt, caster, actual, allies, enemies) {
+    if (actual <= 0) return;                        // 未實際回復不觸發, 對應「造成治療」語意本身要求真的有治療發生
+    const groups = [
+      { holders: [caster], wantWho: undefined, al: allies, en: enemies },              // self: holder===caster本人(未指定who或"self")
+      { holders: allies, wantWho: "ally", al: allies, en: enemies },                   // ally: caster同隊(含自己)
+      { holders: allies.filter(a => a !== caster), wantWho: "otherAlly", al: allies, en: enemies },  // otherAlly: caster同隊, 排除自己
+      { holders: enemies, wantWho: "enemy", al: enemies, en: allies },                 // enemy: caster的敵隊(對holder而言方向相反)
+    ];
+    for (const { holders, wantWho, al, en } of groups) {
+      for (const holder of holders) {
+        if (!holder.alive || !holder.onDealHealEffectTacs.length) continue;
+        if (holder.fakeReportDur) continue;         // 批16: 偽報 —— 抑制反應式觸發, 同 onHit/dealtDamage/activeFired 慣例
+        for (const t of holder.onDealHealEffectTacs) {
+          for (const e of t.effects) {
+            if (!e.when || e.when.on !== "dealtHeal") continue;
+            const eWho = e.when.who === "self" ? undefined : e.when.who;
+            if ((eWho || undefined) !== wantWho) continue;
+            // 時序徹底一致化批慣例: 改用holder(反應式效果持有者)自己ownRound, 取代全局CUR_R。
+            if (!roundOk({ when: e.when }, holder.ownRound)) continue;
+            if (holder.hitFlags.has(e)) continue;   // 同回合每單位每效果最多觸發1次(防無限鏈), 沿用 onHit/dealtDamage 共用的 hitFlags 慣例
+            let evRate = e.rate ?? t.rate ?? 1;
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            if (rnd() >= evRate) continue;
+            holder.hitFlags.add(e);
+            if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（自身造成治療觸發）發動`);
+            applyEffects(holder, hurt, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, al, en, { rateChecked: true, reactive: true, healAmt: actual });
+          }
+        }
+      }
+    }
+  }
   // 禁近似令-批L: onValues(e) —— 把 e.when.on 正規化成陣列(單一字串包成單元素陣列, 本已是
   // 陣列則原樣回傳, 無 on 回傳空陣列)。對稱既有 e.ifLeaderIs/e.eitherK/e.statOptions「單值
   // 或陣列皆可」慣例, 讓單一效果可同時掛兩個(或以上)反應式事件名共用同一份 stackKey 疊層
@@ -2846,6 +2976,56 @@
     const ci = (u.shield && u.shield.amt > 0) ? u.shield.ctrlImmune : null;
     if (!ci) return false;
     const p = Math.max(0, Math.min(1, (ci.prob ?? 0) * (ci.scale ? scaleOf(u, ci.scale, ci.scaleDiv) : 1)));
+    return rnd() < p;
+  }
+  // 批61新原語: rollNextCtrlImmune —— 以逸待勞「下次受到控制狀態時25%→40%機率(受智力影響)
+  // 免疫」的per-instance一次性機率控制免疫。與rollShieldCtrlImmune(護盾存續期間可反覆判定,
+  // 不消耗)不同: u.ctrlImmuneChance是「下一次控制施加嘗試」專用的一次性pending旗標——本函式
+  // 一旦被呼叫(代表「這次確實有一個控制狀態正嘗試施加到u身上」這個事件發生了), 不論隨後擲骰
+  // 是否命中免疫, 都立即消耗歸null(語意解讀: 本文「下次受到控制狀態時X%機率免疫」的「下次」
+  // 指「下一次控制施加嘗試」這個事件本身, 而非「下一次成功免疫」——事件發生即算數, 見
+  // 以逸待勞_note揭露此解讀)。未設定時直接回傳false且不消耗rnd(), 對既有戰法zero regression。
+  function rollNextCtrlImmune(u) {
+    const nc = u.ctrlImmuneChance;
+    if (!nc) return false;
+    u.ctrlImmuneChance = null;  // 下次=僅消耗這一次控制施加嘗試, 無論命中與否(見上方註解)
+    const p = Math.max(0, Math.min(1, (nc.prob ?? 0) * (nc.scale ? scaleOf(u, nc.scale, nc.scaleDiv) : 1)));
+    return rnd() < p;
+  }
+  // 批61: rollCtrlImmuneGate —— 統一「控制施加前置檢查」第三道防線的組合閘門, 取代5個施加點
+  // (stun/silence/disarm/chaos/ambush)原本各自單獨呼叫rollShieldCtrlImmune()。刻意不用
+  // `rollShieldCtrlImmune(u) || rollNextCtrlImmune(u)`短路寫法直接內嵌在呼叫點——兩個判定源
+  // 彼此獨立(不同戰法各自的機制), 短路求值會讓「護盾判定已命中免疫」時跳過
+  // rollNextCtrlImmune()的呼叫, 使一次性pending旗標「本次不消耗、留到下次控制施加才判定」,
+  // 與「下一次控制施加嘗試即消耗」的設計意圖不符。本函式改用兩個獨立陳述式確保兩者永遠都會
+  // 被求值(各自的消耗/擲骰副作用皆保證發生), 最後才取OR判斷是否免疫。
+  function rollCtrlImmuneGate(u) {
+    const shieldImmune = rollShieldCtrlImmune(u);
+    const nextImmune = rollNextCtrlImmune(u);
+    return shieldImmune || nextImmune;
+  }
+  // 批61新原語: rollAutoUndispel —— 功不唐捐「戰鬥第2回合起，自身施加的負面狀態有35%→70%
+  // 機率(受智力影響)不可被驅散」。與資料撰寫時的靜態e.undispellable(作者決定某效果永遠
+  // undispellable)不同, 本函式是runtime依caster當下是否持有autoUndispelChance動態擲骰,
+  // 每次呼叫(=每次真的有一個負面狀態正被施加)各自獨立判定。
+  //
+  // 範圍(僅接線k==="dot", 未接線amp/mitig/statAdds數值型debuff與stun/silence/disarm/chaos/
+  // ambush等控制欄位) ——技術理由: dot已有現成per-instance undispellable儲存欄位(dots[2]
+  // 布林, dispelUnit()既有讀取), 是「負面狀態」中最乾淨可對應的家族(具名持續傷害狀態,
+  // 遊戲用語慣例明確稱其為「狀態」)。amp/mitig/statAdds雖然透過pushAdd/pushMod/pushStatAdd
+  // 的flags參數也有undispellable儲存位, 但「是否為debuff」需視效果簽章(正負號/who目標)逐
+  // k類型判斷(如k==="amp"分支本身依who==="enemy"&&v>0時會轉譯成負mitig, 同一段程式碼有
+  // 多重簽章分岔), 統一在一處(udFlags計算點)注入會需要逐分支複製「是否為debuff」的判斷式,
+  // 誤判風險高(這類數值型buff/debuff在本引擎慣例上也較少被稱為「狀態」, 多是「傷害提升/
+  // 降低」的直接敘述)。stun/silence/disarm/chaos/ambush/fear/healblock等控制類欄位則是
+  // 裸duration數值(u.stun=3之類), dispelUnit()目前無條件歸零, 完全沒有per-instance旗標
+  // 儲存空間(不像dot有陣列可掛第3欄)——要支援需要把這些欄位從純數字改造成{dur,undispellable}
+  // 結構, 牽動全庫數十處直接讀寫u.stun/u.silence等純量的既有程式碼, 是不成比例的結構性改造,
+  // 非本批範圍(若未來有戰法明確需要「控制狀態機率不可驅散」才需再評估)。
+  function rollAutoUndispel(caster) {
+    const c = caster && caster.autoUndispelChance;
+    if (!c) return false;
+    const p = Math.max(0, Math.min(1, (c.prob ?? 0) * (c.scale ? scaleOf(caster, c.scale, c.scaleDiv) : 1)));
     return rnd() < p;
   }
   // 英雄命世/柳沁: 恐懼失敗率 —— 本文「造成傷害或施加控制時，有20%機率失敗…若處於叛逃或潰逃
@@ -3344,6 +3524,7 @@
           if (shared) remain -= boostMult > 0 ? actual / boostMult : actual;
           if (TRACE && hurt.troop - before >= 1) lg(`　▸ 治療 ${hurt.nm} +${Math.round(hurt.troop - before)}(傷兵池餘${Math.round(hurt.wounded)})` + (e.ofDamage != null && ofEventAmt != null ? `（${opt.dmg != null ? "傷害" : "治療"}量比例治療×${(e.ofDamage * ofDamageScaleMult * 100).toFixed(1)}%）` : (e.scale ? `（受${STAT_ZH[e.scale] || e.scale}影響, 實際治療率${Math.round(hcoef * 100)}%）` : "")) + (boostMult !== 1 ? `（治療加成×${boostMult.toFixed(2)}）` : ""));
           healedFor(hurt, caster, hurt.troop - before, allies, enemies);
+          dealtHealFor(hurt, caster, hurt.troop - before, allies, enemies);  // 批61: 「自身造成治療效果時」caster-framed事件(義心昭烈), 對稱healedFor(receiver-framed)並列呼叫
         }
         continue;
       }
@@ -3835,10 +4016,16 @@
           const n = hasEN ? e.n : (t.n || 1);
           const nMax = hasEN ? e.nMax : t.nMax;
           const cnt = nMax ? n + Math.floor(rnd() * (nMax - n + 1)) : n;
-          dests = cnt <= 1 ? (tgt && tgt.alive ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
+          // 批61新原語: e.randomTarget(truthy旗標) —— 強制真隨機選標, 忽略ambient tgt(反應式
+          // dealtDamage/onHit等派發時預設沿用「觸發本次事件的另一方」)。原文明寫「隨機」
+          // (如溯江搖櫓「隨機敵軍單體」)且該反應式效果又緊跟在「自身造成傷害時」之後時, tgt
+          // 天然=本次攻擊命中的那個敵人, 若不加此旗標, 「隨機」會被tgt-follow default蓋過,
+          // 使受debuff者恆等於被攻擊者(而非真正獨立於攻擊目標的隨機挑選)——與原文「隨機」
+          // 語意不符, 見溯江搖櫓_note詳細揭露此判讀與旗標用途。
+          dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
         } else if (hasEN) {                            // 批23 A1: 非CTRL效果讀 e.n/e.nMax
           const cnt = e.nMax ? e.n + Math.floor(rnd() * (e.nMax - e.n + 1)) : e.n;
-          dests = cnt <= 1 ? (tgt && tgt.alive ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
+          dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
           // 批45 A: 若本效果本身是「首次」命中群體(cnt>1)的來源(無 coef 段可沿用時, 如誘敵深入
           // coef=0, dot+amp 兩個效果皆為 effects 陣列內的同層 sibling), 就地更新 opt.mainHitTgts,
           // 讓本戰法內排在後面、帶 e.sameTargets 的效果可以沿用「前一個效果實際命中的那一批
@@ -3850,7 +4037,7 @@
       else if (hasEN) {                                 // 批23 A1: who="ally"(含預設) 非CTRL效果讀 e.n/e.nMax(如「我軍2人」「自己及友軍單體」)
         const allyPool = gatePool(allies, e, caster, allies, enemies);  // 批B: filter-then-pick(見gatePool頂層註解)
         const cnt = e.nMax ? e.n + Math.floor(rnd() * (e.nMax - e.n + 1)) : e.n;
-        dests = cnt <= 1 ? (tgt && tgt.alive && allies.includes(tgt) ? [tgt] : pickTargets(allyPool, 1)) : pickTargets(allyPool, cnt);
+        dests = cnt <= 1 ? ((tgt && tgt.alive && allies.includes(tgt) && !e.randomTarget) ? [tgt] : pickTargets(allyPool, 1)) : pickTargets(allyPool, cnt);
       }
       else dests = allies.filter(a => a.alive);
       // 批16: ifTargetHas —— 效果段條件, 只對「已有該狀態」的目標生效; 選目標後過濾(不影響選目標邏輯本身)
@@ -4066,10 +4253,10 @@
         else if (k === "critDmgUp") u.pushAdd("critDmgUp", svVal(e.val), e.dur, dtSrc, udFlags, e.maxStack);
         // 批16: immuneTo(單項控制免疫) —— isImmuneTo(k) 只免疫清單內控制類型, 與 insight(全免) 並列判斷
         // 批52h: 成功施加後 fireControlled(機鑑反彈); opt.noCtrlReflect 時跳過
-        else if (k === "stun") { if (fearBlocksControl(caster)) { /* 恐懼: 施加控制失敗 */ } else if (!u.insight && !u.isImmuneTo("stun") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
-        else if (k === "silence") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("silence") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
-        else if (k === "disarm") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("disarm") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
-        else if (k === "chaos") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("chaos") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
+        else if (k === "stun") { if (fearBlocksControl(caster)) { /* 恐懼: 施加控制失敗 */ } else if (!u.insight && !u.isImmuneTo("stun") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
+        else if (k === "silence") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("silence") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
+        else if (k === "disarm") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("disarm") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
+        else if (k === "chaos") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("chaos") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
         // 英雄命世/柳沁: 恐懼 —— 本文「造成傷害或施加控制時有20%失敗(叛逃/潰逃40%)」, 絕非混亂
         // 施加恐懼本身不走 fearBlocksControl(恐懼非震懾/計窮等硬控列表; 本文括號定義的是持有者失敗率)
         else if (k === "fear") {
@@ -4104,7 +4291,31 @@
         // 批18: ambush(遇襲, 先攻的反面/遲緩) —— 不鎖行動(仍可行動), 只影響排序(見 fight() 的
         // effFirst 三檔排序鍵)。insight(全免)/immuneTo(單項免疫)可免, 同其他控制類慣例。
         // 狀態疊加精修批(追加規則): 遇襲比照控制類同套unique_strongest(唯一+同等或更強擋新)
-        else if (k === "ambush") { if (!u.insight && !u.isImmuneTo("ambush") && !rollShieldCtrlImmune(u)) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }
+        else if (k === "ambush") { if (!u.insight && !u.isImmuneTo("ambush") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect)) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }
+        // 批61新原語: k==="ctrlImmuneChance" —— 以逸待勞「下次受到控制狀態時25%→40%機率(受
+        // 智力影響)免疫」, 設定u.ctrlImmuneChance(一次性pending), 消費見rollNextCtrlImmune()/
+        // rollCtrlImmuneGate()(已接線於上方stun/silence/disarm/chaos/ambush五個施加點)。
+        else if (k === "ctrlImmuneChance") {
+          u.ctrlImmuneChance = { prob: e.prob ?? 0, scale: e.scale || null, scaleDiv: e.scaleDiv };
+          if (TRACE) lg(`　▸ ${u.nm} 獲得下次受控免疫的待觸發判定〔${Math.round((e.prob ?? 0) * 100)}%〕`);
+        }
+        // 批61新原語: k==="autoUndispel" —— 功不唐捐「自身施加的負面狀態有35%→70%機率(受智力
+        // 影響)不可被驅散」, 設定u.autoUndispelChance(who:"self"時u即caster), 消費見
+        // rollAutoUndispel()(現僅接線k==="dot"施加點, 見dotEntry構築處, 範圍/技術理由詳見該
+        // 函式docstring)。
+        else if (k === "autoUndispel") {
+          u.autoUndispelChance = { prob: e.prob ?? 0, scale: e.scale || null, scaleDiv: e.scaleDiv };
+          if (TRACE) lg(`　▸ ${u.nm} 自身施加的負面狀態獲得機率不可驅散〔${Math.round((e.prob ?? 0) * 100)}%〕`);
+        }
+        // 批61新原語: k==="teamDamageSplit" —— 義心昭烈「我軍全體受到傷害時分攤25%→50%傷害」,
+        // 廣播套用在dests(who:"ally"預設全體存活我軍)身上, 消費見hit()內applyTeamSplit()。
+        // ratio用caster(施放者)自身屬性縮放(若e.scale), 非個別受益目標u的屬性。
+        else if (k === "teamDamageSplit") {
+          const ratio = e.scale ? Math.max(0, Math.min(1, (e.val ?? 0) * scaleOf(caster, e.scale, e.scaleDiv))) : (e.val ?? 0);
+          u.teamSplitRatio = ratio;
+          u.teamSplitDur = Math.max(u.teamSplitDur || 0, e.dur ?? 1);
+          if (TRACE) lg(`　▸ ${u.nm} 加入我軍分攤傷害〔${Math.round(ratio * 100)}%〕`);
+        }
         // 批42: e.stackKey(truthy旗標) —— stat 效果的「每次觸發對目標疊加1層」模式, 取代既有
         // add/mult 二選一的「單次套用」語意。原文族: 傲睨王侯「敵軍目標受普攻時觸發1個破綻,
         // 該目標降3%武智統速(受智力影響)可疊加」——每次事件命中對「這一個目標」疊1層, 疊層數
@@ -4280,7 +4491,11 @@
           // 鍵是否覆蓋」的判斷(dots[4], 本批新增第5欄), dots[3](具名狀態本身)欄位值不變,
           // 不影響 targetHas/dmgFromStatus 等既有讀取端。
           const dotKey = dotStatusName || src;
-          const dotEntry = [damage(caster, u, dotCoef, e.kind || t.kind || "intel", undefined, undefined, undefined, undefined, !!e.pierce, dotStatusName), e.dur, !!e.undispellable, dotStatusName, dotKey];
+          // 批61: 功不唐捐「自身施加的負面狀態有X%機率不可被驅散」——caster持有autoUndispelChance
+          // 時, 每次施加dot皆獨立擲骰(見rollAutoUndispel()), 命中則OR進本次dot的undispellable
+          // 旗標(||e.undispellable, 資料撰寫時的靜態旗標優先/並存, 兩者皆可使其undispellable)。
+          const dotUD = !!e.undispellable || rollAutoUndispel(caster);
+          const dotEntry = [damage(caster, u, dotCoef, e.kind || t.kind || "intel", undefined, undefined, undefined, undefined, !!e.pierce, dotStatusName), e.dur, dotUD, dotStatusName, dotKey];
           const dotIdx = u.dots.findIndex(dd => dd.length > 4 && dd[4] === dotKey);
           if (dotIdx >= 0) u.dots[dotIdx] = dotEntry; else u.dots.push(dotEntry);
           // 遊戲式戰報批: DoT施加瞬間過去無TRACE(見上方dotSettle()逐回合掉血的對應補充), 用
@@ -5585,7 +5800,8 @@
     hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
     resolveDur, selfAllyRankOk, doNormalAttack,
     fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf, rateScaleOf,
-    rollShieldCtrlImmune, resolvePendingShieldStrike };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對
+    rollShieldCtrlImmune, resolvePendingShieldStrike,
+    rollNextCtrlImmune, rollCtrlImmuneGate, rollAutoUndispel, applyTeamSplit, dealtHealFor, setFightCtxForTest };  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);
