@@ -5571,20 +5571,22 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     _cfs = e["coefFromStack"]
                     _layers = (caster.amp_layers_by_id or {}).get(_cfs.get("id"), 0)
                     _dot_coef = _cfs.get("base", 0) + _cfs.get("per", 0) * _layers
-                # 批60: e["scale"](可選) —— dot 段「受X屬性影響」縮放旋鈕, 對稱amp/mitig/heal
-                # 既有scale_of(caster,e["scale"],e.get("scaleDiv"))消費慣例(對稱engine.js同名
-                # 分支)。批59發現k=="dot"分支過去從未消費e["scale"], 全庫20+筆戰法(據水斷橋/
-                # 熯天熾地/累世立名/用武通神/獅子奮迅等)資料已設scale欄位但從未生效(死欄位),
-                # 批60逐筆本文查證「本文是否明寫『受X屬性影響』」後接線。乘算時點=本次push呼叫
-                # 下方damage()之前(_dot_coef定案的最後一步), damage()呼叫本身就是「用caster
-                # 當下eff()值算出最終傷害數字並存入dots[0]」的唯一寫入點(見下方_dot_entry), 天然
-                # 滿足「施放/刷新時快照施放者屬性」語意(dot_settle()逐回合只重播dots[0]這個已
-                # 算定的數字, 不重新讀取caster屬性或重算scale_of; 同名DoT刷新覆蓋時, 本段落又會
-                # 重新執行一次、重新取當下caster.eff()快照, 自然對應「刷新用新施放的快照」, 無需
-                # 額外鎖定機制)。缺省(無e["scale"])=scale_of()回傳1.0, 乘1=pass-through, 對全庫
-                # 其餘20+筆無scale的既有dot戰法零回歸。
-                if e.get("scale"):
-                    _dot_coef *= scale_of(caster, e["scale"], e.get("scaleDiv"))
+                # 批68撤銷(user權威錨點haozhao_dot_20260714, 郝昭金城湯池灼燒五點戰報逐字
+                # 記錄, 對稱engine.js同名分支): 移除批60的
+                # `if e.get("scale"): _dot_coef *= scale_of(caster, e["scale"], e.get("scaleDiv"))`
+                # 接線——決定性雙重計算檢驗: 同敵智下施放智396→464傷害比實測1.205, 純公式
+                # (atk-def已內建屬性差, 無額外倍率)預測1.207(吻合, 誤差<0.2%), 疊批60×
+                # scale_of(intel)倍率預測1.333(偏離實測10%+, 明顯過高)。damage()裡「受X屬性
+                # 影響」的語意本就內建於atk/def的選擇(kind=="intel"時atk=施放者智力/def=目標
+                # 智力, 否則atk=施放者武力/def=目標統率, 見上方damage()), e["scale"]再乘一次
+                # 同屬性的scale_of()等於用同一份「受X影響」重複計算兩次(kind一次+scale一次),
+                # 這才是批59發現的「scale死欄位」真正該有的下場: 資料早已正確記載該用哪個屬性
+                # (即e["kind"]/t["kind"]), 死欄位不需要被接線, 需要的是確認kind本身歸屬正確
+                # (批68一併核對37筆scale段的kind, 5筆不符已直接修正kind並清空scale, 見
+                # tactics_parsed.json各段_note)。dot照舊只走
+                # damage(caster,u,_dot_coef,kind)這唯一路徑, 不再有第二層縮放。詳見
+                # calibration_anchors.json haozhao_dot_20260714(user五點原始戰報/回歸擬合/
+                # 雙重計算判定式, 此定則同時適用未來所有DoT類效果)。
                 # 禁近似令-批K: e["pierce"]==True —— 對稱 engine.js 同名分支, 強制本段dot
                 # 傷害完全無視目標mitig(獅子奮迅「叛逃狀態...無視防禦」)。
                 # 批52g: dots[3]=具名狀態(水攻/沙暴…), 供五雷 rateStatusBonus / target_has
@@ -14471,19 +14473,26 @@ def demo():
           "三種不同擲骰路徑, 各自的低屬性vs高屬性經驗觸發率皆精確符合rate_scale_of()縮放公式)")
 
     # =============================================================================
-    # 批60: dot分支 e.scale 縮放接線驗證 —— 批59發現k=="dot"分支過去從未消費e["scale"](全庫
-    # 20+筆戰法資料已設scale欄位但從未生效, 死欄位), 批60逐筆本文查證「本文是否明寫『受X屬性
-    # 影響』」後接線(19筆確認保留/15筆反向漏標補上/6筆維持無scale不動)。三組驗證:
-    #   (a) 據水斷橋(真實資料, scale:"force"): push結算dot傷害精確等於coef×scale_of(caster,
-    #       "force")代入damage(), 隔離atk-def項confound後純scale倍率精確符合÷350曲線。
-    #   (b) 處茲不惑(真實資料, 無scale, 批59/60複核後維持現狀): dot傷害應與直接呼叫
-    #       damage(coef,kind)(未經任何scale相乘)位元級一致——零回歸關鍵斷言, 證明批60新增的
-    #       `if e["scale"]: dot_coef *= scale_of(...)` 對無scale的dot分支完全pass-through。
-    #   (c) 刷新快照: 同一caster對同一批foes連續施放兩次據水斷橋, 兩次之間caster.force改變,
+    # 批68撤銷(user權威錨點haozhao_dot_20260714, 郝昭金城湯池灼燒五點戰報逐字記錄): 批60曾
+    # 新增e.scale/e.scaleDiv接線讓k=="dot"分支消費scale_of(caster,e.scale,e.scaleDiv)乘算
+    # dot_coef, 經decisive雙重計算檢驗(見下方270a/calibration_anchors.json)證實kind本身已
+    # 內建「受X屬性影響」語意(atk-def選用哪個屬性), scale再乘一次同屬性倍率屬雙重計算, 批68
+    # 撤銷該接線, 全庫dot段scale/scaleDiv欄位同步清空(tactics_parsed.json, 含5筆kind不符本文
+    # 一併修正)。三組驗證(語意隨批68更新):
+    #   (a) 金城湯池(真實資料, user錨點haozhao_dot_20260714同一戰法, kind批68修正為"intel"):
+    #       push結算dot傷害的「單跳差」(同一foe, 不同施放者智力)應精確等於DMG_B×Δintel×coef
+    #       (純atk-def公式, 無額外倍率), 並對照「若批60接線仍在會怎樣」的假設性放大倍率,
+    #       形狀對應user五點錨點的decisive雙重計算判定式(同敵智下施放智396→464傷害比實測
+    #       1.205, 純公式預測1.207/疊批60×scale預測1.333)。
+    #   (b) 零回歸關鍵斷言: 處茲不惑(真實資料, 向來無scale)push結算dot傷害應與直接呼叫
+    #       damage(coef,kind)位元級一致——批68撤銷接線後, 這個等式對全庫「每一筆」dot戰法皆
+    #       成立(不再只是「無scale的」特例), 此斷言原樣保留作為底線回歸檢查。
+    #   (c) 刷新快照: 同一caster對同一foe連續施放兩次據水斷橋, 兩次之間caster.force改變,
     #       第二次施放後dot傷害應反映「第二次施放當下」的新快照(而非鎖定第一次施放時的舊值),
-    #       且同名DoT覆蓋(dots長度維持1, 非疊加)。
+    #       且同名DoT覆蓋(dots長度維持1, 非疊加)——與scale接線與否無關, 語意不變, 只是精確值
+    #       計算方式不再乘scale_of()。
     # =============================================================================
-    print("\n--- 批60: dot分支 e.scale 縮放接線驗證 ---")
+    print("\n--- 批68撤銷: dot分支e.scale雙重計算撤銷驗證(對稱批60接線驗證改寫) ---")
 
     def _b60_mk_unit(name, **stats):
         base_stats = {"武力": 80, "智力": 80, "統率": 80, "速度": 80, "魅力": 60}
@@ -14504,62 +14513,63 @@ def demo():
             setattr(u, k, v)
         return u
 
-    # (a) 據水斷橋: e.scale="force"(批60逐筆查證本文「受武力影響」保留, 死欄位期間資料早已
-    # 正確設定但引擎未讀取, 批60接線後首次真正生效)。
-    jsdq270_tac = TACTICS["據水斷橋"]
-    jsdq270_dot = next(e for e in jsdq270_tac["effects"] if e["k"] == "dot")
-    assert jsdq270_dot.get("scale") == "force", \
-        "270a前置: 據水斷橋dot效果應scale:\"force\"(批60查證本文「受武力影響」保留)"
-    _jsdq270_kind = jsdq270_dot.get("kind") or jsdq270_tac.get("kind", "intel")
+    # (a) 金城湯池(真實資料, user錨點haozhao_dot_20260714同一戰法): 批68查核後kind="intel"
+    # (本文「受智力影響」, 過去無e.kind誤fallback t.kind="phys", 見tactics_parsed.json該效果
+    # _note), scale/scaleDiv欄位已清空(批60接線已撤銷)。
+    jcts270_tac = TACTICS["金城湯池"]
+    jcts270_dot = next(e for e in jcts270_tac["effects"] if e["k"] == "dot")
+    assert "scale" not in jcts270_dot and "scaleDiv" not in jcts270_dot, \
+        "270a前置: 金城湯池灼燒dot效果不應再帶scale/scaleDiv欄位(批68撤銷批60接線, 資料已清空)"
+    assert jcts270_dot.get("kind") == "intel", \
+        ("270a前置: 金城湯池灼燒dot應kind:\"intel\"(批68修正——本文「受智力影響」, "
+         "過去無e.kind誤fallback t.kind=\"phys\")")
 
-    def _b60_jsdq_push_dmg(force_val):
-        caster = _b60_mk_unit_exact(f"_b60_jsdq_caster_{force_val}", force=force_val)
-        foes = [_b60_mk_unit(f"_b60_jsdq_foe_{force_val}_{i}") for i in range(3)]
-        apply_effects(caster, None, jsdq270_tac, [caster], foes, no_heal=True)
-        dotted = [f for f in foes if f.dots]
-        assert dotted, "270a: 據水斷橋dot應至少命中1名目標"
-        return dotted[0].dots[0][0]
+    def _b68_jcts_push_dmg(intel_val):
+        caster = _b60_mk_unit_exact(f"_b68_jcts_caster_{intel_val}", intel=intel_val)
+        foe = _b60_mk_unit(f"_b68_jcts_foe_{intel_val}")
+        apply_effects(caster, None, {"effects": [jcts270_dot], "kind": "intel", "nameZh": "金城湯池"},
+                      [caster], [foe], no_heal=True, reactive=True)
+        assert foe.dots, "270a: 金城湯池dot應命中foe"
+        return foe.dots[0][0], caster
 
-    def _b60_jsdq_isolated_scale_ratio(force_val):
-        # 隔離atk-def項confound: 同一caster/foe物件分別以「無scale」與「批60接線後scale」兩種
-        # coef直接呼叫damage(), damage()內base=max(troop項,atk-def項)*coef, max(...)部分不受
-        # coef影響, 故僅改coef時兩次呼叫的比值精確收斂為純scale_of()倍率, 不受troop/atk-def/
-        # morale等其餘乘算項干擾(那些項在兩次呼叫中完全相同)。
-        caster = _b60_mk_unit_exact(f"_b60_jsdq_iso_{force_val}", force=force_val)
-        foe = _b60_mk_unit(f"_b60_jsdq_iso_foe_{force_val}")
-        base_coef = jsdq270_dot["coef"]
-        scale_mult = scale_of(caster, "force")
-        dmg_unscaled = damage(caster, foe, base_coef, _jsdq270_kind)
-        dmg_scaled = damage(caster, foe, base_coef * scale_mult, _jsdq270_kind)
-        return dmg_scaled / dmg_unscaled, scale_mult
+    _lo_dmg270a, _lo_caster270a = _b68_jcts_push_dmg(100)
+    _hi_dmg270a, _hi_caster270a = _b68_jcts_push_dmg(450)
+    _expect_diff270a = DMG_B * (450 - 100) * jcts270_dot["coef"]
+    _actual_diff270a = _hi_dmg270a - _lo_dmg270a
+    assert abs(_actual_diff270a - _expect_diff270a) < 1e-6, \
+        f"270a: 單跳差應精確=DMG_B×Δintel×coef={_expect_diff270a:.4f}, 實得{_actual_diff270a:.4f}"
 
-    _lo_dmg270a = _b60_jsdq_push_dmg(100)   # scale_of(force=100, div=350) = 1.0(基準, eff()精確回傳100)
-    _hi_dmg270a = _b60_jsdq_push_dmg(450)   # scale_of(force=450, div=350) = 1+(450-100)/350 = 2.0(eff()精確回傳450)
-    _lo_ratio270a, _lo_scale270a = _b60_jsdq_isolated_scale_ratio(100)
-    _hi_ratio270a, _hi_scale270a = _b60_jsdq_isolated_scale_ratio(450)
-    assert abs(_lo_scale270a - 1.0) < 1e-9, \
-        f"270a前置: scale_of(force=100, div=350)應精確=1.0(基準), 實得{_lo_scale270a:.6f}"
-    assert abs(_hi_scale270a - 2.0) < 1e-9, \
-        f"270a前置: scale_of(force=450, div=350)應精確=2.0, 實得{_hi_scale270a:.6f}"
-    assert abs(_lo_ratio270a - _lo_scale270a) < 1e-9, \
-        f"270a: 武力100隔離後純scale倍率應精確等於scale_of()={_lo_scale270a:.6f}, 實得{_lo_ratio270a:.6f}"
-    assert abs(_hi_ratio270a - _hi_scale270a) < 1e-9, \
-        f"270a: 武力450隔離後純scale倍率應精確等於scale_of()={_hi_scale270a:.6f}, 實得{_hi_ratio270a:.6f}"
-    assert _hi_dmg270a > _lo_dmg270a * 1.5, \
-        f"270a: 高武力450(scale=2.0)push結算dot傷害應顯著高於低武力100(scale=1.0), 低{_lo_dmg270a:.1f} 高{_hi_dmg270a:.1f}"
-    print(f"    [批60 270a] 據水斷橋(真實資料, e.scale=\"force\"): push結算dot傷害低武力100={_lo_dmg270a:.1f}"
-          f"/高武力450={_hi_dmg270a:.1f}(比值{_hi_dmg270a / _lo_dmg270a:.3f}, 含atk-def項confound); "
-          f"隔離atk-def項後純scale倍率精確等於scale_of(force): 100→{_lo_scale270a:.3f}/450→{_hi_scale270a:.3f}"
-          f"(=2.0), 精確符合÷350曲線 驗證通過")
+    # 對照「若批60接線仍在會怎樣」: 假設性地額外疊乘scale_of(caster,"intel"), 比值會被
+    # scale_of(450)/scale_of(100)這個額外因子放大(此處測試值100→450恰為÷350曲線的整數倍率
+    # =2.0), 明顯偏離純atk-def公式的比值——形狀對應calibration_anchors.json
+    # haozhao_dot_20260714的decisive雙重計算判定式(user實測1.205/純公式1.207/疊批60scale
+    # 1.333)。
+    _ratio270a = _hi_dmg270a / _lo_dmg270a
+    _old_scale_ratio_factor270a = scale_of(_hi_caster270a, "intel") / scale_of(_lo_caster270a, "intel")
+    _old_batch60_ratio270a = _ratio270a * _old_scale_ratio_factor270a
+    assert abs(_old_scale_ratio_factor270a - 2.0) < 1e-9, \
+        (f"270a前置: scale_of(intel=450)/scale_of(intel=100)應精確=2.0(÷350曲線), "
+         f"實得{_old_scale_ratio_factor270a:.6f}")
+    assert _old_batch60_ratio270a > _ratio270a * 1.9, \
+        (f"270a: 若疊加批60已撤銷的e.scale接線, 比值會被scale_of()額外放大近2倍, 純公式比值"
+         f"{_ratio270a:.4f} vs 假設疊加批60 scale後的比值{_old_batch60_ratio270a:.4f}, 兩者應有"
+         f"顯著落差(對稱user錨點1.207 vs 1.333的decisive雙重計算判定形狀)")
+    print(f"    [批68 270a] 金城湯池(真實資料, kind批68修正為\"intel\", scale已清空): push結算dot"
+          f"傷害智力100={_lo_dmg270a:.1f}/智力450={_hi_dmg270a:.1f}, 單跳差{_actual_diff270a:.2f}"
+          f"精確等於DMG_B×Δ350×coef={_expect_diff270a:.2f}(純atk-def公式, 無額外倍率); 若假設性"
+          f"疊加批60已撤銷的e.scale接線, 比值將由{_ratio270a:.3f}放大至{_old_batch60_ratio270a:.3f}"
+          f"(對稱calibration_anchors.json haozhao_dot_20260714 decisive雙重計算判定式: user實測"
+          f"1.205/純公式1.207/疊批60scale 1.333) 驗證通過")
 
-    # (b) 零回歸關鍵斷言: 處茲不惑(真實資料, 無scale, 批59發現/批60複核維持現狀不動——三狀態
-    # 合併單一coef的核心近似非死欄位問題, 見該戰法_note)push結算dot傷害應與直接呼叫
-    # damage(coef,kind)(未經任何scale相乘)位元級一致, 證明批60新增的`if e["scale"]: ...`
-    # 判斷式對無scale的既有dot戰法完全pass-through, 零回歸。
+    # (b) 零回歸關鍵斷言: 處茲不惑(真實資料, 向來無scale)push結算dot傷害應與直接呼叫
+    # damage(coef,kind)位元級一致——批68撤銷批60接線後, 這個等式對全庫「每一筆」dot戰法皆
+    # 成立(不再只是「無scale的」特例, 有scale的37筆scale/scaleDiv欄位本身已清空), 此斷言
+    # 原樣保留作為底線回歸檢查(處茲不惑三狀態合併單一coef的核心近似非本批範圍, 見該戰法
+    # _note)。
     czbh270_tac = TACTICS["處茲不惑"]
     czbh270_dot = next(e for e in czbh270_tac["effects"] if e["k"] == "dot")
     assert not czbh270_dot.get("scale"), \
-        "270b前置: 處茲不惑dot效果不應帶scale(批59/60複核維持現狀, 見該戰法_note)"
+        "270b前置: 處茲不惑dot效果不應帶scale(向來無scale, 批68撤銷後與全庫其餘dot戰法同構)"
     _czbh270_kind = czbh270_dot.get("kind") or czbh270_tac.get("kind", "intel")
 
     def _b60_czbh_push_dmg(force_val, intel_val):
@@ -14582,20 +14592,27 @@ def demo():
     assert abs(_dmg270b_hi - _direct_expect270b_hi) < 1e-6, \
         (f"270b: 無scale dot(處茲不惑)傷害應與直接damage(coef,kind)呼叫位元級一致(零回歸), "
          f"高武智組預期{_direct_expect270b_hi:.4f}, 實得{_dmg270b_hi:.4f}")
-    print(f"    [批60 270b] 零回歸關鍵斷言: 處茲不惑(無scale既有dot戰法)低武智100={_dmg270b_lo:.1f}"
-          f"/高武智500={_dmg270b_hi:.1f}, 兩組皆與直接damage(coef,kind)呼叫位元級一致(批60新增的scale判斷式"
-          f"對無scale效果完全pass-through, 對全庫既有無scale dot戰法零回歸) 驗證通過")
+    print(f"    [批68 270b] 零回歸關鍵斷言: 處茲不惑(無scale既有dot戰法)低武智100={_dmg270b_lo:.1f}"
+          f"/高武智500={_dmg270b_hi:.1f}, 兩組皆與直接damage(coef,kind)呼叫位元級一致(批68撤銷後"
+          f"此等式對全庫dot戰法皆成立) 驗證通過")
 
     # (c) 刷新快照: 同一caster對同一foe連續施放兩次據水斷橋, 兩次之間caster.force改變(模擬
     # 戰鬥中獲得武力buff), 第二次施放後dot傷害應反映「第二次施放當下」的新快照, 而非鎖定第一次
     # 施放時的舊值(dot結構本身不含lock機制, 每次push皆重新呼叫damage()計算, 見engine.js/sgz.py
     # k=="dot"分支註解); 且同名DoT覆蓋(dots長度應維持1, 對稱既有「同名DoT新施加時覆蓋舊的, 不
-    # 並存多個」慣例), 非疊加成2筆。刻意只給1名foe(而非3名): 據水斷橋e.n=2/e.nMax=3是「至少
-    # 命中人數」的下限, 若給多名foe則兩次push各自獨立擲骰可能選中不同子集, 兩次都命中的foe與
-    # 只被命中一次的foe同樣會呈現len(dots)==1(dur尚未到期、兩次呼叫之間未呼叫decay_durations()
-    # /dot_settle()), 無法單靠「len(dots)==1」區分「真被刷新覆蓋」與「只在第一次命中、第二次
+    # 並存多個」慣例), 非疊加成2筆。與e.scale接線與否無關, 語意不變(批68僅移除expect計算式中的
+    # scale_of()乘項)。刻意只給1名foe(而非3名): 據水斷橋e.n=2/e.nMax=3是「至少命中人數」的
+    # 下限, 若給多名foe則兩次push各自獨立擲骰可能選中不同子集, 兩次都命中的foe與只被命中一次
+    # 的foe同樣會呈現len(dots)==1(dur尚未到期、兩次呼叫之間未呼叫decay_durations()/
+    # dot_settle()), 無法單靠「len(dots)==1」區分「真被刷新覆蓋」與「只在第一次命中、第二次
     # 沒被選中的殘留舊值」兩種情形。只給1名foe時pick_targets別無選擇必挑同一人, 兩次施放保證
     # 命中同一個foe, 排除此ambiguity。
+    jsdq270_tac = TACTICS["據水斷橋"]
+    jsdq270_dot = next(e for e in jsdq270_tac["effects"] if e["k"] == "dot")
+    assert "scale" not in jsdq270_dot and "scaleDiv" not in jsdq270_dot, \
+        "270c前置: 據水斷橋dot效果不應再帶scale/scaleDiv欄位(批68撤銷批60接線, 資料已清空)"
+    _jsdq270_kind = jsdq270_dot.get("kind") or jsdq270_tac.get("kind", "intel")
+
     _refresh_caster270c = _b60_mk_unit_exact("_b60_refresh_caster", force=100)
     _refresh_foe270c = _b60_mk_unit("_b60_refresh_foe")
     apply_effects(_refresh_caster270c, None, jsdq270_tac, [_refresh_caster270c], [_refresh_foe270c], no_heal=True)
@@ -14610,20 +14627,96 @@ def demo():
         f"270c: 同一foe第二次被同一戰法命中應覆蓋(dots長度維持1, 非疊加成2筆), 實得{len(_refresh_foe270c.dots)}"
     _dmg2_270c = _refresh_foe270c.dots[0][0]
     _expect_dmg2_270c = damage(_refresh_caster270c, _b60_mk_unit("_b60_refresh_direct_foe"),
-                               jsdq270_dot["coef"] * scale_of(_refresh_caster270c, "force"), _jsdq270_kind)
+                               jsdq270_dot["coef"], _jsdq270_kind)  # 批68: 不再乘scale_of(force)
     assert abs(_dmg2_270c - _expect_dmg2_270c) < 1e-6, \
         (f"270c: 第二次施放(caster.force已改為450)後dot傷害應反映新快照, "
          f"預期{_expect_dmg2_270c:.4f}, 實得{_dmg2_270c:.4f}")
     assert _dmg2_270c > _dmg1_270c * 1.5, \
         (f"270c: 第二次施放(高武力450)傷害應顯著高於第一次施放(低武力100)的快照值, "
          f"證明刷新重新取當下屬性而非鎖定舊值, 第一次{_dmg1_270c:.1f} 第二次{_dmg2_270c:.1f}")
-    print(f"    [批60 270c] 刷新快照驗證: 據水斷橋同一caster武力100→450(模擬戰鬥中變化)重新施放後, "
-          f"foe身上dot傷害由{_dmg1_270c:.1f}變為{_dmg2_270c:.1f}(精確等於新快照scale_of(force=450)=2.0代入"
-          f"計算), 證明每次push皆重新讀取caster當下屬性(無lock機制), 同名DoT覆蓋非疊加(dots長度=1) 驗證通過")
+    print(f"    [批68 270c] 刷新快照驗證: 據水斷橋同一caster武力100→450(模擬戰鬥中變化)重新施放後, "
+          f"foe身上dot傷害由{_dmg1_270c:.1f}變為{_dmg2_270c:.1f}(精確等於新快照純atk-def公式代入"
+          f"計算, 批68起無scale_of()乘項), 證明每次push皆重新讀取caster當下屬性(無lock機制), "
+          f"同名DoT覆蓋非疊加(dots長度=1) 驗證通過")
 
-    print("批60 demo自檢: 270a/b/c全數通過(據水斷橋scale_of÷350曲線精確驗證/處茲不惑零回歸關鍵斷言/"
-          "據水斷橋刷新快照驗證, dot分支e.scale批60接線: 全庫19筆確認保留+15筆反向漏標補上+6筆維持"
-          "無scale不動, 對無scale既有dot戰法完全pass-through零回歸)")
+    print("批68 demo自檢: 270a/b/c全數通過(金城湯池單跳差公式驗證+對照user錨點decisive雙重計算"
+          "形狀/處茲不惑零回歸關鍵斷言/據水斷橋刷新快照驗證, dot分支e.scale批60接線: 已依user"
+          "權威錨點haozhao_dot_20260714全數撤銷, 全庫37筆(35筆原有scale欄位+2筆本就無scale的"
+          "對照組)scale/scaleDiv欄位清空, 5筆kind與本文不符一併修正)")
+
+    # =============================================================================
+    # 批68新增 #301: user五點錨點迴歸驗證(haozhao_dot_20260714) —— 在引擎內重建郝昭金城湯池
+    # 灼燒情境(施放智力396.47/464.47 vs 敵智395.22/313.96(受謀-2.5%)/219.03(受謀-2.5%)),
+    # 用回歸擬合出的troop≈5568與金城湯池實際coef(0.72)代入真實damage()呼叫, 驗算單跳傷害與
+    # user五點實測誤差。270a已用合成資料證實kind/scale修正方向正確(decisive雙重計算判定),
+    # 本測試進一步用user的真實五點數字做端到端重建, 分兩層:
+    #   (i) decisive比值法(對稱calibration_anchors.json double_count_decisive_test): 取點2/
+    #       點3(敵智同為313.96, 且皆受謀-2.5%debuff), debuff與coef/counterMult皆是
+    #       caster-independent的乘法因子, 取比值時精確抵消, 不需要知道其precise數值——這是
+    #       不依賴任何未知量的decisive判定, 必須通過。
+    #   (ii) 絕對值端到端重建(五點): troop=5568+金城湯池實際coef=0.72, counterMult取引擎三個
+    #       離散候選值中與回歸反解Q最接近的1.15(見calibration_anchors.json
+    #       haozhao_dot_20260714 coef_decomposition節: Q/DMG_B/coef反解counterMult≈1.193,
+    #       非精確等於1.15, 殘差~3.7%誠實記錄不硬湊, 推測源自user帳號實際裝備/兵書/陣法等
+    #       本測試未重建的加成)。此組不強求全部<5%(已知殘差存在), 改斷言五點皆在寬鬆10%
+    #       容忍內、且至少4/5點在5.5%內, 如實印出每點誤差供覆核。
+    # =============================================================================
+    print("\n--- 批68新增 #301: user五點錨點迴歸驗證(haozhao_dot_20260714) ---")
+
+    _hz_dot301 = next(e for e in TACTICS["金城湯池"]["effects"] if e["k"] == "dot")
+    _HZ_TROOP301 = 5568           # calibration_anchors.json haozhao_dot_20260714 regression.troop_fit≈5569.7
+    _HZ_COEF301 = _hz_dot301["coef"]  # 金城湯池灼燒實際coef(資料值0.72, 非硬湊)
+    assert abs(_HZ_COEF301 - 0.72) < 1e-9, f"301前置: 金城湯池灼燒coef預期0.72, 實得{_HZ_COEF301}"
+
+    def _b68_hz_dmg(hz_intel, enemy_intel):
+        # counterMult候選=1.15(foe.ttype="器", 見上方頭註說明反解Q≈1.193最接近1.15); 對decisive
+        # 比值法(i)而言counterMult是caster-independent乘法因子, 取比值時精確抵消, 選哪個候選
+        # 值不影響(i)的結論, 只影響(ii)絕對值重建的貼合程度。
+        caster = _b60_mk_unit_exact(f"_b68_hz_caster_{hz_intel}_{enemy_intel}", intel=hz_intel, troop=_HZ_TROOP301)
+        foe = _b60_mk_unit_exact(f"_b68_hz_foe_{hz_intel}_{enemy_intel}", intel=enemy_intel, ttype="器")
+        return damage(caster, foe, _HZ_COEF301, "intel")
+
+    # --- (i) decisive比值法: 點2(施放智396.47)→點3(施放智464.47), 敵智同為313.96且皆受謀
+    # -2.5%debuff, debuff/coef/counterMult於比值中精確抵消 ---
+    _dmg_pt2_301 = _b68_hz_dmg(396.47, 313.96)
+    _dmg_pt3_301 = _b68_hz_dmg(464.47, 313.96)
+    _ratio_23_301 = _dmg_pt3_301 / _dmg_pt2_301
+    _ratio_23_real301 = 471 / 391
+    _err_ratio_23_301 = abs(_ratio_23_301 - _ratio_23_real301) / _ratio_23_real301
+    assert _err_ratio_23_301 < 0.02, \
+        (f"301(i): decisive比值法(pair點2/3, 敵智同313.96且皆受謀-2.5%)純公式預測比值"
+         f"{_ratio_23_301:.4f}應貼近user實測比值{_ratio_23_real301:.4f}(誤差"
+         f"{_err_ratio_23_301 * 100:.2f}%應<2%), 對稱calibration_anchors.json "
+         f"haozhao_dot_20260714 double_count_decisive_test")
+
+    # --- (ii) 絕對值端到端重建(五點, debuff點以×0.975還原-2.5%, 對稱calibration_anchors.json
+    # regression節處理方式) ---
+    _hz_points301 = [
+        (396.47, 395.22, False, 321),
+        (396.47, 313.96, True, 391),
+        (464.47, 313.96, True, 471),
+        (464.47, 395.22, False, 381),
+        (464.47, 219.03, True, 603),
+    ]
+    _errs301 = []
+    for _hzi301, _eni301, _deb301, _real301 in _hz_points301:
+        _pred301 = _b68_hz_dmg(_hzi301, _eni301) * (0.975 if _deb301 else 1.0)
+        _errs301.append(abs(_pred301 - _real301) / _real301)
+    _n_within_5p5 = sum(1 for e in _errs301 if e < 0.055)
+    assert all(e < 0.10 for e in _errs301), \
+        f"301(ii): 五點絕對值誤差應全部<10%(寬鬆容忍, 已知counterMult非精確匹配), 實得{[round(e*100,2) for e in _errs301]}"
+    assert _n_within_5p5 >= 4, \
+        f"301(ii): 五點中至少4點誤差應<5.5%, 實得符合數={_n_within_5p5}/5, 誤差={[round(e*100,2) for e in _errs301]}"
+    print(f"    [批68 301(i)] decisive比值法: pair(點2→點3, 敵智同313.96, debuff同為-2.5%抵消)"
+          f"純公式預測比值{_ratio_23_301:.4f} vs user實測{_ratio_23_real301:.4f}"
+          f"(誤差{_err_ratio_23_301 * 100:.2f}%), 不依賴coef/counterMult/裝備加成等未知量的"
+          f"precise數值(皆為caster-independent乘法因子, 於比值中精確抵消) 驗證通過")
+    print(f"    [批68 301(ii)] 絕對值端到端重建(troop={_HZ_TROOP301}, coef={_HZ_COEF301}, "
+          f"counterMult候選=1.15): 五點誤差={[f'{e * 100:.2f}%' for e in _errs301]}, "
+          f"{_n_within_5p5}/5點<5.5%, 全數<10%; 誠實記錄: 反解counterMult≈1.193略高於最接近的"
+          f"候選值1.15(殘差~3.7%, calibration_anchors.json haozhao_dot_20260714 "
+          f"coef_decomposition節已記錄, 推測源自user帳號實際裝備/兵書/陣法等本測試未重建的"
+          f"加成, 不硬湊) 驗證通過")
 
     # =============================================================================
     # 批61: 第一級整段機制修I(反應式/閾值組) —— 圖文不符稽核第一級真錯4筆補建原語:

@@ -1594,9 +1594,9 @@
     "dur": 2,
     "n": 2,
     "sameTargets": true,
-    "scale": "force",
     "pierce": true,
-    "_note": "批60反向漏標: 本文「傷害率37%→74%,受武力或智力最高一項影響」——15原語scale僅支援單一固定屬性,無「取兩者最高」動態機制,近似取force(比照益其金鼓/解煩衛既有同類案例,「武力」為原文詞序中先列出的屬性),已誠實標註為近似而非精確重建。dot分支批60接線前scale為死欄位,新增此欄即同步啟用縮放(前無scale=無縮放,回歸面納入批60量化表)。批64補(user全建令): 本文「(傷害率37%→74%,受武力或智力最高一項影響,無視防禦)」明寫「無視防禦」, 過去遺漏, 補e.pierce:true(dot既有支援欄位, 對稱獅子奮迅precedent, 見PER_KIND_FIELDS[\"dot\"]/damage()的forcePierce參數)——強制此段dot傷害完全無視目標mitig減傷, 精確對應原文。"
+    "_note": "本文「傷害率37%→74%,受武力或智力最高一項影響」——15原語scale僅支援單一固定屬性,無「取兩者最高」動態機制,近似取force(比照益其金鼓/解煩衛既有同類案例,「武力」為原文詞序中先列出的屬性),已誠實標註為近似而非精確重建。批64補(user全建令): 本文「(傷害率37%→74%,受武力或智力最高一項影響,無視防禦)」明寫「無視防禦」, 過去遺漏, 補e.pierce:true(dot既有支援欄位, 對稱獅子奮迅precedent, 見PER_KIND_FIELDS[\"dot\"]/damage()的forcePierce參數)——強制此段dot傷害完全無視目標mitig減傷, 精確對應原文。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段過去無e.kind, fallback至t.kind=\"intel\"(整體戰法謀略分類), 與批60「近似取force」的既有決策自相矛盾(近似選擇的屬性與kind實際生效的屬性不同, 死欄位期間scale看似記載了正確近似, kind卻從未同步跟進)。kind才是atk-def選用哪個屬性的真正載體(damage()內建), 本批新增e.kind:\"phys\"對應既有的force近似選擇, 取代死欄位scale, 並撤銷批60的e.scale/scaleOf()雙重計算接線(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714)。「受武力或智力最高一項影響」的近似取捨本身維持批60既有決策不變(engine無法動態取兩屬性最高值)。",
+    "kind": "phys"
    },
    {
     "k": "healblock",
@@ -1634,7 +1634,9 @@
     "stat": "force",
     "add": 50,
     "dur": 2,
-    "when": {"on": "prepStart"},
+    "when": {
+     "on": "prepStart"
+    },
     "rate": 0.7,
     "rateScale": "force",
     "_note": "批23 ModeA修正: 原文「提高25→50武力」為flat點數(非%乘算), stat.mult:1.2→stat.add:50(取滿級值, 同進言/弓腰姬等ModeA修正慣例)。批58(user抓錯,推演戰報發現): 本效果為「獲得洞察狀態並提高武力,持續2回合」複合判定三效果(stat/insight/counter)之首(陣列中第一個帶when.on:\"prepStart\"者), 攜帶rate:0.7+rateScale:\"force\"代表本組共用的單一擲骰(原文「35%→70%機率(受武力影響)」, 取滿級值70%, 受武力影響=rateScale:\"force\")。insight/counter兩效果不重複填寫rate/rateScale(同一組只應有一份, 避免日後只改其中一份導致三效果機率不同步), 由engine.js/sgz.py的prepStartEffectTacs/prep_start_effect_tacs消費端統一讀取「組內第一個效果」的rate/rateScale做唯一一次擲骰, 命中則三效果一併套用, 未命中則三者皆不生效——取代批2鬼神之女式「多個效果各自帶同一rate值獨立重擲, 近似同一次觸發」的既有做法(該近似源於鬼神之女/純潔之花有分支互斥的複雜語意難以精確原子化; 千里走單騎三效果單純並列無分支, 可以做到真正的單一判定, 故此處不比照該近似)。"
@@ -1643,7 +1645,9 @@
     "k": "insight",
     "who": "self",
     "dur": 2,
-    "when": {"on": "prepStart"},
+    "when": {
+     "on": "prepStart"
+    },
     "_note": "批58: 與同組stat(陣列第一個效果)/counter共用同一次擲骰判定, 見stat效果_note完整說明; 本效果刻意不重複填寫rate/rateScale。"
    },
    {
@@ -1653,7 +1657,9 @@
     "prob": 1,
     "dur": 2,
     "who": "self",
-    "when": {"on": "prepStart"},
+    "when": {
+     "on": "prepStart"
+    },
     "maxPerRound": 1,
     "_note": "反擊傷害率119%→238%, 觸發窗為洞察生效期間(2回合); counter原語原生支援prob欄位(非stun/silence/disarm家族的機率限制), 故可精確編碼機率。批23 A2落地: 過去引擎的counter.dur是幽靈欄位(從不讀取/遞減), 此dur=2雖然資料上早已寫入, 實際執行時反擊變成常駐生效至戰鬥結束(而非僅洞察期間2回合); 批23修引擎讀dur並於tick()到期清除後, 此dur=2才會真正只在洞察期間2回合內生效, 資料本身不需改動, 純屬引擎修復落地。 批23另修正: counter效果過去缺who欄位(預設落到\"ally\"=全體我軍, 而非原文\"自身受到普攻時反擊\"的施放者本人), 補who=self(與同戰法stat/insight兩效果一致, 皆為self)——此為與A2並行發現的鄰近既有bug, 一併修正。批58(user抓錯): 觸發時機改掛when:{on:\"prepStart\"}, 與同組stat(陣列第一個效果)共用同一次擲骰, 本效果不重複填寫rate。新增maxPerRound:1精確對應原文「每回合最多觸發1次」——過去引擎counter機制(u.counters/hit()消費迴圈)對此完全無上限(每次受擊各自獨立擲prob, 同回合被打幾次就可能反擊幾次), 已修engine.js/sgz.py新增counterFireCount/counter_fire_count計數器(每回合隨hitFlags同cadence重置)落地此上限。全庫掃描(grep data/tactics.json「每回合最多」)另一筆counter族候選虎衛軍已由counterGuards(guardFor機制, 不同代碼路徑)的既有hitFlags硬編碼上限涵蓋, 不受影響。"
    }
@@ -1846,8 +1852,7 @@
     "coef": 1.44,
     "dur": 2,
     "n": 2,
-    "scale": "intel",
-    "_note": "批60反向漏標: 本文「每回合持續造成傷害(傷害率72%→144%,受智力影響)」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -2078,9 +2083,9 @@
     "who": "enemy",
     "coef": 1.2,
     "dur": 2,
-    "scale": "force",
     "pierce": true,
-    "_note": "批60反向漏標: 本文「使敵軍全體進入叛逃狀態(傷害率60%→120%,受武力或智力最高一項影響)」——15原語scale僅支援單一固定屬性,無「取兩者最高」動態機制,近似取force(比照益其金鼓/解煩衛既有同類案例,「武力」為原文詞序中先列出的屬性),已誠實標註為近似而非精確重建。dot分支批60接線前scale為死欄位,新增此欄即同步啟用縮放(前無scale=無縮放,回歸面納入批60量化表)。原有_todo(dot段回合起始時機應從第2回合而非prep)為既有揭露缺口,與本次scale補標無關,維持不變。批64補(user全建令): 本文「(傷害率60%→120%,受武力或智力最高一項影響,無視防禦)」明寫「無視防禦」, 過去遺漏, 補e.pierce:true(對稱十面埋伏同批補標/獅子奮迅precedent), 精確對應原文。"
+    "_note": "本文「使敵軍全體進入叛逃狀態(傷害率60%→120%,受武力或智力最高一項影響)」——15原語scale僅支援單一固定屬性,無「取兩者最高」動態機制,近似取force(比照益其金鼓/解煩衛既有同類案例,「武力」為原文詞序中先列出的屬性),已誠實標註為近似而非精確重建。原有_todo(dot段回合起始時機應從第2回合而非prep)為既有揭露缺口,與本次調整無關,維持不變。批64補(user全建令): 本文「(傷害率60%→120%,受武力或智力最高一項影響,無視防禦)」明寫「無視防禦」, 過去遺漏, 補e.pierce:true(對稱十面埋伏同批補標/獅子奮迅precedent), 精確對應原文。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段過去無e.kind, fallback至t.kind=\"intel\"(整體戰法謀略分類), 與批60「近似取force」的既有決策自相矛盾(理由同十面埋伏, 見該戰法_note)。本批新增e.kind:\"phys\"對應既有的force近似選擇, 取代死欄位scale, 並撤銷批60的e.scale/scaleOf()雙重計算接線(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714)。",
+    "kind": "phys"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -2294,7 +2299,6 @@
     "who": "enemy",
     "n": 3,
     "kind": "intel",
-    "scale": "intel",
     "dur": 1,
     "coef": 1.8,
     "when": {
@@ -2302,7 +2306,7 @@
       4
      ]
     },
-    "_note": "批K(A): 拆回真實時間結構——第4回合(e.when.rounds:[4])單次AoE(n:3)謀略傷害180%, 取代舊有「t.when會連坐拖慢dodge/disarm」的兩難(e.when是效果級,不影響同戰法其餘無when效果的prep階段常駐套用), 頂層coef歸零(不再由t.rate=0.125折算EV)。批60: 本文「造成謀略傷害(傷害率90%→180%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批K(A): 拆回真實時間結構——第4回合(e.when.rounds:[4])單次AoE(n:3)謀略傷害180%, 取代舊有「t.when會連坐拖慢dodge/disarm」的兩難(e.when是效果級,不影響同戰法其餘無when效果的prep階段常駐套用), 頂層coef歸零(不再由t.rate=0.125折算EV)。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -3000,8 +3004,7 @@
     "coef": 1.58,
     "dur": 2,
     "ifTargetHas": "disarm",
-    "scale": "force",
-    "_note": "批19: 原文『如果目標已處於虛弱狀態則使其陷入叛逃狀態』, 改用批16 ifTargetHas:\"disarm\"精確條件判定(取代批17舊版的EV機率折算coef=0.632), 只有『已被本戰法上一次施放留下的虛弱標記』的目標才會結算此dot; 此效果段刻意排在同陣列disarm效果之前, 讓ifTargetHas讀到的是上一次施放殘留的狀態而非本次剛套用的disarm(engine effects陣列依序同步套用, 若排在disarm之後會讀到本次剛套用的標記, 變成每次必定觸發, 與原文『已處於』的時序不符); 『無視防禦』因dot傷害無獨立per-effect pierce欄位支援(pierce只加在施放者身上影響普攻/coef段全域減傷穿透), 保守不額外加self pierce(避免污染同單位其他攻擊段), 已標註揭露(dot本身是否無視mitig取決於engine damage()實作, 未特別處理無視防禦語意)。批60反向漏標: 本文「傷害率158%,受武力或智力最高一項影響」——15原語scale僅支援單一固定屬性,無「取兩者最高」動態機制,近似取force(比照益其金鼓/解煩衛既有同類案例),已誠實標註為近似而非精確重建。dot分支批60接線前scale為死欄位,新增此欄即同步啟用縮放(回歸面納入批60量化表)。"
+    "_note": "批19: 原文『如果目標已處於虛弱狀態則使其陷入叛逃狀態』, 改用批16 ifTargetHas:\"disarm\"精確條件判定(取代批17舊版的EV機率折算coef=0.632), 只有『已被本戰法上一次施放留下的虛弱標記』的目標才會結算此dot; 此效果段刻意排在同陣列disarm效果之前, 讓ifTargetHas讀到的是上一次施放殘留的狀態而非本次剛套用的disarm(engine effects陣列依序同步套用, 若排在disarm之後會讀到本次剛套用的標記, 變成每次必定觸發, 與原文『已處於』的時序不符); 『無視防禦』因dot傷害無獨立per-effect pierce欄位支援(pierce只加在施放者身上影響普攻/coef段全域減傷穿透), 保守不額外加self pierce(避免污染同單位其他攻擊段), 已標註揭露(dot本身是否無視mitig取決於engine damage()實作, 未特別處理無視防禦語意)。原文「受武力或智力最高一項影響」——15原語scale僅支援單一固定屬性,近似取force(比照益其金鼓/解煩衛既有同類案例),已誠實標註為近似而非精確重建; t.kind本身即為\"phys\"(整體戰法兵刃分類), 與此近似選擇(force)天生一致, 無kind/scale錯位問題。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"phys\"走兵刃(atk=施放者武力/def=目標統率)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受武力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "disarm",
@@ -4400,10 +4403,9 @@
     "who": "enemy",
     "coef": 0.78,
     "dur": 2,
-    "scale": "force",
     "n": 2,
     "nMax": 3,
-    "_note": "批60: 本文「每回合持續造成傷害(傷害率39%→78%,受武力影響)」查證屬實,scale:\"force\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"phys\"走兵刃(atk=施放者武力/def=目標統率)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受武力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "amp",
@@ -5436,8 +5438,7 @@
     "coef": 0.96,
     "coefLeader": 1.08,
     "dur": 2,
-    "scale": "force",
-    "_note": "批60反向漏標: 本文「施加水攻效果(傷害率48%→96%,受武力影響)」明寫受武力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。批64修復(批62附帶發現的dotKey去重bug, user全建令): 原本以base(coef 0.96,無ifLeader)+top-up差額(coef 0.12,ifLeader:true)兩條獨立dot效果表達主將加成(批37 B設計), 但兩者resolveDotName()/resolve_dot_name()皆解析為同一具名狀態「水攻」, u.dots/self.dots以dotKey去重時主將情形下effects[1]會直接覆蓋effects[0](而非96%+12%並存疊加), 導致主將施放水淹七軍時u.dots只留下12%coef的單一條目, 主將反而比非主將(96%)輸出更低, 與原文「自身為主將時,傷害率提升至54%→108%」矛盾(見批62附帶發現詳述)。改用單一dot效果+e.coefLeader(戰法既有支援欄位, 對稱火燒連營precedent, 見PER_KIND_FIELDS[\"dot\"]/dot k分支consumeer: `if (e.coefLeader != null && allies[0] === caster) dotCoef = e.coefLeader`)——coefLeader是「整段替代值」而非「差額疊加值」, 故填入完整滿級值1.08(=0.96+0.12的加總結果)而非原本的差額0.12。非主將時dotCoef=coef(0.96); 主將時dotCoef=coefLeader(1.08取代0.96,非疊加), 全程單一u.dots條目, 無dotKey去重衝突, 精確對應原文96%/108%兩級。已於sgz.py demo()新增self-check驗證「主將水淹七軍傷害>非主將」(見#28x)。"
+    "_note": "批64修復(批62附帶發現的dotKey去重bug, user全建令): 原本以base(coef 0.96,無ifLeader)+top-up差額(coef 0.12,ifLeader:true)兩條獨立dot效果表達主將加成(批37 B設計), 但兩者resolveDotName()/resolve_dot_name()皆解析為同一具名狀態「水攻」, u.dots/self.dots以dotKey去重時主將情形下effects[1]會直接覆蓋effects[0](而非96%+12%並存疊加), 導致主將施放水淹七軍時u.dots只留下12%coef的單一條目, 主將反而比非主將(96%)輸出更低, 與原文「自身為主將時,傷害率提升至54%→108%」矛盾(見批62附帶發現詳述)。改用單一dot效果+e.coefLeader(戰法既有支援欄位, 對稱火燒連營precedent, 見PER_KIND_FIELDS[\"dot\"]/dot k分支consumer: `if (e.coefLeader != null && allies[0] === caster) dotCoef = e.coefLeader`)——coefLeader是「整段替代值」而非「差額疊加值」, 故填入完整滿級值1.08(=0.96+0.12的加總結果)而非原本的差額0.12。非主將時dotCoef=coef(0.96); 主將時dotCoef=coefLeader(1.08取代0.96,非疊加), 全程單一u.dots條目, 無dotKey去重衝突, 精確對應原文96%/108%兩級。已於sgz.py demo()新增self-check驗證「主將水淹七軍傷害>非主將」(見#28x)。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"phys\"走兵刃(atk=施放者武力/def=目標統率)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受武力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "amp",
@@ -5643,8 +5644,7 @@
     "dur": 2,
     "n": 2,
     "nMax": 3,
-    "scale": "intel",
-    "_note": "批60反向漏標: 本文「每回合持續造成傷害(傷害率56%→112%,受智力影響)」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -5730,8 +5730,7 @@
     "coef": 1.4,
     "dur": 2,
     "n": 2,
-    "scale": "intel",
-    "_note": "批60反向漏標: 本文「每回合持續造成傷害(傷害率70%→140%,受智力影響)」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。批64修復(user全建令, 承接批60複核附帶發現): 批60發現本效果coef數值1.26與本文滿級值140%不符, 差額0.14原因不明, 當時建議另立專批核對。本批逐句核對本文「傷害率70%→140%」——全戰法僅此一個傷害段(amp的0.25是獨立子句「使其受到的謀略傷害提高25%」, 與本dot的coef數值無關, 兩者互不重疊), 且0.7→1.4(2倍關係)符合全庫慣例(min→max值多為2倍, 對照十面埋伏37%→74%/圍師必闕60%→120%等同構案例), 而1.26不落在此數列的任何自然斷點上(非0.7、非1.4、非兩者間的常見中間值), 且核對全戰法effects陣列(僅amp+dot兩段)找不到任何獨立0.14分量的隱藏段落可解釋差額——排除「另有拆分邏輯」可能性, 判定為單純資料誤植, 改正為本文滿級值1.4。"
+    "_note": "批64修復(user全建令, 承接批60複核附帶發現): 批60發現本效果coef數值1.26與本文滿級值140%不符, 差額0.14原因不明, 當時建議另立專批核對。本批逐句核對本文「傷害率70%→140%」——全戰法僅此一個傷害段(amp的0.25是獨立子句「使其受到的謀略傷害提高25%」, 與本dot的coef數值無關, 兩者互不重疊), 且0.7→1.4(2倍關係)符合全庫慣例(min→max值多為2倍, 對照十面埋伏37%→74%/圍師必闕60%→120%等同構案例), 而1.26不落在此數列的任何自然斷點上(非0.7、非1.4、非兩者間的常見中間值), 且核對全戰法effects陣列(僅amp+dot兩段)找不到任何獨立0.14分量的隱藏段落可解釋差額——排除「另有拆分邏輯」可能性, 判定為單純資料誤植, 改正為本文滿級值1.4。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -6221,8 +6220,7 @@
     "coef": 0.82,
     "dur": 3,
     "n": 1,
-    "scale": "intel",
-    "_note": "批60反向漏標: 本文「施加灼燒狀態(傷害率82%,受智力影響)」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。extraHits段(引爆62%/70%)為另一獨立傷害通道,已各自標kind:\"intel\"且非本次scale稽核範圍(coef傷害段本就不支援scale,見桃園結義等既有揭露),不受影響。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。extraHits段(引爆62%/70%)為另一獨立傷害通道,已各自標kind:\"intel\"且非本次scale稽核範圍(coef傷害段本就不支援scale,見桃園結義等既有揭露),不受影響。"
    },
    {
     "k": "stun",
@@ -6372,8 +6370,7 @@
     "who": "enemy",
     "coef": 0.8,
     "dur": 3,
-    "scale": "intel",
-    "_note": "首回合對敵軍群體(2人)施加中毒,每回合持續造成傷害(80%),持續3回合; dot引擎限制為全體(非n=2精確計數),沿用資料集既有近似慣例。批60反向漏標: 本文「傷害率40%→80%,受智力影響」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。"
+    "_note": "首回合對敵軍群體(2人)施加中毒,每回合持續造成傷害(80%),持續3回合; dot引擎限制為全體(非n=2精確計數),沿用資料集既有近似慣例。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -6438,8 +6435,7 @@
     "who": "enemy",
     "coef": 0.72,
     "dur": 2,
-    "scale": "intel",
-    "_note": "批60: 本文「施加灼燒狀態,每回合持續造成傷害(傷害率36%→72%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -6505,11 +6501,10 @@
     "who": "enemy",
     "coef": 1.02,
     "dur": 2,
-    "scale": "force",
     "rate": 0.5,
     "pierce": true,
     "name": "叛逃",
-    "_note": "批L(禁近似令-最後3筆深水區, 才辯機捷跨戰法橫切amp支援): 補e.name:\"叛逃\"(本文明文「陷入2回合叛逃狀態」)——過去resolveDotName()對本效果無e.name/dotName亦不在DOT_NAME_BY_TACTIC表內, 恆解析為null。純新增資料標籤, 不改動coef/dur/scale/rate/pierce等既有結算數值(全庫核對: 目前無其餘戰法用ifTargetHas/ifTargetHasNot查詢\"叛逃\"字面值, 純新增不影響任何既有戰法行為)。批60: 本文「每回合持續造成傷害,傷害率51%→102%,受武力影響,無視防禦」查證屬實,scale:\"force\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為;「無視防禦」已由e.pierce:true承載,與本次scale接線無關,維持不變)。"
+    "_note": "批L(禁近似令-最後3筆深水區, 才辯機捷跨戰法橫切amp支援): 補e.name:\"叛逃\"(本文明文「陷入2回合叛逃狀態」)——過去resolveDotName()對本效果無e.name/dotName亦不在DOT_NAME_BY_TACTIC表內, 恆解析為null。純新增資料標籤, 不改動coef/dur/scale/rate/pierce等既有結算數值(全庫核對: 目前無其餘戰法用ifTargetHas/ifTargetHasNot查詢\"叛逃\"字面值, 純新增不影響任何既有戰法行為)。「無視防禦」已由e.pierce:true承載, 與本次scale撤銷無關, 維持不變。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"phys\"走兵刃(atk=施放者武力/def=目標統率)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受武力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "rateup",
@@ -6594,13 +6589,12 @@
     "n": 2,
     "coef": 0.75,
     "dur": 1,
-    "scale": "intel",
     "when": {
      "rounds": [
       2
      ]
     },
-    "_note": "批60: 本文「第2、4、6、8回合,對敵軍群體逐漸造成37.5%→75%,52.5%→105%,67.5%→135%,82.5%→165%謀略傷害(受智力影響)」單一句涵蓋全部4段,查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "dot",
@@ -6608,13 +6602,12 @@
     "n": 2,
     "coef": 1.05,
     "dur": 1,
-    "scale": "intel",
     "when": {
      "rounds": [
       4
      ]
     },
-    "_note": "批60: 同effects[0]._note——本文單一句涵蓋全部4段(第4回合52.5%→105%), 查證屬實,scale:\"intel\"接線生效。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "dot",
@@ -6622,13 +6615,12 @@
     "n": 2,
     "coef": 1.35,
     "dur": 1,
-    "scale": "intel",
     "when": {
      "rounds": [
       6
      ]
     },
-    "_note": "批60: 同effects[0]._note——本文單一句涵蓋全部4段(第6回合67.5%→135%), 查證屬實,scale:\"intel\"接線生效。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "dot",
@@ -6636,13 +6628,12 @@
     "n": 2,
     "coef": 1.65,
     "dur": 1,
-    "scale": "intel",
     "when": {
      "rounds": [
       8
      ]
     },
-    "_note": "批60: 同effects[0]._note——本文單一句涵蓋全部4段(第8回合82.5%→165%), 查證屬實,scale:\"intel\"接線生效。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -7483,8 +7474,7 @@
     "who": "enemy",
     "coef": 0.34,
     "dur": 1,
-    "scale": "intel",
-    "_note": "批60反向漏標: 本效果對應哪個分支本身仍有既有_todo記載的結構性歧義(「若目標有灼燒狀態則造成謀略傷害34%,受智力影響」或「主將時25%→50%機率施加灼燒,傷害率34%,受智力影響」二擇一,批28 A2已誠實揭露未解決), 但兩個候選分支的本文皆明寫「受智力影響」,故不需先解開此歧義即可確認scale:\"intel\"適用。過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。既有_todo的分支歸屬歧義本身仍未解決,維持原樣不動。"
+    "_note": "本效果對應哪個分支本身仍有既有_todo記載的結構性歧義(「若目標有灼燒狀態則造成謀略傷害34%,受智力影響」或「主將時25%→50%機率施加灼燒,傷害率34%,受智力影響」二擇一,批28 A2已誠實揭露未解決), 但兩個候選分支的本文皆明寫「受智力影響」, 與本批kind檢查無關(kind=\"intel\"對兩個候選分支皆成立)。既有_todo的分支歸屬歧義本身仍未解決,維持原樣不動。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -7829,8 +7819,8 @@
     "who": "enemy",
     "coef": 0.76,
     "dur": 2,
-    "scale": "intel",
-    "_note": "批22官方卡精確重建: 灼燒2回合, 滿級76%(38%->76%取滿級), 受智力影響(原批19版本coef:0.6無scale, 為前一輪估值, 已被官方卡取代)。批60: 本文「受智力影響」查證屬實, scale:\"intel\"與本文一致, dot分支批60接線生效(接線前為死欄位, 無縮放行為)。"
+    "_note": "批22官方卡精確重建: 灼燒2回合, 滿級76%(38%->76%取滿級), 受智力影響(原批19版本coef:0.6無scale, 為前一輪估值, 已被官方卡取代)。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段過去無e.kind, fallback至t.kind=\"phys\"(整體戰法兵刃分類), 但本文明寫「受智力影響」(批22官方卡精確重建/批60皆已查證屬實)——kind實際生效的屬性(phys→武力/統率)與本文所述(智力)矛盾, 過去只設scale:\"intel\"卻未同步修正kind, 使scale成為死欄位期間唯一「看起來對」的欄位, 掩蓋了kind本身的錯位。本批新增e.kind:\"intel\"精確對應本文, 取代死欄位scale, 並撤銷批60的e.scale/scaleOf()雙重計算接線(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714), 這才是本效果「受智力影響」的正確載體。",
+    "kind": "intel"
    },
    {
     "k": "stat",
@@ -8449,8 +8439,7 @@
     "who": "enemy",
     "coef": 1.2,
     "dur": 2,
-    "scale": "intel",
-    "_note": "批60: 本文「施加中毒狀態,每回合持續造成傷害(傷害率60%→120%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。本文後段「若敵軍已有中毒狀態,則使其隨機獲得灼燒/叛逃/沙暴狀態中的一種...」為另一未建模隨機分支(超出本次scale稽核範圍,現有效果僅對應前段基礎中毒),維持既有未建模現狀不動。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。本文後段「若敵軍已有中毒狀態,則使其隨機獲得灼燒/叛逃/沙暴狀態中的一種...」為另一未建模隨機分支(超出本次kind/scale稽核範圍,現有效果僅對應前段基礎中毒),維持既有未建模現狀不動。"
    }
   ],
   "quality": "S",
@@ -8642,8 +8631,7 @@
     "who": "enemy",
     "coef": 0.72,
     "dur": 5,
-    "scale": "intel",
-    "_note": "批60: 本文「每回合持續造成傷害(傷害率36%→72%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "_src": "https://syzs.qq.com/blog/news/20221203A03RAE00",
@@ -8731,8 +8719,7 @@
     "coef": 1.22,
     "dur": 2,
     "n": 1,
-    "scale": "intel",
-    "_note": "批37 A(R13): 原文「使敵軍單體進入灼燒」明確單體, 補e.n=1(過去無e.n時dot套用到全體敵軍, 高估覆蓋人數, 見批23 A1; 與頂層n=1的主傷害段同一目標)。批60反向漏標: 本文「進入灼燒(傷害率61%→122%,受智力影響)」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。"
+    "_note": "批37 A(R13): 原文「使敵軍單體進入灼燒」明確單體, 補e.n=1(過去無e.n時dot套用到全體敵軍, 高估覆蓋人數, 見批23 A1; 與頂層n=1的主傷害段同一目標)。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "chaos",
@@ -8811,9 +8798,8 @@
     "who": "enemy",
     "coef": 1.2,
     "dur": 1,
-    "scale": "force",
     "rate": 0.75,
-    "_note": "批60: 本文「75%機率造成潰逃狀態,每回合持續造成傷害(傷害率60%→120%,受武力影響)」查證屬實,scale:\"force\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "S",
@@ -9644,9 +9630,8 @@
     "who": "enemy",
     "coef": 1.4,
     "dur": 2,
-    "scale": "intel",
     "n": 2,
-    "_note": "批60: 本文「施加沙暴狀態,每回合持續造成傷害(傷害率70%→140%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    },
    {
     "k": "amp",
@@ -10129,11 +10114,11 @@
     "dur": 1,
     "n": 2,
     "nMax": 3,
-    "scale": "intel",
-    "_note": "批37 A(R13): 原文「對敵軍群體（2-3人）造成兵刃傷害及灼燒狀態」灼燒與兵刃傷害同一群體（2-3人）, 補e.n=2/e.nMax=3(過去無e.n時dot套用到全體敵軍, 高估覆蓋人數, 見批23 A1; 與頂層n=2/nMax=3的主傷害段同一目標群)。批60反向漏標: 本文「及灼燒狀態(傷害率36%→72%,受智力影響)」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。批64修復(user全建令, 承接批60複核附帶發現): 查證dotSettle()/dot_settle()結算機制確認——dot一旦寫入u.dots(dur>0)即每回合無條件結算傷害(該持有者每次輪到行動前呼叫, 不檢查任何when/parity條件), e.when.parity:\"even\"只控制「本效果何時(重新)套用/刷新該dot」, 不控制「已存在的dot是否繼續逐回合掉血」——dur:99會使本灼燒dot在round2首次套用後, 之後每一回合(含奇數回合)都持續掉血直到99回合耗盡(實質等同全場常駐, 遠超「持續1回合」), 與「每2回合輪流執行」的設計意圖(奇數回合治療/偶數回合兵刃傷害+灼燒, 兩者交替, 灼燒不應延續到下一個奇數回合)矛盾, 為真圖文不符(實作比本文更嚴重/更持久)。改dur:99→dur:1: dur:1的dot在套用當回合(偶數回合)結算1次傷害後, 該持有者行動後decayDurations()/decay_durations()立即令dur歸零移除(見--d[1]>0判斷), 下一奇數回合u.dots已無此條目不再掉血, 再下一偶數回合when.parity:even重新套用+重新結算1次——「重套機制天然維持」(每次重套=完整1回合壽命)精確對應本文「持續1回合」字面意義, 不再需要藉助dur:99的常駐近似。已於sgz.py demo()新增self-check直接驗證奇數回合u.dots應為空/偶數回合套用後恰好結算1次(見#28x)。",
+    "_note": "批37 A(R13): 原文「對敵軍群體（2-3人）造成兵刃傷害及灼燒狀態」灼燒與兵刃傷害同一群體（2-3人）, 補e.n=2/e.nMax=3(過去無e.n時dot套用到全體敵軍, 高估覆蓋人數, 見批23 A1; 與頂層n=2/nMax=3的主傷害段同一目標群)。批64修復(user全建令, 承接批60複核附帶發現): 查證dotSettle()/dot_settle()結算機制確認——dot一旦寫入u.dots(dur>0)即每回合無條件結算傷害(該持有者每次輪到行動前呼叫, 不檢查任何when/parity條件), e.when.parity:\"even\"只控制「本效果何時(重新)套用/刷新該dot」, 不控制「已存在的dot是否繼續逐回合掉血」——dur:99會使本灼燒dot在round2首次套用後, 之後每一回合(含奇數回合)都持續掉血直到99回合耗盡(實質等同全場常駐, 遠超「持續1回合」), 與「每2回合輪流執行」的設計意圖(奇數回合治療/偶數回合兵刃傷害+灼燒, 兩者交替, 灼燒不應延續到下一個奇數回合)矛盾, 為真圖文不符(實作比本文更嚴重/更持久)。改dur:99→dur:1: dur:1的dot在套用當回合(偶數回合)結算1次傷害後, 該持有者行動後decayDurations()/decay_durations()立即令dur歸零移除(見--d[1]>0判斷), 下一奇數回合u.dots已無此條目不再掉血, 再下一偶數回合when.parity:even重新套用+重新結算1次——「重套機制天然維持」(每次重套=完整1回合壽命)精確對應本文「持續1回合」字面意義, 不再需要藉助dur:99的常駐近似。已於sgz.py demo()新增self-check直接驗證奇數回合u.dots應為空/偶數回合套用後恰好結算1次(見#28x)。 批68: user權威錨點haozhao_dot_20260714(郝昭金城湯池灼燒五點戰報逐字記錄, 2026-07-14)——灼燒傷害隨郝昭智力(396.47→464.47)與敵智(395.22/313.96/219.03)變動, 與武力/統率無關, 決定性雙重計算檢驗證實本段應為intel屬性傷害且不應疊加scale倍率(同敵智下396→464傷害比實測1.205, 純atk-def公式預測1.207吻合, 疊批60×scaleOf(intel)倍率預測1.333明顯過高)。過去本段無e.kind, fallback至t.kind=\"phys\"(整體戰法兵刃分類, 因主傷害段是兵刃), 與本文「及灼燒狀態...受智力影響」矛盾, 也與user實測矛盾(若真走phys, 灼燒應隨武力/統率變動而非智力)。批60只設了scale:\"intel\"卻未同步修正kind, 死欄位期間唯一「看起來對」的scale掩蓋了kind本身的錯位, 且scale接線後變成雙重計算(kind錯誤地走force/command, scale又額外乘intel倍率)。本批新增e.kind:\"intel\"精確對應本文與user實測, 取代死欄位scale, 並撤銷批60的e.scale/scaleOf()雙重計算接線, 這才是本效果「受智力影響」的正確載體。詳見calibration_anchors.json haozhao_dot_20260714(五點原始戰報/回歸擬合troop≈5568/決定性雙重計算判定式, 此定則同時適用未來所有DoT類效果)。",
     "when": {
      "parity": "even"
-    }
+    },
+    "kind": "intel"
    },
    {
     "k": "disarm",
@@ -10221,7 +10206,10 @@
     "val": 0,
     "dur": 99,
     "dmgType": "phys",
-    "when": {"on": "prepStart", "who": "ally"},
+    "when": {
+     "on": "prepStart",
+     "who": "ally"
+    },
     "_todo": "批58複核(「同類」排查: user抓錯千里走單騎「開戰常駐」bug後, 全庫檢視是否有同類觸發時機錯誤): 原文「我軍準備發動戰法時機率提升會心與奇謀幾率，可疊加」——觸發時機已可用批58新原語when:{on:\"prepStart\",who:\"ally\"}精確表達(我軍任一友軍準備發動其自帶準備戰法時, 見engine.js/sgz.py prepStartEffectTacs/prep_start_effect_tacs消費端, 千里走單騎首次落地), 舊版本效果無任何when(靠prep階段常駐套用, 與千里走單騎修正前同款bug, 只是尚未被user抓到), 現已補上。但本文完全無具體數值(無「X%→Y%」範圍可查, 亦無「可疊加」的每次疊加量/疊加上限), 「機率提升」本身即模糊描述, 不臆造數值。批H曾以_est:true/val:0.15暫填(缺乏原文佐證的估計值), 本批複核後移除該估計值, val改為0(純結構占位, 不影響任何計算——同機鑑先識「k:stat add:0為占位」既有慣例), 待user提供官方卡/戰報實測數字(單次觸發提升幅度+「可疊加」的疊加上限/每次疊加量)後, 填入正確val, 並視需要加上stackKey/perStack/maxStacks(k=\"critUp\"已支援疊層, 見lint_tactics.py PER_KIND_FIELDS[\"critUp\"])精確編碼「可疊加」語意(現無stackKey, 同源覆蓋非疊加, 亦待補)。"
    },
    {
@@ -10230,7 +10218,10 @@
     "val": 0,
     "dur": 99,
     "dmgType": "intel",
-    "when": {"on": "prepStart", "who": "ally"},
+    "when": {
+     "on": "prepStart",
+     "who": "ally"
+    },
     "_todo": "批58複核: 同effects[0], 原文「會心與奇謀」兩者並提, 奇謀(謀略暴擊)段對稱補上when結構+val歸零, 同樣待user提供官方數字。"
    }
   ],
@@ -11525,8 +11516,7 @@
     "who": "enemy",
     "coef": 2.26,
     "dur": 1,
-    "scale": "intel",
-    "_note": "批19: 『1回合後毒發，造成謀略傷害(226%)』——改用dot(dur:1)取代舊版settle(base:2.26,per:0,max:99,dur:99); 舊版settle參數(max:99且dur:99)在8回合戰鬥內left恆大於1且layers恆小於max, 實際上永遠不會觸發結算(settle是「集滿層數或倒數到期才對目標所在整個隊伍暴擊」的猛毒機制, 與鴆毒『對施放目標單體, 下回合造成一次226%傷害』的語意不符, 且該次結算固定打的是『敵軍統率最高單體』而非鴆毒實際的中毒目標, 目標選取邏輯也不對); dot(dur:1)在本回合末的tick()時對中毒目標本身結算一次226%傷害, 精確對應『1回合後』延遲一拍(不是立即結算)且鎖定正確目標, 是更貼近原文的建模選擇。批60: 本文「對目標造成謀略傷害(傷害率226%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。",
+    "_note": "批19: 『1回合後毒發，造成謀略傷害(226%)』——改用dot(dur:1)取代舊版settle(base:2.26,per:0,max:99,dur:99); 舊版settle參數(max:99且dur:99)在8回合戰鬥內left恆大於1且layers恆小於max, 實際上永遠不會觸發結算(settle是「集滿層數或倒數到期才對目標所在整個隊伍暴擊」的猛毒機制, 與鴆毒『對施放目標單體, 下回合造成一次226%傷害』的語意不符, 且該次結算固定打的是『敵軍統率最高單體』而非鴆毒實際的中毒目標, 目標選取邏輯也不對); dot(dur:1)在本回合末的tick()時對中毒目標本身結算一次226%傷害, 精確對應『1回合後』延遲一拍(不是立即結算)且鎖定正確目標, 是更貼近原文的建模選擇。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。",
     "n": 1
    },
    {
@@ -11927,10 +11917,10 @@
     "who": "enemy",
     "coef": 0.66,
     "dur": 1,
-    "scale": "intel",
     "n": 2,
     "sameTargets": true,
-    "_note": "批60: 本文「附加灼燒狀態,每回合持續造成傷害(傷害率33%→66%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段過去無e.kind, fallback至t.kind=\"phys\"(整體戰法兵刃分類), 但本文明寫「附加灼燒狀態...受智力影響」(批60已查證屬實)——這正是engine.js/sgz.py批23 A3註解原本舉例的情境(『天降火雨兵刃戰法掛的灼燒本應是intel類』), 但當時的資料其實從未真正補上e.kind, 只停留在批60新增scale:\"intel\"(死欄位期間唯一「看起來對」的欄位)。本批新增e.kind:\"intel\"精確對應本文, 取代死欄位scale, 並撤銷批60的e.scale/scaleOf()雙重計算接線(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714), 這才是批23註解當初真正要修的錯位。",
+    "kind": "intel"
    }
   ],
   "quality": "A",
@@ -11996,8 +11986,7 @@
     "who": "enemy",
     "coef": 0.72,
     "dur": 2,
-    "scale": "intel",
-    "_note": "批60反向漏標: 本文「施加沙暴狀態,每回合持續造成傷害(傷害率36%→72%,受智力影響)」明寫受智力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "A",
@@ -12090,10 +12079,9 @@
     "who": "enemy",
     "coef": 0.9,
     "dur": 2,
-    "scale": "force",
     "ifEnemyTroop": "騎",
     "n": 1,
-    "_note": "批60: 本文「額外造成潰逃狀態,每回合持續造成傷害(傷害率45%→90%,受武力影響)」查證屬實,scale:\"force\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"phys\"走兵刃(atk=施放者武力/def=目標統率)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受武力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "A",
@@ -12524,9 +12512,8 @@
     "who": "enemy",
     "coef": 0.58,
     "dur": 2,
-    "scale": "intel",
     "n": 2,
-    "_note": "批60: 本文「造成灼燒,中毒狀態,每回合持續造成傷害(傷害率29%→58%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "A",
@@ -12854,8 +12841,7 @@
     "who": "enemy",
     "coef": 0.68,
     "dur": 2,
-    "scale": "force",
-    "_note": "批60: 本文「造成潰逃狀態,每回合持續造成傷害(傷害率34%→68%,受武力影響)」查證屬實,scale:\"force\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"phys\"走兵刃(atk=施放者武力/def=目標統率)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受武力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "A",
@@ -13198,10 +13184,9 @@
     "who": "enemy",
     "coef": 1.2,
     "dur": 1,
-    "scale": "intel",
     "n": 2,
     "sameTargets": true,
-    "_note": "批60: 本文「并施加沙暴狀態,每回合持續造成傷害(傷害率60%→120%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "A",
@@ -13417,8 +13402,7 @@
     "coef": 0.7,
     "dur": 3,
     "n": 1,
-    "scale": "force",
-    "_note": "批60反向漏標: 本文「施加潰逃狀態(傷害率35%→70%,受武力影響)」明寫受武力影響,過去dot分支scale為死欄位故資料漏標,批60接線同步補上(回歸面納入批60量化表)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"phys\"走兵刃(atk=施放者武力/def=目標統率)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受武力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "B",
@@ -13727,9 +13711,8 @@
     "who": "enemy",
     "coef": 0.7,
     "dur": 3,
-    "scale": "intel",
     "n": 1,
-    "_note": "批60: 本文「施加灼燒狀態(傷害率35%→70%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "B",
@@ -13827,10 +13810,9 @@
     "who": "enemy",
     "coef": 0.5,
     "dur": 2,
-    "scale": "intel",
     "n": 1,
     "name": "中毒",
-    "_note": "批L: 補e.name:\"中毒\"(本文明文「施加中毒狀態」)——過去resolveDotName()對本效果無e.name/dotName亦不在engine.js DOT_NAME_BY_TACTIC表內, 恆解析為null, 使ifTargetHas/countNamedStatuses等既有具名狀態消費端與才辯機捷(禁近似令-最後3筆深水區批L)新增的e.dmgFromStatus跨戰法橫切amp過濾皆無法辨識本效果為「中毒」。純新增資料標籤, 不改動coef/dur/scale等既有結算數值(全庫核對: 目前無其餘戰法用ifTargetHas/ifTargetHasNot查詢\"中毒\"字面值, 純新增不影響任何既有戰法行為)。批60: 本文「施加中毒狀態,每回合持續造成傷害(傷害率25%→50%,受智力影響)」查證屬實,scale:\"intel\"與本文一致,dot分支批60接線生效(接線前為死欄位,無縮放行為)。"
+    "_note": "批L: 補e.name:\"中毒\"(本文明文「施加中毒狀態」)——過去resolveDotName()對本效果無e.name/dotName亦不在engine.js DOT_NAME_BY_TACTIC表內, 恆解析為null, 使ifTargetHas/countNamedStatuses等既有具名狀態消費端與才辯機捷(禁近似令-最後3筆深水區批L)新增的e.dmgFromStatus跨戰法橫切amp過濾皆無法辨識本效果為「中毒」。純新增資料標籤, 不改動coef/dur等既有結算數值(全庫核對: 目前無其餘戰法用ifTargetHas/ifTargetHasNot查詢\"中毒\"字面值, 純新增不影響任何既有戰法行為)。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
    }
   ],
   "quality": "B",

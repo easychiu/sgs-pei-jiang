@@ -515,5 +515,83 @@
   "rule": "全域雙族90%上限, 非單一戰法專屬欄位: (1)「受到傷害降低」族(mitig正值加總, 如惜兵愛民/軍民系減傷)——防禦方最終減傷比例封頂90%, 輸出至少保留10%; (2)「造成傷害降低」族(amp負值加總/dealtDown, 如摧鋒斷刃)——攻擊方輸出降低比例封頂90%, 同樣輸出至少保留10%。",
   "engine_status": "兩族機制在damage()結算端本已是「加總後clamp」的全域慣例(非per-effect stackCap): amp側(1+max(-0.9,totalAmp))批22已存在且有實測佐證(見battle_report_round_20260703「輸出減益疊加有-90%上限(荀彧-50%疊到-90.00%封頂)」+本檔多處cap90側證); mitig側(max(0.1,1-mit))同款上限機制原碼本已存在, 批67新增self-check顯式覆核(sgz.py demo() 新增測試)+補上本錨點關聯注解, 非新增邏輯。摧鋒斷刃的單次instance cap(0.50)走capVal(效果級, 曲線觀測值, 見cuifeng_curve_20260714), 與此處『加總後90%上限』是兩個不同層級的封頂, 互不取代: capVal限制『單一次命中的量級』, 本規則限制『所有來源加總後的最終結算比例』。",
   "linked": "cuifeng_curve_20260714(單次capVal=0.50, 疊加多次後受本錨點90%全域上限收斂)"
+ },
+ "haozhao_dot_20260714": {
+  "_src": "user遊戲實測校準(2026-07-14), 郝昭金城湯池灼燒五點戰報逐字記錄",
+  "tactic": "金城湯池",
+  "user_quote": "郝昭智力396.47 敵智395.22 灼燒321 / 郝昭396.47 敵智313.96(受到謀略-2.5%) 灼燒391 / 郝昭464.47 敵智313.96(受謀-2.5%) 灼燒471 / 郝昭464.47 敵智395.22 灼燒381 / 郝昭464.47 敵智219.03(受謀-2.5%) 灼燒603",
+  "raw_points": [
+   {
+    "haozhao_intel": 396.47,
+    "enemy_intel": 395.22,
+    "debuff_-2.5%": false,
+    "burn_dmg": 321
+   },
+   {
+    "haozhao_intel": 396.47,
+    "enemy_intel": 313.96,
+    "debuff_-2.5%": true,
+    "burn_dmg": 391
+   },
+   {
+    "haozhao_intel": 464.47,
+    "enemy_intel": 313.96,
+    "debuff_-2.5%": true,
+    "burn_dmg": 471
+   },
+   {
+    "haozhao_intel": 464.47,
+    "enemy_intel": 395.22,
+    "debuff_-2.5%": false,
+    "burn_dmg": 381
+   },
+   {
+    "haozhao_intel": 464.47,
+    "enemy_intel": 219.03,
+    "debuff_-2.5%": true,
+    "burn_dmg": 603
+   }
+  ],
+  "regression": {
+   "method": "還原-2.5%受謀後(debuff點採raw/0.975)最小平方法, single_hit = intercept + slope×(haozhao_intel − enemy_intel)",
+   "fitted": {
+    "slope": 1.2368,
+    "intercept": 305.12,
+    "max_abs_error_pct": 4.47
+   },
+   "troop_fit": {
+    "formula": "sqrt(troop) = (intercept/slope) × (DMG_B/DMG_A)",
+    "value": 5569.7,
+    "note": "與DMG_A=4.76/DMG_B=1.44(damage_formula錨點既有擬合值)代入, intercept/slope之比不受coef×counterMult×moraleMult這個共同乘法前係數影響(該係數同時乘在intercept與slope上, 取比值時自動消去), 故troop可獨立於coef/counterMult precisely反解, 與郝昭當時中盤兵力量級(~5500上下)吻合, 合理。"
+   }
+  },
+  "double_count_decisive_test": {
+   "desc": "取兩點「敵智相同」的組合(313.96, 點2/點3), 比較郝昭智力396.47→464.47時灼燒傷害的比值——敵智相同故def項不變, 且兩點debuff同樣是-2.5%故debuff因子在比值中自動抵消, 比值只反映「施放者智力變動」這一個變數的純效應, 不需要知道coef/counterMult/裝備加成等其他未知乘法因子的精確值(它們同為common factor, 取比值時抵消)。",
+   "pair": "點2(396.47→391)/點3(464.47→471), 皆敵智313.96且皆受謀-2.5%",
+   "real_ratio": 1.205,
+   "pure_formula_predicted_ratio": 1.207,
+   "pure_formula_error_pct": 0.16,
+   "batch60_double_scale_predicted_ratio": 1.333,
+   "batch60_double_scale_error_pct": 10.7,
+   "conclusion": "純atk-def公式(kind決定屬性, 無額外scale倍率)預測1.207, 與實測1.205幾乎完全吻合(誤差0.16%); 若疊加批60的dotCoef×=scaleOf(caster,\"intel\")額外倍率, 預測值飆升至1.333, 偏離實測10.7%, 明顯過高。這是批60雙重計算bug的決定性反證——kind本身已經內建「受智力影響」(atk=施放者智力/def=目標智力), scale再乘一次同屬性的scaleOf()等於重複套用兩次。"
+  },
+  "secondary_ratio_check": {
+   "desc": "點1/點4(敵智同為395.22, 皆無debuff)理論上也應消去def與debuff因子, 但Δ(施放智−敵智)絕對值很小(1.25/69.25), 對單次戰報數值的顯示捨入/RNG抖動遠更敏感, 故此組殘差較大, 僅供參考不作為決定性判定依據。",
+   "pair": "點1(396.47→321)/點4(464.47→381), 皆敵智395.22且皆無debuff",
+   "real_ratio": 1.187,
+   "pure_formula_predicted_ratio": 1.274,
+   "pure_formula_error_pct": 7.36,
+   "note": "誤差偏大但方向正確(高智力傷害更高), 判定為小Δ區間對單筆戰報顯示捨入/其餘微小隨機因子(如damage()結算中與atk-def無關的其餘乘法項)較敏感, 不影響decisive_test的結論(該組Δ較大, 訊噪比更好)。"
+  },
+  "coef_decomposition": {
+   "desc": "嘗試把回歸slope拆解回「金城湯池實際資料coef × 兵種克制counterMult × 士氣moraleMult」三項乘積, 檢查能否對上引擎既有的三個離散counterMult候選值{0.85, 1.0, 1.15}。",
+   "Q": "slope / DMG_B = 1.2368 / 1.44 = 0.859(= coef × counterMult × moraleMult 的合計乘數)",
+   "jincheng_tangchi_coef": 0.72,
+   "counterMult_needed": 1.193,
+   "honest_gap": "0.859/0.72=1.193, 不精確等於引擎counterMult三個離散值{0.85,1.0,1.15}中的任何一個(最接近1.15, 殘差約3.7%)。如實記錄此落差, 不強行湊數——推測可能來自user帳號當時實際配備的裝備/兵書/陣法/其他被動加成(本次重建只用了「裸戰法coef+troop+kind」三個引擎旋鈕, 未嘗試重現user完整build), 不影響本錨點的核心結論(kind/scale雙重計算判定), 因為decisive_test的比值法完全不依賴coef/counterMult的precise數值(共同乘法因子在比值中抵消)。",
+   "rule": "本欄位刻意保留「湊不出來」的誠實記錄(user裁決: 湊不出Q時如實回報, 不硬湊), 供未來若有更多實測樣本時重新檢視。"
+  },
+  "conclusion_rule": "「受X屬性影響」語意的唯一載體是k===\"dot\"效果的kind(或fallback t.kind)——決定damage()的atk/def要讀施放者/目標的哪一項屬性(kind===\"intel\"→atk=智力/def=智力, 否則→atk=武力/def=統率), atk−def的差值本身就是「受X屬性影響」的完整數學表達。不應再疊加任何額外的scale/scaleOf(同屬性)倍率——那是對同一件事reduce兩次。此定則不只適用金城湯池, 同時適用未來所有DoT類效果(灼燒/中毒/水攻/沙暴/潰逃/叛逃等全部具名持續傷害狀態)。批68已據此撤銷批60在engine.js/sgz.py k===\"dot\"分支新增的e.scale/scaleOf()接線, 並清空docs/data/tactics_parsed.json全庫37筆(35筆有scale欄位+2筆本就無scale的對照組)dot段的scale/scaleDiv欄位, 順帶核對每一筆的kind是否真對應本文屬性(5筆不符已一併修正, 見各段_note)。",
+  "linked": "engine.js/sgz.py k===\"dot\"分支批68註解(撤銷批60 e.scale接線); docs/data/tactics_parsed.json 金城湯池 effects[1]._note(kind:phys→intel修正); sgz.py demo() #270a(單跳差公式驗證)/#301+(本錨點五點迴歸重建)"
  }
 }

@@ -778,6 +778,13 @@ PER_KIND_FIELDS = {
     # 用ifLeader/ifSub互斥拆分, 非dot段本身用coefLeader, 但欄位本身確實只在k=="dot"分支實作)。
     # 批K: pierce(true, engine_wiring_gaps_misc族) —— 強制本段dot完全無視目標mitig(damage()
     # forcePierce參數), 獅子奮迅首次落地, 見上方別名「無視防禦」條目。
+    # 批68: scale/scaleDiv刻意不登記於此——雖仍屬全域KNOWN_EFFECT_FIELDS白名單技術上不會被R9
+    # 擋下, 但k=="dot"分支已撤銷對e.scale的消費(見engine.js/sgz.py k=="dot"分支批68註解),
+    # 「受X屬性影響」語意改由上面的kind欄位承載(atk-def公式內建), scale對dot而言語意上已是
+    # 死欄位(對稱批59發現/批60曾短暫接線又於批68撤銷的完整歷史, 見上方別名「持續傷害受屬性
+    # 影響」條目)。全庫dot段的scale/scaleDiv欄位批68已清空(tactics_parsed.json), 若未來有人
+    # 誤把scale加回某個dot效果, R9不會攔下(全域欄位), 需仰賴人工複核比對本表註解與
+    # calibration_anchors.json haozhao_dot_20260714。
     "extra": {"val"}, "splash": {"val"},  # 批K: splash(splash_aoe_primitive族) —— 對稱既有extra,
     # 消費於doNormalAttack/do_normal_attack(非damage()內), 瞋目橫矛/象兵/橫掃首次落地, 見上方
     # 別名「濺射」條目。
@@ -2128,15 +2135,22 @@ ENGINE_CAPABILITY_ALIASES = {
                 "整軍經武首次落地。「scale只支援固定單一屬性, 無法表達取最高者」這類措辭是"
                 "maxStat落地前的舊近似說明, 落地後應改寫並補上 scale:\"maxStat\"。",
     "受最高屬性影響": "scale:\"maxStat\"(同上)",
-    "持續傷害受屬性影響": "dot 分支消費 e.scale/e.scaleDiv(批60新增)——k===\"dot\"結算時 dotCoef *= "
-                "scaleOf(caster, e.scale, e.scaleDiv)(於push階段呼叫damage()前一次性摺入coef, 與"
-                "amp/mitig/heal既有scale消費慣例對稱, 天然滿足「施放時快照/刷新用新施放的快照」"
-                "語意, 無需額外鎖定機制), 見 engine.js/sgz.py 的 k===\"dot\" 分支(applyEffects/"
-                "apply_effects函式)。批59發現此分支過去從未消費e.scale, 全庫20+筆戰法(據水斷橋/"
-                "熯天熾地/累世立名/用武通神/獅子奮迅等)資料已設scale欄位但從未生效(死欄位), 批60"
-                "逐筆本文查證「本文是否明寫『受X屬性影響』」後接線(19筆確認保留/15筆反向漏標"
-                "補上)。「dot不讀scale/scale對dot無效/持續傷害不受屬性影響/dot分支從未消費scale」"
-                "這類措辭是批60接線前的舊近似說明, 落地後應改寫。",
+    "持續傷害受屬性影響": "dot 分支的 kind(或無 e.kind 時 fallback t.kind)決定 atk-def 要讀施放者/"
+                "目標的哪一項屬性(kind===\"intel\"→atk=智力/def=智力, 否則→atk=武力/def=統率, 見"
+                "engine.js/sgz.py 的 damage() 與 k===\"dot\" 分支), atk−def 的差值本身就是「受X"
+                "屬性影響」的完整數學表達, kind 才是這句話唯一的載體。批60曾新增 e.scale/"
+                "e.scaleDiv 接線(dotCoef *= scaleOf(caster, e.scale, e.scaleDiv), 對稱 amp/mitig/"
+                "heal 既有scale消費慣例), 經批68 user權威錨點 haozhao_dot_20260714(郝昭金城湯池"
+                "灼燒五點戰報, 決定性雙重計算檢驗: 同敵智下施放智提升的傷害比實測1.205, 純"
+                "atk-def公式預測1.207吻合, 疊批60×scaleOf倍率預測1.333明顯過高)證實是雙重計算"
+                "(kind已內建的屬性差, scale又對同一屬性乘一次)後已撤銷, 全庫dot段的scale/"
+                "scaleDiv欄位亦已清空(見tactics_parsed.json各段_note、calibration_anchors.json "
+                "haozhao_dot_20260714)。「dot分支消費e.scale/scaleOf(caster,e.scale)接線/持續"
+                "傷害透過scale額外縮放」這類措辭是批60接線期間(2026-07, 已撤銷)的舊說明, 現況"
+                "應改寫為「kind決定atk-def屬性, 不再有額外scale倍率」。「持續傷害不受屬性影響/"
+                "dot分支不區分武力智力/dot無法表達受X屬性影響」這類措辭若聲稱dot完全不受任何"
+                "屬性影響仍屬stale(kind本身就是這句話的實作), 應改寫並核對該dot段kind是否對應"
+                "本文屬性(不確定時對照calibration_anchors.json haozhao_dot_20260714的判定式)。",
     "自身最高屬性": "e.stat===\"maxStat\"(批I新增, k===\"stat\"效果動態解析為施放者當下四維最高"
                 "一項的欄位名, 見 sgz.py resolve_stat_field()/engine.js resolveStatField(); 與"
                 "scale===\"maxStat\"共用「四維中最高一項」判斷但消費端不同(一個回傳倍數, 一個回傳"
