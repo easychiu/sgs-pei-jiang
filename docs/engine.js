@@ -2660,6 +2660,9 @@
       for (const t of u.tactics) {
         const up = t.proc ? 0 : u.addbonusFor("chargeup", t);
         if (t.type === "charge" && rnd() < t.rate + up) {
+          // 批66: 突擊proc過去完全不記名(傷害行與普攻無法區分), 戰報比對時被誤判「0次發動」
+          // ——遊戲戰報有顯示突擊發動, 補齊(純TRACE顯示, 不影響戰鬥數學; sgz.py無TRACE機制免對稱)。
+          if (TRACE) lg(`【${u.side}】${u.nm} 發動突擊【${t.nameZh}】`);
           // 英雄命世: 抽出一次突擊完整結算, 供 recast(沈姮風焰相形)再執行一次(不遞迴、不重播activeFired)
           const fireChargeOnce = () => {
             if (t.coef) {
