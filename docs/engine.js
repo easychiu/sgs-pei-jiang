@@ -117,7 +117,17 @@
   // 上限=基礎值×2」(錨點: 機鑑先識 40%→80% cap)不自動套用(每個效果的「基礎值」需自行定義,
   // 無法在此泛化推得), 逐效果顯式標 e.capVal(如機鑑先識 val:0.4 → capVal:0.8)。未標則不 clamp
   // (向後相容既有資料, 只受既有 SCALE_CLAMP/block 0~1 clamp 等既有保護)。
-  const capValOf = (v, capVal) => capVal != null ? Math.min(v, capVal) : v;
+  // 批67: 符號感知(sign-aware)化 —— 原實作只用 Math.min(v,capVal), 隱含假設 v/capVal 恆為
+  // 正值(批35當時唯一使用者「block」的 val 恆為 0~1 百分比, min() 已足夠)。摧鋒斷刃「造成
+  // 傷害降低(受武力影響)」的 val 為負值(-0.2 基值, 描述的是負向的「降低量」), capVal:0.5 的
+  // 語意是「量級(magnitude)上限50%」而非「數值上限0.5」——v 為負時 Math.min(v,capVal) 是
+  // no-op(-0.6 已經 < 0.5, 不會被夾住), 需改成依 v 正負分流: v<0 時夾下限 -capVal, v>=0 維持
+  // 既有 Math.min 上限。既有全部呼叫點(block, val/capVal 皆恆正)v>=0, 走 Math.min 分支, 結果
+  // 與批35原實作逐位元相同, 零回歸。
+  const capValOf = (v, capVal) => {
+    if (capVal == null) return v;
+    return v < 0 ? Math.max(v, -capVal) : Math.min(v, capVal);
+  };
   // 批35 B: 「受X影響」狀態值類效果(block 為主, 現行機鑑先識警戒) 的「準備階段鎖定」語意
   // —— 效果的 scale 縮放值(scaleOf 結果)在 prep 階段(第一次掃描到該效果, 不論它本身是否於
   // prep 就實際套用)算定並鎖住, 之後(如 everyRound 補層段延後到第2/3回合才擲骰命中)一律沿用
@@ -2683,16 +2693,29 @@
               if (cnt <= 1) {
                 hit(u, tgt, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
               } else if (t.hitsRepeat) {
+                // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
+                // (見上方 !u.noBasicAttack 區塊/fight()主迴圈同名旗標), 首次擴充到 charge 型。
+                // 過去 charge 分支不論 hitsRepeat 與否, effects 恆在迴圈結束後對「doNormalAttack
+                // 一開始選定的 tgt」套用一次(單一post-loop呼叫)——摧鋒斷刃「每次命中後,若目標
+                // 武力低於自身,使其造成傷害降低」需要「這一下命中的那個目標v」而非與3次獨立
+                // 選標脫鉤的起始tgt, 故新增逐hit呼叫。effectsPerHit 未設(全庫其餘既有charge型
+                // 戰法, 含AoE的一騎當千)時 t.effectsPerHit 為 falsy, 下方 if 恆不觸發, 行為與
+                // 批67前逐位元相同, 零回歸(唯一使用者摧鋒斷刃本身過去也從未設過此欄位)。
                 for (let i = 0; i < cnt; i++) {
                   const v = pickTarget(fo);
-                  if (v) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
+                  if (v) {
+                    hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
+                    if (t.effectsPerHit) applyEffects(u, v, t, al, fo);
+                  }
                 }
               } else {
                 for (const v of pickTargets(fo, cnt)) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
               }
             }
             if (t.extraHits) fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal);
-            applyEffects(u, tgt, t, al, fo);
+            // 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
+            // (對稱批52g active型的同款 !t.effectsPerHit 後衛guard)。
+            if (!t.effectsPerHit) applyEffects(u, tgt, t, al, fo);
           };
           fireChargeOnce();
           // 英雄命世: recast 亦掃描突擊成功後(與主動 fireTacticExec 後同機率語意, 只再跑一次)
@@ -2887,7 +2910,11 @@
     // scaleOf 即時值(現階段僅 block 有實測樣本佐證鎖定語意, 見 lockedScaleOf 註解)。
     const scOf = k === "block" ? lockedScaleOf : (c, ee) => scaleOf(c, ee.scale, ee.scaleDiv);
     const sfx = e.scale && caster ? `〔受${STAT_ZH[e.scale] || e.scale}影響, ×${scOf(caster, e).toFixed(2)}〕` : "";
-    const val = (e.scale && caster) ? Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, e.val * scOf(caster, e))) : e.val;
+    // 批67: capValOf(e.capVal) —— TRACE顯示值過去未套用capVal(只有實際套用路徑svVal才clamp),
+    // 摧鋒斷刃 capVal:0.5 上線後兩者會不一致(顯示46%但實際套用已被capVal夾到與46%相同不衝突,
+    // 但force>330時顯示會超過50%而實際套用被夾在50%), 補上與svVal同款clamp使戰報文字與實際
+    // 套用值一致(純顯示層修正, 不影響戰鬥數學本身, 見effects段k=="amp"分支svVal)。
+    const val = (e.scale && caster) ? capValOf(Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, e.val * scOf(caster, e))), e.capVal) : e.val;
     const mult = (e.scale && caster) ? 1 + ((e.mult ?? 1) - 1) * scOf(caster, e) : e.mult;
     switch (k) {
       case "amp": return (e.who === "enemy" && val > 0 ? `易傷+${p(val)}${d}` : (val >= 0 ? `增傷+${p(val)}${d}` : `減傷${p(val)}${d}`)) + sfx;
@@ -4467,7 +4494,15 @@
         if (e.scaleIfLeader && !(allies && allies[0] === caster)) return false;
         return true;
       };
-      const svVal = v => scaleOkE() ? Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, v * scaleOf(caster, e.scale))) : v;
+      // 批67: e.scaleDiv/e.capVal 透傳(取代舊版只傳 e.scale, 曲線除數恆用全域預設350的缺口)
+      // —— svVal() 過去是全庫唯一「有 scale 就一定用全域預設 SCALE_G(除數350)」的消費點, 與
+      // block 等其餘曲線消費點(scaleOf/lockedScaleOf 皆傳 e.scaleDiv)不對稱, 摧鋒斷刃「造成
+      // 傷害降低」需要 scaleDiv:153.33(見 calibration_anchors.json cuifeng_curve_20260714)+
+      // capVal:0.5(單次封頂, 縮放後 clamp, capValOf 批67已改符號感知可處理負值)才第一次踩到
+      // 這個缺口(過去全庫 k=="amp"/"mitig" 效果從未有人標過 scaleDiv/capVal)。既有呼叫點
+      // e.scaleDiv/e.capVal 皆為 undefined 時, scaleOf 第三參數退回預設350、capValOf 因
+      // capVal==null 直接原樣通過, 逐位元零回歸。
+      const svVal = v => scaleOkE() ? capValOf(Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, v * scaleOf(caster, e.scale, e.scaleDiv))), e.capVal) : v;
       const svMult = m => scaleOkE() ? 1 + (m - 1) * scaleOf(caster, e.scale) : m;
       const svAdd = a => scaleOkE() ? a * scaleOf(caster, e.scale) : a;
       // 批16: undispellable 旗標 —— 效果加此欄則 dispel 略過(附加進 pushAdd/pushMod 的 flags, 供 dispelUnit 讀取)

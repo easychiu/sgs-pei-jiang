@@ -4253,7 +4253,7 @@
   "nameZh": "摧鋒斷刃",
   "type": "charge",
   "kind": "phys",
-  "coef": 0.5,
+  "coef": 0.66,
   "rate": 0.45,
   "n": 3,
   "prep": 0,
@@ -4261,30 +4261,34 @@
    {
     "k": "amp",
     "who": "enemy",
+    "n": 1,
     "val": -0.2,
-    "dur": 2,
-    "_est": true,
+    "scale": "force",
+    "scaleDiv": 153.33,
+    "capVal": 0.5,
+    "dur": 1,
+    "maxStack": 3,
     "ifStatCompare": {
      "stat": "force",
      "op": "gt"
     },
-    "_note": "批I(禁近似令-scale/比較族): 原文「若自身武力較高，則會顯著降低目標造成的傷害」——條件比較段(「若自身武力較高」)已解決: 補ifStatCompare(批I新增原語, {stat:\"force\",op:\"gt\"}, vs預設\"caster\")精確表達「僅施放者武力高於目標時才生效」, 取代舊版amp無條件套用(不論武力高低都給-20%)的近似, 見stat_compare_ok()。殘留缺口: 「顯著降低」本身全文無任何%數字錨點(本戰法effectText全文皆無精確數值, 為EVENT兌換戰法常見的模糊描述問題), val:-0.2/coef:0.5(頂層)維持_est估計值不變, 待未來若有更精確文字版本再校準, 與本批3原語(scale_max_stat/scale_compare/if_target_has_any_or)無關, 誠實保留_est揭露。"
+    "_note": "批67(user定稿本文+實測校準錨點2026-07-14, 取代批I舊版「顯著降低」無數值近似): user權威本文「普通攻擊之後，對敵軍單體造成3次兵刃傷害（傷害率33%→66%，每次目標獨立選擇），若目標武力低於自身，使其造成傷害降低10%→20%（受武力影響），持續1回合」。曲線校準(user 2026-07-14實測錨點原話「遊戲內武力超過300就幾乎單次降低45% 330以上都是單次50%(最高) 兩下就能疊滿 上限90%」): 滿級基值0.20(對應本文區間10%→20%的高端, force=100), 乘法SCALE(f)=1+(f-100)/D; 以「330恰觸單次封頂0.50」反解0.20×(1+230/D)=0.50→D=230/1.5≈153.33; 驗算force=300→0.20×(1+200/153.33)≈0.4609(≈46%, 貼合user「幾乎45%」, 容差內)。scaleDiv:153.33+capVal:0.5即此曲線與單次封頂的落地(見docs/data/calibration_anchors.json cuifeng_curve_20260714)。maxStack:3(新增): 每次hitsRepeat命中且ifStatCompare成立即新增一層(疊加式, 非同src刷新覆蓋——舊版dur:2單一套用無此語意), 至多3層對應本戰法3次hit; 疊加後總和交由damage()既有全域-90%輸出降低上限收斂(批22機制既有, 見calibration_anchors.json dmg_reduction_cap_20260714「全域雙族90%上限」規則, 非本效果專屬stackCap), 兩層即達2×0.45~0.5≈0.9~1.0再被全域clamp收斂至0.9, 精確對應user「兩下就能疊滿 上限90%」。dur:1(取代舊版2, 對應本文「持續1回合」)。n:1(新增, 修正舊版who:\"enemy\"缺e.n時的『全體符合條件敵軍』AoE近似——本文係「對敵軍單體」逐次命中, 精確綁定「這一下命中的那個目標」, 需搭配頂層effectsPerHit:true+do_normal_attack()/doNormalAttack()的charge分派批67新增逐hit呼叫applyEffects, 取代舊版單次post-loop呼叫沿用doNormalAttack起始選定tgt、與3次獨立選標的真正命中目標脫鉤的隱藏缺口)。ifStatCompare({stat:force,op:gt}, vs預設caster)維持批I原樣不變, 精確對應「目標武力低於自身」。"
    }
   ],
   "quality": "S",
   "cat": "BURST",
   "src": "EVENT",
   "hitsRepeat": true,
-  "_note": "批12 ModeB: 原coef=0導致3次隨機打擊完全不造成傷害(明顯缺陷), 原文無明確傷害率數字, 取同類charge戰法中位數保守值coef=0.5/次(_est, 待未來更精確數值校準)+hitsRepeat:true(3次獨立抽樣可重複命中同一目標, 而非3人不重複群攻)。批D(R32): 全庫頂層欄位孤兒掃描發現hitsRepeat:true+n:3過去對type==\"charge\"完全是死欄位——do_normal_attack()/doNormalAttack()的charge分派(唯一負責觸發本戰法的程式碼路徑)過去只對do_normal_attack已選定的單一目標打一次, 從未讀取n/nMax/hitsRepeat(這3個欄位只在fight()主迴圈的type==\"active\"一般路徑才有讀取邏輯), 導致「發動三次隨機打擊」被靜默塌縮成一次, 整體傷害輸出被低估至1/3, 且此缺口先前從未被揭露(不同於虎痴/陷陣突襲的lockTarget兩筆, 那兩筆的_note/_todo早已自陳「不適用」)。本批已修復引擎本身(見engine_limitations.md新節): do_normal_attack()/doNormalAttack()的charge分支新增cnt=n(+nMax浮動)判定, cnt<=1維持原行為(零回歸), hitsRepeat:true時N次獨立選標(可重複命中同一目標), 否則走pick_targets群體(AoE)。資料欄位(n:3/hitsRepeat:true)本身數值正確, 無需修改, 純引擎端接線。",
-  "_todo": "批I複核: 「若自身武力較高」條件比較已用ifStatCompare解決(見effects[0]._note)。「顯著降低」的具體百分比本文從未給出, coef=0.5與amp val=-0.2皆為無文字錨點的估計值(本文本身描述過於模糊所致), 待本文若有更精確版本再校準, 與比較族原語本身無關。",
+  "effectsPerHit": true,
+  "_note": "批12 ModeB: 原coef=0導致3次隨機打擊完全不造成傷害(明顯缺陷), 原文無明確傷害率數字, 取同類charge戰法中位數保守值coef 0.5/次(_est, 待未來更精確數值校準)+hitsRepeat:true(3次獨立抽樣可重複命中同一目標, 而非3人不重複群攻)。批D(R32): 全庫頂層欄位孤兒掃描發現hitsRepeat:true+n:3過去對type==\"charge\"完全是死欄位——do_normal_attack()/doNormalAttack()的charge分派(唯一負責觸發本戰法的程式碼路徑)過去只對do_normal_attack已選定的單一目標打一次, 從未讀取n/nMax/hitsRepeat(這3個欄位只在fight()主迴圈的type==\"active\"一般路徑才有讀取邏輯), 導致「發動三次隨機打擊」被靜默塌縮成一次, 整體傷害輸出被低估至1/3, 且此缺口先前從未被揭露(不同於虎痴/陷陣突襲的lockTarget兩筆, 那兩筆的_note/_todo早已自陳「不適用」)。本批已修復引擎本身(見engine_limitations.md新節): do_normal_attack()/doNormalAttack()的charge分支新增cnt=n(+nMax浮動)判定, cnt<=1維持原行為(零回歸), hitsRepeat:true時N次獨立選標(可重複命中同一目標), 否則走pick_targets群體(AoE)。資料欄位(n:3/hitsRepeat:true)本身數值正確, 無需修改, 純引擎端接線。 批67(user定稿本文+實測校準錨點2026-07-14): user提供本戰法權威本文與發動率確認, 取代舊版模糊近似全面重建——coef由估計值改為user本文明確數值0.66(「傷害率33%→66%」, 為每次hit的傷害率, 非3次合計); rate維持0.45不變(user 2026-07-14二次確認「發動率是45%非35%,user自己打錯了」, 35%為user先前口誤且已撤回的錯字, 現行資料rate:0.45本來就對, 未曾誤改); 新增頂層effectsPerHit:true(對稱五雷震懾等既有active型hitsRepeat慣例, 首次擴充到charge型, 見do_normal_attack()/doNormalAttack()批67新增分支+lint_tactics.py R32 PER_SHAPE_TOP_FIELDS[\"charge\"]同步登記); amp效果段全面重建(curve-based取代flat估計值)見effects[0]._note。曲線與全域疊加封頂錨點見calibration_anchors.json cuifeng_curve_20260714/dmg_reduction_cap_20260714。",
+  "_todo": "批I遺留的「顯著降低」缺數值問題(舊coef=0.5/舊amp val=-0.2皆為無文字錨點估計值)已於批67因user提供本戰法權威本文+實測校準錨點而完全解決(見effects[0]._note/頂層_note): coef改0.66、amp效果改curve-based(scale/scaleDiv/capVal/maxStack), 不再是估計值。ifStatCompare比較族原語本身自批I起即已解決「若自身武力較高」條件判斷, 與本次數值校準無關。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
    "BOW",
    "SPEAR",
    "SIEGE"
-  ],
-  "_est": true
+  ]
  },
  {
   "nameZh": "撫輯軍民",

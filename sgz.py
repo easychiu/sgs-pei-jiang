@@ -465,8 +465,17 @@ def scale_compare_of(caster, target, spec):
 
 def cap_val_of(v, cap_val):
     """批35: 效果級可選欄位 e["capVal"](值上限), 縮放後 clamp。慣例「狀態效果上限=基礎值×2」
-    (錨點: 機鑑先識 40%→80% cap)不自動套用, 逐效果顯式標 e["capVal"]。未標則不 clamp。"""
-    return min(v, cap_val) if cap_val is not None else v
+    (錨點: 機鑑先識 40%→80% cap)不自動套用, 逐效果顯式標 e["capVal"]。未標則不 clamp。
+    批67: 符號感知(sign-aware)化 —— 原實作只用 min(v,cap_val), 隱含假設 v/cap_val 恆為正值
+    (批35當時唯一使用者「block」的 val 恆為 0~1 百分比, min() 已足夠)。摧鋒斷刃「造成傷害
+    降低(受武力影響)」的 val 為負值(-0.2 基值), capVal:0.5 的語意是「量級(magnitude)上限
+    50%」而非「數值上限0.5」——v 為負時 min(v,cap_val) 是no-op(-0.6 已經 < 0.5, 不會被夾住),
+    改依 v 正負分流: v<0 時夾下限 -cap_val, v>=0 維持既有 min 上限。既有全部呼叫點(block,
+    val/capVal 皆恆正)v>=0, 走 min 分支, 結果與批35原實作逐位元相同, 零回歸。對稱engine.js
+    同名函式。"""
+    if cap_val is None:
+        return v
+    return max(v, -cap_val) if v < 0 else min(v, cap_val)
 
 
 def locked_scale_of(caster, e):
@@ -3594,17 +3603,31 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                         if cnt <= 1:
                             hit(u, tgt, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
                         elif _t.get("hitsRepeat"):
+                            # 批67: _t.get("effectsPerHit") —— 對稱批52g「active型hitsRepeat逐hit
+                            # 套effects」慣例, 首次擴充到 charge 型。過去 charge 分支不論
+                            # hitsRepeat 與否, effects 恆在迴圈結束後對「do_normal_attack 一開始
+                            # 選定的 tgt」套用一次(單一post-loop呼叫)——摧鋒斷刃「每次命中後,
+                            # 若目標武力低於自身,使其造成傷害降低」需要「這一下命中的那個目標v」
+                            # 而非與3次獨立選標脫鉤的起始tgt, 故新增逐hit呼叫。effectsPerHit 未設
+                            # (全庫其餘既有charge型戰法, 含AoE的一騎當千)時為falsy, 下方if恆不
+                            # 觸發, 行為與批67前逐位元相同, 零回歸(唯一使用者摧鋒斷刃本身過去也
+                            # 從未設過此欄位)。對稱engine.js同名分支。
                             for _ in range(cnt):
                                 v = pick_target(fo)
                                 if v:
                                     hit(u, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
+                                    if _t.get("effectsPerHit"):
+                                        apply_effects(u, v, _t, al, fo)
                         else:
                             for v in pick_targets(fo, cnt):
                                 hit(u, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
                     if _t.get("extraHits"):
                         fire_extra_hits(u, _t, tgt, allies_of if callable(allies_of) else (lambda x: al),
                                         foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
-                    apply_effects(u, tgt, _t, al, fo)
+                    # 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
+                    # (對稱批52g active型的同款 not effectsPerHit 後衛guard)。
+                    if not _t.get("effectsPerHit"):
+                        apply_effects(u, tgt, _t, al, fo)
                 _fire_charge_once()
                 # 英雄命世: recast 亦掃描突擊成功後(只再跑一次, 不遞迴)
                 for rt in u.tactics:
@@ -5047,9 +5070,17 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             return True
 
         def sv_val(v):
+            # 批67: e["scaleDiv"]/e["capVal"] 透傳(取代舊版只傳 e["scale"], 曲線除數恆用全域
+            # 預設350的缺口)—— sv_val() 過去是全庫唯一「有 scale 就一定用全域預設 SCALE_G
+            # (除數350)」的消費點, 與 block 等其餘曲線消費點(scale_of/locked_scale_of 皆傳
+            # e.get("scaleDiv"))不對稱, 摧鋒斷刃「造成傷害降低」需要 scaleDiv:153.33(見
+            # calibration_anchors.json cuifeng_curve_20260714)+capVal:0.5(單次封頂, 縮放後
+            # clamp, cap_val_of 批67已改符號感知可處理負值)才第一次踩到這個缺口。既有呼叫點
+            # e["scaleDiv"]/e["capVal"] 皆為 None 時, scale_of 第三參數退回預設350、cap_val_of
+            # 因 cap_val is None 直接原樣通過, 逐位元零回歸。對稱engine.js同名函式。
             if not _scale_ok_for_e():
                 return v
-            return max(-SCALE_CLAMP, min(SCALE_CLAMP, v * scale_of(caster, e["scale"])))
+            return cap_val_of(max(-SCALE_CLAMP, min(SCALE_CLAMP, v * scale_of(caster, e["scale"], e.get("scaleDiv")))), e.get("capVal"))
 
         def sv_mult(m):
             if not _scale_ok_for_e():
@@ -9115,6 +9146,11 @@ def demo():
     assert abs(cap_val_of(0.762, 0.8) - 0.762) < 1e-9, "未超過capVal時應維持原值"
     assert abs(cap_val_of(0.95, 0.8) - 0.8) < 1e-9, "超過capVal時應clamp到capVal"
     assert cap_val_of(0.5, None) == 0.5, "capVal未設(None)時應原樣通過, 不clamp"
+    # 批67: 符號感知(sign-aware)化 —— 負值時應夾下限-capVal(量級上限), 而非原本只做
+    # min(v,capVal)對負值no-op的舊行為(摧鋒斷刃「造成傷害降低」val為負值首次踩到此缺口)
+    assert abs(cap_val_of(-0.61, 0.5) - (-0.5)) < 1e-9, "批67: 負值超過capVal量級時應clamp到-capVal"
+    assert abs(cap_val_of(-0.3, 0.5) - (-0.3)) < 1e-9, "批67: 負值未超過capVal量級時應維持原值"
+    assert cap_val_of(-0.9, None) == -0.9, "批67: capVal未設時負值也應原樣通過, 不clamp"
 
     # 93) block(k=="block") 的 apply_effects 路徑實際套用: val×scale_of(375曲線)+capVal clamp
     # 端到端驗證(取代直接算術, 走真實 apply_effects→push_block 路徑)
@@ -15615,6 +15651,216 @@ def demo():
     print("批64 demo自檢: 287-293全數通過(水淹七軍coefLeader主將修復/金城湯池dur:1/小雷資料三筆(沉沙決水"
           "1.4+pierce×2+興雲佈雨孤兒)/至柔動剛strike反應式謀略反擊(常駐共存架構限制解除)/離月C8覆核"
           "maxPerRound:5(反向圖文不符修正)/奉令平虜on:\"buffed\"事件全戰法重建(4缺口收官)/回歸零崩潰)")
+
+    # =====================================================================
+    # 批67: 摧鋒斷刃重建(user定稿本文+實測校準錨點2026-07-14) —— 資料/曲線/單次capVal/
+    # maxStack疊加/effectsPerHit(charge型首次支援)/全域90%上限(dmg_reduction_cap_20260714,
+    # 雙族: mitig正值/amp負值)。294-300。
+    # =====================================================================
+
+    # 294) 摧鋒斷刃資料重建: rate維持0.45(user二次確認非35%口誤)/coef改0.66/新增頂層
+    # effectsPerHit:true/amp效果段改curve-based(scale+scaleDiv+capVal+maxStack+n:1+dur:1)
+    cf67_tac = TACTICS["摧鋒斷刃"]
+    assert abs(cf67_tac["rate"] - 0.45) < 1e-9, "294: 摧鋒斷刃rate應維持0.45(user確認45%, 35%為user自己已撤回的口誤)"
+    assert abs(cf67_tac["coef"] - 0.66) < 1e-9, "294: 摧鋒斷刃coef應改為0.66(本文「傷害率33%→66%」)"
+    assert cf67_tac.get("effectsPerHit") is True, "294: 摧鋒斷刃應新增頂層effectsPerHit:true(charge+hitsRepeat逐hit套effects)"
+    assert cf67_tac.get("hitsRepeat") is True and cf67_tac.get("n") == 3, "294: hitsRepeat/n:3應維持不變"
+    cf67_e = next(e for e in cf67_tac["effects"] if e.get("k") == "amp")
+    assert cf67_e.get("n") == 1, "294: amp效果應帶n:1(單體, 綁定這一下命中的目標, 取代舊版全體符合條件敵軍AoE近似)"
+    assert cf67_e.get("scale") == "force" and abs(cf67_e.get("scaleDiv", 0) - 153.33) < 0.01, \
+        "294: amp效果應帶scale:force+scaleDiv≈153.33(cuifeng_curve_20260714)"
+    assert abs(cf67_e.get("capVal", 0) - 0.5) < 1e-9, "294: amp效果應帶capVal:0.5(單次封頂, user「330以上都是單次50%(最高)」)"
+    assert cf67_e.get("maxStack") == 3, "294: amp效果應帶maxStack:3(疊加式, 對應3次hit, 非同src刷新)"
+    assert cf67_e.get("dur") == 1, "294: amp效果dur應改為1(本文「持續1回合」)"
+    assert cf67_e.get("ifStatCompare") == {"stat": "force", "op": "gt"}, "294: ifStatCompare應維持{stat:force,op:gt}(目標武力低於自身)"
+    print("    [批67 294] 摧鋒斷刃資料重建: rate 0.45不變/coef 0.66/effectsPerHit/amp curve化"
+          "(scale+scaleDiv+capVal+maxStack+n:1+dur:1) 驗證通過")
+
+    # 295) 曲線驗算: force=300時單次≈-0.4609(user「幾乎45%」)/force=400(明顯超過330)應被
+    # capVal封頂在恰-0.5(user「330以上都是單次50%(最高)」)/force=100應為滿級基值-0.2
+    def _cf67_val_at_force(force_val):
+        u = Unit(POOL["呂布"], "騎")
+        u.push_stat_add("force", force_val - u.eff("force"), 99, src="測試force覆寫295")
+        assert abs(u.eff("force") - force_val) < 1e-6, f"295前置: force應精確覆寫為{force_val}"
+        tgt = Unit(POOL["諸葛亮"], "弓")
+        tgt.push_stat_add("force", 1 - tgt.eff("force"), 99, src="測試force覆寫295tgt")  # 目標武力壓到極低, 確保ifStatCompare恆成立, 只驗證曲線數值
+        apply_effects(u, tgt, cf67_tac, [u], [tgt], no_heal=True, skip_when_effects=True)
+        amp_entries = [a for a in tgt.adds if a[0] == "amp"]
+        assert len(amp_entries) == 1, f"295前置: 應恰好新增1筆amp條目, 實得{len(amp_entries)}筆"
+        return amp_entries[0][1]
+
+    v300_295 = _cf67_val_at_force(300)
+    assert abs(v300_295 - (-0.4609)) < 0.001, f"295: force=300時單次應≈-0.4609(46.09%, user「幾乎45%」), 實得{v300_295:.4f}"
+    v400_295 = _cf67_val_at_force(400)
+    assert abs(v400_295 - (-0.5)) < 1e-6, f"295: force=400(遠超330)應被capVal封頂在恰-0.5, 實得{v400_295:.4f}"
+    v100_295 = _cf67_val_at_force(100)
+    assert abs(v100_295 - (-0.2)) < 1e-6, f"295: force=100(滿級基值, 未受屬性影響)應為-0.2, 實得{v100_295:.4f}"
+    print(f"    [批67 295] 摧鋒斷刃曲線驗算: force=300→{v300_295:.4f}(≈46%,貼合user「幾乎45%」)/"
+          f"force=400→{v400_295:.4f}(capVal封頂50%)/force=100→{v100_295:.4f}(基值20%) 驗證通過")
+
+    # 296) amp效果應精確綁定「這一下命中的目標」(applyEffects的tgt參數, 靠e.n:1達成), 不再是
+    # 舊版who:"enemy"缺e.n時的全體符合條件敵軍AoE近似 —— 陣營中另一名同樣武力較低的「旁觀者」
+    # (未被這一下擊中)不應被波及。武力皆顯式覆寫(不依賴武將天然數值)——無雙CO批2既有測試
+    # 239/248(self_ally_rank_ok/純潔之花)會直接改寫 g.apt(Unit.g 是 POOL 條目的共用參考,
+    # 非各自複本)且未還原, 導致「呂布」等武將的天然適性在其之後永久被覆蓋(D檔), 全域顯式
+    # 覆寫可避免本測試意外受這個既有孤立缺陷(非本批範圍, 已記錄另行處理)影響。
+    cf67_caster296 = Unit(POOL["呂布"], "騎")
+    cf67_caster296.push_stat_add("force", 300 - cf67_caster296.eff("force"), 99, src="測試force覆寫296caster")
+    cf67_hit_tgt296 = Unit(POOL["諸葛亮"], "弓")         # 這一下實際命中的目標
+    cf67_hit_tgt296.push_stat_add("force", 50 - cf67_hit_tgt296.eff("force"), 99, src="測試force覆寫296hit")
+    cf67_bystander296 = Unit(POOL["周瑜"], "弓")         # 陣營中另一位, 同樣武力遠低於caster, 但未被這一下擊中
+    cf67_bystander296.push_stat_add("force", 60 - cf67_bystander296.eff("force"), 99, src="測試force覆寫296bystander")
+    assert cf67_caster296.eff("force") > cf67_hit_tgt296.eff("force") and cf67_caster296.eff("force") > cf67_bystander296.eff("force"), \
+        "296前置: caster武力應高於兩名目標(ifStatCompare恆成立的前提)"
+    apply_effects(cf67_caster296, cf67_hit_tgt296, cf67_tac, [cf67_caster296], [cf67_hit_tgt296, cf67_bystander296],
+                  no_heal=True, skip_when_effects=True)
+    assert any(a[0] == "amp" for a in cf67_hit_tgt296.adds), "296: 命中的目標應被施加amp降傷"
+    assert not any(a[0] == "amp" for a in cf67_bystander296.adds), \
+        "296: 未被這一下命中的旁觀者不應被波及(取代舊版who:enemy缺e.n的AoE近似, 見effects[0].n:1)"
+    print("    [批67 296] 摧鋒斷刃amp效果精確綁定單一命中目標(非AoE全體符合條件敵軍) 驗證通過")
+
+    # 297) maxStack:3疊加式(非同src刷新) —— 同一目標連續兩次命中都判定成立時, 應各自新增
+    # 一層(2筆獨立amp條目), 而非刷新覆蓋成1筆; force=300(user本人example錨點, 單層≈46%)下
+    # 兩層加總≈92%, 交由damage()既有全域-90%輸出降低上限收斂(批22機制既有), 對應user
+    # 「兩下就能疊滿 上限90%」。刻意用force=300(非呂布天然354.63)——見299號測試對
+    # 「兩層都恰好觸頂capVal時加總恰為-1.0」邊界情形的獨立揭露, 避免兩個測試互相干擾。
+    cf67_caster297 = Unit(POOL["呂布"], "騎")
+    cf67_caster297.push_stat_add("force", 300 - cf67_caster297.eff("force"), 99, src="測試force覆寫297")
+    # 注意: 目標(cf67_tgt297)刻意不覆寫武力(維持諸葛亮天然94.27, 本就遠低於caster297的300,
+    # ifStatCompare閘門自然通過)——本測試稍後會把這個目標當「攻擊方」重複使用(驗證疊加後
+    # 它自己輸出的降低幅度), 若像295/299號測試一樣把它的武力強壓到1, 會連帶拖累base傷害
+    # 公式的atk項(damage()的atk=src.eff("force")), 汙染下方d297 vs d_full297的比例對照
+    # (兩者base攻擊力不同, 非只有amp倍率不同), 296號bug即源於此——已修正, 誠實記錄於此避免
+    # 未來重踩同一個坑。
+    cf67_tgt297 = Unit(POOL["諸葛亮"], "弓")
+    assert cf67_tgt297.eff("force") < cf67_caster297.eff("force"), "297前置: 諸葛亮天然武力應低於caster297的300(ifStatCompare閘門自然通過)"
+    apply_effects(cf67_caster297, cf67_tgt297, cf67_tac, [cf67_caster297], [cf67_tgt297], no_heal=True, skip_when_effects=True)
+    apply_effects(cf67_caster297, cf67_tgt297, cf67_tac, [cf67_caster297], [cf67_tgt297], no_heal=True, skip_when_effects=True)
+    amp297 = [a for a in cf67_tgt297.adds if a[0] == "amp"]
+    assert len(amp297) == 2, f"297: 兩次命中應各自疊加成2筆獨立amp條目(maxStack:3, 非同src刷新), 實得{len(amp297)}筆"
+    raw_sum297 = cf67_tgt297.amp()
+    assert -1.0 < raw_sum297 < -0.9, f"297前置: force=300下兩層加總應落在(-1.0,-0.9)區間(≈-0.92, 未觸及虛弱門檻-1.0), 實得{raw_sum297:.4f}"
+    victim297 = Unit(POOL["張飛"], "盾")
+    random.seed(297)
+    d297 = damage(cf67_tgt297, victim297, 1.0, "phys")
+    zero_amp297 = Unit(POOL["諸葛亮"], "弓")
+    random.seed(297)
+    d_full297 = damage(zero_amp297, victim297, 1.0, "phys")
+    ratio297 = d297 / d_full297
+    assert 0.08 < ratio297 < 0.12, \
+        f"297: 疊加兩層({raw_sum297*100:.1f}%)後輸出應被全域-90%上限收斂到約10%(對應user「兩下就能疊滿 上限90%」), 實際比例={ratio297:.3f}"
+    print(f"    [批67 297] maxStack:3疊加式(2筆獨立實例, 非刷新, 加總{raw_sum297*100:.1f}%)+damage()全域-90%"
+          f"上限收斂(輸出保留{ratio297*100:.1f}%) 驗證通過")
+
+    # 298) 「受到傷害降低」族(mitig正值加總)全域90%上限(dmg_reduction_cap_20260714, user原話
+    # 「減低我方傷(軍民那些)...上限都是90%」)——對稱amp側既有-90%封頂(批22, 見297/66號測試),
+    # damage()既有 max(0.1,1-mit) 機制本已存在, 本測試為首次顯式self-check覆核(過去無對應測試)。
+    mit90_dst = Unit(POOL["張飛"], "盾")
+    mit90_dst.push_add("mitig", 0.5, 9, src="測試減傷A298")
+    mit90_dst.push_add("mitig", 0.45, 9, src="測試減傷B298")
+    assert abs(mit90_dst.addbonus("mitig") - 0.95) < 1e-9, "298前置: mitig加總應為0.95(未封頂前的原始加總, 兩個不同src各自並存)"
+    mit90_src = Unit(POOL["呂布"], "騎")
+    random.seed(298)
+    dm90 = damage(mit90_src, mit90_dst, 1.0, "phys")
+    zero_mit_dst298 = Unit(POOL["張飛"], "盾")
+    random.seed(298)
+    dm_full298 = damage(mit90_src, zero_mit_dst298, 1.0, "phys")
+    ratio298 = dm90 / dm_full298
+    assert 0.08 < ratio298 < 0.12, \
+        f"298: mitig加總95%應被全域90%上限封頂(輸出保留約10%, 對稱amp側既有-90%慣例), 實際比例={ratio298:.3f}"
+    # 298b: 未超過90%門檻(mitig=0.6)不應受影響, 傷害應明顯高於298封頂後的dm90
+    mit60_dst = Unit(POOL["張飛"], "盾")
+    mit60_dst.push_add("mitig", 0.3, 9, src="測試減傷C298b")
+    mit60_dst.push_add("mitig", 0.3, 9, src="測試減傷D298b")
+    assert abs(mit60_dst.addbonus("mitig") - 0.6) < 1e-9
+    random.seed(298)
+    dm60 = damage(mit90_src, mit60_dst, 1.0, "phys")
+    assert dm60 > dm90 * 2, f"298b: mitig=0.6(未達90%封頂門檻, 理論殘傷40%)應明顯高於298封頂後的殘傷10%, dm60={dm60:.1f} dm90={dm90:.1f}"
+    print(f"    [批67 298] 「受到傷害降低」族(mitig)全域90%上限(dmg_reduction_cap_20260714) 驗證通過"
+          f"(封頂後保留{ratio298*100:.1f}%輸出/未達門檻的0.6正常結算不受影響)")
+
+    # 299) 已知邊界張力(誠實揭露, 非本批修正範圍): force高到「兩層都恰好觸頂capVal:0.5」時,
+    # 加總恰為-1.0——現行damage()共用的「總和<=-1即完全歸零」虛弱sentinel慣例(批22, 供克敵
+    # 制勝/威謀靡亢/臨戰先登等單一val:-1.0離散狀態使用, 且有戰報實測佐證「虛弱」真實存在,
+    # 見calibration_anchors.json battle_report_round_20260703「虛弱=攻擊傷害歸零...amp -1.0
+    # 建模正確」)會把這個由摧鋒斷刃兩層%數疊加湊巧命中的-1.0誤判為虛弱(完全歸零), 而非user
+    # 本次「上限90%」要求的90%地板(輸出保留10%)。兩者在數值上恰好衝突, 且無法只靠調整
+    # capVal(user明文330以上恰為50%, 不可為了避開此邊界而改成如47.5%)迴避——修正需要在共用
+    # damage()引入「離散虛弱sentinel」與「%數疊加加總」的判別旗標, 牽動克敵制勝/威謀靡亢/
+    # 臨戰先登既有已測試行為(見上方66號測試neg120_src同款「總和<=-1即歸零」既有慣例), 超出
+    # 本批(僅限摧鋒斷刃本身)範圍, 未經user對此邊界案例的另行裁決不擅自變更共用邏輯。本測試
+    # 誠實釘住(pin)現況行為(而非靜默留下未覆核的邊角), 供未來若處理此邊界時對照回歸。
+    # 武力顯式覆寫到400(遠超330, 單層即觸頂capVal)——不依賴呂布天然數值(見296號測試同款
+    # 註解: 既有測試239/248會直接改寫共用的g.apt且未還原, 天然數值不可靠, 全域顯式覆寫)。
+    cf67_caster299 = Unit(POOL["呂布"], "騎")
+    cf67_caster299.push_stat_add("force", 400 - cf67_caster299.eff("force"), 99, src="測試force覆寫299caster")
+    cf67_tgt299 = Unit(POOL["諸葛亮"], "弓")
+    cf67_tgt299.push_stat_add("force", 1 - cf67_tgt299.eff("force"), 99, src="測試force覆寫299tgt")
+    apply_effects(cf67_caster299, cf67_tgt299, cf67_tac, [cf67_caster299], [cf67_tgt299], no_heal=True, skip_when_effects=True)
+    apply_effects(cf67_caster299, cf67_tgt299, cf67_tac, [cf67_caster299], [cf67_tgt299], no_heal=True, skip_when_effects=True)
+    amp299 = [a for a in cf67_tgt299.adds if a[0] == "amp"]
+    assert len(amp299) == 2 and all(abs(a[1] - (-0.5)) < 1e-9 for a in amp299), \
+        f"299前置: force=400(>330)下兩層應皆恰好觸頂capVal=-0.5, 實得{[a[1] for a in amp299]}"
+    assert abs(cf67_tgt299.amp() - (-1.0)) < 1e-9, f"299前置: 兩層恰好觸頂capVal時加總應恰為-1.0, 實得{cf67_tgt299.amp():.4f}"
+    victim299 = Unit(POOL["張飛"], "盾")
+    random.seed(299)
+    d299 = damage(cf67_tgt299, victim299, 1.0, "phys")
+    assert d299 == 0, \
+        ("299(已知邊界, 誠實釘住現況): 加總恰為-1.0時, 現行damage()共用虛弱sentinel慣例會完全歸零"
+         f"(而非user「上限90%」預期的90%地板), 實得{d299}——與dmg_reduction_cap_20260714的字面"
+         "denotation有未解決的邊界重疊, 詳見本測試上方註解, 已列入本批「不可能項」回報")
+    print("    [批67 299] 已知邊界張力(誠實釘住現況, 非本批修正範圍): force>330兩層皆觸頂capVal時"
+          "加總恰-1.0, 現行虛弱sentinel慣例完全歸零(而非90%地板)——已列不可能項")
+
+    # 300) 3次hitsRepeat應各自獨立選標(可能命中不同目標), 新增頂層effectsPerHit應使每次命中後
+    # 立即依「這一下的目標」判定ifStatCompare並施加amp(而非舊版單次post-loop呼叫沿用
+    # do_normal_attack起始選定的tgt, 與3次獨立選標的真正命中目標脫鉤)。統計驗證(80次試驗,
+    # 每次試驗皆重建全新Unit避免跨試驗狀態污染): (a)武力低於caster的敵人應曾被施加debuff;
+    # (b)武力高於caster的敵人「從未」被施加debuff, 即使該敵人也曾被命中造成傷害; (c)兩名
+    # 敵人皆應曾被命中(獨立選標而非鎖定同一目標)。
+    # 批67發現的既有陷阱(誠實記錄, 非本批引入): _FIGHT_CTX(見模組層級全域dict)由 fight() 於
+    # 每次呼叫時設定(allies_of/foes_of/on_hit/on_deal/active_fired 五個callable), 但從未在
+    # fight() 結束後重置——do_normal_attack() 內部優先讀 _FIGHT_CTX.get("allies_of")/("foes_of"),
+    # 只有其為 None 時才回退用呼叫端傳入的 allies/enemies 參數(見其定義處)。demo() 前面眾多
+    # 測試(含293號 fight() 端到端)執行後, _FIGHT_CTX 仍殘留最後一次 fight() 的隊伍閉包, 若不
+    # 手動重置, 本測試直接呼叫 do_normal_attack() 傳入的 [weak300,strong300] 會被完全忽略,
+    # 誤用殘留的舊隊伍——10435行一帶既有測試(force_u案例)已示範必須手動重置 _FIGHT_CTX 五欄位
+    # 才能可靠地孤立呼叫 do_normal_attack(), 本測試依樣重置。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    random.seed(300)
+    weak_ever_hit300 = strong_ever_hit300 = False
+    weak_ever_debuffed300 = strong_ever_debuffed300 = False
+    for _ in range(80):
+        caster300 = Unit(POOL["呂布"], "騎")
+        caster300.tactics = [cf67_tac]  # 只保留摧鋒斷刃本身, 排除呂布自帶戰法干擾
+        cforce300 = caster300.eff("force")
+        weak300 = Unit(POOL["諸葛亮"], "弓")
+        weak300.push_stat_add("force", (cforce300 - 100) - weak300.eff("force"), 99, src="測試300weak")
+        strong300 = Unit(POOL["夏侯惇"], "騎")
+        strong300.push_stat_add("force", (cforce300 + 100) - strong300.eff("force"), 99, src="測試300strong")
+        assert weak300.eff("force") < cforce300 < strong300.eff("force"), "300前置: weak/strong武力應精確分居caster兩側"
+        do_normal_attack(caster300, [caster300], [weak300, strong300])
+        if weak300.troop < 10000:
+            weak_ever_hit300 = True
+        if strong300.troop < 10000:
+            strong_ever_hit300 = True
+        if any(a[0] == "amp" for a in weak300.adds):
+            weak_ever_debuffed300 = True
+        if any(a[0] == "amp" for a in strong300.adds):
+            strong_ever_debuffed300 = True
+    assert weak_ever_hit300, "300: 80次試驗中武力較低的敵人應至少被命中一次"
+    assert strong_ever_hit300, "300: 80次試驗中武力較高的敵人也應至少被命中一次(獨立選標, 非固定打同一人)"
+    assert weak_ever_debuffed300, "300: 武力較低的敵人應曾被施加amp降傷(effectsPerHit+ifStatCompare正確逐hit判定)"
+    assert not strong_ever_debuffed300, "300: 武力較高的敵人即使被命中造成傷害, 也不應被施加amp降傷(ifStatCompare gate應阻擋, 不因effectsPerHit而失守)"
+    print("    [批67 300] charge+hitsRepeat+effectsPerHit端到端(do_normal_attack, 80次試驗): "
+          "3次獨立選標分佈於兩名目標/武力較低者曾被debuff/武力較高者從未被debuff 驗證通過")
+
+    print("批67 demo自檢: 294-300全數通過(摧鋒斷刃重建: 資料/曲線/單一目標精確綁定/maxStack疊加/"
+          "全域90%上限雙族mitig+amp/已知虛弱sentinel邊界揭露/charge型effectsPerHit端到端)")
 
     print("self-check OK")
 

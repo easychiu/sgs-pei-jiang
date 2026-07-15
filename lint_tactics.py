@@ -4095,10 +4095,15 @@ PER_SHAPE_TOP_FIELDS = {
     "passive": _ACPA_SHARED | _ACPA_COEF_GATED,
     # 批D(R32): do_normal_attack()/doNormalAttack() 的 charge 分支新增 n/nMax/hitsRepeat
     # 支援(cnt<=1 沿用原行為單體單次, 零回歸; hitsRepeat 時N次獨立選標可重複命中同一目標;
-    # 否則 pick_targets 不重複群體/AoE), 見同批引擎註解。lockTarget/targetSel(頂層)/
-    # effectsPerHit 對 charge 型目前仍不支援(do_normal_attack() 未實作, 全庫核對目前無
-    # 戰法需要, 未來若有新戰法需求須另外擴充引擎+於此登記, 否則就是下一個孤兒)。
-    "charge": {"hitsRepeat"},
+    # 否則 pick_targets 不重複群體/AoE), 見同批引擎註解。lockTarget/targetSel(頂層)對
+    # charge 型目前仍不支援(do_normal_attack() 未實作, 全庫核對目前無戰法需要, 未來若有新
+    # 戰法需求須另外擴充引擎+於此登記, 否則就是下一個孤兒)。
+    # 批67: effectsPerHit —— 對稱active/command/passive三型既有支援(批52g), do_normal_attack()/
+    # doNormalAttack() 的 charge+hitsRepeat 分支新增逐hit呼叫apply_effects/applyEffects(取代
+    # 舊版單一post-loop呼叫沿用起始tgt、與獨立選標的真正命中目標脫鉤的隱藏缺口), 摧鋒斷刃
+    # 「每次命中後,若目標武力低於自身,使其造成傷害降低」首次落地使用, 見同批引擎註解+
+    # calibration_anchors.json cuifeng_curve_20260714。
+    "charge": {"hitsRepeat", "effectsPerHit"},
     # 反應式各 on 值分派到不同事件函式, 各自實作進度不同(逐一讀原始碼核對, 非通用假設):
     # on_hit_for(): 讀 rateLeader(批C新增, 對稱active型既有頂層rateLeader分派)/
     # rateScale+rateScaleIfGender(批52既有, 魅惑)。
@@ -5353,6 +5358,14 @@ SELFTEST_CASES = {
         ("摧鋒斷刃式回歸(charge型+hitsRepeat, 批D修復後應讀得到, 不應誤報)",
          _base_tactic(type="charge", coef=0.5, n=3, hitsRepeat=True),
          "普攻後發動三次隨機打擊", False),
+        ("批67: charge型+hitsRepeat+effectsPerHit(do_normal_attack()/doNormalAttack()批67新增"
+         "逐hit呼叫apply_effects, 摧鋒斷刃首次落地使用), 不應誤報",
+         _base_tactic(type="charge", coef=0.5, n=3, hitsRepeat=True, effectsPerHit=True),
+         "普攻後發動三次隨機打擊,每次命中後對目標施加效果", False),
+        ("批67: charge型單獨effectsPerHit(無hitsRepeat)雖非既有戰法組合, 仍應視為合法(charge"
+         "shape的允許集合本身不強制兩者同時出現), 不應誤報",
+         _base_tactic(type="charge", coef=0.5, n=1, effectsPerHit=True),
+         "普攻後對目標施加效果", False),
         ("批59更新: rateLeader用在reactive:dealtDamage(dealt_damage_for()已補上讀取, 不應誤報,"
          "取代批52前「該shape未支援」的舊回歸樣例)",
          _base_tactic(type="passive", coef=1.0, when={"on": "dealtDamage"}, rateLeader=0.6),
