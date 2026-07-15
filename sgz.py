@@ -2471,8 +2471,12 @@ def resolve_enemy_leader_action(u, allies_of_u, enemies_of_u):
                     sc = scale_compare_of(holder, v, e["rateCompare"]) if e.get("rateCompare") else 1.0
                     rate = max(0.0, min(1.0, e.get("rate", 0.33) * sc))
                     if random.random() < rate:
-                        hit(holder, v, e.get("coef", 1.0), e.get("kind") or t.get("kind", "phys"), False,
-                            _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
+                        # 批66(user抓錯): 本文「發動1次普通攻擊」——原實作為裸hit(is_normal=False),
+                        # 既不算普攻也不觸發突擊proc/連擊/濺射(SP馬超追擊→突擊核心循環斷裂)。
+                        # 改走do_normal_attack全管線+forced_tgt鎖定本判定選中目標(對稱engine.js)。
+                        do_normal_attack(holder, enemies_of_u, allies_of_u,
+                                         _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"),
+                                         None, True, True, v)
                         if e.get("selfSpeedIfLeader") and enemies_of_u[0] is holder:
                             spd_base = e.get("selfSpeedVal", 9)
                             spd = spd_base * sc if e.get("rateCompare") else spd_base
@@ -3482,7 +3486,7 @@ def buffed_for(gained, allies, enemies, buff_kind, extend_fn, no_buffed_event=Fa
 
 
 def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired_fn=None,
-                     allow_extra=True, allow_charge=True):
+                     allow_extra=True, allow_charge=True, forced_tgt=None):
     """批52i: 完整普通攻擊管線(垂心萬物代打等)。
     與 fight 主迴圈普攻一致: 選標→hit(is_normal)→連擊→everyN→突擊(charge)+activeFired。
     繳械則無法普攻。回傳命中的主目標(或 None)。"""
@@ -3502,7 +3506,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
     # (該陣營所有存活單位同時皆untargetable_dur>0, 極端邊角情況), 回退用未過濾的fo, 避免死鎖。
     fo_filt = [x for x in fo if not (x.alive and x.untargetable_dur > 0)]
     fo_atk = fo_filt if any(x.alive for x in fo_filt) else fo
-    tgt = pick_target_chaos(u, al, fo_atk)
+    tgt = forced_tgt if (forced_tgt is not None and forced_tgt.alive) else pick_target_chaos(u, al, fo_atk)   # 批66: forcedTgt優先(對稱engine.js, 見resolve_enemy_leader_action)
     if not tgt:
         return None
     # 無雙CO批3新原語: no_basic_attack —— 「戰鬥中無法發動普通攻擊」(坐釣鯨鰲)消費端, 對稱

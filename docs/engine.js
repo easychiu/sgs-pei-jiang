@@ -2064,8 +2064,13 @@
             const sc = e.rateCompare ? scaleCompareOf(holder, v, e.rateCompare) : 1;
             const rate = Math.max(0, Math.min(1, (e.rate ?? 0.33) * sc));
             if (rnd() >= rate) continue;
-            hit(holder, v, e.coef ?? 1, e.kind || t.kind || "phys", false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal);
             if (TRACE) lg(`　▸ ${holder.nm}〔${t.nameZh}〕敵軍主將行動前判定成功(第${i + 1}次, 機率${(rate * 100).toFixed(1)}%) → 追加普攻 ${v.nm}`);
+            // 批66(user抓錯): 本文「發動1次普通攻擊」——原實作為裸hit(isNormal=false), 既不算
+            // 普攻也不觸發突擊proc/連擊/濺射, SP馬超核心輸出循環(追擊→突擊)整條斷裂。改走
+            // doNormalAttack全管線+forcedTgt鎖定本判定選中的目標(速度較低者)。holder的我方=
+            // enemiesOfU(其本隊)、敵方=alliesOfU(u隊)。遞迴安全: 本事件由敵主將行動觸發,
+            // 追加普攻本身不會再觸發enemyLeaderAction。
+            doNormalAttack(holder, enemiesOfU, alliesOfU, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, null, true, true, v);
             if (e.selfSpeedIfLeader && enemiesOfU[0] === holder) {
               const spdBase = e.selfSpeedVal ?? 9;
               const spd = e.rateCompare ? spdBase * sc : spdBase;
@@ -2568,7 +2573,10 @@
   }
 
   // 批52i: 完整普通攻擊管線(垂心萬物 proxyNormal 與主迴圈普攻共用)
-  function doNormalAttack(u, allies, enemies, onHit, onDeal, activeFiredFn, allowExtra, allowCharge) {
+  // 批66: forcedTgt(選配第9參數) —— 指定主目標的完整普攻(威武並昭「對敵軍速度低於自身的
+  // 武將發動1次普通攻擊」: 目標由戰法規則選定, 但攻擊本身須走全管線含突擊proc/連擊/濺射/
+  // preAttackHooks)。缺省undefined=原pickTargetChaos選標, 全庫既有呼叫零回歸。
+  function doNormalAttack(u, allies, enemies, onHit, onDeal, activeFiredFn, allowExtra, allowCharge, forcedTgt) {
     if (!u || !u.alive || u.disarm) return null;
     onHit = onHit || _FIGHT_CTX.onHit;
     onDeal = onDeal || _FIGHT_CTX.onDeal;
@@ -2587,7 +2595,7 @@
     // 本不該被選中的人」更嚴重的失真)。
     const foFilt = fo.filter(x => !(x.alive && x.untargetableDur > 0));
     const foAtk = foFilt.some(x => x.alive) ? foFilt : fo;
-    let tgt = pickTargetChaos(u, al, foAtk);
+    let tgt = (forcedTgt && forcedTgt.alive) ? forcedTgt : pickTargetChaos(u, al, foAtk);   // 批66: forcedTgt優先(見簽名註解)
     if (!tgt) return null;
     // 無雙CO批3新原語: noBasicAttack —— 「戰鬥中無法發動普通攻擊」(坐釣鯨鰲)消費端。true 時
     // 完全跳過「普通攻擊本身」(preAttackHooks反應/主攻擊hit()/splash濺射/extra連擊/everyN,

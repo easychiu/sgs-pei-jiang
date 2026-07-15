@@ -245,7 +245,7 @@ const META_T0_TEAMS = {
     tier: "T0", troop: "槍",
     title: "皇馬槍", blurb: "SP 馬超／SP 皇甫嵩／許攸 · 槍 · 遊戲實際 T0",
     members: [
-      { name: "SP 馬超",   inh: ["當鋒摧決", "速乘其利"] },
+      { name: "SP 馬超",   inh: ["當鋒摧決", "摧鋒斷刃"] },   // 批66 user校正: meta配法=當鋒+摧鋒斷刃(原agy查證誤植速乘其利)
       { name: "SP 皇甫嵩", inh: ["草船借箭", "威謀靡亢"] },
       { name: "許攸",      inh: ["解煩衛", "臨危救主"] },
     ],
