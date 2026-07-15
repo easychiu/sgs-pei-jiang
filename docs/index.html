@@ -12,7 +12,8 @@
   <h1>三國志戰略版 · <span class="gold">配將模擬器</span></h1>
   <nav>
     <button class="tab active" data-tab="sim">配將模擬</button>
-    <button class="tab" data-tab="rec">自動推薦</button>
+    <button class="tab" data-tab="ladder">天梯</button>
+    <button class="tab" data-tab="rec">紙面粗篩</button>
     <button class="tab" data-tab="ai">AI配將</button>
     <button class="tab" data-tab="dex">武將圖鑑</button>
     <button class="tab" data-tab="tacdex">戰法列表</button>
@@ -22,7 +23,9 @@
 <main>
   <!-- 配將模擬 -->
   <section id="sim" class="panel active">
-    <div class="season-bar">賽季 <select id="season"></select><span id="seasonInfo"></span></div>
+    <div class="season-bar">賽季 <select id="season"></select><span id="seasonInfo"></span>
+      <button type="button" id="douweiBtn" class="hidden" title="英雄命世：新增都尉/自創武將進入配將">＋ 都尉／自創武將</button>
+    </div>
     <div class="pair-bar">
       <button id="pairSaveBtn" title="把目前雙方陣容(選將/傳承/兵書/裝備/養成/兵種)存成一組命名快照">💾 儲存此配對</button>
       <span class="pair-load-group">
@@ -41,10 +44,10 @@
       <div class="vs">VS</div>
       <div class="team" data-side="B"><h2>敵方</h2>
         <div class="preset-bar">
-          <span class="preset-label">⚔ 預設對手</span>
-          <button class="preset-btn" data-preset="皇馬槍" title="SP 馬超／SP 皇甫嵩／許攸　·　槍兵">皇馬槍</button>
-          <button class="preset-btn" data-preset="富貴騎" title="SP 荀彧／SP 郭嘉／賈詡　·　騎兵">富貴騎</button>
-          <button class="preset-btn" data-preset="法官盾" title="SP 法正／SP 關羽／劉備　·　盾兵">法官盾</button>
+          <span class="preset-label">⚔ 遊戲 T0</span>
+          <button class="preset-btn" data-preset="皇馬槍" title="SP 馬超／SP 皇甫嵩／許攸　·　槍　·　遊戲實際 T0">皇馬槍</button>
+          <button class="preset-btn" data-preset="富貴騎" title="SP 荀彧／SP 郭嘉／賈詡　·　騎　·　遊戲實際 T0">富貴騎</button>
+          <button class="preset-btn" data-preset="法官盾" title="SP 法正／SP 關羽／劉備　·　盾　·　遊戲實際 T0">法官盾</button>
         </div>
         <div class="troop-sel">兵種 <select class="troop" data-side="B"></select>
           兵種營Lv <select class="camplv" data-side="B"></select>
@@ -54,6 +57,7 @@
     </div>
     <div class="sim-controls">
       <button id="runSim" class="primary">⚔ 模擬對戰 (3000 場)</button>
+      <button id="ladderScore" class="primary" title="我方 vs 遊戲實際 T0（皇馬槍／富貴騎／法官盾）真實模擬評分">🏆 天梯實戰評分</button>
       <button id="trace">📜 推演明細</button>
       <button id="optimize">🔧 優化兵種</button>
       <button id="clearSim">清空</button>
@@ -61,7 +65,35 @@
     <div id="simResult" class="result hidden"></div>
   </section>
 
-  <!-- 自動推薦 -->
+  <!-- 天梯: 聯賽評分(ratings.json)隊伍榜, 一鍵帶入對戰配將。批65 user裁決: 單將排名廢除
+       (「不是真實陣容對戰 沒意義」), 天梯只列真實隊伍(三將+兵種+實測勝率)。 -->
+  <section id="ladder" class="panel">
+    <div class="ladder-intro">
+      <p>🏆 全池聯賽實測隊伍天梯（真實陣容對戰勝率）· 點「帶入我方／敵方」可直接複製到配將模擬</p>
+      <p class="sub" id="ladderMeta">載入中…</p>
+    </div>
+    <div class="ladder-controls" id="ladderControls">
+      <input id="ladderSearch" placeholder="搜尋武將名…" autocomplete="off">
+      <label>兵種
+        <select id="ladderTroop">
+          <option value="">全部</option>
+          <option>騎</option><option>盾</option><option>弓</option><option>槍</option><option>器</option>
+        </select>
+      </label>
+      <label>顯示
+        <select id="ladderLimit">
+          <option value="30">Top 30</option>
+          <option value="50" selected>Top 50</option>
+          <option value="100">Top 100</option>
+          <option value="200">Top 200</option>
+        </select>
+      </label>
+    </div>
+    <div id="ladderCount" class="ladder-count"></div>
+    <div id="ladderList" class="ladder-list"></div>
+  </section>
+
+  <!-- 自動推薦：僅紙面粗篩，非強度評分（強度請用「天梯實戰評分」） -->
   <section id="rec" class="panel">
     <div class="rec-controls">
       勢力：
@@ -69,8 +101,9 @@
         <option value="">全部</option><option>魏</option><option>蜀</option>
         <option>吳</option><option>群</option>
       </select>
-      <button id="runRec" class="primary">推薦最佳陣容</button>
+      <button id="runRec" class="primary">紙面粗篩（非評分）</button>
     </div>
+    <p class="sub" style="margin:0 0 10px;color:#e0b878">⚠ 此頁<b>不是</b>強度評分：不含真實對戰，禁止當成 T0 強度依據。強度請在配將頁按「🏆 天梯實戰評分」（vs 皇馬槍／富貴騎／法官盾 真實模擬）。</p>
     <ol id="recList" class="rec-list"></ol>
   </section>
 
@@ -111,8 +144,10 @@
 
 <footer>非官方社群工具 · 資料為遊戲事實，引擎為趨勢近似模擬，非逐幀還原 · <span id="stat"></span></footer>
 
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script src="engine.js"></script>
 <script src="matchmaker.js"></script>
+<script src="battle3d.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
