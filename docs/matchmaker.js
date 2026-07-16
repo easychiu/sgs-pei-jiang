@@ -559,11 +559,20 @@
         const g = POOL[team[i]];
         if (!g) continue;
         const nativeName = g.tacticName;
+        // 批71: 反協同互斥(user抓錯: fit曾把先成其慮(普攻觸發)配給帶士別三日(前3回合禁普攻)的法正)
+        // ——攻擊觸發類(charge/everyN on:attack)與禁普攻類(noBasicAttack效果)不得同kit(雙向檢查)。
+        const isAtkProc = t => !!(t && (t.type === "charge" || (t.everyN && t.everyN.on === "attack")));
+        const hasNoBasic = t => !!(t && (t.effects || []).some(e => e.k === "noBasicAttack"));
+        const kitTactics = [g.tactic, ...inhNames[i].map(nm => TAC_DATA[nm])].filter(Boolean);
+        const kitHasNoBasic = kitTactics.some(hasNoBasic);
+        const kitHasAtkProc = kitTactics.some(isAtkProc);
         const legal = pool.filter(x => !used.has(x.nm) && x.nm !== nativeName &&
           !inh[i].includes(x.nm) &&
           !((x.t.cat === "FORMATION" || x.t.cat === "TROOP") && teamCatTaken.has(x.t.cat)) &&
           !(requiresOwnActive(x.t) && !holderHasActiveTactic(g, inhNames[i], TAC_DATA)) &&  // (3) 無主動戰法者排除主動依賴戰法
-          !(requiresNativePrepActive(x.t) && !holderHasNativePrepActive(g))   // 批58(4): 無自帶(native)準備主動戰法者排除prepStart依賴戰法(如千里走單騎), 防CO星彩伏盾反攻(prep:0)等被誤配
+          !(requiresNativePrepActive(x.t) && !holderHasNativePrepActive(g)) &&  // 批58(4): 無自帶(native)準備主動戰法者排除prepStart依賴戰法(如千里走單騎), 防CO星彩伏盾反攻(prep:0)等被誤配
+          !(isAtkProc(x.t) && kitHasNoBasic) &&      // 批71(5a): 持有禁普攻效果者不配攻擊觸發類
+          !(hasNoBasic(x.t) && kitHasAtkProc)        // 批71(5b): 已持攻擊觸發類者不配禁普攻戰法(雙向)
         );
         if (!legal.length) continue;
         // 依此武將的 fit 由高到低; 同 fit 以品質階、再以名稱決定性 tie-break(結果可重現)
