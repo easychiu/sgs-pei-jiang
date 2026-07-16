@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>隊伍天梯完整配置 · 三國志戰略版模擬器</title>
+<style>
+:root{--bg:#171310;--card:#221b14;--line:#3a2f22;--ink:#e8dcc8;--gold:#d4a850;--sub:#9a8a6e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 "Microsoft JhengHei",system-ui,sans-serif;padding:18px;max-width:1080px;margin:0 auto}
+h1{color:var(--gold);font-size:1.35em;margin-bottom:4px}
+.meta{color:var(--sub);font-size:.85em;margin-bottom:14px}
+.note{background:#2a2018;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:.85em;color:var(--sub);margin-bottom:16px}
+.team{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:14px;overflow:hidden}
+.thead{display:flex;align-items:center;gap:12px;padding:9px 14px;background:#2a2016;border-bottom:1px solid var(--line)}
+.rank{color:var(--gold);font-weight:700;font-size:1.15em;min-width:44px}
+.troop{background:#3a2c18;border:1px solid var(--line);border-radius:5px;padding:1px 8px;font-size:.9em}
+.wr{color:var(--gold);font-weight:700;font-size:1.1em;margin-left:auto}
+.thead small{color:var(--sub)}
+.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1px;background:var(--line)}
+.member{background:var(--card);padding:10px 14px}
+.mname{font-weight:700;margin-bottom:6px}
+.mname small{color:var(--sub);font-weight:400}
+.tac{padding:2px 0;font-size:.94em}
+.tac small{color:var(--sub)}
+.tac.nat{border-bottom:1px dashed var(--line);padding-bottom:5px;margin-bottom:4px}
+.none{color:#6a5c48}
+.bs{margin-top:6px;font-size:.82em;color:var(--sub)}
+.q{display:inline-block;width:17px;height:17px;line-height:17px;text-align:center;border-radius:4px;font-size:.75em;font-weight:700;margin-right:2px}
+.qS{background:#8a5c20;color:#ffe2a8}.qA{background:#5c4a7a;color:#dcd0f0}.qB{background:#3a5c3a;color:#c8e8c8}
+@media(prefers-color-scheme:light){body{filter:none}}
+</style></head><body>
+<h1>🏆 隊伍天梯完整配置 Top 30</h1>
+<div class="meta">評分日期 2026-07-09 · 隊池 471 · 每隊約2萬場實測 · 批66b/67/68修正入評</div>
+<div class="note">⚠ 傳承戰法/兵書為聯賽模擬實際使用的自動配置（配將器決定性指派，同隊同結果）——代表「此陣容在本模擬的最優近似配法」，非官方攻略配法。兵書/養成為預設滿紅。</div>
+<div class="team">
+    <div class="thead"><span class="rank">#1</span><span class="troop">弓兵</span>
+      <span class="wr">91.2%</span><small>20400 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">陸遜 <small>吳</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 火燒連營 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">荀攸 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 十二奇策 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 無當飛軍 <small>指揮</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 杯蛇鬼車 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#2</span><span class="troop">盾兵</span>
+      <span class="wr">89.8%</span><small>18900 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">王雙 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 震駭四境 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 止戈為武 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 威謀靡亢 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 黃忠 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 定軍斬將 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 臥薪嘗膽 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 疾風驟雨 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#3</span><span class="troop">槍兵</span>
+      <span class="wr">87.2%</span><small>19050 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">張苞 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 槍舞如風 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破陣摧堅 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#4</span><span class="troop">槍兵</span>
+      <span class="wr">86.6%</span><small>20400 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">張姬 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 奮矛英姿 <small>自帶·突擊</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破陣摧堅 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#5</span><span class="troop">弓兵</span>
+      <span class="wr">85.7%</span><small>20250 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">張角 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 五雷轟頂 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">荀攸 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 十二奇策 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 無當飛軍 <small>指揮</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 杯蛇鬼車 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#6</span><span class="troop">弓兵</span>
+      <span class="wr">85.0%</span><small>19650 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">陸遜 <small>吳</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 火燒連營 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">龐德 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 抬棺決戰 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 一騎當千 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 千里走單騎 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#7</span><span class="troop">弓兵</span>
+      <span class="wr">84.3%</span><small>19500 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">夏侯淵 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 將行其疾 <small>自帶·突擊</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 止戈為武 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 威謀靡亢 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">黃忠 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 定軍斬將 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 臥薪嘗膽 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 疾風驟雨 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#8</span><span class="troop">槍兵</span>
+      <span class="wr">82.9%</span><small>19650 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">張苞 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 槍舞如風 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破陣摧堅 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#9</span><span class="troop">弓兵</span>
+      <span class="wr">82.7%</span><small>16950 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">龐德 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 抬棺決戰 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 一騎當千 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 千里走單騎 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 朱儁 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 圍師必闕 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 無當飛軍 <small>指揮</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#10</span><span class="troop">槍兵</span>
+      <span class="wr">82.6%</span><small>18450 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">鄧艾 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 暗渡陳倉 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 焚輜營壘 <small>主動</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#11</span><span class="troop">弓兵</span>
+      <span class="wr">82.5%</span><small>19800 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">陸遜 <small>吳</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 火燒連營 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 焚輜營壘 <small>主動</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 朱儁 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 圍師必闕 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 無當飛軍 <small>指揮</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#12</span><span class="troop">盾兵</span>
+      <span class="wr">82.3%</span><small>19650 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">董白 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 雲聚影從 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 擊其惰歸 <small>主動</small></div><div class="tac inh"><span class="q qA">A</span> 斂眾而擊 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#13</span><span class="troop">弓兵</span>
+      <span class="wr">82.1%</span><small>20400 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">魯肅 <small>吳</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 濟貧好施 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 杯蛇鬼車 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">龐德 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 抬棺決戰 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 一騎當千 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 千里走單騎 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#14</span><span class="troop">盾兵</span>
+      <span class="wr">81.8%</span><small>19050 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破陣摧堅 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">周泰 <small>吳</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 肉身鐵壁 <small>自帶·被動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 梳妝擲戟 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#15</span><span class="troop">槍兵</span>
+      <span class="wr">81.6%</span><small>19950 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">袁術 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 符命自立 <small>自帶·被動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破陣摧堅 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#16</span><span class="troop">盾兵</span>
+      <span class="wr">81.2%</span><small>19950 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 曹真 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 淵然難測 <small>自帶·被動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 焚輜營壘 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#17</span><span class="troop">槍兵</span>
+      <span class="wr">80.5%</span><small>18900 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 張梁 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 聚石成金 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 掣刀斫敵 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 止戈為武 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#18</span><span class="troop">槍兵</span>
+      <span class="wr">79.9%</span><small>19500 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">趙雲 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 一身是膽 <small>自帶·被動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破陣摧堅 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#19</span><span class="troop">槍兵</span>
+      <span class="wr">79.6%</span><small>18600 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">孫策 <small>吳</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 江東小霸王 <small>自帶·被動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qA">A</span> 斂眾而擊 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#20</span><span class="troop">盾兵</span>
+      <span class="wr">79.5%</span><small>18750 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破陣摧堅 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 典韋 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 捨身救主 <small>自帶·被動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 梳妝擲戟 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#21</span><span class="troop">弓兵</span>
+      <span class="wr">79.4%</span><small>19500 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">荀攸 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 十二奇策 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 無當飛軍 <small>指揮</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">黃忠 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 定軍斬將 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 止戈為武 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 臥薪嘗膽 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#22</span><span class="troop">弓兵</span>
+      <span class="wr">79.2%</span><small>18450 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">黃忠 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 定軍斬將 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 止戈為武 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 威謀靡亢 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">文醜 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 登鋒陷陣 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 臥薪嘗膽 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 疾風驟雨 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#23</span><span class="troop">盾兵</span>
+      <span class="wr">79.0%</span><small>18600 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 破軍威勝 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">沮授 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 監統震軍 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 杯蛇鬼車 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#24</span><span class="troop">弓兵</span>
+      <span class="wr">79.0%</span><small>18900 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 黃月英 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 蕙質蘭心 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 杯蛇鬼車 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">龐德 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 抬棺決戰 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 一騎當千 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 千里走單騎 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#25</span><span class="troop">槍兵</span>
+      <span class="wr">78.6%</span><small>19050 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">黃忠 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 定軍斬將 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 止戈為武 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 臥薪嘗膽 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#26</span><span class="troop">弓兵</span>
+      <span class="wr">78.4%</span><small>20700 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">龐德 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 抬棺決戰 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 一騎當千 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 千里走單騎 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">龐統 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 連環計 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 杯蛇鬼車 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#27</span><span class="troop">弓兵</span>
+      <span class="wr">78.3%</span><small>18450 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 龐德 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 死戰不退 <small>自帶·被動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 止戈為武 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 威謀靡亢 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">黃忠 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 定軍斬將 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 臥薪嘗膽 <small>主動</small></div><div class="tac inh"><span class="q qS">S</span> 疾風驟雨 <small>主動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#28</span><span class="troop">弓兵</span>
+      <span class="wr">78.2%</span><small>19050 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">張角 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 五雷轟頂 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div>
+      <div class="bs">📖 奇正相生、文韜、執銳</div>
+    </div><div class="member">
+      <div class="mname">龐德 <small>魏</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 抬棺決戰 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 一騎當千 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 千里走單騎 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#29</span><span class="troop">槍兵</span>
+      <span class="wr">77.9%</span><small>19350 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">SP 法正 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 虛實奇謀 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 鷹視狼顧 <small>指揮</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">諸葛恪 <small>吳</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 揮兵謀勝 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+<div class="team">
+    <div class="thead"><span class="rank">#30</span><span class="troop">槍兵</span>
+      <span class="wr">77.7%</span><small>18000 場</small></div>
+    <div class="members"><div class="member">
+      <div class="mname">SP 關羽 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 水淹七軍 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 大戟士 <small>指揮</small></div><div class="tac inh"><span class="q qS">S</span> 以寡敵眾 <small>被動</small></div>
+      <div class="bs">📖 一鼓作氣、勝戰、執銳</div>
+    </div><div class="member">
+      <div class="mname">田豐 <small>群</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 竭忠盡智 <small>自帶·主動</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 士別三日 <small>被動</small></div><div class="tac inh"><span class="q qS">S</span> 偽書相間 <small>主動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div><div class="member">
+      <div class="mname">SP 諸葛亮 <small>蜀</small></div>
+      <div class="tac nat"><span class="q qS">S</span> 錦囊妙計 <small>自帶·指揮</small></div>
+      <div class="tac inh"><span class="q qS">S</span> 先成其慮 <small>突擊</small></div><div class="tac inh"><span class="q qS">S</span> 兵無常勢 <small>被動</small></div>
+      <div class="bs">📖 惜兵愛民、守勢、防備</div>
+    </div></div>
+  </div>
+</body></html>
