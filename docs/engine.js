@@ -4347,6 +4347,29 @@
         }
         continue;
       }
+      // 批72新增原語: k==="selfDamage" —— 「對自己造成傷害」代價子句(苦肉計「對自己造成兵刃
+      // 傷害(傷害率40%)」首次落地, 見tactics_parsed.json該效果_note全文判讀)。刻意直接呼叫
+      // damage()結算後手動扣troop/計入wounded池, 不經hit() —— 若改走hit(caster, caster, ...)
+      // 會讓caster自己的dodge/block/shield/guardian/counter等防禦鏈介入(尤其counter: dst.counters
+      // 會對src=caster自己觸發反擊, src又是caster本人, 造成自傷被無意義地二次結算), 這些防禦
+      // 機制的語意對象是「抵禦外來攻擊」, 不應套用在施放者自願承受的代價子句上。對稱既有
+      // counter反擊/redirect轉移「不經hit(), 不遞迴」慣例(見hit()內counter分支/applyEffects
+      // k==="redirect"分支), 直接算一次damage()、手動結算。effects[]內順序照本文置於最前(自傷
+      // 在前), 故本次施放內若同戰法後段有mitig(自身減傷)增益, 此刻尚未套用, 不會反向削弱這
+      // 一次自傷(mitig只影響之後2回合『受到』的傷害, 非本次施放同批的自傷代價)。對稱sgz.py
+      // apply_effects同名k分支。
+      if (k === "selfDamage") {
+        if (caster.alive && e.coef) {
+          const sdKind = e.kind || t.kind || "phys";
+          const sdDmg = damage(caster, caster, e.coef, sdKind, undefined, undefined,
+                                (t.type === "active") || null);
+          caster.troop -= sdDmg;
+          caster.wounded += sdDmg * woundedRate(CUR_R);
+          fireSelfReactive(caster, "dmgThreshold", bumpDmgAccum(caster, sdDmg));
+          if (TRACE) lg(`　▸ ${caster.nm} 對自己造成兵刃傷害 ${Math.round(sdDmg)}，剩餘 ${Math.max(0, Math.round(caster.troop))}`);
+        }
+        continue;
+      }
       const who = e.who || "ally";
       const CTRL_K = k === "stun" || k === "silence" || k === "disarm" || k === "taunt" || k === "chaos" || k === "fear";  // 控制/嘲諷/恐懼類: 按戰法 n/nMax 選目標數; 恐懼≠混亂(見 k==="fear")
       let dests;

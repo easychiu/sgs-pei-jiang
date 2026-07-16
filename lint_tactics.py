@@ -816,6 +816,12 @@ PER_KIND_FIELDS = {
     # 批K7: engine_wiring_gaps_misc族 —— 目標受傷後額外對其隊友分攤傷害, 消費於hit(), 連環計
     # 首次落地, 見上方別名「受傷回饋隊友」條目。
     "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind", "maxPerRound", "normalOnly"},
+    "selfDamage": {"coef", "kind"},
+    # 批72新增: 「對自己造成傷害」代價子句原語(苦肉計「對自己造成兵刃傷害(傷害率40%)」首次
+    # 落地)——施放時直接對caster自身走damage()結算(非hit(), 見engine.js/sgz.py applyEffects/
+    # apply_effects k==="selfDamage"分支註解), 直接扣troop/計入wounded池。coef(傷害率)/
+    # kind(phys/intel, 選填, 省略時fallback t.kind)兩欄位, 對稱既有dot/counter等k的coef+kind
+    # 慣例。見上方別名「對自己造成傷害」條目(R20登記)。
     # 批62: normalOnly(批G既有引擎能力, 對稱既有redirect/amp/mitig已支援的normalOnly慣例,
     # 見engine.js「批G: e.normalOnly」註解)——限定此反擊只在受到普通攻擊(isNormal=true)時
     # 觸發, 引擎自批G即支援但全庫過去無任何counter效果實際使用過此欄位, 故PER_KIND_FIELDS
@@ -2178,6 +2184,14 @@ ENGINE_CAPABILITY_ALIASES = {
                 "配合批30 everyRound 可表達「奇數回合效果A/偶數回合效果B」互斥交替(義膽雄心批37重建"
                 "先例); 「無法表達回合奇偶交替」這類措辭是該組合落地前的舊近似說明, 落地後應重建)",
     "回合奇偶": "when.parity(同上)",
+    "對自己造成傷害": "selfDamage(批72新增, k:\"selfDamage\"{coef,kind}, 對「施放者自己」的即時傷害"
+                "代價子句, 見 engine.js/sgz.py applyEffects/apply_effects k===\"selfDamage\"分支——"
+                "施放時直接對caster自身走damage()結算(非hit(), 避開dodge/block/shield/guardian/"
+                "counter等防禦鏈介入自傷代價), 直接扣troop/計入wounded池, 苦肉計「對自己造成兵刃"
+                "傷害(傷害率40%)」首次落地; 「引擎無法表達對自己造成傷害/自傷代價未建模」這類措辭"
+                "是selfDamage落地前的舊近似說明, 落地後應改寫並補上 k:\"selfDamage\")",
+    "自傷代價": "selfDamage(同上)",
+    "對自身造成傷害": "selfDamage(同上)",
     "每回合機率": "everyRound(批30新增, 效果級旗標 e.everyRound:true, 非heal效果的逐回合重擲通道,"
                 "與既有heal_only常駐通道對稱, 見 engine.js/sgz.py applyEffects 的 e.everyRound 判斷式;"
                 "「引擎只有heal逐回合重擲/其餘k在prep套用後不會逐回合重新判定」這類措辭是 everyRound"

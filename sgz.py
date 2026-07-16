@@ -4919,6 +4919,26 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     hit(src_u, v, e["coef"], e.get("kind", "phys"), False,
                         _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
             continue
+        # 批72新增原語: k=="selfDamage" —— 「對自己造成傷害」代價子句(苦肉計「對自己造成兵刃
+        # 傷害(傷害率40%)」首次落地, 見tactics_parsed.json該效果_note全文判讀)。刻意直接呼叫
+        # damage()結算後手動扣troop/計入wounded池, 不經hit() —— 若改走hit(caster, caster, ...)
+        # 會讓caster自己的dodge/block/shield/guardian/counter等防禦鏈介入(尤其counter: dst.counters
+        # 會對src=caster自己觸發反擊, src又是caster本人, 造成自傷被無意義地二次結算), 這些防禦
+        # 機制的語意對象是「抵禦外來攻擊」, 不應套用在施放者自願承受的代價子句上。對稱既有
+        # counter反擊/redirect轉移「不經hit(), 不遞迴」慣例(見hit()內counter分支/apply_effects
+        # k=="redirect"分支), 直接算一次damage()、手動結算。effects[]內順序照本文置於最前(自傷
+        # 在前), 故本次施放內若同戰法後段有mitig(自身減傷)增益, 此刻尚未套用, 不會反向削弱這
+        # 一次自傷(mitig只影響之後2回合『受到』的傷害, 非本次施放同批的自傷代價)。對稱engine.js
+        # applyEffects同名k分支。
+        if k == "selfDamage":
+            if caster.alive and e.get("coef"):
+                _sd_kind = e.get("kind") or t.get("kind", "phys")
+                _sd_dmg = damage(caster, caster, e["coef"], _sd_kind,
+                                  is_active=(t.get("type") == "active") or None)
+                caster.troop -= _sd_dmg
+                caster.wounded += _sd_dmg * wounded_rate(CUR_ROUND)
+                fire_self_reactive(caster, "dmgThreshold", bump_dmg_accum(caster, _sd_dmg))
+            continue
         who = e.get("who", "ally")
         ctrl_k = k in ("stun", "silence", "disarm", "taunt", "chaos", "fear")  # 控制/嘲諷/恐懼; 恐懼≠混亂
         # 批23 A1: 效果級 e["n"](可配 e["nMax"]) —— 非CTRL效果(amp/mitig/stat/dot/healblock/
@@ -16440,11 +16460,10 @@ def demo():
     # counter/heal, 誤差<1e-9)——這正是批45/批71兩代幽靈傷害的共同資料簽名(同一傷害率被
     # reparse管線誤填兩處)——必須在白名單內逐筆具名登記, 未登記的新增案例直接擋下self-check。
     _B71_DUP_ALLOW = {
-        # pending(批71稽核判定「大機率同病」但不在七筆修復範圍, 暫列於此待另立任務逐筆
-        # trace實測後裁決——本登記**不是**合法性背書, 見ladder_tactics_audit.md建議2):
-        "臨機制勝": "pending批72+: 本文純dot敘述(中毒60%→120%), 頂層coef=1.2疑孤兒, 待實測",
-        "苦肉計": "pending批72+: 本文唯一即時攻擊是對自己(40%), 敵向頂層coef=1.22疑孤兒, 待實測",
-        "飛沙走石": "pending批72+: 本文奇偶回合皆純dot敘述, 頂層coef=0.58疑孤兒, 待實測",
+        # 批72: 原pending三筆(臨機制勝/苦肉計/飛沙走石)trace實測後確認皆為孤兒, 已歸零頂層
+        # coef(見tactics_parsed.json各自_note), 現頂層coef==0天然不再進入下方掃描(_c71s判空
+        # 提前continue), 從本白名單移除(#307雙向一致assert要求: 白名單不可含掃描結果外的
+        # 過期條目)。
         # legal(本文確有兩個獨立子句, 同值為巧合, 批71逐字核對本文確認):
         "眾志成城": "legal: 本文「治療我方最低血量單位**並**對隨機敵人造成謀略傷害」雙子句並列",
         "離月": "legal: 治療率34%→68%與第3回合起謀略傷害34%→68%為兩個獨立子句, 同值巧合",
@@ -16491,11 +16510,96 @@ def demo():
                 f"308: 「{_n71}」為command/passive型+無when窗口+rate>=1+頂層coef>0(每回合無條件" \
                 "傷害, 批71風險分級最高子類)。請核對本文確有恆發傷害子句並在demo() " \
                 "_B71_UNCOND_DMG_ALLOW具名登記, 或若為孤兒coef請歸零(見批71七筆precedent)"
-    print("    [批71 307/308] R30實跑化防線: 全庫同值重複簽名掃描(3筆pending+2筆legal具名"
-          "登記, 白名單雙向精確一致)/command+passive無條件恆發傷害白名單(5筆具名) 通過")
+    print("    [批71 307/308] R30實跑化防線: 全庫同值重複簽名掃描(2筆legal具名"
+          "登記, 白名單雙向精確一致; 原3筆pending已於批72 trace實測裁決並歸零, 見批72 309)/"
+          "command+passive無條件恆發傷害白名單(5筆具名) 通過")
 
     print("批71 demo自檢: 306-308全數通過(七筆幽靈傷害清除+金絲雀自驗+正機制存活/全庫"
           "同值重複結構掃描/無條件恆發白名單——R30誤放行教訓的執行級防線落地)")
+
+    # =========================================================================
+    # 批72: 三筆pending幽靈傷害裁決歸零(臨機制勝/苦肉計/飛沙走石) + 苦肉計自傷代價
+    # 補建(k:"selfDamage"新原語) + 全庫「頂層coef>0」逐筆本文覆核普查(新發現1筆: 殿後)
+    # 背景: 批71 R30 #307全庫同值重複簽名掃描列管3筆pending(見307號區塊注解), 統籌複核:
+    # 三筆本文皆無獨立即時傷害子句, 頂層coef確為fight()通用派發二次消費dot段的孤兒欄位,
+    # 歸零(比照批71七筆precedent)。苦肉計額外發現本文「對自己造成兵刃傷害(傷害率40%)」
+    # 代價子句完全未建模(白嫖增益), 新增k:"selfDamage"原語補建(見apply_effects/
+    # applyEffects同名分支)。另把批71的52筆天梯掃描擴大到全庫388筆: 對全庫109筆
+    # 「ACTIVE/COMMAND/PASSIVE型頂層coef>0」戰法逐筆比對本文(data/tactics.json
+    # effectText)是否真有即時攻擊子句(見scratchpad/batch72_full_audit.py/
+    # batch72_full_audit_rows.json完整分類), 新發現1筆真幽靈(殿後: 本文純自身增益,
+    # 無任何攻擊子句), 已歸零; 2筆存疑(密計誅逆/沉斷機謀, 詳見批72回報, 不強修)。
+    # =========================================================================
+
+    # 309) 三筆逐筆run-level驗證(沿用批71 _b71_spy_fight/_b71_ghost_count間諜機制)
+    _B72_THREE = [
+        ("臨機制勝", 1.2, "intel", True),
+        ("苦肉計", 1.22, "intel", True),
+        ("飛沙走石", 0.58, "intel", True),
+    ]
+    for _nm72, _gc72, _gk72, _ga72 in _B72_THREE:
+        assert TACTICS[_nm72]["coef"] == 0, \
+            f"309: {_nm72} 頂層coef應已歸零(批72孤兒修復), 實得{TACTICS[_nm72]['coef']}"
+        _calls_fixed72, _expose_fixed72 = _b71_spy_fight(_nm72)
+        _g_fixed72 = _b71_ghost_count(_calls_fixed72, _gc72, _gk72, _ga72)
+        assert _g_fixed72 == 0, \
+            f"309a: {_nm72} 生產資料(coef=0)不應再有幽靈簽名hit(coef={_gc72},{_gk72}), 實得{_g_fixed72}次"
+        _calls_ghost72, _ = _b71_spy_fight(_nm72, ghost_coef=_gc72)
+        _g_ghost72 = _b71_ghost_count(_calls_ghost72, _gc72, _gk72, _ga72)
+        assert _g_ghost72 > 0, \
+            f"309b金絲雀: {_nm72} 注入舊孤兒coef({_gc72})後間諜應能看見幽靈hit(>0次), 實得0次" \
+            "——防線自驗失敗, 引擎dispatch可能已改動"
+        # 正機制存活: dot照燒(至少1名存活敵軍中招, 引擎既有全體近似, 見各自_note)
+        assert any(u.dots for u in _expose_fixed72[1] if u.alive), \
+            f"309c: {_nm72} 歸零頂層coef後dot應仍照套, 實得全數敵軍u.dots皆空"
+    print("    [批72 309] 三筆pending裁決歸零(臨機制勝/苦肉計/飛沙走石): 生產資料幽靈簽名0次"
+          "/金絲雀自驗注入即現形/dot正機制存活 驗證通過")
+
+    # 310) 苦肉計自傷代價(k:"selfDamage"新原語)精確驗證: 直接apply_effects單次呼叫(繞開
+    # t["rate"]/主coef派發, 專注效果段本身), 固定troop手算期望傷害量(damage()公式:
+    # max(A*sqrt(troop)+B*(atk-def), FLOOR*sqrt(troop))*coef, kind="phys"→atk=施放者
+    # 武力/def=施放者自身統率(caster==目標本身), 傷害不浮動見damage()docstring, 故與selfDamage
+    # 分支內部呼叫damage(caster,caster,e["coef"],kind,is_active=...)應精確吻合, 容差1e-6)。
+    su310 = Unit(POOL["黃蓋"], "盾")
+    su310.tactics = []
+    foe310 = Unit(POOL["諸葛亮"], "弓")
+    foe310.tactics = []
+    troop_before_310 = su310.troop
+    expect_sd310 = damage(su310, su310, 0.4, "phys", is_active=True)
+    apply_effects(su310, foe310, TACTICS["苦肉計"], [su310], [foe310])
+    actual_sd310 = troop_before_310 - su310.troop
+    assert expect_sd310 > 0, "310前置: selfDamage期望傷害量應>0(coef=0.4非零)"
+    assert abs(actual_sd310 - expect_sd310) < 1e-6, \
+        f"310: 苦肉計selfDamage應精確扣除40%兵刃自傷, 期望{expect_sd310:.2f}, 實得{actual_sd310:.2f}" \
+        "(效果順序自傷在前, 不應被同批mitig增益反向削弱)"
+    assert su310.addbonus("mitig", "phys") > 0.29, "310: 苦肉計mitig(自身兵刃減傷15%→30%)應照套"
+    assert foe310.dots, "310: 苦肉計dot(灼燒, 敵單體)應照套"
+    assert foe310.chaos > 0, "310: 苦肉計chaos(混亂, 敵單體)應照套"
+    print("    [批72 310] 苦肉計自傷代價(k:\"selfDamage\"新原語)精確驗證: 40%兵刃自傷精確扣除"
+          "(不受同批mitig增益反向影響, 效果順序自傷在前)/dot+chaos+mitig正機制並存 驗證通過")
+
+    # 311) 全庫「頂層coef>0」逐筆本文覆核普查新發現: 殿後(本文純自身增益「提高自己15→30點"
+    # 武力,若為副將額外+20→40點統率」, 全文無任何攻擊子句, 頂層coef=1.0為孤兒, 已歸零,
+    # 見tactics_parsed.json該筆effects[0]._note)。驗證: 幽靈簽名消失(金絲雀自驗)+自身增益
+    # 正機制(stat force+30)不受影響。
+    assert TACTICS["殿後"]["coef"] == 0, f"311: 殿後頂層coef應已歸零(批72全庫普查新發現), 實得{TACTICS['殿後']['coef']}"
+    _calls_fixed311, _ = _b71_spy_fight("殿後", team_b=("諸葛亮",), troop_b="弓")
+    _g_fixed311 = _b71_ghost_count(_calls_fixed311, 1.0, "phys", True)
+    assert _g_fixed311 == 0, f"311a: 殿後生產資料(coef=0)不應再有幽靈簽名hit(coef=1.0,phys), 實得{_g_fixed311}次"
+    _calls_ghost311, _ = _b71_spy_fight("殿後", ghost_coef=1.0, team_b=("諸葛亮",), troop_b="弓")
+    _g_ghost311 = _b71_ghost_count(_calls_ghost311, 1.0, "phys", True)
+    assert _g_ghost311 > 0, "311b金絲雀: 殿後注入舊孤兒coef(1.0)後間諜應能看見幽靈hit(>0次), 實得0次"
+    _u311 = Unit(POOL["張飛"], "盾")
+    _u311.tactics = []
+    _force_before_311 = _u311.eff("force")
+    apply_effects(_u311, None, TACTICS["殿後"], [_u311], [Unit(POOL["諸葛亮"], "弓")])
+    assert _u311.eff("force") > _force_before_311, \
+        "311c: 殿後自身增益(武力+30)應仍照套, 不受頂層coef歸零影響"
+    print("    [批72 311] 全庫「頂層coef>0」逐筆本文覆核普查新發現1筆真幽靈(殿後, 本文純自身"
+          "增益無攻擊子句): 生產資料幽靈簽名0次/金絲雀自驗注入即現形/自身增益正機制不受影響 驗證通過")
+
+    print("批72 demo自檢: 309-311全數通過(三筆pending裁決歸零+苦肉計selfDamage新原語落地"
+          "+全庫109筆頂層coef普查新發現1筆真幽靈已修——完整分類統計/存疑清單見批72回報)")
 
     print("self-check OK")
 

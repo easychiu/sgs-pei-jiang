@@ -8448,7 +8448,7 @@
   "nameZh": "臨機制勝",
   "type": "active",
   "kind": "intel",
-  "coef": 1.2,
+  "coef": 0,
   "rate": 0.35,
   "n": 2,
   "prep": 0,
@@ -8458,13 +8458,13 @@
     "who": "enemy",
     "coef": 1.2,
     "dur": 2,
-    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。本文後段「若敵軍已有中毒狀態,則使其隨機獲得灼燒/叛逃/沙暴狀態中的一種...」為另一未建模隨機分支(超出本次kind/scale稽核範圍,現有效果僅對應前段基礎中毒),維持既有未建模現狀不動。"
+    "_note": "批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。本文後段「若敵軍已有中毒狀態,則使其隨機獲得灼燒/叛逃/沙暴狀態中的一種...」為另一未建模隨機分支(超出本次kind/scale稽核範圍,現有效果僅對應前段基礎中毒),維持既有未建模現狀不動。批72: 頂層coef(原1.2)與本效果coef同值——批71 R30 #307全庫掃描列管pending, 統籌複核確認頂層coef是fight()通用派發二次消費本段dot傷害的孤兒欄位(本文並無獨立的即時攻擊子句), 歸零(1.2→0), dot本身(唯一真實傷害載體)不受影響。"
    }
   ],
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_note": "1回合冷卻期望折算: 有效每回合發動率=p/(1+p)=0.55/1.55≈0.35(原rate 0.55未計冷卻, 高估55%)。已中毒改上灼燒/叛逃/沙暴分支傷害率相同(60%→120%×2回合)不需另建疊加值, 但引擎無法表達「已中毒才觸發第二份dot」的條件分支本身, 補充揭露; dot who:enemy=全體 vs 群體2人為引擎既有近似。",
+  "_note": "1回合冷卻期望折算: 有效每回合發動率=p/(1+p)=0.55/1.55≈0.35(原rate 0.55未計冷卻, 高估55%)。已中毒改上灼燒/叛逃/沙暴分支傷害率相同(60%→120%×2回合)不需另建疊加值, 但引擎無法表達「已中毒才觸發第二份dot」的條件分支本身, 補充揭露; dot who:enemy=全體 vs 群體2人為引擎既有近似。批72: 頂層coef幽靈傷害已歸零(見effects[0]._note), 「已中毒→升級」條件分支現況核實維持不動(仍未建模, 見_todo, 非本批範圍)。",
   "_todo": "批20修正: 移除effects陣列內誤放的_todo-only物件(缺k欄位, sgz.py apply_effects對每個effect無條件讀e[\"k\"], 若真正命中會拋KeyError崩潰——臨機制勝type=active/coef>0非type:none, 此landmine可被觸發, 屬全庫掃描應優先清除的資料衛生問題), 原_todo文字併入本欄位: 原文「若敵軍已有中毒狀態,則使其隨機獲得灼燒/叛逃/沙暴狀態中的一種,每回合持續造成傷害(60%→120%),持續2回合」為狀態相依的額外dot疊加分支(同等傷害量再疊一份, 非僅改名不加傷害), 引擎無法判斷目標是否已處於中毒狀態並據此觸發第二份dot, 依全庫慣例(火熾原燎等)省略, 予以揭露(穩態下實際傷害輸出可能被低估)",
   "cd": 1,
   "troopLimit": [
@@ -8727,18 +8727,24 @@
   "nameZh": "苦肉計",
   "type": "active",
   "kind": "intel",
-  "coef": 1.22,
+  "coef": 0,
   "rate": 0.4,
   "n": 1,
   "prep": 0,
   "effects": [
+   {
+    "k": "selfDamage",
+    "coef": 0.4,
+    "kind": "phys",
+    "_note": "批72新增原語(k:\"selfDamage\"): 本文「對自己造成兵刃傷害（傷害率40%）」為全庫首見「代價子句」——過去頂層coef=1.22與下方dot效果同值, 統籌複核確認頂層coef是幽靈孤兒(對應dot灼燒傷害重複計算), 而本文真正唯一的即時攻擊子句(對自己造成兵刃傷害)完全未建模(白嫖增益, 缺自傷代價)。新增k:\"selfDamage\"{coef,kind}原語: 施放時直接對caster自身走damage()結算(非hit(), 刻意避開dodge/block/shield/guardian/counter等防禦鏈——自傷代價不應被施放者自己的閃避/格擋/反擊等機制吸收或觸發, 見sgz.py apply_effects/engine.js applyEffects k===\"selfDamage\"分支註解), 直接扣troop並計入wounded池(對稱既有counter反擊k分支「不經hit(), 不遞迴」慣例)。coef=0.4為本文單一數值(非X%→Y%範圍, 不隨戰法等級縮放), kind=\"phys\"對應本文「兵刃傷害」(與本戰法t.kind=\"intel\"不同, 需效果級明確覆寫)。效果順序照本文(自傷在前, 灼燒/混亂/自身減傷在後)——本效果排在dot/chaos/mitig之前, 使下方mitig(自身減傷15%→30%)在本次施放中尚未生效前就已結算完自傷, 不會反向削弱這一次的自傷代價(mitig是為之後2回合的『受到』傷害而非本次施放同批的自傷)。"
+   },
    {
     "k": "dot",
     "who": "enemy",
     "coef": 1.22,
     "dur": 2,
     "n": 1,
-    "_note": "批37 A(R13): 原文「使敵軍單體進入灼燒」明確單體, 補e.n=1(過去無e.n時dot套用到全體敵軍, 高估覆蓋人數, 見批23 A1; 與頂層n=1的主傷害段同一目標)。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。"
+    "_note": "批37 A(R13): 原文「使敵軍單體進入灼燒」明確單體, 補e.n=1(過去無e.n時dot套用到全體敵軍, 高估覆蓋人數, 見批23 A1; 與頂層n=1的主傷害段同一目標)。 批68: user郝昭五點錨定(2026-07-14, 金城湯池灼燒實測驗證「受X屬性影響」語意)——本段最終生效的kind=\"intel\"走謀略(atk=施放者智力/def=目標智力)傷害公式(atk−def已內建屬性差, 見damage()), 這才是「受智力影響」的正確載體, 與本文一致, 無需改動kind。批60新增的e.scale/scaleOf()接線屬雙重計算(同一屬性在kind與scale各乘一次), 已撤銷並清空本效果scale欄位(見engine.js/sgz.py k===\"dot\"分支批68註解、calibration_anchors.json haozhao_dot_20260714, 此定則同時適用未來所有DoT類效果)。批72: 頂層coef(原1.22)與本效果coef同值——統籌複核確認頂層coef是fight()通用派發二次消費本段dot傷害的孤兒欄位, 歸零(1.22→0), 本段(唯一對敵傷害載體)不受影響。"
    },
    {
     "k": "chaos",
@@ -8758,7 +8764,7 @@
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_note": "批12 ModeF: 原文明確為「混亂(攻擊和戰法無差別選擇目標)」而非全鎖定, 原資料用stun近似(部分已有_approx/_note誠實標註近似性質), 改用新增的chaos原語精確表達",
+  "_note": "批12 ModeF: 原文明確為「混亂(攻擊和戰法無差別選擇目標)」而非全鎖定, 原資料用stun近似(部分已有_approx/_note誠實標註近似性質), 改用新增的chaos原語精確表達。批72: 頂層coef幽靈傷害已歸零+自傷代價子句(selfDamage 40%兵刃)已補建, 見effects[0]/[1]._note。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -11227,7 +11233,7 @@
   "nameZh": "飛沙走石",
   "type": "active",
   "kind": "intel",
-  "coef": 0.58,
+  "coef": 0,
   "rate": 0.5,
   "n": 2,
   "prep": 0,
@@ -11283,7 +11289,7 @@
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=stat] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批28 A2: lint R4新現形——兩個dot效果的dur原為1, 但原文明確「持續2回合」(且各自note欄位也已寫「持續2回合」, 與dur=1矛盾, 屬先前批次遺留的資料錯位), 修正dur:1→2, 使dot效果真正持續2回合(過去低估水攻/沙暴傷害期數約一半)。 | 批32 R23: 全庫掃「奇數回合...偶數回合...」互斥交替措辭新增lint規則後現形——過去四段效果(智力debuff/水攻dot/沙暴dot/swap)無條件同時套用, 導致每回合雙倍dot疊加(奇偶效果塌縮成常駐), 且swap誤套全體敵軍(應為原文「敵軍隨機單體」)。本批: (1)引擎補強——sgz.py/engine.js的active型戰法fire判定過去完全不檢查t.when(round_ok/roundOk), 只有command/passive分支才驗回合窗口, 導致頂層when.parity對active型天生失效; apply_effects()/applyEffects()的非heal/非everyRound效果過去也完全不檢查e.when(只有prep階段skip_when_effects=true時才會跳過留給回合迴圈通用掃描, 但該通用掃描只覆蓋command/passive, 不含active), 兩處皆已對稱補上round_ok/roundOk檢查(飛沙走石為全庫首個實際使用active型e.when.parity的案例, 修復前parity對active型從未真正生效過, 屬既有能力邊界而非本批新增行為)。(2)資料重建——奇數回合效果(stat+水攻dot)補when.parity:odd, 偶數回合效果(沙暴dot+swap)補when.parity:even, 各自僅在對應回合觸發, 不再同時常駐；swap的n從無(=全體敵軍)改為n:1(單體), 精確對應原文「敵軍隨機單體」武智互換, 取代先前誤套全體敵軍的範圍錯位。「武力智力互換」機制本身(而非觸發時機)仍以高傷DoT近似, 見沙暴dot效果note, 非本批範圍。",
+  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=stat] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批28 A2: lint R4新現形——兩個dot效果的dur原為1, 但原文明確「持續2回合」(且各自note欄位也已寫「持續2回合」, 與dur=1矛盾, 屬先前批次遺留的資料錯位), 修正dur:1→2, 使dot效果真正持續2回合(過去低估水攻/沙暴傷害期數約一半)。 | 批32 R23: 全庫掃「奇數回合...偶數回合...」互斥交替措辭新增lint規則後現形——過去四段效果(智力debuff/水攻dot/沙暴dot/swap)無條件同時套用, 導致每回合雙倍dot疊加(奇偶效果塌縮成常駐), 且swap誤套全體敵軍(應為原文「敵軍隨機單體」)。本批: (1)引擎補強——sgz.py/engine.js的active型戰法fire判定過去完全不檢查t.when(round_ok/roundOk), 只有command/passive分支才驗回合窗口, 導致頂層when.parity對active型天生失效; apply_effects()/applyEffects()的非heal/非everyRound效果過去也完全不檢查e.when(只有prep階段skip_when_effects=true時才會跳過留給回合迴圈通用掃描, 但該通用掃描只覆蓋command/passive, 不含active), 兩處皆已對稱補上round_ok/roundOk檢查(飛沙走石為全庫首個實際使用active型e.when.parity的案例, 修復前parity對active型從未真正生效過, 屬既有能力邊界而非本批新增行為)。(2)資料重建——奇數回合效果(stat+水攻dot)補when.parity:odd, 偶數回合效果(沙暴dot+swap)補when.parity:even, 各自僅在對應回合觸發, 不再同時常駐；swap的n從無(=全體敵軍)改為n:1(單體), 精確對應原文「敵軍隨機單體」武智互換, 取代先前誤套全體敵軍的範圍錯位。「武力智力互換」機制本身(而非觸發時機)仍以高傷DoT近似, 見沙暴dot效果note, 非本批範圍。 | 批72: 頂層coef(原0.58)與奇數回合水攻dot段coef同值——批71 R30 #307全庫掃描列管pending, 統籌複核確認本文奇偶回合皆純dot敘述(無獨立即時攻擊子句), 頂層coef為fight()通用派發二次消費水攻dot的孤兒欄位, 歸零(0.58→0), 兩個dot段(水攻/沙暴)本身不受影響。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -13778,7 +13784,7 @@
   "nameZh": "殿後",
   "type": "active",
   "kind": "phys",
-  "coef": 1.0,
+  "coef": 0,
   "rate": 0.25,
   "n": 1,
   "prep": 0,
@@ -13790,7 +13796,7 @@
     "add": 30,
     "dur": 2,
     "n": 1,
-    "_note": "批H0(2026-07-10)訂正who:enemy->self, add:-20->+30(滿級), dur:1->2(見頂層_note)。"
+    "_note": "批H0(2026-07-10)訂正who:enemy->self, add:-20->+30(滿級), dur:1->2(見頂層_note)。批72: 頂層coef(原1.0)全庫普查(全庫「頂層coef>0」逐筆本文覆核)發現的新幽靈——本文「提高自己15點→30點武力,如果自己為副將則額外提高20點→40點統率,持續2回合」純為自身增益, 全文無任何即時攻擊/傷害子句, 頂層coef=1.0(100%兵刃)是fight()通用派發二次消費的孤兒欄位(非批71/#307已知的『與effects[]內同值duplicate』簽名, 而是『完全無本文攻擊子句對應的孤兒』新子類), 歸零(1.0→0)。"
    },
    {
     "k": "stat",
@@ -13806,7 +13812,7 @@
   "quality": "B",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_note": "批H0(2026-07-10): 舊版_evidence方向與數值皆錯, 已訂正who:enemy->self, add:-20->+30(滿級), dur:1->2(原文「持續2回合」), 見effects[0]。 || 行為稽核修復(批M): 「若為副將額外+40統率」段(effects[1])補e.ifSub落地, 取代過期_todo(e.ifSub批52已存在, 全庫此前0筆使用, 本戰法為e.ifSub接線示範案例之一)。",
+  "_note": "批H0(2026-07-10): 舊版_evidence方向與數值皆錯, 已訂正who:enemy->self, add:-20->+30(滿級), dur:1->2(原文「持續2回合」), 見effects[0]。 || 行為稽核修復(批M): 「若為副將額外+40統率」段(effects[1])補e.ifSub落地, 取代過期_todo(e.ifSub批52已存在, 全庫此前0筆使用, 本戰法為e.ifSub接線示範案例之一)。 || 批72: 頂層coef幽靈傷害已歸零, 見effects[0]._note(全庫普查發現, 本文純自身增益無任何攻擊子句)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
