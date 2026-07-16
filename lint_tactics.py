@@ -2991,6 +2991,25 @@ ENGINE_CAPABILITY_ALIASES = {
                 "最多1次)既有預設。離月「自身受到治療時...每回合最多觸發5次」首次落地(稽核C8"
                 "反向圖文不符修正)。「healed反應式被hitFlags鎖每回合1次」這類措辭若指無法"
                 "放寬, 落地後應改寫。",
+    # 批70新原語登記(R20維護規約: 新原語落地必須登記別名) ---------------------------------
+    "次普通攻擊時": "everyN(t.everyN, 批16既有原語, 見tickEveryN()/tick_every_n())——已支援兩種"
+                "語意: (1) 無cfg.once(預設, 奮矛英姿「每第4次普通攻擊時」)為重複計數器, 每達標"
+                "count次即重觸發、歸零重計; (2) cfg.once:true(批70新增, 兵無常勢「累積進行第3次"
+                "普通攻擊時」無「每」字, 一次性里程碑語意)為達標count次觸發一次後永久停止計數"
+                "(哨兵值-1, 不歸零重計)。兩者依cfg.once欄位切分, 皆由同一組tickEveryN()/"
+                "tick_every_n()方法+doNormalAttack()/do_normal_attack()內的everyN攻擊掛鉤驅動。"
+                "「everyN只能表達重複觸發/一次性里程碑無對應原語」這類措辭若指cfg.once缺席前的"
+                "舊近似(如兵無常勢批17_todo曾以when:{rounds:[3]}近似), 落地後應改寫並指向"
+                "everyN.once。",
+    "無法進行普通攻擊": "k:\"noBasicAttack\"(無雙CO批3既有原語, 坐釣鯨鰲「戰鬥中無法發動普通"
+                "攻擊」永久版)+批70新增限時變體noBasicAttackDur/no_basic_attack_dur(e.dur存在"
+                "時走此欄位, 對稱既有untargetableDur/untargetable_dur簡單duration慣例: 施放端"
+                "max merge/decayDurations()逐回合遞減/doNormalAttack()消費端與永久版noBasicAttack"
+                "做or判定)。士別三日「戰鬥前3回合，無法進行普通攻擊」首次使用限時分支——過去誤用"
+                "k:\"disarm\"(dur:3)近似「無法普通攻擊」, 但繳械是共用控制狀態槽位(可被驅散/佔用"
+                "真繳械槽位造成敵方繳械白吃免疫/被ifTargetHas:\"disarm\"誤判), 改用本原語精確"
+                "表達「自我限制而非控制狀態」的語意。「限時無法普通攻擊只能用disarm近似/無對應"
+                "原語」這類措辭落地後應改寫並指向noBasicAttackDur。",
 }
 
 # =============================================================================

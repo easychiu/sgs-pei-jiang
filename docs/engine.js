@@ -829,6 +829,15 @@
       // doNormalAttack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
       // 突擊(charge)/主動/反擊不受影響(坐釣鯨鰲「戰鬥中無法發動普通攻擊(無法被淨化)」)。
       this.noBasicAttack = false;
+      // 批70(user抓錯登記): noBasicAttackDur —— k:"noBasicAttack"的限時變體, 對稱既有
+      // untargetableDur簡單duration旗標慣例(施放端e.dur存在時走此欄位並取max merge/
+      // decayDurations()逐回合遞減/doNormalAttack()消費端與永久版this.noBasicAttack做OR
+      // 判定, 見三處消費端)。士別三日「戰鬥前3回合，無法進行普通攻擊」過去誤用k:"disarm"
+      // (dur:3)近似, 有三處偏差(可被驅散/佔用真繳械槽位造成敵方繳械白吃免疫/被
+      // ifTargetHas:"disarm"誤判), 改用本欄位精確表達「自我限制、非控制狀態」的語意: 不進
+      // adds/mods/_ctrl等dispelUnit()掃描清單(天然不可被淨化, 同this.noBasicAttack),
+      // 不佔用_ctrl.disarm(敵方真繳械不受影響), targetHas(u,"disarm")正確回傳false。
+      this.noBasicAttackDur = 0;
       // 無雙CO批3新原語: blockConsumedCount(全戰鬥單調遞增, 不因block補充/到期而歸零) ——
       // 「累計消耗抵禦次數」計數器, 每次hit()內dst.consumeBlock()真正消耗到一層(非no-op)時
       // +1, 供k=="blockConsumeReact"掛鉤讀取算傷害率(坐釣鯨鰲「傷害率為累計消耗抵禦次數
@@ -1389,10 +1398,19 @@
     get tauntDur() { const i = this._ctrl.tauntDur; return i ? i.dur : 0; }
     set tauntDur(v) { this._setCtrlDur("tauntDur", v); }
     // 批16: everyN —— 自身每第N次普攻觸發指定戰法效果的計數器。傳回是否達標(達標即歸零重計)。
+    // 批70(R20登記): cfg.once(新原語) —— 「累積達成第count次即觸發, 僅觸發一次, 之後永不
+    // 再觸發」的一次性里程碑變體, 對稱既有「每達標N次就重觸發」的重複計數器語意(奮矛英姿
+    // 「每第4次普通攻擊」, cfg.once缺省/false時原樣沿用舊行為, zero regression)。兵無常勢
+    // 「累積進行第3次普通攻擊時」(無「每」字, 一次性里程碑, 對比奮矛英姿有「每」字的重複語意)
+    // 首次使用。實作: 沿用同一個atkCount Map, once模式下觸發後寫入哨兵值-1(而非歸零重計)
+    // 表示「已永久觸發過」, 下次呼叫先短路檢查此哨兵值直接回傳false, 不再遞增計數(對稱
+    // sgz.py tick_every_n()同名分支)。
     tickEveryN(t) {
       const cfg = t.everyN; if (!cfg) return false;
-      const cnt = (this.atkCount.get(t) || 0) + 1;
-      if (cnt >= (cfg.count || 1)) { this.atkCount.set(t, 0); return true; }
+      const prev = this.atkCount.get(t) || 0;
+      if (cfg.once && prev < 0) return false;  // 里程碑已觸發過(哨兵值-1), 永久停止計數
+      const cnt = prev + 1;
+      if (cnt >= (cfg.count || 1)) { this.atkCount.set(t, cfg.once ? -1 : 0); return true; }
       this.atkCount.set(t, cnt); return false;
     }
     // 批26 B2: stack.stackPer=="cast" 專用遞增入口 —— 原文常見「每次發動後傷害率提升X」(如
@@ -1522,6 +1540,7 @@
       this.dodgeDur = Math.max(0, this.dodgeDur - 1);
       if (this.dodgeDur <= 0) { this.dodgeProb = 0; this.dodgeDmgType = null; }  // 批G: 到期一併清除類型限定, 避免下次無條件dodge誤沿用舊的殘留類型過濾
       this.untargetableDur = Math.max(0, this.untargetableDur - 1);  // 無雙CO批2: 免普攻選中 逐回合遞減(同dodgeDur慣例)
+      this.noBasicAttackDur = Math.max(0, this.noBasicAttackDur - 1);  // 批70: 限時禁普攻 逐回合遞減(同untargetableDur慣例)
       this.surehitDur = Math.max(0, this.surehitDur - 1);
       if (this.shield && --this.shield.dur <= 0) this.shield = null;
       // 批23 A2: 反擊到期清除(過去 dur 幽靈欄位從不遞減, 帶時限的反擊變永久)。狀態疊加語意
@@ -2616,8 +2635,9 @@
     // 沿用同一目標語意(既有cnt<=1突擊沿用tgt慣例不變)。主動戰法(u.tactics的active/command
     // 擲骰派發, 在 fight() 主迴圈呼叫本函式之前就已各自獨立結算完畢)與反擊(hit()內dst.counters
     // 迴圈, 由「受到攻擊」觸發, 與本函式是否執行完全無關)皆不受影響, 對應原文「僅普通攻擊」的
-    // 限定範圍(禁近似令: 保守不擴大排除範圍)。
-    if (!u.noBasicAttack) {
+    // 限定範圍(禁近似令: 保守不擴大排除範圍)。批70: 併入noBasicAttackDur(限時變體, >0時同樣
+    // 視為無法普攻, 士別三日「戰鬥前3回合」首次使用, 見Unit建構式/k==="noBasicAttack"分支)。
+    if (!(u.noBasicAttack || u.noBasicAttackDur > 0)) {
     // 禁近似令-批K: preAttackHooks(pre_damage_intercept鄰居, engine_wiring_gaps_misc族) ——
     // 「自身即將受到普通攻擊時」的真反應式掛鉤點(區別於existing preDmgHooks, 那是攻擊/防禦方
     // 傷害已確定要發生後的修正; 這裡是「即將被打」這件事本身觸發, 傷害是否照常落在tgt身上都
@@ -4289,7 +4309,13 @@
       // 永久旗標, 無dur(prep套用一次, 不進adds/mods/statAdds等dispelUnit()會掃描的清單,
       // 天然「不可被淨化」)。消費端見 doNormalAttack() 頂端。
       if (k === "noBasicAttack") {
-        if (caster.alive) caster.noBasicAttack = true;
+        // 批70: e.dur存在時走限時變體noBasicAttackDur(max merge, 對稱untargetableDur施放端
+        // 慣例), 否則維持既有永久旗標分支(坐釣鯨鰲既有資料無e.dur, 完全沿用原行為, zero
+        // regression)。士別三日「戰鬥前3回合，無法進行普通攻擊」(e.dur:3)首次使用限時分支。
+        if (caster.alive) {
+          if (e.dur != null) caster.noBasicAttackDur = Math.max(caster.noBasicAttackDur, e.dur);
+          else caster.noBasicAttack = true;
+        }
         continue;
       }
       // 無雙CO批3新原語: blockConsumeReact(坐釣鯨鰲「每當自身抵禦被消耗時...」) —— 登記一份

@@ -1173,6 +1173,16 @@ class Unit:
         # do_normal_attack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
         # 突擊(charge)/主動/反擊不受影響(坐釣鯨鰲「戰鬥中無法發動普通攻擊(無法被淨化)」)。
         self.no_basic_attack = False
+        # 批70(user抓錯登記): no_basic_attack_dur —— k=="noBasicAttack"的限時變體, 對稱既有
+        # untargetable_dur簡單duration旗標慣例(施放端e["dur"]存在時走此欄位並取max merge/
+        # decay_durations()逐回合遞減/do_normal_attack()消費端與永久版self.no_basic_attack做
+        # or判定, 見三處消費端, 對稱engine.js同名分支)。士別三日「戰鬥前3回合，無法進行普通
+        # 攻擊」過去誤用k=="disarm"(dur:3)近似, 有三處偏差(可被驅散/佔用真繳械槽位造成敵方
+        # 繳械白吃免疫/被target_has(u,"disarm")誤判), 改用本欄位精確表達「自我限制、非控制
+        # 狀態」的語意: 不進adds/mods/_ctrl等dispel_unit()掃描清單(天然不可被淨化, 同
+        # self.no_basic_attack), 不佔用_ctrl.disarm(敵方真繳械不受影響), target_has(u,
+        # "disarm")正確回傳False。
+        self.no_basic_attack_dur = 0
         # 無雙CO批3新原語: block_consumed_count(全戰鬥單調遞增, 不因block補充/到期而歸零) ——
         # 「累計消耗抵禦次數」計數器, 每次hit()內consume_block()真正消耗到一層(非no-op)時+1,
         # 供k=="blockConsumeReact"掛鉤讀取算傷害率(坐釣鯨鰲「傷害率為累計消耗抵禦次數×52%」)。
@@ -1524,13 +1534,23 @@ class Unit:
             self.immune.append([ty, dur if dur is not None else 1])
 
     def tick_every_n(self, t):                          # 批16: everyN —— 自身每第N次普攻觸發; 傳回是否達標(達標即歸零重計)
+        # 批70(R20登記): cfg["once"](新原語) —— 「累積達成第count次即觸發, 僅觸發一次, 之後
+        # 永不再觸發」的一次性里程碑變體, 對稱既有「每達標N次就重觸發」的重複計數器語意(奮矛
+        # 英姿「每第4次普通攻擊」, cfg.get("once")缺省/False時原樣沿用舊行為, zero regression)。
+        # 兵無常勢「累積進行第3次普通攻擊時」(無「每」字, 一次性里程碑, 對比奮矛英姿有「每」字
+        # 的重複語意)首次使用。實作: 沿用同一個atk_count dict(鍵=id(t)), once模式下觸發後寫入
+        # 哨兵值-1(而非歸零重計)表示「已永久觸發過」, 下次呼叫先短路檢查此哨兵值直接回傳False,
+        # 不再遞增計數(對稱engine.js tickEveryN()同名分支)。
         cfg = t.get("everyN")
         if not cfg:
             return False
         key = id(t)
-        cnt = self.atk_count.get(key, 0) + 1
+        prev = self.atk_count.get(key, 0)
+        if cfg.get("once") and prev < 0:
+            return False  # 里程碑已觸發過(哨兵值-1), 永久停止計數
+        cnt = prev + 1
         if cnt >= cfg.get("count", 1):
-            self.atk_count[key] = 0
+            self.atk_count[key] = -1 if cfg.get("once") else 0
             return True
         self.atk_count[key] = cnt
         return False
@@ -1904,6 +1924,7 @@ class Unit:
             self.dodge_prob = 0.0
             self.dodge_dmg_type = None  # 批G: 到期一併清除類型限定, 避免下次無條件dodge(dmgType=None)誤沿用舊的殘留類型過濾
         self.untargetable_dur = max(0, self.untargetable_dur - 1)  # 無雙CO批2: 免普攻選中 逐回合遞減(同dodge_dur慣例)
+        self.no_basic_attack_dur = max(0, self.no_basic_attack_dur - 1)  # 批70: 限時禁普攻 逐回合遞減(同untargetable_dur慣例)
         self.surehit_dur = max(0, self.surehit_dur - 1)
         if self.shield:
             self.shield["dur"] -= 1
@@ -3526,8 +3547,10 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
     # 上方解析完成, 供下方charge/突擊沿用同一目標語意(既有cnt<=1突擊沿用tgt慣例不變)。主動
     # 戰法(u.tactics的active/command擲骰派發, 在 fight() 主迴圈呼叫本函式之前就已各自獨立
     # 結算完畢)與反擊(hit()內dst.counters迴圈, 由「受到攻擊」觸發, 與本函式是否執行完全無關)
-    # 皆不受影響, 對應原文「僅普通攻擊」的限定範圍(禁近似令: 保守不擴大排除範圍)。
-    if not u.no_basic_attack:
+    # 皆不受影響, 對應原文「僅普通攻擊」的限定範圍(禁近似令: 保守不擴大排除範圍)。批70: 併入
+    # no_basic_attack_dur(限時變體, >0時同樣視為無法普攻, 士別三日「戰鬥前3回合」首次使用,
+    # 見Unit.__init__/k=="noBasicAttack"分支)。
+    if not (u.no_basic_attack or u.no_basic_attack_dur > 0):
         # 禁近似令-批K: pre_attack_hooks(pre_damage_intercept鄰居, engine_wiring_gaps_misc族,
         # 對稱engine.js同名分支) —— 「自身即將受到普通攻擊時」真反應式掛鉤點, 取代redirect/heal
         # 過去只能「prep一次性擲骰決定整場有無」的EV折算, 改為每次真正要挨打前才擲骰判定(見
@@ -4852,8 +4875,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # engine.js同名分支) —— 永久旗標, 無dur(prep套用一次, 不進adds/mods/stat_adds等
         # dispel_unit()會掃描的清單, 天然「不可被淨化」)。消費端見 do_normal_attack() 頂端。
         if k == "noBasicAttack":
+            # 批70: e["dur"]存在時走限時變體no_basic_attack_dur(max merge, 對稱untargetable_dur
+            # 施放端慣例), 否則維持既有永久旗標分支(坐釣鯨鰲既有資料無e["dur"], 完全沿用原
+            # 行為, zero regression)。士別三日「戰鬥前3回合，無法進行普通攻擊」(e["dur"]=3)
+            # 首次使用限時分支。
             if caster.alive:
-                caster.no_basic_attack = True
+                if e.get("dur") is not None:
+                    caster.no_basic_attack_dur = max(caster.no_basic_attack_dur, e["dur"])
+                else:
+                    caster.no_basic_attack = True
             continue
         # 無雙CO批3新原語: blockConsumeReact(坐釣鯨鰲「每當自身抵禦被消耗時...」, 對稱
         # engine.js同名分支) —— 登記一份反應式掛鉤到 caster.block_consume_hooks(對稱既有
@@ -15963,6 +15993,261 @@ def demo():
 
     print("批67 demo自檢: 294-300全數通過(摧鋒斷刃重建: 資料/曲線/單一目標精確綁定/maxStack疊加/"
           "全域90%上限雙族mitig+amp/已知虛弱sentinel邊界揭露/charge型effectsPerHit端到端)")
+
+    # ==========================================================================
+    # 批70: 士別三日時序修正 + 兵無常勢真攻擊計數閘門 (user抓錯複核, 見tactics_parsed.json
+    # 士別三日/兵無常勢 _note) + everyN.once 新原語(R20登記)/noBasicAttackDur新原語
+    # ==========================================================================
+
+    # 301) everyN.once(新原語): 累積達成count次即觸發, 僅觸發一次, 之後永不再觸發(里程碑
+    # 語意), 對稱既有「每達標N次就重觸發」的重複計數器(見46號測試)。cfg缺once鍵時完全零回歸
+    # (301b用真實資料奮矛英姿驗證, 非只靠合成戰法)。
+    eno301_tac = {"nameZh": "測試everyNOnce301", "type": "passive", "kind": "phys", "coef": 0,
+                  "rate": 1.0, "n": 1, "prep": 0, "everyN": {"count": 3, "on": "attack", "once": True},
+                  "effects": [{"k": "amp", "who": "self", "val": 0.1, "dur": 2}]}
+    eno301_u = Unit(POOL["呂布"], "騎")
+    fired301 = [eno301_u.tick_every_n(eno301_tac) for _ in range(9)]
+    assert fired301 == [False, False, True, False, False, False, False, False, False], \
+        f"301a: everyN.once(count=3)應僅在累積第3次觸發一次, 之後(含第6/9次)永不再觸發, got={fired301}"
+    fyz301_tac = TACTICS["奮矛英姿"]
+    fyz301_u = Unit(POOL["呂布"], "騎")
+    fyz301_fired = [fyz301_u.tick_every_n(fyz301_tac) for _ in range(9)]
+    assert fyz301_fired == [False, False, False, True, False, False, False, True, False], \
+        f"301b: 真實資料奮矛英姿everyN(count:4, 無once鍵)應維持既有『每4次重複觸發』語意(第4/8次), " \
+        f"批70新增cfg.once對缺此鍵的既有戰法zero regression, got={fyz301_fired}"
+    print("    [批70 301] everyN.once新原語(R20登記): 里程碑僅觸發一次(合成戰法)/奮矛英姿既有重複語意零回歸(真實資料) 驗證通過")
+
+    # 302) 士別三日: stat(+68智力)段補e.when.rounds:[4]後, 前3回合(own_round=1,2,3)不應套用,
+    # 第4回合(own_round=4)起才套用, 且dur:99使其套用後持續到後續回合(非單回合曇花一現)。
+    sbsr302_tac = TACTICS["士別三日"]
+    sbsr302_u = Unit(POOL["張飛"], "盾")
+    sbsr302_u.tactics = [sbsr302_tac]
+    base_intel302 = sbsr302_u.eff("intel")
+    for r302 in (1, 2, 3):
+        sbsr302_u.own_round = r302
+        apply_effects(sbsr302_u, None, sbsr302_tac, [sbsr302_u], [], no_heal=True)
+        assert abs(sbsr302_u.eff("intel") - base_intel302) < 1e-6, \
+            f"302a: 士別三日第{r302}回合(<4)不應套用+68智力, eff(intel)={sbsr302_u.eff('intel'):.2f} baseline={base_intel302:.2f}"
+    sbsr302_u.own_round = 4
+    apply_effects(sbsr302_u, None, sbsr302_tac, [sbsr302_u], [], no_heal=True)
+    assert abs(sbsr302_u.eff("intel") - (base_intel302 + 68)) < 1e-6, \
+        f"302b: 士別三日第4回合起應套用+68智力, eff(intel)={sbsr302_u.eff('intel'):.2f} 預期={base_intel302 + 68:.2f}"
+    sbsr302_u.own_round = 6
+    apply_effects(sbsr302_u, None, sbsr302_tac, [sbsr302_u], [], no_heal=True)
+    assert abs(sbsr302_u.eff("intel") - (base_intel302 + 68)) < 1e-6, \
+        "302c: 第4回合套用後(dur:99)應持續生效到之後回合(同src刷新去重, 不因重複掃描而疊加成+136)"
+    print("    [批70 302] 士別三日: stat(+68智力)e.when.rounds:[4]精確第4回合起套用(前3回合未套用/套用後持續) 驗證通過")
+
+    # 303) noBasicAttackDur新原語(對稱既有untargetableDur慣例): 士別三日「戰鬥前3回合，無法
+    # 進行普通攻擊」過去誤用k=="disarm"(dur:3), user抓錯三處偏差(可被驅散/佔用真繳械槽位造成
+    # 敵方繳械白吃免疫/被target_has(u,"disarm")誤判), 改用k=="noBasicAttack"+e["dur"]精確表達。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+
+    # 303a) consumption端: no_basic_attack_dur>0期間完全禁普攻, decay_durations()逐回合遞減,
+    # 歸零後(第4回合)恢復正常普攻。
+    nbad303_u = Unit(POOL["張飛"], "盾")
+    nbad303_u.tactics = []  # 排除自帶戰法干擾, 純測consumption端
+    nbad303_u.no_basic_attack_dur = 3
+    foe303 = Unit(POOL["諸葛亮"], "弓")
+    foe303.tactics = []
+    random.seed(303)
+    for r303 in (1, 2, 3):
+        before303 = foe303.troop
+        do_normal_attack(nbad303_u, [nbad303_u], [foe303])
+        assert foe303.troop == before303, f"303a: no_basic_attack_dur生效中第{r303}回合不應造成任何普攻傷害"
+        nbad303_u.decay_durations()
+    assert nbad303_u.no_basic_attack_dur == 0, "303a: 3回合遞減後no_basic_attack_dur應歸零"
+    before303_4 = foe303.troop
+    do_normal_attack(nbad303_u, [nbad303_u], [foe303])
+    assert foe303.troop < before303_4, "303a: no_basic_attack_dur歸零後(第4回合)應恢復正常普攻造成傷害"
+
+    # 303b) 不可被驅散(對應原文本質是自我限制, 非可被淨化的控制狀態)。
+    nbad303b_u = Unit(POOL["張飛"], "盾")
+    nbad303b_u.no_basic_attack_dur = 3
+    dispel_unit(nbad303b_u, "debuffs")
+    assert nbad303b_u.no_basic_attack_dur == 3, "303b: no_basic_attack_dur不應被dispel_unit(debuffs方向)清除"
+
+    # 303c) 不佔用真正的_ctrl.disarm槽位: 敵方對本單位施加真繳械應正常成功, 不被任何既有
+    # 「同等或更強擋新」規則誤擋(因noBasicAttackDur根本不寫入_ctrl.disarm)。
+    nbad303c_u = Unit(POOL["張飛"], "盾")
+    nbad303c_u.no_basic_attack_dur = 3
+    assert nbad303c_u.disarm == 0, "303c前置: no_basic_attack_dur設定不應連帶設定真正的disarm欄位"
+    enemy303c = Unit(POOL["諸葛亮"], "弓")
+    disarm_tac303c = {"nameZh": "測試真繳械303c", "kind": "phys",
+                       "effects": [{"k": "disarm", "who": "enemy", "dur": 2}]}
+    apply_effects(enemy303c, None, disarm_tac303c, [enemy303c], [nbad303c_u], no_heal=True)
+    assert nbad303c_u.disarm > 0, "303c: 敵方對no_basic_attack_dur單位施加真繳械應正常成功(未被佔用的_ctrl.disarm槽位誤擋)"
+    assert nbad303c_u.no_basic_attack_dur == 3, "303c: 施加真繳械後no_basic_attack_dur應維持不變(兩個獨立欄位互不干擾)"
+
+    # 303d) target_has(u,"disarm")在僅有no_basic_attack_dur(無真正disarm)時應回傳False,
+    # 不應被橫掃千軍等ifTargetHas:"disarm"誤判觸發連動效果。
+    nbad303d_u = Unit(POOL["張飛"], "盾")
+    nbad303d_u.no_basic_attack_dur = 3
+    assert target_has(nbad303d_u, "disarm") is False, \
+        "303d: target_has(u,'disarm')在僅有no_basic_attack_dur時應回傳False(避免ifTargetHas:disarm誤判)"
+
+    # 303e) zero regression: 無e["dur"]的k=="noBasicAttack"(坐釣鯨鰲既有資料型態)應完全維持
+    # 既有永久旗標分支——持續禁普攻不隨decay_durations()遞減、不可被dispel_unit()清除。
+    zdje303e_u = Unit(POOL["張飛"], "盾")
+    zdje303e_u.tactics = []
+    permanent_tac303e = {"nameZh": "測試永久noBasicAttack303e", "kind": "phys",
+                          "effects": [{"k": "noBasicAttack", "who": "self"}]}  # 無e["dur"], 對稱坐釣鯨鰲既有資料
+    apply_effects(zdje303e_u, None, permanent_tac303e, [zdje303e_u], [], no_heal=True)
+    assert zdje303e_u.no_basic_attack is True, "303e: 無e['dur']的k=='noBasicAttack'應維持既有永久旗標分支(zero regression)"
+    assert zdje303e_u.no_basic_attack_dur == 0, "303e: 永久版不應誤設no_basic_attack_dur(兩分支互斥, 各自獨立)"
+    foe303e = Unit(POOL["諸葛亮"], "弓")
+    foe303e.tactics = []
+    random.seed(3031)
+    for _ in range(6):
+        before303e = foe303e.troop
+        do_normal_attack(zdje303e_u, [zdje303e_u], [foe303e])
+        assert foe303e.troop == before303e, "303e: 永久版no_basic_attack應持續(不隨decay_durations()遞減)完全阻擋普攻(6輪皆不應造成傷害)"
+        zdje303e_u.decay_durations()
+    dispel_unit(zdje303e_u, "debuffs")
+    assert zdje303e_u.no_basic_attack is True, "303e: 永久版no_basic_attack不應被dispel_unit()清除(原文『無法被淨化』, 與批70前既有行為一致)"
+    print("    [批70 303] noBasicAttackDur新原語: 限時禁普攻(3回合後恢復)/不可驅散/不佔用真繳械槽位(303c)/"
+          "target_has正確回傳False(303d)/坐釣鯨鰲式永久版zero regression(303e) 驗證通過")
+
+    # 304) 兵無常勢: 移除when:{rounds:[3]}回合近似, 改用everyN(count:3,on:attack,once:true)+
+    # extraHits重建。累積第3次(且僅第3次)實際普通攻擊時, 應對「這次攻擊的目標」(而非隨機敵軍)
+    # 造成240%謀略傷害並自療180%; 之後(第4次起)不應再觸發; 被禁普攻的嘗試不計入累積次數。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    bwcs304_tac = TACTICS["兵無常勢"]
+
+    # 304a) 目標精確性 + milestone只觸發一次: 前2次攻擊打foe_a, 第3次(milestone)打foe_b——
+    # 只有foe_b該次應額外承受240%謀略傷害(用同一目標foe_b的「第3次(含extraHits)」vs
+    # 「第4次(milestone已消耗, 僅普攻)」傷害量對比, 避免跨目標防禦力不同造成比較失真)。
+    bwcs304_u = Unit(POOL["張飛"], "盾")
+    bwcs304_u.tactics = [bwcs304_tac]
+    bwcs304_u.troop = 8000
+    bwcs304_u.wounded = 2000  # 預留可治療的傷兵池, 供自療效果觀察
+    foe_a304 = Unit(POOL["諸葛亮"], "弓")
+    foe_a304.tactics = []
+    foe_b304 = Unit(POOL["夏侯惇"], "騎")
+    foe_b304.tactics = []
+    random.seed(304)
+    do_normal_attack(bwcs304_u, [bwcs304_u], [foe_a304, foe_b304], forced_tgt=foe_a304)   # 真實第1次攻擊
+    do_normal_attack(bwcs304_u, [bwcs304_u], [foe_a304, foe_b304], forced_tgt=foe_a304)   # 真實第2次攻擊
+    before_heal304 = bwcs304_u.troop
+    before_3rd304 = foe_b304.troop
+    do_normal_attack(bwcs304_u, [bwcs304_u], [foe_a304, foe_b304], forced_tgt=foe_b304)   # 真實第3次攻擊(milestone)
+    dmg_3rd304 = before_3rd304 - foe_b304.troop
+    assert bwcs304_u.troop > before_heal304, "304a: 累積第3次攻擊觸發時應同時自療(180%,受智力影響), troop應增加"
+    before_4th304 = foe_b304.troop
+    do_normal_attack(bwcs304_u, [bwcs304_u], [foe_a304, foe_b304], forced_tgt=foe_b304)   # 真實第4次攻擊(milestone已消耗)
+    dmg_4th304 = before_4th304 - foe_b304.troop
+    assert dmg_3rd304 > dmg_4th304 * 1.5, \
+        f"304a: 第3次攻擊(普攻+240%謀略extraHits)造成傷害應顯著高於第4次(僅普攻, milestone已消耗且不再觸發), " \
+        f"3rd={dmg_3rd304:.1f} 4th={dmg_4th304:.1f}"
+
+    # 304b) 被禁普攻的嘗試不應計入累積次數: 前2次do_normal_attack呼叫因no_basic_attack_dur
+    # 而完全無效(不構成「真的攻擊」), 累積計數應維持在0, 真正的第3次攻擊要等到第5次呼叫
+    # (前2次無效+3次真實攻擊)才觸發milestone。
+    bwcs304b_u = Unit(POOL["張飛"], "盾")
+    bwcs304b_u.tactics = [bwcs304_tac]
+    bwcs304b_u.no_basic_attack_dur = 2
+    foe304b = Unit(POOL["諸葛亮"], "弓")
+    foe304b.tactics = []
+    random.seed(3042)
+    before304b_1 = foe304b.troop
+    do_normal_attack(bwcs304b_u, [bwcs304b_u], [foe304b])          # 嘗試1: 被禁, 不計入
+    assert foe304b.troop == before304b_1, "304b: no_basic_attack_dur生效期間不應造成任何傷害"
+    bwcs304b_u.decay_durations()
+    before304b_2 = foe304b.troop
+    do_normal_attack(bwcs304b_u, [bwcs304b_u], [foe304b])          # 嘗試2: 仍被禁(dur剩1), 不計入
+    assert foe304b.troop == before304b_2, "304b: no_basic_attack_dur剩餘回合仍應完全禁普攻"
+    bwcs304b_u.decay_durations()                                    # 現在no_basic_attack_dur歸零
+    do_normal_attack(bwcs304b_u, [bwcs304b_u], [foe304b])          # 真實第1次攻擊
+    do_normal_attack(bwcs304b_u, [bwcs304b_u], [foe304b])          # 真實第2次攻擊
+    before304b_3rd = foe304b.troop
+    do_normal_attack(bwcs304b_u, [bwcs304b_u], [foe304b])          # 真實第3次攻擊(milestone, 對應第5次呼叫)
+    dmg304b_3rd = before304b_3rd - foe304b.troop
+    before304b_4th = foe304b.troop
+    do_normal_attack(bwcs304b_u, [bwcs304b_u], [foe304b])          # 真實第4次攻擊(milestone已消耗)
+    dmg304b_4th = before304b_4th - foe304b.troop
+    assert dmg304b_3rd > dmg304b_4th * 1.5, \
+        f"304b: 被禁普攻的2次嘗試不應計入累積次數, 真正第3次攻擊(第5次do_normal_attack呼叫)才應觸發milestone, " \
+        f"3rd={dmg304b_3rd:.1f} 4th={dmg304b_4th:.1f}"
+
+    # 304c) 全程禁普攻則永不觸發: no_basic_attack(永久版)整場恆為True, everyN計數永遠不動,
+    # milestone永不觸發(無extraHits傷害/無自療), 對稱驗收明文「全程禁普攻則永不觸發」。
+    bwcs304c_u = Unit(POOL["張飛"], "盾")
+    bwcs304c_u.tactics = [bwcs304_tac]
+    bwcs304c_u.no_basic_attack = True
+    bwcs304c_u.troop = 8000
+    bwcs304c_u.wounded = 2000
+    foe304c = Unit(POOL["諸葛亮"], "弓")
+    foe304c.tactics = []
+    for _ in range(10):
+        before304c = foe304c.troop
+        before_self304c = bwcs304c_u.troop
+        do_normal_attack(bwcs304c_u, [bwcs304c_u], [foe304c])
+        assert foe304c.troop == before304c, "304c: 全程禁普攻(no_basic_attack永久)時foe不應受到任何傷害(含extraHits)"
+        assert bwcs304c_u.troop == before_self304c, "304c: 全程禁普攻時milestone不應觸發, 不應有自療發生"
+    print("    [批70 304] 兵無常勢: everyN.once+extraHits重建——milestone精確命中該次攻擊目標(304a)/"
+          "自療同觸發點/僅觸發一次不重複(304a)/被禁普攻的嘗試不計入累積次數(304b)/"
+          "全程禁普攻則永不觸發(304c) 驗證通過")
+
+    # 305) 組合互動: 同隊同將若身兼士別三日+兵無常勢, 士別三日前3回合禁普攻應使兵無常勢的
+    # 「累積第3次攻擊」milestone自然順延到普攻解禁後的第3次真實攻擊(無需任何特殊互動程式碼,
+    # 純粹因everyN計數只在真的執行普通攻擊時才遞增, 兩戰法各自獨立運作即天然正確)。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    combo305_u = Unit(POOL["張飛"], "盾")
+    combo305_u.tactics = [TACTICS["士別三日"], TACTICS["兵無常勢"]]
+    foe305 = Unit(POOL["諸葛亮"], "弓")
+    foe305.tactics = []
+    random.seed(305)
+    # prep階段(模擬fight()開場apply_passives(no_heal=True,prep=True,skip_when_effects=True)):
+    # 套用士別三日dodge/noBasicAttack段(皆無e["when"], prep常駐一次), stat/dot段(帶e["when"])
+    # 被skip_when_effects跳過, 留給下方逐回合own_turn掃描處理。
+    apply_effects(combo305_u, None, TACTICS["士別三日"], [combo305_u], [foe305],
+                  no_heal=True, skip_when_effects=True)
+    assert combo305_u.no_basic_attack_dur == 3, "305前置: prep後士別三日應設定no_basic_attack_dur=3"
+    # 逐回合own_turn模擬只重放e["when"]帶窗口的效果段(對稱fight()主迴圈(5)e.when泛化通道:
+    # 只掃描帶e["when"]的效果, 見apply_own_turn_effects()定義), 不可重新呼叫整個tactic——
+    # dodge/noBasicAttack無e["when"], 只在prep套用一次, 若逐回合重新呼叫整個t會redundantly
+    # 重設no_basic_attack_dur=max(當下值,3), 與decay_durations()的遞減互相拉扯, 永遠無法歸零
+    # (此為測試法本身需忠實對稱引擎既有dispatch channel劃分, 非引擎行為)。
+    sbsr_when_effects305 = [e for e in TACTICS["士別三日"]["effects"] if e.get("when")]
+    sbsr_when_tac305 = {"nameZh": "士別三日", "kind": "intel", "effects": sbsr_when_effects305}
+    for r305 in (1, 2, 3):
+        combo305_u.own_round += 1
+        apply_effects(combo305_u, None, sbsr_when_tac305, [combo305_u], [foe305], no_heal=True)
+        before305 = foe305.troop
+        do_normal_attack(combo305_u, [combo305_u], [foe305])
+        assert foe305.troop == before305, f"305: 第{r305}回合(士別三日禁普攻期間)不應造成任何傷害"
+        combo305_u.decay_durations()
+    assert combo305_u.no_basic_attack_dur == 0, "305: 3回合後no_basic_attack_dur應歸零, 普攻恢復"
+    hit_dmgs305 = []
+    for r305b in (4, 5, 6, 7):
+        combo305_u.own_round += 1
+        apply_effects(combo305_u, None, sbsr_when_tac305, [combo305_u], [foe305], no_heal=True)
+        before305b = foe305.troop
+        do_normal_attack(combo305_u, [combo305_u], [foe305])
+        hit_dmgs305.append(before305b - foe305.troop)
+        combo305_u.decay_durations()
+    # 普攻解禁後第1/2/3次真實攻擊發生於own_round=4/5/6, 第3次(hit_dmgs305[2])應觸發兵無常勢
+    # milestone(額外240%謀略傷害), 顯著高於同一目標foe305在其餘回合的傷害量。
+    assert hit_dmgs305[2] > hit_dmgs305[0] * 1.5 and hit_dmgs305[2] > hit_dmgs305[3] * 1.5, \
+        f"305: 士別三日前3回合禁普攻應使兵無常勢的『累積第3次攻擊』milestone順延到解禁後的第3次真實攻擊" \
+        f"(own_round=6), 各回合對foe305傷害={hit_dmgs305}"
+    print("    [批70 305] 士別三日+兵無常勢組合互動: 前3回合禁普攻使everyN攻擊計數自然順延(own_round=6才觸發milestone), "
+          "兩戰法各自獨立運作、無需特殊互動程式碼即天然正確 驗證通過")
+
+    print("批70 demo自檢: 301-305全數通過(everyN.once里程碑新原語/士別三日stat時序修正/"
+          "noBasicAttackDur新原語取代disarm誤用/兵無常勢真攻擊計數+精確目標重建/組合互動天然正確)")
 
     print("self-check OK")
 

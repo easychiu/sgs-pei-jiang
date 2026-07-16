@@ -991,8 +991,8 @@
   "nameZh": "兵無常勢",
   "type": "passive",
   "kind": "intel",
-  "coef": 2.4,
-  "rate": 1,
+  "coef": 0,
+  "rate": 0,
   "n": 1,
   "prep": 0,
   "effects": [
@@ -1001,19 +1001,31 @@
     "who": "self",
     "coef": 1.8,
     "dur": 1,
-    "scale": "intel"
+    "scale": "intel",
+    "when": {
+     "rounds": [
+      99
+     ]
+    },
+    "_note": "批70: e.when.rounds:[99](刻意設定戰鬥內不可能出現的回合數, 全域ROUNDS=8回合封頂)僅用於阻擋healOnly每回合常駐掃描通道(applyOwnTurnEffects的opt.healOnly=true, 對u.tactics所有passive/command戰法逐回合無條件掃描)誤觸發本效果——該通道在roundOk({when:hw},ownRound)必為false時continue跳過(見engine.js/sgz.py applyEffects k===\"heal\"分支), 不影響本效果的真正生效時機。heal實際觸發完全由下方t.everyN(count:3,once:true)攻擊計數驅動: doNormalAttack()內everyN掛鉤呼叫applyEffects(u,tgt,t,al,fo)時(無opt.healOnly旗標, 不受此e.when.rounds影響, 直接執行治療)套用, 與extraHits段同一觸發點。刻意不用空陣列rounds:[]——JS對空陣列truthy判定為true而Python視為false, 用空陣列會使雙引擎行為不一致(破壞parity); 改用99(明確不可達的回合數)在兩引擎的陣列truthy/成員檢查下皆能一致回傳false, 不影響parity。"
    }
   ],
+  "extraHits": [
+   {
+    "coef": 2.4,
+    "kind": "intel",
+    "_note": "批70: 原頂層coef(240%謀略傷害, 受智力影響由kind=\"intel\"傷害公式天然內建atk/def差, 不需另掛e.scale, 同士別三日dot段批68定則)移入本段, 改由下方t.everyN(count:3,on:attack,once:true)於自身累積第3次(且僅第3次)實際普通攻擊時觸發。未指定who/n, 單體(cnt<=1)沿用主段目標的既有預設慣例(見fireExtraHits()/fire_extra_hits() dests解析: 未指定eh.who且cnt<=1時dests=[tgt]), 精確命中『這次攻擊』的目標tgt——取代舊版when:{rounds:[3]}回合近似下, 經passive/command每回合擲骰通道對敵軍隨機選1人、與『這次攻擊的目標』脫鉤的偏差。"
+   }
+  ],
+  "everyN": {
+   "on": "attack",
+   "count": 3,
+   "once": true
+  },
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INHERITANCE",
-  "_note": "批15: 引擎heal語意修正後(healOnly通道現會檢查t.when), heal效果可以安全共用戰法級when:{rounds:[3]}, 只在第3回合觸發一次, 不再需要像批14那樣完全省略heal(當時healOnly會無視when讓heal每回合結算, 若原樣保留heal會變成每回合180%治療, 嚴重高估; 現在engine修正後可如實還原)。批17: 清除批17開發過程中一度誤加的extraHits/everyN欄位(見_todo說明為何everyN不適用此戰法), 回到批15的頂層coef=2.4(受智力影響天然由kind=intel建模)+when:{rounds:[3]}設計。",
-  "when": {
-   "rounds": [
-    3
-   ]
-  },
-  "_todo": "批17核對everyN(count:3,on:attack)是否應取代現行when:{rounds:[3]}近似——嘗試後判定不適用, 維持原批15設計, 原因兩點: (1) 語意比對: 原文「累積進行第3次普通攻擊時」(無「每」字)讀作一次性里程碑事件(達到累積3次即觸發, 觸發後不再重複), 對比同庫奮矛英姿「每第4次普通攻擊時」(有「每」字, 明確重複觸發)——engine的everyN原語設計是純重複計數器(每達標N次就重觸發, 見tickEveryN歸零重計), 若套用在兵無常勢會把「一次性里程碑」錯誤變成「每3次重複觸發」(第3/6次攻擊都觸發), 語意方向有別。(2) 實測發現的技術性bug: everyN觸發時呼叫applyEffects(u,tgt,t,...)不帶noHeal/healOnly旗標, 會把t.effects裡的heal也一併無條件觸發; 若同時保留t.when:{rounds:[3]}(供healOnly每回合掃描正確在第3回合治療一次)又加everyN(count:3,on:attack)觸發同一個effects陣列, 會導致heal在第3回合被雙重觸發(healOnly掃描一次+everyN觸發一次)、且在第6/9次攻擊時被everyN意外多觸發（不受when:{rounds:[3]}限制, 因everyN派發完全不檢查t.when）, 造成治療量顯著高估(trace實測: 8回合內從預期1次治療變成3次)。除非額外拆分出只給everyN用的獨立效果陣列(目前corrections/engine皆不支援heal與非heal效果分屬不同觸發路徑的機制), 否則維持現行when:{rounds:[3]}近似(回合數≈攻擊次數的近似, 已知在被繳械/震懾跳過攻擊時會有小幅時序偏移)較新方案更安全, 不引入新的高估bug。",
+  "_note": "批70(user抓錯+本文複核): 原文「戰鬥中，自己累積進行第3次普通攻擊時，對攻擊目標造成謀略傷害(傷害率120%→240%,受智力影響)，並治療自己(治療率90%→180%,受智力影響)」——批15-17舊版用when:{rounds:[3]}近似(回合數≈攻擊次數), 有兩處偏差: (a)被繳械/無法普攻的回合仍會觸發(passive/command每回合擲骰通道不檢查『這回合是否真的普攻過』, 沒有真的攻擊也照樣發動); (b)傷害目標是該通道隨機選的敵軍, 而非『這次(第3次)攻擊』實際命中的目標。批70改用engine.js/sgz.py新增的everyN.once原語(累計攻擊次數達count後只觸發一次的里程碑變體, 對稱既有everyN重複計數器——奮矛英姿式『每N次』重複觸發, 見tickEveryN()/tick_every_n()新增分支, R20已登記)+extraHits(天然以tgt為目標, 見extraHits[0]._note)精確重建: 移除戰法級when; 頂層coef/rate皆歸零——rate=0確保passive/command每回合擲骰通道(`(t0.coef||t0.extraHits.length||...)&&whenOk(t0)&&rnd()<baseRate`, whenOk在無t.when時恆真)恆為false, 不會與everyN重複觸發extraHits/coef段; 240%謀略傷害段移入extraHits; 180%自療留在effects(同觸發點套用, 見effects[0]._note說明如何避開healOnly常駐通道的誤觸發)。everyN計數只在『真的執行了一次普通攻擊』時遞增(doNormalAttack()內noBasicAttack/disarm生效的回合完全跳過普攻本體, 計數器不動), 故被繳械/全程禁普攻(如同隊攜帶士別三日前3回合)則第3次攻擊自然順延到之後、或全程禁普攻則永不觸發, 與原文『累積進行第3次普通攻擊』語意一致, 兩處偏差皆已修正。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -2281,7 +2293,13 @@
     "who": "self",
     "stat": "intel",
     "dur": 99,
-    "add": 68
+    "add": 68,
+    "when": {
+     "rounds": [
+      4
+     ]
+    },
+    "_note": "批70(user抓錯): 原文「第4回合提高自己34→68點智力」——此段+68智力過去在prep(開戰)就套用, 早了3回合(前3回合其餘受智力scale縮放的效果全被墊高)。補e.when.rounds:[4](與同戰法effects[3] dot段既有e.when.rounds:[4]同款機制, 亦與以寡敵眾stat效果e.when.rounds精確觸發同precedent), 第4回合起才套用+68, dur:99維持套用後持續到戰鬥結束不變。"
    },
    {
     "k": "dodge",
@@ -2290,9 +2308,10 @@
     "dur": 3
    },
    {
-    "k": "disarm",
+    "k": "noBasicAttack",
     "who": "self",
-    "dur": 3
+    "dur": 3,
+    "_note": "批70(user追加抓錯): 原用k:\"disarm\"(dur:3)近似「戰鬥前3回合無法進行普通攻擊」, 三處偏差, 皆因「繳械」是共用控制狀態槽位而非本戰法專屬的自我限制: (1)可被我方驅散(dispelUnit debuffs方向)提前清除, 過早恢復普攻(過強); (2)佔用_ctrl.disarm槽位, 敵方此期間對本單位施加真繳械會被「同等或更強擋新」規則擋掉, 白吃免疫(過強); (3)敵方ifTargetHas:\"disarm\"判定(如橫掃千軍)會誤判本單位處於繳械狀態而連動觸發(混淆兩種不同語意, 過弱)。改用k:\"noBasicAttack\"新增的限時變體(施放端e.dur存在時走noBasicAttackDur, 對稱既有untargetableDur慣例: max merge/decayDurations()逐回合遞減/doNormalAttack()消費端u.noBasicAttack||u.noBasicAttackDur>0皆視為無法普攻)——不進adds/mods/_ctrl等dispelUnit()掃描清單(天然不可被驅散), 不佔用_ctrl.disarm(敵方繳械正常施加不受影響, 施加了也只是重複禁普攻無額外效果), targetHas(u,\"disarm\")正確回傳false。坐釣鯨鰲(CO朱然)永久版k:\"noBasicAttack\"(無e.dur)行為完全不受影響(e.dur存在與否分流兩個獨立分支, zero regression)。"
    },
    {
     "k": "dot",
@@ -2312,7 +2331,7 @@
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INHERITANCE",
-  "_note": " || 批K(A): 拆t.coef→effects[3](dot+e.when.rounds:[4]), dodge/disarm/stat無e.when維持prep常駐(對應「前3回合」), 取代EV折算rate=0.125近似, 取消「t.when會連坐拖慢常駐效果」的舊兩難(改用效果級e.when而非戰法級t.when)。",
+  "_note": " || 批K(A): 拆t.coef→effects[3](dot+e.when.rounds:[4]), dodge/disarm/stat無e.when維持prep常駐(對應「前3回合」), 取代EV折算rate=0.125近似, 取消「t.when會連坐拖慢常駐效果」的舊兩難(改用效果級e.when而非戰法級t.when)。 || 批70(user兩處抓錯複核本文「戰鬥前3回合，無法進行普通攻擊但獲得15%→30%機率規避效果，第4回合提高自己34→68點智力並對敵軍全體造成謀略傷害(傷害率90%→180%,受智力影響)」): (1)stat段(+68智力)補e.when.rounds:[4], 不再於prep就套用, 對齊dot段既有同款第4回合觸發時序(見effects[0]._note); (2)disarm段改k:\"noBasicAttack\"+e.dur:3(見effects[2]._note三處偏差說明), 修正繳械槽位混淆問題。dodge段(前3回合規避)維持prep常駐不變(對應「前3回合...效果」的持續增益語意, 非第4回合才生效的項目)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
