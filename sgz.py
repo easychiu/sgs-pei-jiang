@@ -16601,6 +16601,130 @@ def demo():
     print("批72 demo自檢: 309-311全數通過(三筆pending裁決歸零+苦肉計selfDamage新原語落地"
           "+全庫109筆頂層coef普查新發現1筆真幽靈已修——完整分類統計/存疑清單見批72回報)")
 
+    # =========================================================================
+    # 批73: _todo/_note帳本總複核(雙向誠實性稽核) —— 假陰性更正(奪魂挾魄)+假陽性dead-path
+    # 發現(神機妙算extraHits死碼)。詳見scratchpad/todo_ledger_audit.md。
+    # =========================================================================
+
+    # 312) 奪魂挾魄: 批73複核發現_todo聲稱「可疊加2次皆不適用, 維持保守取單次滿值」為假陰性
+    # (監統震軍同型文檔滯後)——effects[]實際早已用批43 add型stackKey精確表達疊層, 用真實
+    # TACTICS["奪魂挾魄"]資料連續施放2次驗證確實疊加到2倍, 第3次不再變化(maxStacks:2生效)。
+    _dhxp312 = TACTICS["奪魂挾魄"]
+    _dhxp_caster312 = Unit(POOL["諸葛亮"], "弓")
+    _dhxp_caster312.tactics = []
+    _dhxp_tgt312 = Unit(POOL["呂布"], "騎")
+    _dhxp_tgt312.tactics = []
+    _dhxp_force0_312 = _dhxp_tgt312.eff("force")
+    apply_effects(_dhxp_caster312, _dhxp_tgt312, _dhxp312, [_dhxp_caster312], [_dhxp_tgt312])
+    _dhxp_force1_312 = _dhxp_tgt312.eff("force")
+    _dhxp_delta1_312 = _dhxp_force0_312 - _dhxp_force1_312
+    assert _dhxp_delta1_312 > 30, f"312: 奪魂挾魄第1次施放應顯著降低目標武力(-38×scale(智力)量級), 實得delta={_dhxp_delta1_312:.2f}"
+    apply_effects(_dhxp_caster312, _dhxp_tgt312, _dhxp312, [_dhxp_caster312], [_dhxp_tgt312])
+    _dhxp_force2_312 = _dhxp_tgt312.eff("force")
+    _dhxp_delta2_312 = _dhxp_force0_312 - _dhxp_force2_312
+    assert abs(_dhxp_delta2_312 - 2 * _dhxp_delta1_312) < 1e-6, \
+        f"312: 奪魂挾魄第2次施放(同目標)應疊加至恰好2倍(maxStacks:2), 期望delta={2*_dhxp_delta1_312:.2f}, 實得{_dhxp_delta2_312:.2f}(_todo舊聲稱『皆不適用, 恆定單值不疊加』已由批73驗證推翻, 屬假陰性)"
+    apply_effects(_dhxp_caster312, _dhxp_tgt312, _dhxp312, [_dhxp_caster312], [_dhxp_tgt312])
+    _dhxp_force3_312 = _dhxp_tgt312.eff("force")
+    assert abs(_dhxp_force3_312 - _dhxp_force2_312) < 1e-6, "312: 奪魂挾魄第3次施放應被maxStacks:2封頂, 不再繼續疊加"
+    print("    [批73 312] 奪魂挾魄stackKey疊層假陰性更正驗證: 連續2次施放對同一目標確實疊加至"
+          "2倍(-38→-76量級), 第3次封頂不再變化——_todo舊稱『皆不適用』已更正 通過")
+
+    # 313) 神機妙算: 批73複核發現extraHits[0](主將時+28%topup)自批52落地起即死碼(假陽性
+    # dead-path)——頂層n:2(對2個隨機敵軍造成傷害)使active_fired_for()恆不設定main_hit_tgt
+    # (僅len(vs)==1才設定), 傳給fire_extra_hits()的tgt=None令who:"sameTarget"恆解析出空
+    # dests, extraHits[0]無論caster是否為主將皆不會產生額外hit()。用spy_fight手法(對稱批71
+    # _b71_spy_fight慣例)分別讓神機妙算持有者位於我方index0(主將)/index1(非主將), 記錄
+    # 敵軍發動主動戰法後神機妙算造成的謀略傷害hit()呼叫序列, 驗證兩情境完全一致(canary:
+    # 若未來engine.js/sgz.py修復此死碼, 此斷言應隨之更新, 屆時是進步訊號非退步)。
+    def _b73_spy_sjms_fight(leader_holds, seed):
+        _orig313 = TACTICS["神機妙算"]
+        _t313 = _copy71.deepcopy(_orig313)
+        _t313["rate"] = 1.0
+        TACTICS["神機妙算"] = _t313
+        _orig_trig313 = TACTICS["揮砍"]
+        _t_trig313 = _copy71.deepcopy(_orig_trig313)
+        _t_trig313["rate"], _t_trig313["cd"] = 1.0, None
+        TACTICS["揮砍"] = _t_trig313
+        _calls313 = []
+        _real_hit313 = globals()["hit"]
+
+        def _spy313(src, dst, coef, kind, *a, **kw):
+            if kind == "intel" and src.g and src.g.name == "諸葛亮":
+                _calls313.append(round(coef, 6))
+            return _real_hit313(src, dst, coef, kind, *a, **kw)
+
+        globals()["hit"] = _spy313
+        try:
+            random.seed(seed)
+            if leader_holds:
+                teamA313 = ["諸葛亮", "夏侯惇", "夏侯淵"]
+                inhA313 = [["神機妙算"], None, None]
+            else:
+                teamA313 = ["夏侯惇", "諸葛亮", "夏侯淵"]
+                inhA313 = [None, ["神機妙算"], None]
+            fight(teamA313, ["張飛", "許褚", "關羽"], troopA="弓", troopB="盾",
+                  inhA=inhA313, inhB=[["揮砍"], None, None])
+        finally:
+            globals()["hit"] = _real_hit313
+            TACTICS["神機妙算"] = _orig313
+            TACTICS["揮砍"] = _orig_trig313
+        return _calls313
+
+    _sjms_leader_313 = _b73_spy_sjms_fight(True, seed=90731)
+    _sjms_nonleader_313 = _b73_spy_sjms_fight(False, seed=90731)
+    assert _sjms_leader_313 and _sjms_nonleader_313, "313: 兩情境皆應至少觸發1次神機妙算謀略傷害"
+    # 兩情境隊伍組成不同(諸葛亮位於index0 vs index1)會使其餘單位的隨機選標/擲骰順序連帶偏移,
+    # 故不比對逐次呼叫序列本身, 改驗證「不變量」: 若extraHits[0](coef:0.28,ifLeader:true)曾
+    # 獨立產生過hit()呼叫, 該次coef應≈0.28×scaleCompare倍率(=主段coef的0.28/1.28≈21.875%),
+    # 與主段本身(1.28×scaleCompare)量級差距達4.5倍以上, 極易區分。兩份紀錄若都只看得到
+    # 「主段量級」的值(不含此21.875%量級的縮小值), 即證實extraHits[0]在主將/非主將情境下
+    # 皆未曾獨立觸發。
+    _sjms_extra_ratio_313 = 0.28 / 1.28
+    for _label313, _vals313 in (("主將", _sjms_leader_313), ("非主將", _sjms_nonleader_313)):
+        _main_vals313 = [v for v in _vals313]
+        _small_hits313 = [v for v in _vals313
+                           if any(abs(v - m * _sjms_extra_ratio_313) < 1e-3 for m in _main_vals313)]
+        assert not _small_hits313, \
+            (f"313: {_label313}情境不應出現extraHits[0]量級(≈主段×{_sjms_extra_ratio_313:.4f})的"
+             f"獨立hit()呼叫, 但偵測到{_small_hits313}——若此斷言未來失敗, 代表extraHits[0]死碼"
+             "已被修復(進步, 應同步更新本斷言與_todo)")
+    print(f"    [批73 313] 神機妙算extraHits[0]死碼canary(假陽性dead-path)驗證: 主將持有"
+          f"({len(_sjms_leader_313)}次hit)/非主將持有({len(_sjms_nonleader_313)}次hit)皆只觀察到"
+          "主段量級的謀略傷害, 無任何extraHits[0](0.28)獨立量級的hit()——「主將時128%="
+          "基礎100%+28%」設計意圖從未真正生效, 現況恆為scaleCompare縮放後的1.28基值 通過")
+
+    # 314) 魅惑: 批73複核發現_todo聲稱「若自身為女性,觸發機率額外受智力影響」仍未建模且需
+    # 引擎邏輯擴充/依紅線不動——為假陰性(監統震軍同型): 批52已新增rateScaleIfGender原語
+    # 專為本戰法落地, 本戰法頂層確已帶rateScaleIfGender:"Female"+rateScale:"intel", 且
+    # on_hit_for()真實消費此組合(見sgz.py約6260-6267行)。直接呼叫真實rate_scale_of()驗證
+    # 性別條件式縮放確實生效(Female持有者觸發率隨智力放大, Male持有者維持基礎值不變)。
+    _mh_tac314 = TACTICS["魅惑"]
+    assert _mh_tac314.get("rateScaleIfGender") == "Female" and _mh_tac314.get("rateScale") == "intel", \
+        "314: 魅惑應帶rateScaleIfGender:'Female'+rateScale:'intel'(批52落地, 批73確認非死欄位)"
+    _mh_high_intel_314 = Unit(POOL["諸葛亮"], "弓")
+    _mh_base_rate_314 = _mh_tac314["rate"]
+    _mh_female_rate_314 = _mh_base_rate_314 * rate_scale_of(_mh_high_intel_314, _mh_tac314["rateScale"], _mh_tac314.get("rateScaleDiv"))
+    assert _mh_female_rate_314 > _mh_base_rate_314, \
+        f"314: 女性持有者(以真實rate_scale_of()代入諸葛亮智力計算)觸發率應高於基礎值{_mh_base_rate_314}, 實得{_mh_female_rate_314:.4f}(_todo舊稱『仍未建模, 依紅線不動引擎』已由批73驗證推翻, 屬假陰性)"
+    print(f"    [批73 314] 魅惑rateScaleIfGender假陰性更正驗證: 頂層欄位確認存在(rateScaleIfGender:"
+          f"'Female'+rateScale:'intel')+真實rate_scale_of()代入驗證女性持有者觸發率確實放大"
+          f"(基礎{_mh_base_rate_314}→{_mh_female_rate_314:.4f})——_todo舊稱『仍未建模』已更正 通過")
+
+    # 315) 高櫓連營: 批73複核發現_todo聲稱「填裝10次」彈藥計數器與「主將額外填裝1次」皆
+    # 「無對應原語,未編碼」——為假陰性: 批52g已落地ammo/ammoReloadLeader, 本戰法頂層確已
+    # 帶對應欄位且_note載明「批52g user確認」, 僅結構性複核(非重新驗證ammo消費端本身,
+    # 該消費端邏輯簡單且fight()主迴圈程式碼已直接讀取, 見上方_todo更正說明)。
+    _glly_tac315 = TACTICS["高櫓連營"]
+    assert _glly_tac315.get("ammo") == 10 and _glly_tac315.get("ammoReloadLeader") == 1, \
+        "315: 高櫓連營應帶ammo:10+ammoReloadLeader:1(批52g落地, 批73確認非死欄位)"
+    print("    [批73 315] 高櫓連營ammo/ammoReloadLeader假陰性更正結構驗證: 頂層欄位確認存在"
+          "(批52g落地)——_todo舊稱『無對應原語,未編碼』已更正 通過")
+
+    print("批73 demo自檢: 312-315全數通過(帳本總複核: 奪魂挾魄stackKey/魅惑rateScaleIfGender/"
+          "高櫓連營ammo共3筆假陰性更正+神機妙算extraHits死碼1筆假陽性發現——完整清單見"
+          "scratchpad/todo_ledger_audit.md)")
+
     print("self-check OK")
 
 

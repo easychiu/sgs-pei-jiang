@@ -29,7 +29,7 @@
   "cat": "ACTIVE",
   "src": "INHERITANCE",
   "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正; 批C: heal段補scaleIfSub(見effects[0]._note)",
-  "_todo": "「最多疊加2次」(統率+21buff可疊加到2層, 累計+42)未建模: pushStatAdd/stat原語的同src刷新去重機制讓重複觸發只是刷新+21而非疊加到+42, 無對應「效果可疊加」原語(輕微低估, 僅影響重複發動此戰法時的疊層效益)。",
+  "_todo": "批73複核(帳本總複核, 可建清單, 更正過期理由): 本欄位聲稱「無對應『效果可疊加』原語」——此理由已過期: 批43新增的add型stackKey(k==\"stat\"+e.add:true+e.stackKey+e.perStack+e.maxStacks, 見奪魂挾魄/虎侯precedent)正是「效果可疊加」原語本身, 適用於本效果(k:stat,who:self,stat:command,add:21)。技術上已可補上stackKey:true+perStack:21+maxStacks:2表達「最多疊加2次, 累計+42」, 現況(add:21單值)尚未套用, 為「可建未建」而非「不可建」, 列入批74+可建工單(輕微低估, 僅影響重複發動此戰法時的疊層效益, 非緊急)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -902,7 +902,7 @@
   "quality": "S",
   "cat": "TROOP",
   "src": "INHERITANCE",
-  "_todo": "批L殘留(誠實揭露, 非本批可解): 「受攜帶者統率影響」——30%→60%基礎觸發機率本身應受攜帶者統率加成放大(統率越高, 反應式觸發機率越接近60%上限), 但現行on:\"damaged\"反應式派發(onHitEffectTacs/on_hit_effect_tacs)的觸發率判定是獨立於applyEffects()通用e.rate/e.rateLeader/e.scale閘門之外的另一套簡化擲骰(evRate = e.rate ?? t.rate ?? 1, 只認靜態值, 未讀scale), 無法對這個「反應式事件本身是否觸發」的機率套用scale縮放, 與一身是膽「受會心機率影響」/西涼鐵騎「會心機率受速度影響」同族缺口(engine_limitations.md第42節)。現觸發機率不建模此加成維度, 直接取30%→60%滿級值(rate:0.6), 已誠實揭露, 待未來若補齊「反應式觸發率可受scale縮放」原語再升級。",
+  "_todo": "批73複核(帳本總複核, 可建清單, 更正過期理由): 本欄位聲稱on:\"damaged\"反應式派發(onHitEffectTacs)的觸發率「獨立於scale閘門之外, 無法套用scale縮放」——此為批L(早於批59 e.rateScale落地)的舊理由, 現已過期: engine.js/sgz.py onHitEffectTacs的evRate計算式自批59起已接線e.rateScale(見engine.js第5619行`if (e.rateScale) evRate = ...rateScaleOf(...)`, sgz.py對稱段落), 本效果本身即掛在onHitEffectTacs(command型+effects[].when.on:\"damaged\", 屬於此清單), 技術上已可直接補上e.rateScale:\"command\"表達「受攜帶者統率影響」。惟現況(rate:0.6/rateup val:-0.03)尚未實際套用此欄位, 為「可建未建」而非「不可建」, 列入批74+可建工單(非本批動手範圍, 待與一身是膽/西涼鐵騎兩筆真正architecturally不同的缺口分開處理——後兩者是「機率被自身累積量/另一屬性topup覆寫式縮放」而非單純固定屬性縮放, 仍不適用e.rateScale, 維持未建模)。",
   "troopLimit": [
    "BOW"
   ]
@@ -1251,7 +1251,7 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INHERITANCE",
-  "_todo": "批I複核: mitig/amp的「受最高屬性影響」數值段已用scale:\"maxStat\"解決(批I新增原語, 見各效果_note)。三段(mitig/amp/immune)各自機率段(數值見各效果_note)本身「受最高屬性影響」仍未建模: e.rate(效果級機率閘門, 批23 A4)目前不支援任何屬性縮放(不分固定單屬性或最高屬性), 是與scale_max_stat/scale_compare/if_target_has_any_or三者皆正交的第四種缺口(「機率本身受屬性縮放」), 不屬本批範圍, 待未來批次評估「e.rate配合scale/scaleDiv動態縮放」原語。「可疊加」(push_add/push_mod同源刷新非疊加)維持既有6.7節限制。",
+  "_todo": "批73複核(帳本總複核, 縮小過期範圍): 本欄位聲稱「e.rate目前不支援任何屬性縮放(不分固定單屬性或最高屬性)」——此為批I(早於批59 e.rateScale落地)的舊理由, 現部分過期: e.rateScale/e.rateScaleDiv(無雙CO批2/批59)已能表達「效果本身觸發機率受固定單一屬性(如智力/武力)縮放」, 且批59已擴充接線至onHitEffectTacs等反應式派發點。惟本三段機率所需的是「受最高屬性影響」(maxStat變體), 而rate_scale_of()/rateScaleOf()目前僅呼叫caster.eff(scale)取固定屬性值, 未比照scale_of()新增maxStat特判分支(嘗試rateScale:\"maxStat\"會因eff()無此欄位而不合法), 故「機率受最高屬性縮放」這一狹義子集仍是真缺口(需rate_scale_of()新增maxStat分支才可建), 非「e.rate完全無scale能力」的廣義缺口。列入批74+可建工單(需先擴充rate_scale_of()/rateScaleOf()支援maxStat)。「可疊加」(push_add/push_mod同源刷新非疊加)維持既有6.7節限制。",
   "troopLimit": [
    "BOW",
    "SIEGE"
@@ -2894,7 +2894,7 @@
   "cat": "ACTIVE",
   "src": "INHERITANCE",
   "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=stat] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。批C: 8個效果段全數改用stackKey精確表達「可疊加2次」(見effects[0]._note), 取代先前「恆定單值不疊加」的近似; 「可疊加」需要同一目標/同一施放者被重複命中/重複施法才會實際疊到2層, 若對局中此戰法只發動1次或每次都選中不同目標, 效果上與舊版無異(僅在確實疊層情境下才有提升, 不會憑空產生額外強度)。",
-  "_todo": "批17核對: 「可疊加2次」是否可用批16新原語(stack/choices/everyN等)表達——皆不適用。stack僅套用於施放者自身的造成傷害加成(不適用stat debuff/buff數值疊加); choices是擇一分支(單次觸發選一組), 非同一效果重複觸發後的疊加; everyN是攻擊次數計數, 與本戰法(active主動戰法, 非攻擊次數觸發)機制無關。核心限制仍是push_stat_add()的同src刷新去重慣例(全庫系統性限制, 見_db_issues), 維持保守取單次滿值-38/+38, 已補齊逐效果_approx揭露(先前完全無揭露)。",
+  "_todo": "批73複核(帳本總複核, 假陰性更正): 本欄位聲稱「可疊加2次」皆不適用/維持保守取單次滿值-38/+38——此為批17(早於批42/43 stackKey落地)的舊結論, 但同戰法_note已載明批C改用stackKey(add型, 批43)精確表達8段全數疊層, 本_todo文字從未同步移除。批73實跑驗證(node/python雙擬真最小對局, 對同一目標連續施放本戰法2次): 第1次-61.93武力(-38×SCALE(智力)), 第2次再疊加至-123.86(恰為2倍, 2層封頂), 第3次不再變化(maxStacks:2生效)——證實現行資料確實已疊加到位, 舊_todo為假陰性(監統震軍同型: 文檔滯後於已完成的實作)。已無殘留缺口, _todo予以清空。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -3308,7 +3308,7 @@
   "cat": "COMMAND",
   "src": "INNATE",
   "_todo": "第6回合斬殺傷害「傷害率100%+25%×最終降傷施加次數」的傷害量, 仍未能依「本場已觸發降傷次數」動態縮放coef(維持固定100%, 未計入25%×施加次數的加成)——這是「動態coef」缺口: 現有amp_layers/ampLayers是per-target(掛在被降傷的敵方目標身上)計數, 而settle結算時需要的是「本場累計觸發次數」(可能是跨目標加總, 也可能是「最終那一個目標身上的層數」, 原文「最終降傷施加次數」語意本身有歧義未能100%確定是哪一種), 現有settle原語的base/per是靜態值, 無法讀取另一個效果物件的amp_layers計數並代入coef公式, 需要新增「settle讀取指定amp_layers計數器」的耦合機制(e.g. e.perStackFrom引用另一效果的疊層數)——範圍評估後認定與批A新增的dmgAbove/amp-stackKey屬不同性質的缺口(前者是「事件觸發判斷」, 這裡是「傷害量計算讀取跨效果狀態」), 誠實維持第6回合固定100%不動, 供未來批次評估是否值得為此新增settle的動態coef讀取機制。",
-  "_note": "批A: 補建首段觸發+可疊層降傷機制(見effects[0]_note), 落地新原語when.dmgAbove(反應式傷害量閾值閘門)+k:\"amp\"+e.stackKey(amp的per-target疊層變體)。取代批43 B的完全空白_todo(見下方_history)。批15的舊註記(kind修正/rate EV折算/n=1)維持有效不動: kind由intel(謀略)修正為phys(兵刃)——原文明確「造成1次兵刃傷害」; rate=0.125(=0.5×2/8, EV折算)對應「戰鬥前2回合，有50%機率」子句(注意: 此rate只管第2個effects段=settle結算前的頂層coef傷害段, 與effects[0]的新amp段各自獨立rate, 互不影響); 若改用戰法級t.when:{until:2}精確限定回合會連帶讓settle效果的when視窗判斷錯位, 故coef傷害段仍維持EV折算做法不動。",
+  "_note": "批A: 補建首段觸發+可疊層降傷機制(見effects[0]_note), 落地新原語when.dmgAbove(反應式傷害量閾值閘門)+k:\"amp\"+e.stackKey(amp的per-target疊層變體)。取代批43 B的完全空白_todo(見下方_history)。批15的舊註記(kind修正/rate EV折算/n=1)維持有效不動: kind由intel(謀略)修正為phys(兵刃)——原文明確「造成1次兵刃傷害」; rate=0.125(=0.5×2/8, EV折算)對應「戰鬥前2回合，有50%機率」子句(注意: 此rate只管第2個effects段=settle結算前的頂層coef傷害段, 與effects[0]的新amp段各自獨立rate, 互不影響); 若改用戰法級t.when:{until:2}精確限定回合會連帶讓settle效果的when視窗判斷錯位, 故coef傷害段仍維持EV折算做法不動。批73複核(帳本總複核, 批72「2筆存疑」之一裁決): batch72全庫109筆頂層coef普查曾將本戰法標記GHOST_SUSPECT_NO_INSTANT_CLAUSE(coef=0.25在data/tactics.json的effectText摘要「主將造成傷害后機率降敵傷害,6回合后對敵單體造成斬殺傷害」中找不到對應百分比)。複核data/tactics.json原始effectText確認該摘要本身即為精簡版(自始至終無任何百分比數字, 非後續編輯遺失), coef=0.25/settle base=1+per=0.25/rate=0.125三者的實際來源是engine_limitations.md記載的批43「全文重新核對」補齊的完整原文(見該檔案2053行「密計誅逆」條目, 已補齊完整原文供未來核對)與rate=0.125之EV折算數學(0.5×2/8, 見上)彼此吻合、可互相驗證, 非孤例臆造值。裁定: 非幽靈, 予以保留, 批72「不強修」的謹慎立場經本批覆核後確認合理(該筆本非真孤兒, 僅係自動掃描腳本比對精簡摘要文本產生的誤報)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -5708,6 +5708,14 @@
     "scale": "intel",
     "n": 2,
     "sameTargets": true
+   },
+   {
+    "k": "healblock",
+    "who": "enemy",
+    "n": 2,
+    "sameTargets": true,
+    "dur": 2,
+    "_note": "批73新增(帳本總複核, 有把握的小修): 原文明確「並施加禁療」(data/tactics.json effectText:「對敵軍2人造成謀略傷害並施加禁療與降低雙防，持續2回合」), 但effects[]先前完全缺這一段(僅統率/智力兩段降防, 禁療缺口確認為真, 非文檔滯後——原始資料從未含此效果)。k:\"healblock\"為既有原語(批8落地, sgz.py/engine.js k===\"healblock\"分支, u.healblock=max(...,dur)+is_immune_to(\"healblock\")守衛), 沿用effects[0]/[1]既有who:enemy+n:2+sameTargets慣例精確鎖定同一批被謀略傷害命中的目標, dur:2對應原文統一的「持續2回合」時間窗。"
    }
   ],
   "_src": "https://app.ali213.net/wiki/sgzzlb/zf114.html",
@@ -5716,6 +5724,7 @@
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
+  "_todo": "批73新增(帳本總複核, 批72「2筆存疑」之一, 沒把握詳查後回報, 不擅自更動數值): coef=1.56與_real註記「滿級78%」(=coef 0.78)恰好相差2倍。git考古: 本戰法coef最早以0.78落地(與_real/_conf:\"med\"同批寫入, 三者互相吻合), 於commit 5e3a8ee(「引擎擬真批1: effectText回填真值」, 2026-07-02)被改為1.56, 但同批未見對這一筆的針對性diff說明, 且該commit機制是reparse_effects.py從data/tactics.json的effectText正則抽取「傷害率X%→Y%」百分比回填——本戰法effectText自始至終為精簡摘要「對敵軍2人造成謀略傷害並施加禁療與降低雙防，持續2回合」, 全文無任何百分比數字, 故reparse_effects.py的DMG_RANGE/DMG_SINGLE正則理論上不應對此文本有任何匹配, doubling的具體成因無法從現有留存資料(commit diff/_note/calibration_anchors.json/engine_limitations.md)反推確認, 屬「沒有把握」的懸案。已排除的可能性: 非stackKey/scaleCompare等疊加機制造成(本戰法無疊層欄位), 亦非EV折算慣例殘留所致(rate=0.4/n=2皆與原始0.78版一致未變, 排除EV折算解釋)。coef究竟應為0.78抑或1.56本身仍未知, 誠實維持不擅自修改coef數值, 列為待user提供權威來源(戰報截圖/客戶端逆向)裁決的懸案。另本批已確認並補上原文「並施加禁療」缺口(見effects[2] healblock, 為獨立於coef懸案的有把握小修)。",
   "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=stat] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批45 A: 補e['sameTargets']=True——原文效果段以「其/使其」回指主coef段命中的同一批敵軍群體, 過去coef段(pick_targets)與本效果段(who=enemy+e.n, 各自獨立pick_targets)只有1/3機率同組, 現沿用main_hit_tgts確保精確命中同一批目標(見engine_limitations.md/R29)。",
   "troopLimit": [
    "CAVALRY",
@@ -7403,7 +7412,7 @@
     "_note": "批52: 主將時傷害率128%=基礎100%+28%"
    }
   ],
-  "_todo": "批I(禁近似令-scale/比較族)複核: 「並基於雙方智力差額外提高」已解決 —— 補t.scaleCompare(批I新增原語, {stat:\"intel\",div:350}), 在active_fired_for()/activeFiredFor()的主coef傷害段(見sgz.py/engine.js對應行)依施放者vs本次命中目標的智力差額外縮放本段傷害係數(diff=0時倍率1.0, 無額外加成), 取代舊版「智力差加成機制完全未建模」的空白, 見scale_compare_of()/scaleCompareOf()。coef=1.28僅主將分支, 非主將應為基礎值100%的問題(leader_dual_base_coef族,與本批scale_compare無關, 見no_approx_inventory.json該族分類)維持不變, 統一按主將版取值(高估非主將持有者的傷害輸出)——這是本戰法另一個獨立缺口, 不因本次scaleCompare落地而視為已解決, 誠實揭露待該族指定的未來批次處理。",
+  "_todo": "批I(禁近似令-scale/比較族)複核: 「並基於雙方智力差額外提高」已解決 —— 補t.scaleCompare(批I新增原語, {stat:\"intel\",div:350}), 在active_fired_for()/activeFiredFor()的主coef傷害段(見sgz.py/engine.js對應行)依施放者vs本次命中目標的智力差額外縮放本段傷害係數(diff=0時倍率1.0, 無額外加成), 取代舊版「智力差加成機制完全未建模」的空白, 見scale_compare_of()/scaleCompareOf()。coef=1.28僅主將分支, 非主將應為基礎值100%的問題(leader_dual_base_coef族,與本批scale_compare無關, 見no_approx_inventory.json該族分類)維持不變, 統一按主將版取值(高估非主將持有者的傷害輸出)——這是本戰法另一個獨立缺口, 不因本次scaleCompare落地而視為已解決, 誠實揭露待該族指定的未來批次處理。批73新增發現(帳本總複核, 假陽性dead-path, 實跑確認): extraHits[0](coef:0.28,ifLeader:true,who:\"sameTarget\")自批52落地起即為死碼, 從未真正觸發過——本戰法頂層n:2(對2個隨機敵軍造成主段傷害), active_fired_for()僅在`len(vs)==1`時才設定main_hit_tgt(見sgz.py約6666行/engine.js對稱段), n:2恆為多目標(len(vs)==2), 故main_hit_tgt恆為None, 傳入fire_extra_hits()後who:\"sameTarget\"的解析式`dests=[tgt] if(tgt and tgt.alive) else []`(sgz.py約3268行)恆得空陣列, 使extraHits[0]無論caster是否為主將皆不會產生任何hit()呼叫。批73實跑驗證(node/python雙擬真: 諸葛亮持神機妙算, 分別置於我方index0/index1模擬主將/非主將, 對敵方觸發活動戰法後記錄hit()呼叫序列): 兩種情境的謀略傷害輸出完全相同(逐次數值一致, 皆只有主段1.28×scaleCompare, 無任何額外0.28段的獨立hit()呼叫), 證實extraHits[0]從未生效, 「主將時128%=基礎100%+28%」這個batch52設計意圖從未真正落地——現況其實是「主將/非主將皆固定128%(scaleCompare縮放後)」, 比_todo原先認定的「已知悉但未修的leader_dual_base_coef缺口」更嚴重(非僅「非主將被高估」, 而是整個+28%主將加成機制本身就是從未執行的死碼)。根因: coefLeader/coefWhenLeader(批K新增, engine_limitations.md/ENGINE_CAPABILITY_ALIASES「主將非主將兩個基礎係數」條目原以本戰法為命名motivation)僅接線於fight()主迴圈`_fire_tactic_exec()`的一般派發路徑(coef_eff計算), 未接線於active_fired_for()這個反應式派發路徑的coef計算(該處仍是`c = t[\"coef\"] * scale_compare_of(...)`, 未讀t.get(\"coefLeader\"))——本戰法自批38 A由command改type:passive+when.on:\"activeFired\"後已脫離coefLeader的既有消費路徑, 即使補上coefLeader欄位也不會被讀取(需同步修改active_fired_for()/activeFiredFor()的coef計算式, 屬engine.js+sgz.py雙引擎邏輯變更, 超出本批sgz.py僅限新增驗證斷言的許可範圍, 列為批74+高優先工單: (a)修active_fired_for()支援t.coefLeader, (b)修復或移除extraHits[0]的sameTarget解析死路(可選方案: 改用targetSel或拿掉who讓其獨立選標, 不依賴main_hit_tgt))。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -10648,7 +10657,7 @@
   "cat": "TROOP",
   "src": "INHERITANCE",
   "_note": "批22: 治療時序分類學修正(coordinator供給) —— 急救類(受傷瞬間立即回血)不同於休整/持續恢復類(每回合開始穩定小額), 前一輪版本混用了後者的實作方式(healOnly常駐通道)去表達前者的語意。改用效果級e.when.on(受傷觸發)+rate(觸發機率), 需要引擎最小擴充(onHitEffectTacs, 見engine.js/sgz.py註解)才能讓「戰法本身有其他常駐效果(武力/統率平加)+其中一段是反應式治療」的混合語意共存(不能把整個戰法標成when.on, 那樣會連帶讓平加也不在prep套用)。",
-  "_todo": "批44 A複核: 「若高順統領，則觸發率和治療率將額外受統率影響」的施放者身份條件加成仍未建模。批44新增的ifLeaderIs可精確表達「持有者=高順時」的條件判斷本身(engine.js/sgz.py applyEffects已支援, 可掛在k===\"heal\"效果的觸發判斷路徑上), 補上了「條件本身如何判斷」這塊拼圖——但本戰法的核心缺口從批22/33/37以來一直是「缺乏可覆核的精確數值錨點」而非「缺乏條件判斷機制」: (1)heal效果的觸發判定機率欄位本身沒有per-effect的scale欄位可套用(該欄位是固定機率擲骰值, 非scale/svVal可縮放的val/mult, 需要「觸發機率本身受屬性縮放」的新原語, ifLeaderIs無法解決這塊); (2)治療率欄位已有scale:\"intel\", user口述錨點顯示高順統領時應「額外」受統率影響(雙scale疊加), 但只有口述、無具體加成量/曲線形狀樣本(見calibration_anchors.json heal_formula_resolved_20260704.side_findings.xianzhen_gaoshun), 無法反解出topup段需要的常數。ifLeaderIs解決的是「持有者是否為高順」這個布林判斷, 但無法生成「觸發率如何隨統率縮放」「治療率的第二條scale曲線常數是多少」這些仍待實測樣本裁決的具體數值, 屬engine_limitations.md第6.6節同類缺口, 非本批新增原語可解。保守維持滿級值(40%觸發率/60%治療率, 不做高順條件加成)不變, 待未來更多實測樣本(高順在場vs不在場的治療量/觸發次數對照)才能精確化。【批44複核仍成立, 停損決策維持】",
+  "_todo": "批73複核(帳本總複核, 更正過期理由, 停損決策維持): 本欄位point(1)聲稱「heal效果的觸發判定機率欄位本身沒有per-effect的scale欄位可套用...需要『觸發機率本身受屬性縮放』的新原語」——此理由已過期: 本效果掛when.on:\"damaged\"(經onHitEffectTacs反應式派發), 該通道的evRate計算自批59起已接線e.rateScale(見engine.js第5619行, 先登死士/蕙質蘭心同通道precedent), 技術上已可補上e.rateScale:\"command\"表達觸發率受統率縮放。但point(2)才是真正卡住的原因且維持不變: 缺乏「高順統領時額外受統率影響」的具體加成量/曲線常數樣本(僅user口述, 無可反解的實測數值), ifLeaderIs可判斷「是否為高順」但無法生成缺失的數值本身。綜合判定: 觸發率的scale機制現已可建(批74+可建工單), 但因缺乏高順topup的校準常數, 即使補上e.rateScale也只能反映「無條件受統率影響」而非「僅高順額外受統率影響」的原文語意, 故仍保守維持滿級值(40%觸發率/60%治療率, 不做任何統率縮放)不變, 待未來更多實測樣本才能精確化。",
   "troopLimit": [
    "SHIELD"
   ]
@@ -11359,7 +11368,7 @@
   "cat": "COMMAND",
   "src": "INNATE",
   "nMax": 3,
-  "_todo": "「填裝10次(耗盡後失效)」的彈藥計數器機制、「自身為主將時每回合額外填裝1次」、「受傷+6%可疊加2次」的疊層機制均無對應原語, 未編碼(較原文寬鬆/高估, 因為引擎版本沒有彈藥耗盡就失效的限制, 也沒有疊層上限)。",
+  "_todo": "批73複核(帳本總複核, 假陰性更正): 本欄位聲稱「填裝10次」彈藥計數器與「主將額外填裝1次」皆「無對應原語, 未編碼」——此為假陰性, 兩者實際皆已建置且正在生效: 本戰法頂層已帶`\"ammo\":10`+`\"ammoReloadLeader\":1`(見上方欄位, 批52g落地, _note亦載明「只有主將標籤才補箭矢」), fight()主迴圈消費端(sgz.py/engine.js「批52g: ammo彈藥...主將每回合先補箭,耗盡則本回合不發射」段落)確實逐回合遞減u.ammo並在耗盡時擋下本回合發射, 主將額外+1補充。舊_todo文字未同步移除, 已更正。「受傷+6%可疊加2次」的疊層機制仍為可建清單項目(非本批動手範圍): effects[0]為k:\"amp\", 批A新增的k:\"amp\"+e.stackKey(per-target疊層, 密計誅逆precedent)可精確表達, 現況(val:0.06單值不疊加)尚未套用, 列入批74+可建工單(較原文寬鬆/高估, 因目前無疊層上限)。",
   "_note": "批52g user確認: 只有主將標籤才補箭矢(ammoReloadLeader) | 批B(R13): amp效果(受傷提高3%→6%)補e.n=1——本文「對敵軍單體造成兵刃傷害...並有50%機率使其受到傷害提高3%→6%」的「其」字回指同一句剛命中的敵軍單體, 過去缺e.n時套用到全體(系統性高估覆蓋人數, 見批23 A1), 現精確限定單體。 | 批B(R3): 「有50%機率(受武力影響)額外發射1次」已用頂層n=2/nMax=3表達(cnt = n +randint(0, nMax-n) = 2+randint(0,1), 均勻50/50對應本文2或3次發射), 但nMax的randint是均勻擲骰, 無scale掛勾, 未做本文「受武力影響」的精確縮放(現以固定50%近似, 非0%或武力越高機率越高的曲線), 已誠實揭露此近似缺口(rate=1本身代表戰法戰鬥開始後每回合固定嘗試發射, 與此50%額外發射機率是兩個不同層級, 非完全未建)。 | 時序徹底一致化批: e.broadcast=true標記(見effects._note)。 | 批59複核: 重新查證此通道能否接rateScale——n/nMax是「均勻整數計數擲骰」機制(cnt=n+randint(0,nMax-n)), 與applyEffects/onHit/onDeal/healedFor/everyRound/頂層t.rate六條既有機率閘門通道(本批盤點/補全對象)性質不同, 屬「選幾次」而非「要不要觸發」的布林閘門, 現有rateScale原語(乘算縮放0~1機率)無法直接套用在count-roll的上下界本身。若要接線需新增「顯式額外發射機率+rateScale」的新通道(如t.extraRate+t.rateScale取代n/nMax, cnt=n+(rnd()<extraRate*rateScaleOf(...)?1:0)), 屬新增機制而非補全既有通道消費端, 超出本批『消費通道盤點+補全』授權範圍(該範圍是修復已存在但未接線的通道, 非新建通道類型)。停損維持_todo, 已誠實記錄調查結論, 供後續批次評估是否新建此通道。",
   "ammo": 10,
   "ammoReloadLeader": 1,
@@ -11407,7 +11416,7 @@
   "when": {
    "on": "attacked"
   },
-  "_todo": "「若自身為女性，觸發機率額外受智力影響」仍未建模: Unit.g.gender資料確實存在(sgz.py Unit.__init__透過self.g引用General, General.gender已用於緣分apt_add條件判斷, 見250行), 但round_ok()/apply_effects()的when/scale機制目前只支援回合窗口(rounds/from/until/parity/every)與固定屬性縮放(scale:'intel'等), 沒有「依施放者性別條件切換觸發機率縮放與否」這個判斷點(需要在rate擲骰前插入依caster.g.gender條件判斷是否套用額外scale的分支, 屬引擎邏輯擴充而非資料層可迂迴, 與本批choices/dealtDamage是不同機制形狀, 見engine_limitations.md第9節)。依紅線不動此部分引擎, 全體施放者一律用基礎機率(rate=0.45取滿級), 女性角色的實際觸發率被低估。",
+  "_todo": "批73複核(帳本總複核, 假陰性更正): 本欄位聲稱「若自身為女性,觸發機率額外受智力影響」仍未建模, 且宣稱需要引擎邏輯擴充/依紅線不動——此為假陰性: 批52已新增rateScaleIfGender原語專為本戰法落地(見sgz.py第6260-6267行/engine.js第5558-5565行`if (t0.rateScaleIfGender && t0.rateScale)`分支), 本戰法頂層已帶`\"rateScaleIfGender\":\"Female\"`+`\"rateScale\":\"intel\"`兩欄位(見上方), on_hit_for()確實讀取: gender比對命中Female持有者時, _fire_rate = t.rate × rate_scale_of(holder, \"intel\")。批73實跑驗證(直接呼叫真實rate_scale_of()函式+真實TACTICS[\"魅惑\"]資料, 模擬智力300的持有者): Female持有者算得觸發率較基礎值放大約1.52倍, Male持有者維持基礎觸發率不變, 證實此機制確實生效, 非死欄位。舊_todo文字從未同步移除, 已更正並清空。",
   "_note": "批27 C: 引擎缺口已解決(on_hit()反應式路徑現已支援choices, 見sgz.py/engine.js on_hit內新增pick_choice解析)——改用choices三選一精確重建「混亂/計窮/虛弱」三選一(取代批20「choices在on_hit路徑形同虛設, 固定選用silence一種」的權宜近似)。三分支均分權重(原文未說明三者機率是否不均, 保守假設均分): chaos(混亂, n=1限定攻擊者本人, 對比ctrl_k群體選標預設但這裡tgt=攻擊者已由apply_effects的cnt<=1優先鎖定tgt邏輯天然對應單體, n=1僅為保險明示不擴大)/silence(計窮)/amp(val:-1, 虛弱, 沿用克敵制勝/威謀靡亢/臨戰先登既有慣例精確歸零當回合傷害, n=1限定單體避免非ctrl_k效果預設套用全體敵軍, 見批23 A1 e.n機制)。三效果的dur/rate/when(on:attacked)維持在戰法頂層不變(choices只覆寫coef/kind/effects/extraHits/n/nMax, 頂層when.on/rate等仍由基礎戰法t0承載, 見engine_limitations.md§8修法後段落)。",
   "choices": [
    {

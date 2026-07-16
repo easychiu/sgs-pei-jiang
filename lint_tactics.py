@@ -3024,6 +3024,31 @@ ENGINE_CAPABILITY_ALIASES = {
                 "真繳械槽位造成敵方繳械白吃免疫/被ifTargetHas:\"disarm\"誤判), 改用本原語精確"
                 "表達「自我限制而非控制狀態」的語意。「限時無法普通攻擊只能用disarm近似/無對應"
                 "原語」這類措辭落地後應改寫並指向noBasicAttackDur。",
+    # 批73(帳本總複核): 全庫_todo/_note雙向誠實性稽核發現2筆「舊理由已過期但_todo文字未同步」
+    # 的假陰性/可建案例(奪魂挾魄/先登死士/一力拒守等, 詳見scratchpad/todo_ledger_audit.md),
+    # 皆源於「批43 add型stackKey/批59 e.rateScale」兩族原語落地後, 早於該批次的舊_todo仍
+    # 沿用「無此類原語」的過期措辭。新增2條別名收窄未來同類漂移(措辭皆取自實際觀測到的過期
+    # 原文精確片語, 避免誤傷其他仍正當成立的不同缺口, 如一身是膽「機率被自身累積量topup」/
+    # 西涼鐵騎「條件式scale覆寫」/剛柔並濟・陷陣營「受最高屬性影響的機率縮放」——這些是與
+    # 本節「單一固定屬性scale本身完全不存在」不同層次的、更精細的正交缺口, 不應被下列別名
+    # 誤判為stale)。
+    "效果可疊加」原語": "add型stackKey(批43新增, k==\"stat\"效果欄位e.add:true+e.stackKey+"
+                "e.perStack+e.maxStacks, 支援平點per-target疊層, 見engine.js/sgz.py"
+                "k==\"stat\"&&e.stackKey分支的e.add路由, 奪魂挾魄/虎侯已用此原語精確表達"
+                "「可疊加N次」)。「無對應『效果可疊加』原語」這類措辭(若描述的是k==\"stat\""
+                "+e.add的平點疊層, 而非k==\"amp\"/k==\"chargeAdd\"等其他機制)是add型stackKey"
+                "落地前的舊近似說明, 落地後應改寫並補上stackKey/perStack/maxStacks/add:true。",
+    "反應式事件本身是否觸發」的機率套用scale縮放": "e.rateScale(無雙CO批2/批59新增, 效果級"
+                "欄位, 對稱既有e.scale但縮放的是「本效果觸發機率」而非「數值」, 見engine.js/"
+                "sgz.py apply_effects()/applyEffects()的eRate計算段落; 批59已擴充接線至"
+                "onHitEffectTacs/onHitEq/onHitBs/onDealEffectTacs/onDealEq/healedFor共5個"
+                "反應式派發通道, 見先登死士/蕙質蘭心/陷陣營precedent)。「反應式事件本身是否"
+                "觸發的機率獨立於scale閘門之外, 無法套用scale縮放」這類措辭, 若該反應式效果"
+                "確實掛在上述5個通道之一(可用engine_limitations.md/本檔案R20比對), 是"
+                "e.rateScale落地前的舊近似說明, 落地後應改寫; 但若該機率需要縮放的來源是"
+                "「最高屬性(maxStat)」或「自身另一項機率的累積值」等rate_scale_of()/"
+                "rateScaleOf()尚未支援的特殊縮放來源(剛柔並濟/一身是膽/西涼鐵騎), 本別名"
+                "不適用, 仍屬正當缺口, 不可一概而論已解決。",
 }
 
 # =============================================================================
