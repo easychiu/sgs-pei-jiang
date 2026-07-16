@@ -6148,7 +6148,19 @@
             const coefEff = (firedViaLeaderWindow && t0.coefWhenLeader != null) ? t0.coefWhenLeader
               : (isLeader && t0.coefLeader != null) ? t0.coefLeader
               : t.coef;
-            if (t.coef) {
+            // 批71(火燒連營頭號發現修復, 對稱sgz.py同批註解): 過去這整個目標選取區塊只在
+            // `if (t.coef)` 為真時才執行, 但 hitsRepeat+effectsPerHit(每次獨立選標、逐hit套用
+            // effects) 這個組合的「選標+套用effects」職責與「頂層coef是否代表一次真實攻擊」
+            // 其實是兩件事——火燒連營(灼燒dot的真正傷害早已由effects[]內的dot效果承載, 頂層
+            // coef是與dot.coef數值重複的孤兒欄位, 見批71 tactics_parsed.json._note)修復時若
+            // 單純把coef歸零, 會連帶讓這整段if判斷式skip掉, hitsRepeat「隨機施放2次」的選標
+            // 迴圈與effectsPerHit的逐hit套用dot都會一併消失(真正的機制被誤傷, 而非只移除幽靈
+            // 傷害)。故本批把觸發條件擴充為 `t.coef || (t.hitsRepeat && t.effectsPerHit)`, 並
+            // 把區塊內每一個 hit() 傷害呼叫各自包一層 `if (t.coef)`(coef===0時只做選標/套用
+            // effects, 不再打出對應的即時傷害), 使「選標與effects套用」和「頂層coef本身是否
+            // 代表真實傷害輸出」徹底解耦。對既有coef>0的全部戰法(含摧鋒斷刃等既有hitsRepeat
+            // 案例)行為零改變(該分支這裡本來就會進入, if(t.coef)內層guard恆真)。
+            if (t.coef || (t.hitsRepeat && t.effectsPerHit)) {
               let cnt = t.nMax ? (t.n + Math.floor(rnd() * (t.nMax - t.n + 1))) : t.n;
               // 批52g: ammo 限制本回合發射次數
               if (t0.ammo != null && t0.nameZh) {
@@ -6173,19 +6185,19 @@
               const hitKind = t.kindByStat === "maxForceIntel" ? (u.eff("force") >= u.eff("intel") ? "phys" : "intel") : t.kind;
               const fp = !!t.forcePierce;
               const effPerHit = !!t.effectsPerHit;
-              if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }
-              else if (t.lockTarget && cnt <= 1 && !t.hitsRepeat) { const v = resolveLockedTarget(u, t0, foesOf(u)); if (v) { hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }  // lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新物件破壞跨回合鎖定
+              if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }
+              else if (t.lockTarget && cnt <= 1 && !t.hitsRepeat) { const v = resolveLockedTarget(u, t0, foesOf(u)); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }  // lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新物件破壞跨回合鎖定
               else if (t.hitsRepeat) {
                 for (let i = 0; i < cnt; i++) {
                   const v = pickTarget(foesOf(u), u);
                   if (v) {
-                    hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp);
+                    if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp);
                     _mainHitTgt = v;
                     if (effPerHit && t.type === "active") applyEffects(u, v, t, alliesOf(u), foesOf(u));
                   }
                 }
               }
-              else { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列
+              else if (t.coef) { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列
             }
             if (t.extraHits) fireExtraHits(u, t, _mainHitTgt, alliesOf, foesOf, onHit, dealtDamage);  // 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等)
             // 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pickTargetChaos); 群體/AoE(who=enemy 全體/

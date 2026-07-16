@@ -3927,6 +3927,27 @@ def check_r29(p, txt):
 #   不判定(R30_IMMEDIATE_ATTACK_RE)。
 # - 揭露豁免: 提及「雙重計算」「雙算」「dot」「持續傷害」等主題關鍵字的揭露文字才算數
 #   (比照R13/R20主題綁定慣例, 純粹複誦原文百分比不算揭露)。
+#
+# 批71教訓(誤放行事故, 見scratchpad/ladder_tactics_audit.md「頭號發現」): 本規則當時對
+# 圍師必闕/揮兵謀勝/擊其惰歸/死戰不退/梳妝擲戟/威謀靡亢/火燒連營7筆逐一核對後, 只有
+# 火燒連營落入本規則的「戰法內恰有一個dot效果+coef數值相同」搜尋範圍, 但因原文寫的是
+# 「施加灼燒狀態(82%)…持續3回合」而非逐字「每回合持續造成傷害」, R30_DOT_DESC_RE(要求
+# 精確措辭「每回合持續造成」)沒有命中, 直接被前面的`if not R30_DOT_DESC_RE.search(txt):
+# return`短路放行；圍師必闕/威謀靡亢/揮兵謀勝更早在批45就被人工核對判定「巧合同值但合法」
+# (見engine_limitations.md第43節), 但那次核對只讀了程式碼推論該欄位「應該」不會被消費,
+# 從未真正跑一次 fight()/trace() 驗證頂層coef在**當下這版engine.js**是否真的被忽略；
+# 死戰不退/擊其惰歸/梳妝擲戟這3筆則根本不在本規則的比對範圍內(它們的「另一個機制」分別是
+# chargeConsume/reactive when.on/未建模的雙方互攻孤兒殘留, 不是dot, R30從一開始就不會
+# 掃到)。本批用Node直接執行docs/engine.js跑API.trace()戰報逐行核對(而非讀碼推論), 才
+# 發現全部7筆頂層coef都會在戰法觸發當下被fight()主迴圈的通用`if (t.coef) hit(...)`
+# 派發規則憑空多打一次傷害。教訓: (1)純文字pattern比對(本規則)與「另一機制的具體kind」
+# (硬編碼只認dot)兩者都是**必要不充分**條件, 對「頂層coef是否真的被引擎消費」這件事完全
+# 不構成證據——唯一可靠的方法是實際執行一次引擎並觀察戰報; (2)已用讀碼/人工核對「判定為
+# 合法」的結論不應被視為終局, 未來若有能力(如demo()自檢跑一次battle), 應優先信任執行結果
+# 而非靜態推論。批71起, 本規則的「執行級」對應防線已改移至 sgz.py demo()(見同批新增的
+# 結構性斷言族, 搜尋「批71」), 直接在 TACTICS(實際載入資料)上跑最小對局驗證頂層coef是否
+# 被消費, 不再僅依賴本規則的文字pattern比對；本規則(R30)保留作為「文字層級」的第一道快篩,
+# 但不再是唯一防線。
 # ---------------------------------------------------------------------------
 R30_IMMEDIATE_ATTACK_RE = re.compile(r"造成(?:一次)?(?:兵刃|謀略)?攻擊")
 R30_DOT_DESC_RE = re.compile(r"每回合持續造成")
@@ -4108,10 +4129,21 @@ R32_UNIVERSAL_TOP_FIELDS = {
 # 依 dispatch shape 分類的白名單(對稱 R9 的 PER_KIND_FIELDS, 但 key 換成 shape 字串而非 k)。
 # active/command/passive 三者在 fight() 主迴圈共用同一段「if fire:」之後的程式碼(ammo/cd/
 # rateLeader/rateScale等頂層欄位讀取邏輯完全共用, 見 sgz.py fight() 對應段), 故共用同一組
-# _ACPA_SHARED。但 lockTarget/targetSel(頂層)/hitsRepeat/effectsPerHit 這4個只在
-# t["coef"] 為真值時才會進入讀取它們的「if t['coef']:」程式碼區塊——coef==0 的戰法(如
-# 虎痴)連這個區塊都進不去, 故額外用 _ACPA_COEF_GATED 分離出來, 由 check_r32() 依
-# p.get("coef") 決定是否納入允許集合。
+# _ACPA_SHARED。但 lockTarget/targetSel(頂層)這2個只在 t["coef"] 為真值時才會進入讀取它們的
+# 「if t['coef']:」程式碼區塊——coef==0 的戰法(如虎痴)連這個區塊都進不去, 故額外用
+# _ACPA_COEF_GATED 分離出來, 由 check_r32() 依 p.get("coef") 決定是否納入允許集合。
+# 批71(火燒連營頭號發現修復): hitsRepeat/effectsPerHit 過去也在此 coef-gated 名單內, 但
+# 頂層coef孤兒(對敵軍憑空多打一次的幽靈傷害)修復時發現——若某戰法「hitsRepeat 且
+# effectsPerHit 同時成立」(=靠 hitsRepeat 迴圈選標、靠 effectsPerHit 逐 hit 套用 effects,
+# 傷害本身可能與coef無關甚至coef==0), 单純沿用舊「coef==0 就整個 _ACPA_COEF_GATED 一併
+# 移除」規則會誤判合法戰法為孤兒(火燒連營coef歸零後, hitsRepeat/effectsPerHit仍需生效
+# 才能讓dot每次hitsRepeat重新套用)。已同步修正 sgz.py/engine.js: 主迴圈的目標選取迴圈觸發
+# 條件由單純 `if t.coef:` 擴充為 `if t.coef or (t.hitsRepeat and t.effectsPerHit):`, 迴圈
+# 內部的 hit() 傷害呼叫則額外包一層 `if t.coef:`(coef==0時只選標+套effects, 不打傷害)。
+# 故本規則現在拆成兩組: lockTarget/targetSel 仍嚴格 coef-gated(未受此次引擎改動影響);
+# hitsRepeat/effectsPerHit 只有「兩者同時出現」時才在 coef==0 時仍算讀得到, 若只有其中一個
+# (無論哪個)仍視為孤兒(單獨的 hitsRepeat 或單獨的 effectsPerHit 不會觸發引擎新增的
+# pair-exception 條件, 沿用舊行為)。
 _ACPA_SHARED = {
     "cd", "rateLeader", "rateScale", "rateScaleDiv", "scaleDiv", "whenLeader",
     "ammo", "ammoReloadLeader", "sameSrcCoef", "rateScaleIfGender",
@@ -4121,11 +4153,12 @@ _ACPA_SHARED = {
     # baseRate計算(不分type), 故比照既有rateScale同層級登記進_ACPA_SHARED。
     "rateDecayStep",
 }
-_ACPA_COEF_GATED = {"lockTarget", "targetSel", "hitsRepeat", "effectsPerHit"}
+_ACPA_COEF_GATED = {"lockTarget", "targetSel"}
+_ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
 PER_SHAPE_TOP_FIELDS = {
-    "active": _ACPA_SHARED | _ACPA_COEF_GATED,
-    "command": _ACPA_SHARED | _ACPA_COEF_GATED,
-    "passive": _ACPA_SHARED | _ACPA_COEF_GATED,
+    "active": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR,
+    "command": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR,
+    "passive": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR,
     # 批D(R32): do_normal_attack()/doNormalAttack() 的 charge 分支新增 n/nMax/hitsRepeat
     # 支援(cnt<=1 沿用原行為單體單次, 零回歸; hitsRepeat 時N次獨立選標可重複命中同一目標;
     # 否則 pick_targets 不重複群體/AoE), 見同批引擎註解。lockTarget/targetSel(頂層)對
@@ -4172,8 +4205,13 @@ def check_r32(p, txt):
     allowed = R32_UNIVERSAL_TOP_FIELDS | PER_SHAPE_TOP_FIELDS.get(shape, set())
     coef_note = ""
     if shape in ("active", "command", "passive") and not p.get("coef"):
-        allowed = allowed - _ACPA_COEF_GATED    # coef==0 時 coef段專屬的4個欄位讀不到(見上方PER_SHAPE_TOP_FIELDS說明)
+        allowed = allowed - _ACPA_COEF_GATED    # coef==0 時 lockTarget/targetSel 讀不到(見上方PER_SHAPE_TOP_FIELDS說明)
         coef_note = ", coef=0(該shape的coef段專屬欄位讀不到)"
+        # 批71: hitsRepeat/effectsPerHit 只有「兩者同時出現」才是 fight()/apply_effects
+        # 主迴圈 pair-exception 認得的組合(見上方 _ACPA_HITSREPEAT_PAIR 註解); 只出現其中
+        # 一個時, coef==0 下仍讀不到, 維持孤兒判定。
+        if not (p.get("hitsRepeat") and p.get("effectsPerHit")):
+            allowed = allowed - _ACPA_HITSREPEAT_PAIR
     for field, val in p.items():
         if field.startswith("_") or field in allowed:
             continue
@@ -5399,6 +5437,22 @@ SELFTEST_CASES = {
          "shape的允許集合本身不強制兩者同時出現), 不應誤報",
          _base_tactic(type="charge", coef=0.5, n=1, effectsPerHit=True),
          "普攻後對目標施加效果", False),
+        ("批71: 火燒連營式回歸(active型coef歸零+hitsRepeat+effectsPerHit同時出現, 對稱"
+         "engine.js/sgz.py主迴圈新增的pair-exception「coef或(hitsRepeat且effectsPerHit)」"
+         "觸發條件, 不應誤報)",
+         _base_tactic(type="active", coef=0, n=2, hitsRepeat=True, effectsPerHit=True),
+         "對敵軍單體施加灼燒狀態,每回合持續造成傷害,隨機施放2次", False),
+        ("批71: active型coef歸零但只有hitsRepeat、缺effectsPerHit(未成對, 不觸發pair-exception,"
+         "仍應視為孤兒抓到)",
+         _base_tactic(type="active", coef=0, n=2, hitsRepeat=True),
+         "對敵軍單體施加灼燒狀態,每回合持續造成傷害,隨機施放2次", True),
+        ("批71: active型coef歸零但只有effectsPerHit、缺hitsRepeat(未成對, 仍應視為孤兒抓到)",
+         _base_tactic(type="active", coef=0, n=1, effectsPerHit=True),
+         "對敵軍單體施加灼燒狀態,每回合持續造成傷害", True),
+        ("批71: command型coef>0時hitsRepeat/effectsPerHit皆讀得到(非本次修正重點, 但須確認"
+         "coef>0分支不受pair-exception新邏輯影響, 不應誤報)",
+         _base_tactic(type="command", coef=0.8, n=2, hitsRepeat=True, effectsPerHit=True),
+         "對敵軍單體施加狀態,每回合持續造成傷害,隨機施放2次", False),
         ("批59更新: rateLeader用在reactive:dealtDamage(dealt_damage_for()已補上讀取, 不應誤報,"
          "取代批52前「該shape未支援」的舊回歸樣例)",
          _base_tactic(type="passive", coef=1.0, when={"on": "dealtDamage"}, rateLeader=0.6),

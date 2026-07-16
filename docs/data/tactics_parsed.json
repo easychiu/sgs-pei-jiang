@@ -2066,7 +2066,7 @@
   "nameZh": "圍師必闕",
   "type": "command",
   "kind": "intel",
-  "coef": 1.2,
+  "coef": 0,
   "rate": 1,
   "n": 3,
   "prep": 0,
@@ -2105,7 +2105,7 @@
   "cat": "COMMAND",
   "src": "INNATE",
   "_todo": "the dot effect (\"第2回合起，敵軍全體進入叛逃狀態...持續2回合\") should only start firing from round 2, but for command-type tactics non-heal effects apply once at prep (round 0) - roughly 2 rounds too early. A when:{from:2} at the tactic level would also incorrectly delay the mitig clause (which is meant to be persistent/ongoing, not round-2-gated). DSL has no per-effect when window for tactics (only equipment effects support effect-level when), so the two clauses' differing timing cannot be cleanly split. Left unfixed, flagged for visibility.",
-  "_note": "the dot effect (\"第2回合起，敵軍全體進入叛逃狀態...持續2回合\") should only start firing from round 2, but for command-type tactics non-heal effects apply once at prep (round 0) - roughly 2 rounds too early. A when:{from:2} at the tactic level would also incorrectly delay the mitig clause (which is meant to be persistent/ongoing, not round-2-gated). DSL has no per-effect when window for tactics (only equipment effects support effect-level when), so the two clauses' differing timing cannot be cleanly split. Left unfixed, flagged for visibility. 批25 R19: mitig補dmgType:intel(見effects[0]._note); 原有_todo(dot段回合起始時機)維持不變。",
+  "_note": "the dot effect (\"第2回合起，敵軍全體進入叛逃狀態...持續2回合\") should only start firing from round 2, but for command-type tactics non-heal effects apply once at prep (round 0) - roughly 2 rounds too early. A when:{from:2} at the tactic level would also incorrectly delay the mitig clause (which is meant to be persistent/ongoing, not round-2-gated). DSL has no per-effect when window for tactics (only equipment effects support effect-level when), so the two clauses' differing timing cannot be cleanly split. Left unfixed, flagged for visibility. 批25 R19: mitig補dmgType:intel(見effects[0]._note); 原有_todo(dot段回合起始時機)維持不變。批71(頭號發現, 見scratchpad/ladder_tactics_audit.md): 頂層coef(1.2)經trace實測證實為孤兒欄位——COMMAND型(rate=1)無回合限制/無冷卻, 每回合對敵軍全體無條件多打一次120%謀略AoE, 與effects[2].dot(coef數值同為1.2, 承載「第2回合起叛逃dot」)完全重複計算, 使一個壓制/減傷指揮戰法憑空多出等同dot再打一次的爆發輸出。批45 R30(純文字pattern比對)當時因本文無「每回合持續造成」逐字措辭(本文用「使敵軍全體進入叛逃狀態」)被R30_DOT_DESC_RE略過而誤判「巧合同值但合法」放行, 本批用實測(非讀碼推論)推翻該結論。歸零頂層coef(比照決水潰城/四面楚歌等既有precedent), effects[]三段(兩mitig+一dot)完全不受影響(COMMAND型effects在prep階段套用, 與頂層coef的逐回合fire機制本就是兩條獨立通道)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -3012,7 +3012,7 @@
   "nameZh": "威謀靡亢",
   "type": "active",
   "kind": "phys",
-  "coef": 1.58,
+  "coef": 0,
   "rate": 0.4,
   "n": 2,
   "prep": 1,
@@ -3042,7 +3042,7 @@
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_note": "批19: agy查證確認觸發時序為『施放當下結算判定』(非同回合內部同時判定兩者), 用ifTargetHas精確建模取代批17的prob-ev折算, 是ifTargetHas原語的教科書應用案例; disarm雙重借用(真實禁普攻+虛弱標記)為工程近似, 已明確揭露; 首次(未曾被disarm過)施放時dot不會觸發(ifTargetHas檢查不到任何disarm標記), 精確對應原文『若目標已處於虛弱狀態』的條件語意, 為本batch實測(trace_batch19)驗證修正的關鍵排序bug(effects陣列同步套用同一目標時, dot若排在disarm之後會讀到本次剛套用的標記而非上次殘留, 導致每次都觸發, 已修正為dot在前)。",
+  "_note": "批19: agy查證確認觸發時序為『施放當下結算判定』(非同回合內部同時判定兩者), 用ifTargetHas精確建模取代批17的prob-ev折算, 是ifTargetHas原語的教科書應用案例; disarm雙重借用(真實禁普攻+虛弱標記)為工程近似, 已明確揭露; 首次(未曾被disarm過)施放時dot不會觸發(ifTargetHas檢查不到任何disarm標記), 精確對應原文『若目標已處於虛弱狀態』的條件語意, 為本batch實測(trace_batch19)驗證修正的關鍵排序bug(effects陣列同步套用同一目標時, dot若排在disarm之後會讀到本次剛套用的標記而非上次殘留, 導致每次都觸發, 已修正為dot在前)。批71(頭號發現): 頂層coef(1.58)經trace實測證實為孤兒欄位——ACTIVE型40%機率每次施放額外對隨機2名敵軍多打一次158%兵刃傷害, 與effects[0].dot(coef數值同為1.58, ifTargetHas:disarm條件式「已虛弱則叛逃」)完全重複計算; 批45 R30(純文字比對)誤判「巧合同值但合法」放行(dot本身無獨立e.rate折算, 純數值巧合掩蓋了真正的雙重計算), 本批trace推翻。歸零頂層coef, ACTIVE型fire roll(40%)本身不受影響(t0.effects非空, fire gate不讀coef), dot/disarm/amp三效果透過現行apply_effects(非coef path)分派, 不受本次歸零影響。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -4175,7 +4175,7 @@
   "nameZh": "揮兵謀勝",
   "type": "command",
   "kind": "phys",
-  "coef": 0.94,
+  "coef": 0,
   "rate": 0.7,
   "n": 3,
   "prep": 0,
@@ -4219,7 +4219,7 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_note": "批22: 本戰法為「每回合35%→70%機率(受智力影響)獲得1次抵禦」的持續性機率補充(非準備階段一次性固定授予), 當時引擎常駐通道(applyPassives healOnly)只支援heal種類逐回合重新擲骰, 維持mitig EV折算近似。批30 A: 新增e.everyRound通用逐回合重擲通道後, 改用block+everyRound精確表達(見effects[0]_note), 取代EV折算。批26 B3: counter效果補targetSel:\"maxForce\"精確限定武力最高友軍(見effects[2]_note), 取代舊版全體友軍皆能反擊的高估近似, 此項不受本次改動影響。「抵禦被消耗時觸發治療/抵禦到期未消耗時觸發反擊」的heal/counter兩效果為block消耗/到期後的反應式觸發, 目前仍是準備階段常駐套用近似(非真正掛在block消耗事件上), 屬另一個既有缺口(引擎無「格擋消耗/到期」事件掛鉤點), 非本批範圍, 未變動。",
+  "_note": "批22: 本戰法為「每回合35%→70%機率(受智力影響)獲得1次抵禦」的持續性機率補充(非準備階段一次性固定授予), 當時引擎常駐通道(applyPassives healOnly)只支援heal種類逐回合重新擲骰, 維持mitig EV折算近似。批30 A: 新增e.everyRound通用逐回合重擲通道後, 改用block+everyRound精確表達(見effects[0]_note), 取代EV折算。批26 B3: counter效果補targetSel:\"maxForce\"精確限定武力最高友軍(見effects[2]_note), 取代舊版全體友軍皆能反擊的高估近似, 此項不受本次改動影響。「抵禦被消耗時觸發治療/抵禦到期未消耗時觸發反擊」的heal/counter兩效果為block消耗/到期後的反應式觸發, 目前仍是準備階段常駐套用近似(非真正掛在block消耗事件上), 屬另一個既有缺口(引擎無「格擋消耗/到期」事件掛鉤點), 非本批範圍, 未變動。批71(頭號發現): 頂層coef(0.94)經trace實測證實為孤兒欄位——COMMAND型每回合以自身機率(rate=0.7)擲骰, 但擲骰通道本身無回合視窗限制/無冷卻(且該擲骰不受本戰法自身effects[0].block.when.until:3「前3回合」視窗限制), 每回合對敵軍全體無條件多打一次94%兵刃AoE, 全戰法本文純粹是「抵禦/消耗轉治療/到期轉反擊」的支援機制, 無一句提及施放者本人主動出手攻擊敵軍全體。批45 R30因本戰法無dot效果(比對對象是chargeConsume/純孤兒類, 不在R30搜尋範圍)完全未被掃到。歸零頂層coef, block/heal/counter三效果(皆走prep階段/own_turn everyRound通道, 與頂層coef的逐回合fire機制是獨立通道)完全不受影響; block本身既有when.until:3已正確表達「前3回合」視窗, 無需額外補窗口。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -4371,7 +4371,7 @@
   "nameZh": "擊其惰歸",
   "type": "active",
   "kind": "phys",
-  "coef": 1.54,
+  "coef": 0,
   "rate": 0.4,
   "n": 3,
   "prep": 0,
@@ -4405,8 +4405,8 @@
   "troopLimit": [
    "SHIELD"
   ],
-  "_todo": " 「否則對敵軍全體造成兵刃傷害(77%→154%)」的else分支: 需要「本回合reactive dmgAbove事件是否曾經觸發」的反向讀取(目前無此原語, 只有正向「事件觸發時」的掛鉤, 沒有「事件未觸發時」的分支判斷), 誠實維持未建模。",
-  "_note": " || 批K(A): 「若下回合前受到>20%最大兵力傷害」改用真反應式e.when={on:\"damaged\",dmgAbove:2000}(2000=START_TROOP10000×20%, 對稱承天靖世dmgAbove換算慣例)精確表達條件觸發, 取代「兩效果恆定並存」的高估近似。mitig限定dmgType=\"intel\"(原文「降低受到謀略傷害」)。「否則對敵軍全體造成兵刃傷害」的else分支: engine無「反應式事件在窗口內未觸發」的反向旗標可讀(無法表達「並未收到reactive事件」這個否定條件), 此分支本就未建模(非本次新增缺口),已於_todo誠實揭露。"
+  "_todo": "「否則對敵軍全體造成兵刃傷害(77%→154%)」的else分支: 需要「本回合reactive dmgAbove事件是否曾經觸發」的反向讀取(目前無此原語, 只有正向「事件觸發時」的掛鉤, 沒有「事件未觸發時」的分支判斷), 誠實維持未建模。批71(頭號發現, 見scratchpad/ladder_tactics_audit.md): trace實測證實舊頂層coef(1.54, ACTIVE型40%機率/回合對敵軍全體)正是這個else分支的錯誤替代實作——完全不檢查「受到超過20%兵力傷害」前提(開局未受傷即可觸發), 且與同戰法effects[0]/[1](when.on:damaged+dmgAbove:2000正確運作的if分支)應互斥卻可並存, 判定為真錯(幽靈傷害)。已歸零頂層coef; 複核批58-70新增原語(when.on事件族/ifStatCompare/everyN/extraHits/strike/hpBelow等)後確認仍無法表達此else分支所需的「reactive事件未觸發」反向旗標, 維持_todo未建模(禁近似令, 非新增缺口, 純粹移除了原本錯誤冒用該欄位的孤兒coef)。",
+  "_note": " || 批K(A): 「若下回合前受到>20%最大兵力傷害」改用真反應式e.when={on:\"damaged\",dmgAbove:2000}(2000=START_TROOP10000×20%, 對稱承天靖世dmgAbove換算慣例)精確表達條件觸發, 取代「兩效果恆定並存」的高估近似。mitig限定dmgType=\"intel\"(原文「降低受到謀略傷害」)。「否則對敵軍全體造成兵刃傷害」的else分支: engine無「反應式事件在窗口內未觸發」的反向旗標可讀(無法表達「並未收到reactive事件」這個否定條件), 此分支本就未建模(非本次新增缺口),已於_todo誠實揭露。批71: 頂層coef(1.54)經trace證實為此else分支的錯誤代打(真錯/幽靈傷害, 見scratchpad/ladder_tactics_audit.md), 已歸零; ACTIVE型fire roll(40%)因effects非空仍會逐回合擲骰, 但effects兩段皆帶when.on(「受擊」反應式)會被非reactive呼叫略過(見apply_effects「not reactive and e.when.on則跳過」既有防線, 批23), 故fire成功與否對本戰法任何可觀察效果已無影響, 純粹是無害的空轉(非本次新增, 亦非本次處理範圍)。"
  },
  {
   "nameZh": "據水斷橋",
@@ -4882,7 +4882,7 @@
   "nameZh": "梳妝擲戟",
   "type": "active",
   "kind": "phys",
-  "coef": 1.55,
+  "coef": 0,
   "rate": 0.5,
   "n": 1,
   "prep": 0,
@@ -4909,7 +4909,7 @@
   "quality": "S",
   "cat": "ACTIVE",
   "src": "EVENT",
-  "_todo": "「第2回合起發動時50%機率使敵軍主將與副將互相兵刃攻擊(77.5%→155%)」為雙向互攻(非施法者對敵方的單向coef), 引擎單一戰法僅一組coef/kind無法表達「兩個敵方單位互打」, 未編碼(同天下無雙決鬥機制的鏡像缺口)。「自身為女性時受魅力影響」的性別條件式scale未建模(見effects[1]._note)。",
+  "_todo": "「第2回合起發動時50%機率使敵軍主將與副將互相兵刃攻擊(77.5%→155%)」為雙向互攻(非施法者對敵方的單向coef), 引擎單一戰法僅一組coef/kind無法表達「兩個敵方單位互打」, 未編碼(同天下無雙決鬥機制的鏡像缺口)。「自身為女性時受魅力影響」的性別條件式scale未建模(見effects[1]._note)。批71(頭號發現): trace實測證實舊頂層coef(1.55, ACTIVE型50%機率)是這個「雙方互攻」子句的孤兒殘留——被引擎主派發管線誤當成施放者自己對隨機敵軍單體的攻擊(非鎖定主將/副將, 與amp/stat兩段鎖定的目標都對不上), 判定為真錯(幽靈傷害)。已歸零頂層coef。複核天下無雙的「決鬥」機制後確認其實作是「施放者vs單一敵方目標」的單向近似(目標不還手), 並非真正的「敵方兩個單位互相攻擊」鏡像機制; 全庫目前無「同陣營兩單位互毆」的通用原語(需要跳出攻擊者/防禦者的隊伍歸屬結構, 讓被選中的兩個敵方目標互為彼此的攻防雙方), 複核批58-70新增原語(redirectPre/dealtDamage/recast/chargeConsume等)後確認仍不支援此鏡像結構, 維持_todo未建模, 硬門檻(非本次新增缺口, 僅移除孤兒coef)。",
   "_note": "批12 ModeE: 主效果(主將易傷+副將智力降低)維持不動, 次要clause(第2回合雙方互攻)因引擎限制未編碼。批C: amp段who改enemyLeader、stat段補targetSel:maxForce, 兩者皆修正過去「_note聲稱單體生效, 實際套用全體」的高估bug(見各效果_note)。",
   "troopLimit": [
    "CAVALRY",
@@ -5320,7 +5320,7 @@
   "nameZh": "死戰不退",
   "type": "passive",
   "kind": "phys",
-  "coef": 1.3,
+  "coef": 0,
   "rate": 1,
   "n": 1,
   "prep": 0,
@@ -5363,7 +5363,7 @@
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INNATE",
-  "_note": "批A: 補建核心「蓄威層+消耗連鎖」機制(見effects[1]/[2]_note), 新原語k:\"chargeAdd\"+k:\"chargeConsume\"(需要新的資源池狀態u.charge+遞迴鏈式判定迴圈, 這是全批唯一需要「新資源池概念」的原語, user brief已明確點名此筆要建, 並指出方向類比為counter型消耗疊層)。取代批16/21(rederive_b2桶)的完全空白_todo(見下方_history)。",
+  "_note": "批A: 補建核心「蓄威層+消耗連鎖」機制(見effects[1]/[2]_note), 新原語k:\"chargeAdd\"+k:\"chargeConsume\"(需要新的資源池狀態u.charge+遞迴鏈式判定迴圈, 這是全批唯一需要「新資源池概念」的原語, user brief已明確點名此筆要建, 並指出方向類比為counter型消耗疊層)。取代批16/21(rederive_b2桶)的完全空白_todo(見下方_history)。批71(頭號發現): trace實測證實頂層coef(1.3)為孤兒欄位——PASSIVE型rate=1無回合限制, 每回合無條件對隨機敵軍單體多打一次130%兵刃傷害, 與effects[2].chargeConsume(coef數值同為1.3, 50%機率消耗蓄威、每回合上限5次, 正確運作且已於本_note建置)完全獨立疊加, 讓一個「需先累積蓄威才能輸出」的防禦反擊型戰法憑空多出無門檻輸出管道。批45 R30(搜尋範圍限定dot效果)未掃到chargeConsume這類配對, 完全未被檢視。歸零頂層coef, immune/chargeAdd/chargeConsume三效果(皆走prep套用/on:\"damaged\"與on:\"dealtDamage\"反應式掛鉤, 與頂層coef的逐回合fire機制是獨立通道)完全不受影響。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -6228,7 +6228,7 @@
   "nameZh": "火燒連營",
   "type": "active",
   "kind": "intel",
-  "coef": 0.82,
+  "coef": 0,
   "rate": 0.5,
   "n": 2,
   "prep": 0,
@@ -6252,7 +6252,7 @@
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_note": "批20 lint R4修正: stun.dur由3(誤沿用同句灼燒dot的「持續3回合」)改為1(原文震懾子句明確「持續1回合」, 與灼燒dot的3回合是兩個不同子句各自的持續時間, 整批重解時被同一個全文首個「持續N回合」誤綁)。 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。批C: (1) 原文「持續3回合，隨機施放2次」——燒dot本身只在準備套用一次(單次燒單一隨機目標), 完全遺漏「施放2次」的重複語意(每次獨立選一次隨機目標, 可能燒到2名不同敵軍或重複刷新同一人); 補t.set(n:2,hitsRepeat:true,effectsPerHit:true)——hitsRepeat(批12 ModeB)=N次獨立單體抽樣(對稱刀出如霆同款「重複N次」用法), effectsPerHit(批52g)讓每次hitsRepeat命中後立即套用effects陣列(dot+stun皆隨每次hit重新套用, 而非只在最後套一次)。(2) stun原為無條件套用(100%機率), 原文明確「有30%機率」, 補rate:0.3(取滿級值)。(3) 已知殘留近似: stun語意上是「引爆(detonation)觸發」的伴隨效果(緊接在「引爆傷害率提高至70%」子句之後), 非「燒dot套用」的伴隨效果, 但effects[]陣列無法區分「這次觸發是初次燒還是引爆」(extraHits(引爆段)是純傷害通道, 無法附掛status效果; effects[]是隨coef段/hitsRepeat套用, 與extraHits各自獨立觸發, 無共享閘門), 現況維持stun隨每次hitsRepeat燒dot時各自30%判定(而非嚴格限定「僅目標已燒/引爆時才判定」), 較原文寬鬆(可能在target尚未燒起來的首次命中就震懾), 已誠實揭露, 與同段extraHits._note「每次施放都會引爆」的既有近似同源(detonation條件判斷本身即為此戰法的已知結構性缺口, 非本次新增)。",
+  "_note": "批20 lint R4修正: stun.dur由3(誤沿用同句灼燒dot的「持續3回合」)改為1(原文震懾子句明確「持續1回合」, 與灼燒dot的3回合是兩個不同子句各自的持續時間, 整批重解時被同一個全文首個「持續N回合」誤綁)。 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。批C: (1) 原文「持續3回合，隨機施放2次」——燒dot本身只在準備套用一次(單次燒單一隨機目標), 完全遺漏「施放2次」的重複語意(每次獨立選一次隨機目標, 可能燒到2名不同敵軍或重複刷新同一人); 補t.set(n:2,hitsRepeat:true,effectsPerHit:true)——hitsRepeat(批12 ModeB)=N次獨立單體抽樣(對稱刀出如霆同款「重複N次」用法), effectsPerHit(批52g)讓每次hitsRepeat命中後立即套用effects陣列(dot+stun皆隨每次hit重新套用, 而非只在最後套一次)。(2) stun原為無條件套用(100%機率), 原文明確「有30%機率」, 補rate:0.3(取滿級值)。(3) 已知殘留近似: stun語意上是「引爆(detonation)觸發」的伴隨效果(緊接在「引爆傷害率提高至70%」子句之後), 非「燒dot套用」的伴隨效果, 但effects[]陣列無法區分「這次觸發是初次燒還是引爆」(extraHits(引爆段)是純傷害通道, 無法附掛status效果; effects[]是隨coef段/hitsRepeat套用, 與extraHits各自獨立觸發, 無共享閘門), 現況維持stun隨每次hitsRepeat燒dot時各自30%判定(而非嚴格限定「僅目標已燒/引爆時才判定」), 較原文寬鬆(可能在target尚未燒起來的首次命中就震懾), 已誠實揭露, 與同段extraHits._note「每次施放都會引爆」的既有近似同源(detonation條件判斷本身即為此戰法的已知結構性缺口, 非本次新增)。批71(頭號發現): trace實測證實頂層coef(0.82)為孤兒欄位——ACTIVE型50%機率, hitsRepeat(n=2)每次隨機施放皆先用頂層coef打一次82%即時謀略傷害, 再由effectsPerHit套用同coef(0.82)的3回合灼燒dot, 兩者對同一次hitsRepeat命中重複計算(先即時82%後續3回合dot再82%×3, 傷害被算成本文原意的約2倍); 本文「施加灼燒狀態」本身只描述dot, 唯一真正的即時攻擊子句是extraHits承載的「引爆62%/70%」, 不受本次影響。批45 R30當時已核對此戰法(見engine_limitations.md第43節「巧合同值但合法」清單), 但R30只做純文字pattern比對(要求「每回合持續造成」逐字措辭且不含「造成...攻擊」宣告), 未真正跑一次引擎驗證頂層coef是否被fight()通用派發二次消費, 誤放行, 本批trace推翻。**本戰法歸零coef需要額外引擎修正**(見docs/engine.js/sgz.py 批71註解): hitsRepeat+effectsPerHit的目標選取迴圈過去嵌在`if t.coef:`區塊內, 若單純歸零coef會連帶讓這個迴圈整段不執行, 導致dot/stun效果也一併消失(真正的機制被誤傷)——已將迴圈觸發條件擴充為`t.coef 或 (hitsRepeat 且 effectsPerHit)`, 並在迴圈內部把`hit()`傷害呼叫單獨包一層`if t.coef:`(coef=0時只選標+套用effects, 不再打傷害), 使hitsRepeat選標/dot套用邏輯與coef傷害輸出解耦, 雙引擎(engine.js/sgz.py)同步修正。",
   "extraHits": [
    {
     "coef": 0.62,
@@ -7084,7 +7084,7 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_todo": "批28 A2: lint R11新現形——原文「普攻後對負傷最高之敵造成謀略傷害(傷害率114%,受智力影響)」(見effectText/_real)是「自身每次普通攻擊後, 額外對負傷最高的敵方單體造成一次獨立的謀略傷害」, 引擎目前完全未建模這段(現行effects只有amp(延長友軍負面狀態近似)+heal(無負面時的替代治療), 缺少對應這次額外普攻後傷害的dot/extraHits承載)。需要「普通攻擊後觸發」的掛鉤點(見dealtDamage原語, 批27新增, when.on==\"dealtDamage\")+targetSel(選負傷最高之敵)組合才能精確表達, 本批僅新增揭露, 未動此戰法的落地結構(較大範圍的新建模留待後續批次評估優先序)。",
+  "_todo": "批71(監統震軍存疑清理, 見scratchpad/ladder_tactics_audit.md #46): 本欄位先前(批28 A2)聲稱「普攻後對負傷最高之敵造成謀略傷害(114%)」完全未建模, 但該說法已被批32的實作取代且未同步清理——現行t.when={on:\"dealtDamage\",dmgType:\"phys\"}+t.targetSel:\"mostDamaged\"+t.coef:1.14(kind:intel)三者組合已正確建置此子句, 並經trace實測驗證確實觸發(卡司甲普攻後緊接對當下負傷最高敵方單體造成114%謀略傷害), 屬stale文件未同步刪除的假陰性(非真錯), 本批清除此段舊_todo, 避免誤導後續維護者以為傷害輸出仍是0。真正尚未建模的殘餘缺口(「延長友軍施加的負面狀態1回合」——需要debuff剩餘回合數延長的原語, 及「若敵軍無負面狀態則改為治療」的條件分支——需要「任一debuff存在與否」的通用判斷)已誠實記錄於下方_note, 未搬移至此。",
   "when": {
    "on": "dealtDamage",
    "dmgType": "phys"

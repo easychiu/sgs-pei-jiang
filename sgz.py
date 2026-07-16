@@ -7036,7 +7036,21 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 coef_eff = t0["coefLeader"]
                             else:
                                 coef_eff = t["coef"]
-                            if t["coef"]:
+                            # 批71(火燒連營頭號發現修復): 過去這整個目標選取區塊只在 `if t["coef"]:`
+                            # 為真時才執行, 但 hitsRepeat+effectsPerHit(每次獨立選標、逐hit套用
+                            # effects) 這個組合的「選標+套用effects」職責與「頂層coef是否代表一次
+                            # 真實攻擊」其實是兩件事——火燒連營(灼燒dot的真正傷害早已由effects[]
+                            # 內的dot效果承載, 頂層coef是與dot.coef數值重複的孤兒欄位, 見批71
+                            # tactics_parsed.json._note)修復時若單純把coef歸零, 會連帶讓這個判斷式
+                            # 整段skip掉, hitsRepeat「隨機施放2次」的選標迴圈與effectsPerHit的
+                            # 逐hit套用dot都會一併消失(真正的機制被誤傷, 而非只移除幽靈傷害)。
+                            # 故本批把觸發條件擴充為 `t.coef 或 (hitsRepeat 且 effectsPerHit)`, 並
+                            # 把區塊內每一個 hit() 傷害呼叫各自包一層 `if t["coef"]:`(coef==0時
+                            # 只做選標/套用effects, 不再打出對應的即時傷害), 使「選標與effects套用」
+                            # 和「頂層coef本身是否代表真實傷害輸出」徹底解耦。對稱 docs/engine.js
+                            # 同批修正; 對既有 coef>0 的全部戰法(含摧鋒斷刃等既有hitsRepeat案例)
+                            # 行為零改變(該分支這裡本來就會進入, if t["coef"] 內層guard恆真)。
+                            if t["coef"] or (t.get("hitsRepeat") and t.get("effectsPerHit")):
                                 cnt = t["n"]
                                 if t.get("nMax"):
                                     cnt = t["n"] + random.randint(0, t["nMax"] - t["n"])
@@ -7066,22 +7080,25 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 if t.get("targetSel"):
                                     v = pick_by_criterion(foes_of(u), t["targetSel"])
                                     if v:
-                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
+                                        if t["coef"]:
+                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                         main_hit_tgt = v
                                 elif t.get("lockTarget") and cnt <= 1 and not t.get("hitsRepeat"):
                                     v = resolve_locked_target(u, t0, foes_of(u))  # lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新dict破壞跨回合鎖定
                                     if v:
-                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
+                                        if t["coef"]:
+                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                         main_hit_tgt = v
                                 elif t.get("hitsRepeat"):
                                     for _ in range(cnt):
                                         v = pick_target(foes_of(u), u)
                                         if v:
-                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
+                                            if t["coef"]:
+                                                hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                             main_hit_tgt = v
                                             if _eff_per_hit and t["type"] == "active":
                                                 apply_effects(u, v, t, allies_of(u), foes_of(u))
-                                else:
+                                elif t["coef"]:
                                     vs = pick_targets(foes_of(u), cnt)
                                     for v in vs:
                                         hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
@@ -7416,7 +7433,13 @@ def demo():
     assert "宜城之志" not in TACTICS, "宜城之志(user 確認幽靈條目) overrides 應設 type:none 並被排除"
     assert "明察秋毫" not in TACTICS, "明察秋毫(內政類) overrides 應設 type:none 並被排除"
     assert "爭分奪秒" not in TACTICS, "爭分奪秒(內政類) overrides 應設 type:none 並被排除"
-    assert TACTICS["火燒連營"]["coef"] > 0, "火燒連營 overrides 套用後應仍有 coef(查證資料含傷害率)"
+    # 批71更新: 本斷言原本驗證「overrides套用後coef>0(查證資料含傷害率)」, 但頭號發現(見
+    # scratchpad/ladder_tactics_audit.md)實測證實這個coef是與effects[].dot數值重複的孤兒
+    # 欄位(每次hitsRepeat額外憑空多打一次即時傷害), 已於tactics_parsed.json歸零(dot本身
+    # 承載的持續傷害率不受影響, 見同批#306+ demo自檢對本戰法的專門驗證)。改為斷言coef==0,
+    # 取代此處過時的">0"預期(現在的正確狀態是「coef=0但傷害率仍完整保留在effects[].dot
+    # 裡」, 而非「頂層coef本身就是傷害率」)。
+    assert TACTICS["火燒連營"]["coef"] == 0, "批71: 火燒連營頂層coef應已歸零(孤兒欄位, 傷害率改由effects[].dot承載)"
 
     # --- 批3 傷害公式重塑 錨點驗收 ---------------------------------------------
     # 固定輸入(兵10000/coef1.0/士氣100/無增減傷/同兵種無克制), 多次取樣平均應落在實測錨點 ±容差內。
@@ -16248,6 +16271,231 @@ def demo():
 
     print("批70 demo自檢: 301-305全數通過(everyN.once里程碑新原語/士別三日stat時序修正/"
           "noBasicAttackDur新原語取代disarm誤用/兵無常勢真攻擊計數+精確目標重建/組合互動天然正確)")
+
+    # =========================================================================
+    # 批71: 幽靈傷害族清除(7筆頂層coef孤兒歸零) + R30實跑化升級(執行級迴歸防線)
+    # 背景: scratchpad/ladder_tactics_audit.md「頭號發現」——fight()主迴圈「頂層coef非零
+    # (非when.on反應式)→無條件打一次傷害」的通用派發, 與各戰法真正機制(dot/chargeConsume/
+    # 反擊/未建模子句)互不知情, 7筆孤兒/重複遺留coef讓每次施放憑空多打一次本文沒有的傷害。
+    # 批45 R30(純文字pattern)誤放行其中3筆、另4筆不在其搜尋範圍(教訓詳見lint_tactics.py
+    # R30規則批71註解)。本節是該教訓的「執行級」對應防線: 不再讀碼推論, 直接跑最小對局
+    # 觀察hit()派發行為。
+    # =========================================================================
+    import copy as _copy71
+
+    # 306) 七筆逐筆run-level驗證 —— hit()間諜(暫時重綁模組層級hit為記錄版, finally還原)
+    # 跑最小真實對局(張飛帶該戰法 vs 諸葛亮×3, rate強制1.0確保逐回合發動), 三重斷言:
+    #   (a) 生產資料(coef=0): 幽靈簽名(舊孤兒coef值+kind+is_active旗標, src=施放者)的
+    #       hit()呼叫次數==0(幽靈傷害消失);
+    #   (b) 金絲雀自驗: 同一對局把舊孤兒coef重新注入deepcopy副本再跑, 幽靈簽名呼叫數>0
+    #       ——證明間諜本身仍能看見這類bug。若未來引擎dispatch改動使此注入方式不再產生
+    #       幽靈傷害(如通用coef派發被移除), 本金絲雀會先失敗, 提示防線需重新設計,
+    #       防線不會無聲鏽蝕(對稱lint R30批71教訓: 靜態排除結論不能没有執行證據);
+    #   (c) 正機制存活: 逐筆專屬斷言(dot照燒/chargeConsume照打/block/counter照發/反應式
+    #       heal照觸發/amp+stat照套), 確保歸零coef只移除幽靈、沒誤傷真機制。
+    def _b71_spy_fight(name, ghost_coef=None, seed=71000, team_b=("諸葛亮", "諸葛亮", "諸葛亮"),
+                       troop_b="弓", inh_b=None):
+        """跑一場spy對局, 回傳(hit呼叫記錄, expose[A隊Unit, B隊Unit])。ghost_coef非None時
+        把舊孤兒coef注入deepcopy副本(金絲雀), None時用生產資料原樣(僅強制rate=1.0/清cd,
+        確保逐回合發動、測試確定性)。"""
+        _orig71 = TACTICS[name]
+        _t71 = _copy71.deepcopy(_orig71)
+        _t71["rate"], _t71["cd"] = 1.0, None
+        if ghost_coef is not None:
+            _t71["coef"] = ghost_coef
+        TACTICS[name] = _t71
+        _calls71 = []
+        _real_hit71 = globals()["hit"]
+
+        def _spy71(src, dst, coef, kind, *a, **kw):
+            _calls71.append((src.g.name if src.g else "?", coef, kind, kw.get("is_active")))
+            return _real_hit71(src, dst, coef, kind, *a, **kw)
+
+        globals()["hit"] = _spy71
+        _expose71 = []
+        try:
+            random.seed(seed)
+            fight(["張飛"], list(team_b), troopA="盾", troopB=troop_b,
+                  inhA=[[name]], inhB=inh_b, expose=_expose71)
+        finally:
+            globals()["hit"] = _real_hit71
+            TACTICS[name] = _orig71
+        return _calls71, _expose71
+
+    def _b71_ghost_count(calls, ghost_coef, ghost_kind, ghost_is_active):
+        return sum(1 for c in calls if c[0] == "張飛" and abs(c[1] - ghost_coef) < 1e-9
+                   and c[2] == ghost_kind and c[3] is ghost_is_active)
+
+    # 幽靈簽名表: (戰法, 舊孤兒coef, kind, 主派發is_active旗標(active型=True, command/
+    # passive型=None, 見fight()主迴圈is_active_dmg))
+    _B71_SEVEN = [
+        ("圍師必闕", 1.2, "intel", None),
+        ("威謀靡亢", 1.58, "phys", True),
+        ("揮兵謀勝", 0.94, "phys", None),
+        ("擊其惰歸", 1.54, "phys", True),
+        ("死戰不退", 1.3, "phys", None),
+        ("梳妝擲戟", 1.55, "phys", True),
+        ("火燒連營", 0.82, "intel", True),
+    ]
+    for _nm71, _gc71, _gk71, _ga71 in _B71_SEVEN:
+        assert TACTICS[_nm71]["coef"] == 0, \
+            f"306: {_nm71} 頂層coef應已歸零(批71孤兒欄位修復), 實得{TACTICS[_nm71]['coef']}"
+        _calls_fixed71, _expose_fixed71 = _b71_spy_fight(_nm71)
+        _g_fixed71 = _b71_ghost_count(_calls_fixed71, _gc71, _gk71, _ga71)
+        assert _g_fixed71 == 0, \
+            f"306a: {_nm71} 生產資料(coef=0)不應再有幽靈簽名hit(coef={_gc71},{_gk71}), 實得{_g_fixed71}次"
+        _calls_ghost71, _ = _b71_spy_fight(_nm71, ghost_coef=_gc71)
+        _g_ghost71 = _b71_ghost_count(_calls_ghost71, _gc71, _gk71, _ga71)
+        assert _g_ghost71 > 0, \
+            f"306b金絲雀: {_nm71} 注入舊孤兒coef({_gc71})後間諜應能看見幽靈hit(>0次), 實得0次" \
+            "——防線自驗失敗, 引擎dispatch可能已改動, 本防線需重新設計(見批71註解)"
+        # 306c 逐筆正機制存活斷言 -----------------------------------------------
+        if _nm71 == "圍師必闕":
+            # dot(叛逃)照套全體敵軍 + mitig(我方減傷)照發(prep階段通道, 與頂層coef無關)
+            _c71c = Unit(POOL["張飛"], "盾"); _c71c.tactics = []
+            _es71c = [Unit(POOL["諸葛亮"], "弓") for _ in range(3)]
+            apply_effects(_c71c, None, TACTICS[_nm71], [_c71c], _es71c, no_heal=True, skip_when_effects=True)
+            assert all(e.dots for e in _es71c), "306c 圍師必闕: 叛逃dot應照套全體敵軍(機制不受coef歸零影響)"
+            assert _c71c.addbonus("mitig", "intel") > 0.3, "306c 圍師必闕: 我方謀略減傷mitig應照發"
+        elif _nm71 == "威謀靡亢":
+            # ifTargetHas:disarm條件式dot: 首次施放僅標記虛弱(無dot), 第二次同目標才叛逃dot
+            _c71c = Unit(POOL["張飛"], "盾"); _c71c.tactics = []
+            _tg71c = Unit(POOL["諸葛亮"], "弓")
+            apply_effects(_c71c, _tg71c, TACTICS[_nm71], [_c71c], [_tg71c])
+            assert _tg71c.disarm > 0 and not _tg71c.dots, "306c 威謀靡亢: 首次施放應僅標記虛弱(disarm), 不應有dot"
+            apply_effects(_c71c, _tg71c, TACTICS[_nm71], [_c71c], [_tg71c])
+            assert _tg71c.dots, "306c 威謀靡亢: 第二次施放(目標已虛弱)應觸發叛逃dot"
+        elif _nm71 == "揮兵謀勝":
+            # counter(武力最高友軍反擊)prep照發 + block(抵禦)everyRound own_turn通道照發
+            _c71c = Unit(POOL["張飛"], "盾"); _c71c.tactics = []
+            apply_effects(_c71c, None, TACTICS[_nm71], [_c71c], [Unit(POOL["諸葛亮"], "弓")],
+                          no_heal=True, skip_when_effects=True)
+            assert _c71c.counters, "306c 揮兵謀勝: 反擊(counter)應於prep照發"
+            random.seed(71003)
+            _got_block71 = False
+            for _ in range(30):  # rate=0.7逐次擲骰, 30次全失敗機率0.3^30≈2e-16
+                _c71c2 = Unit(POOL["張飛"], "盾"); _c71c2.tactics = []
+                _c71c2.own_round = 1
+                apply_effects(_c71c2, None, TACTICS[_nm71], [_c71c2, Unit(POOL["關羽"], "盾")],
+                              [Unit(POOL["諸葛亮"], "弓")], own_turn=True)
+                if _c71c2.block:
+                    _got_block71 = True
+                    break
+            assert _got_block71, "306c 揮兵謀勝: 抵禦(block)應可經everyRound own_turn通道照發"
+        elif _nm71 == "擊其惰歸":
+            # 反應式if分支(when.on:damaged+dmgAbove:2000)照觸發: 用呂布(帶震駭四境, 單發
+            # 2459>2000確定越閾)當敵方, spy apply_effects觀察reactive派發真的發生
+            _orig_j71 = TACTICS["擊其惰歸"]; _orig_z71 = TACTICS["震駭四境"]
+            _tj71 = _copy71.deepcopy(_orig_j71); _tj71["rate"] = 1.0
+            _tz71 = _copy71.deepcopy(_orig_z71); _tz71["rate"] = 1.0; _tz71["prep"] = 0
+            TACTICS["擊其惰歸"], TACTICS["震駭四境"] = _tj71, _tz71
+            _target_e71 = _tj71["effects"][0]  # heal(when.on:damaged+dmgAbove:2000)
+            _re_calls71 = []
+            _real_ae71 = globals()["apply_effects"]
+
+            def _spy_ae71(caster, tgt, tt, allies, enemies, *a, **kw):
+                if kw.get("reactive") and any(e is _target_e71 for e in (tt.get("effects") or [])):
+                    _re_calls71.append(1)
+                return _real_ae71(caster, tgt, tt, allies, enemies, *a, **kw)
+
+            globals()["apply_effects"] = _spy_ae71
+            try:
+                random.seed(71004)
+                fight(["張飛"], ["呂布", "關羽", "趙雲"], troopA="盾", troopB="騎",
+                      inhA=[["擊其惰歸"]], inhB=[["震駭四境"], None, None])
+            finally:
+                globals()["apply_effects"] = _real_ae71
+                TACTICS["擊其惰歸"], TACTICS["震駭四境"] = _orig_j71, _orig_z71
+            assert _re_calls71, "306c 擊其惰歸: 受擊>2000兵力傷害時, if分支(reactive heal)應照觸發"
+        elif _nm71 == "死戰不退":
+            # chargeConsume(50%機率消耗蓄威, 每回合上限5次)照打 + chargeAdd資源池照建
+            _cc71 = _b71_ghost_count(_calls_fixed71, 1.3, "phys", True)  # chargeConsume的hit簽名(is_active=True)
+            assert _cc71 > 0, f"306c 死戰不退: chargeConsume應照打(coef=1.3,is_active=True), 實得{_cc71}次"
+            assert _expose_fixed71[0][0].charge is not None and _expose_fixed71[0][0].charge["max"] == 20, \
+                "306c 死戰不退: 蓄威資源池(chargeAdd, max=20)應照建"
+        elif _nm71 == "梳妝擲戟":
+            # amp(僅敵方主將)+stat(武力最高副將智力降低)照套, 其餘敵軍不誤中
+            _c71c = Unit(POOL["張飛"], "盾"); _c71c.tactics = []
+            _es71c = [Unit(POOL["諸葛亮"], "弓"), Unit(POOL["呂布"], "騎"), Unit(POOL["周瑜"], "弓")]
+            _intel_b71 = _es71c[1].eff("intel")  # 呂布=武力最高
+            apply_effects(_c71c, _es71c[0], TACTICS[_nm71], [_c71c], _es71c)
+            assert abs(_es71c[0].addbonus("amp", "phys") - 0.15) < 1e-9, "306c 梳妝擲戟: 敵方主將amp(+15%兵刃易傷)應照套"
+            assert _intel_b71 - _es71c[1].eff("intel") > 50, "306c 梳妝擲戟: 武力最高副將(呂布)智力降低應照套"
+            assert _es71c[2].addbonus("amp", "phys") == 0, "306c 梳妝擲戟: 其餘敵軍不應誤中amp"
+        elif _nm71 == "火燒連營":
+            # hitsRepeat+effectsPerHit選標迴圈照跑(coef=0時只選標+套dot, 見引擎批71
+            # pair-exception註解): 灼燒dot照套 + extraHits引爆(主將70%)照打
+            _eh71 = sum(1 for c in _calls_fixed71 if c[0] == "張飛" and abs(c[1] - 0.7) < 1e-9 and c[2] == "intel")
+            assert _eh71 > 0, f"306c 火燒連營: extraHits引爆(主將70%謀略AoE)應照打, 實得{_eh71}次"
+            assert any(u.dots for u in _expose_fixed71[1]), \
+                "306c 火燒連營: 灼燒dot應照套(hitsRepeat+effectsPerHit的pair-exception選標迴圈, 見引擎批71註解)"
+    print("    [批71 306] 七筆幽靈傷害清除run-level驗證: 生產資料幽靈簽名0次(306a)/金絲雀自驗"
+          "注入即現形(306b)/正機制逐筆存活——圍師必闕dot+mitig/威謀靡亢條件式dot/揮兵謀勝"
+          "block+counter/擊其惰歸反應式heal/死戰不退chargeConsume/梳妝擲戟amp+stat/火燒連營"
+          "dot+extraHits(306c) 全數通過")
+
+    # 307) 全庫「頂層coef×機制段同值重複」結構掃描(R30實跑化升級的靜態半場, 每次self-check
+    # 皆跑, 在**實際載入資料**上執行而非lint的離線文字比對): 凡戰鬥型(active/command/passive)
+    # 非反應式戰法, 頂層coef>0且effects[]內存在「同值傷害/治療承載段」(dot/chargeConsume/
+    # counter/heal, 誤差<1e-9)——這正是批45/批71兩代幽靈傷害的共同資料簽名(同一傷害率被
+    # reparse管線誤填兩處)——必須在白名單內逐筆具名登記, 未登記的新增案例直接擋下self-check。
+    _B71_DUP_ALLOW = {
+        # pending(批71稽核判定「大機率同病」但不在七筆修復範圍, 暫列於此待另立任務逐筆
+        # trace實測後裁決——本登記**不是**合法性背書, 見ladder_tactics_audit.md建議2):
+        "臨機制勝": "pending批72+: 本文純dot敘述(中毒60%→120%), 頂層coef=1.2疑孤兒, 待實測",
+        "苦肉計": "pending批72+: 本文唯一即時攻擊是對自己(40%), 敵向頂層coef=1.22疑孤兒, 待實測",
+        "飛沙走石": "pending批72+: 本文奇偶回合皆純dot敘述, 頂層coef=0.58疑孤兒, 待實測",
+        # legal(本文確有兩個獨立子句, 同值為巧合, 批71逐字核對本文確認):
+        "眾志成城": "legal: 本文「治療我方最低血量單位**並**對隨機敵人造成謀略傷害」雙子句並列",
+        "離月": "legal: 治療率34%→68%與第3回合起謀略傷害34%→68%為兩個獨立子句, 同值巧合",
+    }
+    _dup_hits71 = []
+    for _n71, _t71s in TACTICS.items():
+        if _t71s.get("type") not in ("active", "command", "passive"):
+            continue
+        _c71s = _t71s.get("coef") or 0
+        if not _c71s or (_t71s.get("when") or {}).get("on"):
+            continue
+        for _e71s in (_t71s.get("effects") or []):
+            if _e71s.get("k") in ("dot", "chargeConsume", "counter", "heal") \
+                    and _e71s.get("coef") is not None and abs(_e71s["coef"] - _c71s) < 1e-9:
+                _dup_hits71.append(_n71)
+                assert _n71 in _B71_DUP_ALLOW, \
+                    f"307: 「{_n71}」頂層coef={_c71s}與effects[k={_e71s['k']}].coef同值——批45/批71" \
+                    "兩代幽靈傷害的共同資料簽名。請先用trace實測(非讀碼推論)證明頂層coef確實" \
+                    "對應本文一個獨立的即時攻擊子句, 才可在demo() _B71_DUP_ALLOW具名登記; " \
+                    "若為孤兒請比照批71七筆歸零(見scratchpad/ladder_tactics_audit.md)"
+                break
+    assert set(_dup_hits71) == set(_B71_DUP_ALLOW), \
+        f"307: 白名單與實際掃描結果應精確一致(防白名單過期漂移), 掃描={sorted(set(_dup_hits71))}, " \
+        f"白名單={sorted(_B71_DUP_ALLOW)}——若某筆已修復歸零請同步從白名單移除"
+
+    # 308) command/passive「無條件恆發傷害」白名單(批71風險分級最高子類: 頂層無任何when
+    # 窗口+rate>=1+coef>0 ⇒ 每回合每一局全程無限次觸發, 一旦誤留孤兒coef爆炸半徑最大——
+    # 圍師必闕/揮兵謀勝正是此子類, 見ladder_tactics_audit.md誤判防線心得2)。此形狀的每一筆
+    # 都必須具名登記(本批逐筆核對本文確有恆發傷害子句), 新增未登記者直接擋下。
+    _B71_UNCOND_DMG_ALLOW = {
+        "承天靖世": "每回合結束時對敵軍(2~3人)造成謀略傷害(5%→10%+威懾次數縮放), 本文明寫",
+        "深謀遠慮": "我軍主將普攻轉為謀略傷害(60%→120%), 每回合恆發為本文語意",
+        "眾志成城": "戰鬥中每回合判定: 治療並對隨機敵人造成謀略傷害, 本文明寫",
+        "高櫓連營": "每回合發射2次(41%→82%), 受ammo=10填裝上限天然約束, 本文明寫",
+        "弓腰姬": "普攻前造成單體兵刃傷害, 每回合恆發為本文語意",
+    }
+    for _n71, _t71s in TACTICS.items():
+        if _t71s.get("type") not in ("command", "passive"):
+            continue
+        if _t71s.get("when"):  # 任何when(含反應式on與回合窗)皆不屬本形狀
+            continue
+        if (_t71s.get("coef") or 0) > 0 and (_t71s.get("rate") or 0) >= 1:
+            assert _n71 in _B71_UNCOND_DMG_ALLOW, \
+                f"308: 「{_n71}」為command/passive型+無when窗口+rate>=1+頂層coef>0(每回合無條件" \
+                "傷害, 批71風險分級最高子類)。請核對本文確有恆發傷害子句並在demo() " \
+                "_B71_UNCOND_DMG_ALLOW具名登記, 或若為孤兒coef請歸零(見批71七筆precedent)"
+    print("    [批71 307/308] R30實跑化防線: 全庫同值重複簽名掃描(3筆pending+2筆legal具名"
+          "登記, 白名單雙向精確一致)/command+passive無條件恆發傷害白名單(5筆具名) 通過")
+
+    print("批71 demo自檢: 306-308全數通過(七筆幽靈傷害清除+金絲雀自驗+正機制存活/全庫"
+          "同值重複結構掃描/無條件恆發白名單——R30誤放行教訓的執行級防線落地)")
 
     print("self-check OK")
 
