@@ -1033,8 +1033,10 @@ class Unit:
         scm, flat = sm.get("mult", 1.0), sm.get("flat", 0)
         # 屬性管線(戰報結算順序 準備→士氣→適性→建築→裝備→戰法): (基礎+加點+賽季flat)×適性×賽季乘 → +城建CITY → ×陣營FACTION → +兵種營CAMP
         # (裝備 stat "add" 平加效果由 apply_effects/prep 於本管線之後套用, 見 eff() 的 stat_adds; 戰法 mult buff 又在其後, 見 eff() 的 mods)
+        # 批69(user裁決2026-07-16): 陣營滿+10%須「三個同陣營才有」——混編隊科技加成歸零(對稱engine.js)。
+        _fac = FACTION if (team_factions and len(team_factions) == 3 and all(f == team_factions[0] for f in team_factions)) else 1.0
         def _pipe(base, alloc):
-            return ((base + alloc + flat) * apt * scm + CITY) * FACTION + CAMP
+            return ((base + alloc + flat) * apt * scm + CITY) * _fac + CAMP
         self.force = _pipe(g.base["force"], a.get("force", 0))
         self.intel = _pipe(g.base["intel"], a.get("intel", 0))
         self.command = _pipe(g.base["command"], a.get("command", 0))
@@ -7432,12 +7434,15 @@ def demo():
     apply_effects(add_force, None, pt_add, [add_force], [], no_heal=True)
     assert abs(add_force.eff("force") - (b_force.eff("force") + 8)) < 1e-6, "蠻力應使武力平加+8(flat, 非mult)"
 
-    # 19) 屬性管線重排(戰報序): 面板 = ((基礎+加點+賽季flat)×適性 + 城建CITY)×陣營FACTION + 兵種營CAMP
+    # 19) 屬性管線重排(戰報序): 面板 = ((基礎+加點+賽季flat)×適性 + 城建CITY)×陣營 + 兵種營CAMP
     #     取 S 適性(騎)驗算; 呂布無加點(add=None 用預設0), flat=0, scm=1
+    #     批69(user裁決2026-07-16): 陣營滿+10%須三人同陣營——雙路驗證: 純隊×FACTION/混編(或未知)×1.0
     apt_s = lb.apt_pct("騎")
-    expect_force = ((lb.base["force"] + 0 + 0) * apt_s * 1.0 + CITY) * FACTION + CAMP
-    assert abs(Unit(lb, "騎").eff("force") - expect_force) < 1e-6, \
-        f"屬性管線應為 ((基礎×適性)+城建)×陣營+兵種營, got {Unit(lb, '騎').eff('force'):.4f} expect {expect_force:.4f}"
+    expect_pure = ((lb.base["force"] + 0 + 0) * apt_s * 1.0 + CITY) * FACTION + CAMP
+    expect_mixed = ((lb.base["force"] + 0 + 0) * apt_s * 1.0 + CITY) * 1.0 + CAMP
+    assert abs(Unit(lb, "騎", team_factions=["群", "群", "群"]).eff("force") - expect_pure) < 1e-6, "批69: 三人同陣營應×FACTION"
+    assert abs(Unit(lb, "騎", team_factions=["群", "蜀", "魏"]).eff("force") - expect_mixed) < 1e-6, "批69: 混編隊不應有陣營加成"
+    assert abs(Unit(lb, "騎").eff("force") - expect_mixed) < 1e-6, "批69: 無隊伍陣營資訊(獨立Unit)保守不給陣營加成"
 
     # 20) moraleMult 士氣上限100(戰報: 士氣>100傷害不變)
     assert abs(morale_mult(110) - morale_mult(100)) < 1e-9, "士氣>100 應按100算(傷害不變)"
@@ -7514,7 +7519,11 @@ def demo():
     # 使套用虎豹騎(force×1.16)後精確落在 373.83, 再驗算 leaderBonus 額外值。
     hbq_tac = TACTICS["虎豹騎"]
     cc_leader = Unit(POOL["曹純"], "騎")
-    cc_leader.push_mod("force", (373.83 / 1.16) / cc_leader.eff("force"), 9)
+    # 批69附帶修: 本前置換算原假設虎豹騎為×1.16 mult, 但批13已改+40平加(見該戰法_note)——
+    # 舊式(373.83/1.16)/eff 靠±5容差+舊無條件陣營加成勉強壓線, 批69(陣營三同才有)後現形。
+    # eff()序=(管線+statAdds平加)×mods, 虎豹騎stat(+40)先於chargeup套用, 故chargeup讀值時
+    # eff=(裸+40)×r; 解 r 使其=373.83:
+    cc_leader.push_mod("force", 373.83 / (cc_leader.eff("force") + 40), 9)
     team_cc = [cc_leader, Unit(lb, "騎"), Unit(lb, "騎")]   # 曹純在 index 0 = 主將
     apply_effects(cc_leader, None, hbq_tac, team_cc, [], no_heal=True)
     force_373 = cc_leader.eff("force")                      # 套用虎豹騎+16%武力後的戰鬥內武力(應≈373.83)

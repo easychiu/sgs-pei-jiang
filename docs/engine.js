@@ -689,7 +689,10 @@
       const scm = sm.mult || 1.0, flat = sm.flat || 0;
       // 屬性管線(戰報結算順序 準備→士氣→適性→建築→裝備→戰法): (基礎+加點+賽季flat)×適性×賽季乘 → +城建CITY → ×陣營FACTION → +兵種營CAMP
       // (裝備 stat "add" 平加效果由 applyEffects/prep 於本管線之後套用, 見 eff() 的 statAdds; 戰法 mult buff 又在其後, 見 eff() 的 mods)
-      const pipe = (base, alloc) => ((base + (alloc || 0) + flat) * apt * scm + CITY) * FACTION + CAMP;
+      // 批69(user裁決2026-07-16): 陣營滿+10%須「三個同陣營才有」——混編隊科技加成歸零。
+      // 過去無條件×FACTION抹掉了混陣營懲罰, 致聯賽浮出無視陣營的屬性堆疊怪隊(參考APP評T3)。
+      const facMult = (teamFactions && teamFactions.length === 3 && teamFactions.every(f => f === teamFactions[0])) ? FACTION : 1.0;
+      const pipe = (base, alloc) => ((base + (alloc || 0) + flat) * apt * scm + CITY) * facMult + CAMP;
       this.force = pipe(g.base.force, a.force); this.intel = pipe(g.base.intel, a.intel);
       this.command = pipe(g.base.command, a.command); this.speed = pipe(g.base.speed, a.speed);
       this.charm = g.charm || 60;                  // 魅力: 城建/陣營是否加成不明, 保守用裸值不縮放(供 scale:"charm" 查表)
