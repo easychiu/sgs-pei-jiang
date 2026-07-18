@@ -788,7 +788,10 @@ PER_KIND_FIELDS = {
     "extra": {"val"}, "splash": {"val"},  # 批K: splash(splash_aoe_primitive族) —— 對稱既有extra,
     # 消費於doNormalAttack/do_normal_attack(非damage()內), 瞋目橫矛/象兵/橫掃首次落地, 見上方
     # 別名「濺射」條目。
-    "stack": {"per", "max", "stackPer"},  # stackPer: 批26 B2, "round"預設/"cast"每次發動遞增
+    "stack": {"per", "max", "stackPer", "dmgType"},  # stackPer: 批26 B2, "round"預設/"cast"每次發動遞增
+    # dmgType: 批76, 限定疊層增傷只對指定傷害類型(phys/intel)生效, 見engine.js/sgz.py
+    # amp()/addbonus消費端(奮突「使自己造成兵刃傷害提高」, 過去stack無條件全額計入連謀略
+    # 傷害也放大, 對稱既有amp加成的dmgType過濾補上)。
     "decay": {"v0", "rounds"}, "swap": set(), "pierce": {"val", "onKill"},
     # 批K7: onKill(engine_wiring_gaps_misc族) —— 不立即套用, 改登記待hit()偵測到本單位親手
     # 擊敗某目標時才真正授予, 虎痴首次落地, 見上方別名「擊敗後授予」條目。
@@ -977,6 +980,10 @@ PER_KIND_FIELDS = {
     # 的對象, 可與srcSel出手者不同人)、srcSel(依準則挑選實際出手的我軍武將)、ifNoExtra/
     # ifHasExtra(同proxyNormal, 依checkSrcSel挑出的人當下是否連擊決定觸發)、coef/kind(本次
     # 直傷的傷害率與類型, 對稱一般hit()呼叫), 見engine.js/sgz.py k=="proxyHit"分支。
+    "convertNormal": {"kind"},  # 批76: 真轉換普通攻擊本體的傷害類型(取代額外追加一段攻擊的
+    # 近似) —— kind(轉換後的傷害類型, 如"intel"), 見engine.js/sgz.py Unit.normalKindOverride
+    # 欄位 + doNormalAttack()/do_normal_attack()消費端(深謀遠慮「我軍主將普通攻擊轉為謀略
+    # 傷害」首次使用)。
     "huchen": {"base", "per", "maxHits", "kind", "ampOnSettle", "ampMaxStack"},  # 批52d: 虎嗔
     # (將門虎女負面狀態, 專為本戰法建置的原語) —— base(初始結算傷害率, 預設0.20)、per(每次
     # 受傷疊加量, 預設0.30)、maxHits(滿幾次疊層立即提前結算, 預設3)、kind(結算時的傷害類型,
@@ -2113,6 +2120,13 @@ ENGINE_CAPABILITY_ALIASES = {
                 "與兵刃戰法傷害), 見 engine.js dealtDamage()/sgz.py dealt_damage() 的 normalOnly 判斷)",
     "普通攻擊之後": "when.normalOnly(同上; 「普通攻擊之後...機率使目標X」句型用"
                 "when:{on:\"dealtDamage\",normalOnly:true}+e.rate 精確表達, 見奮突批37重建)",
+    "普攻轉為": "convertNormal(批76新增, k:\"convertNormal\"效果, 真正把持有者/who選定單位的"
+                "普通攻擊本體改成指定kind(如謀略), 取代「額外追加一段攻擊」的近似做法; 見"
+                "engine.js/sgz.py Unit.normalKindOverride欄位 + doNormalAttack()/do_normal_attack()"
+                "消費端(深謀遠慮「我軍主將普通攻擊轉為謀略傷害」首次使用)。「引擎無法真正轉換普攻"
+                "傷害類型,只能疊加額外攻擊」這類措辭是convertNormal落地前的舊近似說明, 落地後應"
+                "改寫並補上k:\"convertNormal\"。",
+    "轉為謀略傷害": "convertNormal(同上)",
     "三選一": "choices(批16新增, 戰法欄 choices:[{weight,effects,...}], 發動時按權重隨機選一組"
                 "效果; 批27 C 已擴充支援反應式 onHit 路徑同樣消費 choices, 見 engine.js pickChoice())",
     "二選一": "choices(同上)",
@@ -4244,6 +4258,12 @@ _ACPA_SHARED = {
     # 段有掛, 已各自登記於PER_KIND_FIELDS), 屬「引擎早已讀取但資料從未使用」的既有安全欄位,
     # 齊射(批75新增kindByStat:"random5050")為全庫頂層首例, 補上登記避免被R32誤判孤兒。
     "kindByStat",
+    # 批76: forcePierce(頂層) —— fireTacticExec()/主coef分派段既有讀取(engine.js「const fp =
+    # !!t.forcePierce」, sgz.py同名段落, active/command/passive三形狀共用同一段hit()呼叫
+    # 皆transparent透傳forcePierce), 過去全庫僅效果級e.pierce/dot段e.pierce使用過此語意
+    # (獅子奮迅dot段e.pierce:true), 百計多謀為全庫頂層t.forcePierce首例(取代舊版效果級
+    # k:"pierce"全域穿透近似, 見tactics_parsed.json該戰法_note), 補上登記避免被R32誤判孤兒。
+    "forcePierce",
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到

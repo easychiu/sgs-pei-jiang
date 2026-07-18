@@ -38,6 +38,12 @@
     // 對稱maxStat分支但只比較武/智兩維, 命名對稱既有kindByStat==="maxForceIntel"慣例(英雄
     // 命世), 見sgz.py scale_of同批詳細註解。零回歸: 既有資料無此字串值。
     if (scale === "maxForceIntel") return SCALE_G(Math.max(caster.eff("force"), caster.eff("intel")), scaleDiv);
+    // 批76: scale==="maxCommandIntel"/"maxSpeedCommand" —— 對稱maxForceIntel既有分支(批74),
+    // 純粹是「取兩維最高者」家族再新增兩組具體維度組合(合軍聚眾「受統率和智力較高一項影響」/
+    // 因利制權「受速度和統率較高一項影響」), 命名與消費模式完全比照既有先例, 零新增呼叫點,
+    // 既有資料無此字串值不受影響。
+    if (scale === "maxCommandIntel") return SCALE_G(Math.max(caster.eff("command"), caster.eff("intel")), scaleDiv);
+    if (scale === "maxSpeedCommand") return SCALE_G(Math.max(caster.eff("speed"), caster.eff("command")), scaleDiv);
     return scale === "charm" ? SCALE_G(caster.charm, scaleDiv) : SCALE_G(caster.eff(scale), scaleDiv);
   };
   // 批I: e.stat==="maxStat" —— 動態解析為 u 當下四維最高的一項欄位名, 供 k==="stat" 效果
@@ -538,12 +544,24 @@
   // "allDiff": 三名武將陣營兩兩不同(潛龍陣「我軍三名武將陣營均不相同時」); "allSame":
   // 三名武將陣營皆相同(供未來同類戰法使用, 目前全庫無此案例但一併支援對稱語意)。
   // factions 為隊伍全體(含自己)的陣營陣列, 已在 fight() 建構 Unit 前準備好傳入。
-  function teamGateOk(gate, factions) {
-    if (!gate || !gate.factions) return true;
-    const uniq = new Set(factions).size;
-    if (gate.factions === "allDiff") return uniq === factions.length;
-    if (gate.factions === "allSame") return uniq === 1;
-    return true;                                    // 未知 gate 種類: 保守放行(不擋), 避免資料錯字導致戰法整組消失
+  // 批76: gate.apt(可選, 對稱既有gate.factions) —— 「三名武將兵種適性均不相同」(武鋒陣)
+  // 前提判斷。apts 為隊伍全體對「本隊共用兵種」各自的適性等級陣列(S/A/B/C/D, 見 fight()
+  // 建構 Unit 前準備好傳入, 對稱既有factions參數)。與factions是兩個獨立可選欄位, 同一
+  // teamGate物件可只設其中一個(現況全庫僅武鋒陣用apt, 潛龍陣仍只用factions, 互不影響)。
+  function teamGateOk(gate, factions, apts) {
+    if (!gate) return true;
+    if (gate.factions) {
+      const uniq = new Set(factions).size;
+      if (gate.factions === "allDiff" && uniq !== factions.length) return false;
+      if (gate.factions === "allSame" && uniq !== 1) return false;
+    }
+    if (gate.apt) {
+      const a = apts || [];
+      const uniqA = new Set(a).size;
+      if (gate.apt === "allDiff" && uniqA !== a.length) return false;
+      if (gate.apt === "allSame" && uniqA !== 1) return false;
+    }
+    return true;                                    // 未知 gate 種類/兩者皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
   }
   // 禁近似令-批K: countAllyFaction(faction_count_scale族) —— 數出隊伍(allies, 含自己)中
   // 陣營恰為 faction 的存活人數。與 teamGateOk(只回傳布林值allDiff/allSame)不同層級: 這裡
@@ -570,7 +588,7 @@
     return n;
   }
   class Unit {
-    constructor(g, ttype, bsName, eqName, add, inherit, season, teamFactions, campLv, isCampHolder) {
+    constructor(g, ttype, bsName, eqName, add, inherit, season, teamFactions, campLv, isCampHolder, teamApts) {
       // 批63(控制狀態per-instance結構重構, user裁決「控制族也要重構,全建令照做」): 必須是
       // 建構子第一件事——下面this.stun=0等賦值會立刻觸發下方set stun()等setter讀取this._ctrl。
       // 見class尾端get/set accessor pair群組的大段註解(對稱sgz.py _make_ctrl_property()
@@ -590,6 +608,11 @@
       this.fearFailBase = 0.2;
       this.fearFailFlee = 0.4;
       this.ambush = 0;                              // 批18: 遇襲(先攻的反面, 遲緩) —— 剩餘回合數, 行動排序時與 first 一併算 effFirst(見 fight() 排序鍵)
+      // 批76: normalKindOverride —— 「普通攻擊轉為謀略傷害」(深謀遠慮)類轉換式修飾。過去
+      // doNormalAttack() 對普攻本體(hit(u,tgt,1.0,"phys",...))寫死kind="phys", 全庫無任何
+      // 途徑能真正把「普攻」本身(非額外追加一段攻擊)的傷害類型換成謀略。null=向後相容既有
+      // 全部普攻(維持"phys"), 由k==="convertNormal"效果(見applyEffects消費端)設定。
+      this.normalKindOverride = null;
       // 狀態疊加精修批(user規則 status_stacking_detail_20260712): 嚴密 —— 赴湯蹈火「賦予我軍
       // 群體抵禦狀態與特殊護盾『嚴密』」的第二個狀態(過去只建模了抵禦/block那一半, 嚴密本身
       // 完全未編碼)。本批新增此欄位純粹作為「持有者是否處於嚴密」的偵測旗標(單一剩餘回合數
@@ -606,7 +629,7 @@
       // onHitEffectTacs 等衍生快取, 亦不會被 applyPassives/回合迴圈讀到, 等同整戰法不生效)。
       this.tactics = (g.tactic ? [Object.assign({ effects: [] }, g.tactic, { native: true })] : []).concat((inherit || []).map(nm => TACTICS[nm]).filter(Boolean))
         .filter(t => {
-          const ok = teamGateOk(t.teamGate, teamFactions || []);
+          const ok = teamGateOk(t.teamGate, teamFactions || [], teamApts || []);
           if (!ok && TRACE) lg(`【${g.name}】戰法【${t.nameZh}】不滿足隊伍構成前提(teamGate), 整戰法不生效`);
           return ok;
         });
@@ -1429,15 +1452,19 @@
     }
     // 批16: hpPct —— 自身兵力百分比(troop/START_TROOP), 供 when.hpBelow/hpAbove 檢查
     get hpPct() { return this.troop / START_TROOP; }
-    // 批24 D2: amp(dmgType) —— dmgType 傳入時只加總該類型(或未宣告類型)的 amp 加成; stack/decay
-    // 目前無 dmgType 概念(全庫暫無「僅對特定傷害類型疊層」的戰法), 維持無條件全額計入, 與呼叫端
-    // 的 dmgType 過濾無關(不受影響, 向後相容)。批28 B3: isNormal(可選) —— 過濾 normalOnly
+    // 批24 D2: amp(dmgType) —— dmgType 傳入時只加總該類型(或未宣告類型)的 amp 加成; decay
+    // 目前無 dmgType 概念(全庫暫無「僅對特定傷害類型decay」的戰法), 維持無條件全額計入, 與
+    // 呼叫端的 dmgType 過濾無關(不受影響, 向後相容)。批28 B3: isNormal(可選) —— 過濾 normalOnly
     // 標記的加成(僅普攻傷害生效, 見至柔動剛)。批31 A: isActive(可選) —— 過濾 activeOnly
     // 標記的加成(僅主動戰法傷害生效, 見士爭先赴)。批40 B: isCharge(可選) —— 過濾 chargeOnly
-    // 標記的加成(僅突擊戰法傷害生效, 見一鼓作氣/藏刀)。
+    // 標記的加成(僅突擊戰法傷害生效, 見一鼓作氣/藏刀)。批76: stack.dmgType(可選, 見k==="stack"
+    // 消費端) —— 過去stack無條件全額計入(上方舊註解稱「全庫暫無僅對特定傷害類型疊層的戰法」,
+    // 奮突「普通攻擊之後, 使自己造成兵刃傷害提高...」本身即是反例: 疊層應只放大兵刃傷害, 過去
+    // 連謀略傷害也一併被放大), 現比照amp加成早已支援的dmgType過濾補上, 未設stack.dmgType時
+    // 維持無條件全額計入(零回歸既有全部stack用例)。
     amp(dmgType, isNormal, isActive, isCharge, dotStatus) {
       let a = this.addbonus("amp", dmgType, isNormal, isActive, isCharge, dotStatus);
-      if (this.stack) a += this.stack.per * this.stack.n;
+      if (this.stack && (!this.stack.dmgType || !dmgType || this.stack.dmgType === dmgType)) a += this.stack.per * this.stack.n;
       if (this.decay) a += this.decay.v0 * this.decay.left / this.decay.total;
       return a;
     }
@@ -2418,6 +2445,11 @@
     // 從未被戰鬥引擎讀取)。tie-break「位置靠前」不需額外程式碼: pickByCriterion() 用嚴格 >
     // 比較(見其實作), 同值時陣列中先出現者(=隊伍index較小=位置較前)維持既有best不被取代,
     // 天然滿足「cost值相同時選位置靠前」語意。不加入TARGETSEL_MIN(方向為max)。
+    // 批76: maxApt —— 兵種適性等級最高準則(武鋒陣「兵種適性較高的副將」)。u.g.apt[u.ttype]
+    // 是S/A/B/C/D字母等級, 借用既有APT_RANK(見bestTroop()同一張表)轉成可比較數值; 缺欄位
+    // 時視為-1(排最低)。搭配 who:"subs"(既有機制, 見4421-4426行「who==='subs'+targetSel」
+    // 分支) 即可從兩名副將中精確挑出適性較高者, 不新增其餘任何呼叫端。
+    maxApt: u => APT_RANK[(u.g.apt || {})[u.ttype]] ?? -1,
   };
   const TARGETSEL_MIN = new Set(["minTroop", "minIntel", "minCommand", "mostDamaged"]);  // maxTroop/maxSpeed故意不加入此集合, 使pickByCriterion對它們用max()而非min()
   function pickByCriterion(units, sel) {
@@ -2683,7 +2715,7 @@
     // 於此處之前就已陣亡(如我方角力先出手直接打死u), 陣亡單位不應再發動這一下「原本」的
     // 普通攻擊。對既有redirectPre/healAllyPre兩個hookKind無影響(兩者皆不造成傷害, u必然
     // 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。
-    if (u.alive) hit(u, tgt, 1.0, "phys", true, onHit, onDeal);
+    if (u.alive) hit(u, tgt, 1.0, u.normalKindOverride || "phys", true, onHit, onDeal);  // 批76: normalKindOverride(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸)
     // 禁近似令-批K: splash(splash_aoe_primitive族) —— 普攻命中tgt後, 若u持有splash加成
     // (val=濺射比例), 同時對tgt「同部隊其他武將」(即tgt所在敵隊除tgt外的存活成員)造成
     // splashRatio倍率的兵刃傷害, 與extra(重新隨機挑一個全新目標, 不保證同隊)語意不同——
@@ -4217,7 +4249,13 @@
           v = gated.length ? gated[Math.floor(rnd() * gated.length)] : null;
         }
         if (v) {
-          hit(caster, v, e.coef ?? 1, e.kind || t.kind || "intel", false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal);
+          // 批76: e.scale(可選) —— strike過去完全不讀/不乘scaleOf(驍健神行「受速度影響」等
+          // 「受X屬性影響」修飾語缺口), kind:phys/intel本身的攻防差已內建武力/智力(見damage()),
+          // 但「速度」等非kind預設載體屬性需要額外scale縮放係數才能表達, 對稱amp/heal等效果
+          // 早已支援的e.scale*scaleOf()寫法補上, 無e.scale時scaleOf()回傳1(零回歸既有全部
+          // strike用例)。
+          const strikeCoef = (e.coef ?? 1) * (e.scale ? scaleOf(caster, e.scale, e.scaleDiv) : 1);
+          hit(caster, v, strikeCoef, e.kind || t.kind || "intel", false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal);
           if (TRACE) lg(`　▸ ${caster.nm} 觸發追加攻擊 → ${v.nm}`);
           // 無雙CO批2新原語: e.thenAmp —— strike命中後, 對同一個v(剛被打的那個目標)額外套用
           // 一段amp debuff(降低其造成的傷害), 與傷害本身atomic綁定同一目標、同一次觸發(不像
@@ -4760,6 +4798,12 @@
         // 批63: 先攻同insight, 是buff, 刻意不傳caster(見上方insight分支註解同理)
         // 批64: 先攻同insight廣播on:"buffed"(成功套用時)。
         else if (k === "first") { if (applyControlDur(u, "first", e.dur ?? 1, "first", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e))) buffedFor(u, allies, enemies, "先攻", by => { u.first = u.first + by; }, opt); }
+        // 批76: convertNormal —— 「普通攻擊轉為X傷害」真轉換(取代額外追加一段攻擊的近似)。
+        // dests常搭配who:"leader"(深謀遠慮「我軍主將普通攻擊轉為謀略傷害」——傳承戰法, 持有者
+        // 未必是主將, 故用既有who:"leader"選標而非who:"self"), 直接改寫u.normalKindOverride
+        // (見Unit建構式/doNormalAttack()消費端), 常駐(dur無需追蹤, 對稱其餘"直到戰鬥結束"類
+        // 一次性設定寫法, 如teamGate/pierce等)。
+        else if (k === "convertNormal") { u.normalKindOverride = e.kind || "intel"; }
         // 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見 Unit 建構子 this.rigorous 欄位註解) —— 純
         // 偵測旗標buff, 對稱既有first/insight單值buff慣例(取max, 不套用unique_strongest,
         // 非user規則列舉的9個具名狀態之一, 屬本批為實作抵禦conditional例外開關新增的輔助
@@ -5063,12 +5107,21 @@
         else if (k === "stack") {
           // 批52续: 已有 stack 不重置 n(避免 charge 重入清零)
           const sp = e.stackPer || "round";
-          if (u.stack && u.stack.stackPer === sp) {
-            u.stack.per = e.per ?? u.stack.per;
-            u.stack.max = e.max ?? u.stack.max;
+          // 批76: 疊層計數器統一掛在caster(施放者)身上並由dests內每個u共享同一個物件參照
+          // (取代過去「for(u of dests)各自建立獨立stack物件」的寫法) —— 長驅直入「每次造成
+          // 兵刃傷害後, 使我軍全體造成的兵刃傷害提升...」的疊層次數應僅由caster自己的兵刃
+          // 命中驅動(dealtDamage事件掛在src=caster本身遞增, 見dealtDamage()頂端stackPer:
+          // "attack"分支), 但收益(amp加成讀取)應由我軍全體(who:"ally")共享同一份n。用JS物件
+          // 參照天然做到「一次遞增, 全隊同步」, 不需額外廣播機制。who:"self"(dests=[caster]
+          // 僅一人)時行為與過去完全一致(caster.stack===caster.stack, 零回歸)。
+          if (!(caster.stack && caster.stack.stackPer === sp)) {
+            caster.stack = { per: e.per ?? 0.1, max: e.max ?? 5, n: 0, stackPer: sp, dmgType: e.dmgType || null };
           } else {
-            u.stack = { per: e.per ?? 0.1, max: e.max ?? 5, n: 0, stackPer: sp };
+            caster.stack.per = e.per ?? caster.stack.per;
+            caster.stack.max = e.max ?? caster.stack.max;
+            if (e.dmgType) caster.stack.dmgType = e.dmgType;
           }
+          u.stack = caster.stack;
         }
         else if (k === "decay") u.decay = { v0: e.v0 ?? 0.5, left: e.rounds ?? 8, total: e.rounds ?? 8 };
         // 禁近似令-批K: preDmgHook 註冊 —— 見 Unit 建構式 this.preDmgHooks 詳細註解與 damage()
@@ -5245,7 +5298,7 @@
           u.pendingShieldStrike = { coef: e.coef ?? 1, n: e.n || 1, nMax: e.nMax, kind: e.kind || "phys", nameZh: t.nameZh };
           if (TRACE) lg(`　▸ ${u.nm} 註記〔${t.nameZh || "?"}〕延遲判定: 下回合行動前若護盾仍存在則反擊`);
         }
-        else if (k === "dodge") { u.dodgeProb = e.prob ?? e.val ?? 0.2; u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; buffedFor(u, allies, enemies, "規避", by => { u.dodgeDur += by; }, opt); }  // 批G: e.dmgType限定規避類型; 英雄命世: dodge 別名 prob←val; 批64: 規避為具名功能性增益, 廣播on:"buffed"(奉令平虜)
+        else if (k === "dodge") { u.dodgeProb = Math.min(1, (e.prob ?? e.val ?? 0.2) * scaleOf(caster, e.scale, e.scaleDiv)); u.dodgeDur = Math.max(u.dodgeDur, e.dur ?? 1); u.dodgeDmgType = e.dmgType ?? null; buffedFor(u, allies, enemies, "規避", by => { u.dodgeDur += by; }, opt); }  // 批G: e.dmgType限定規避類型; 英雄命世: dodge 別名 prob←val; 批64: 規避為具名功能性增益, 廣播on:"buffed"(奉令平虜); 批76: 補e.scale縮放(因利制權"受速度和統率較高一項影響"), 過去dodge從未消費e.scale, 無e.scale時scaleOf()回傳1(零回歸), clamp(1)避免縮放後機率超過100%
         // 無雙CO批2新原語: untargetable(免被普攻選中) —— u.untargetableDur 剩餘回合數旗標
         // (對稱dodge的max-merge慣例, 同源/異源皆取較大dur, 不疊加), 消費端見doNormalAttack()
         // 頂端「排除出普攻隨機目標池」過濾(含全隊皆不可選時的退化回退, 詳見該處註解)。純潔之花
@@ -5394,8 +5447,11 @@
     const holderIdxA = campLvA >= 10 ? Math.floor(rnd() * teamA.length) : -1;
     const holderIdxB = campLvB >= 10 ? Math.floor(rnd() * teamB.length) : -1;
     const factionsA = teamA.map(n => POOL[n].faction), factionsB = teamB.map(n => POOL[n].faction);  // 批24 D1: teamGate 判定依據(隊伍全體陣營陣列)
-    const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA), { nm: n, side: "我" }));
-    const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB), { nm: n, side: "敵" }));
+    // 批76: teamGate 判定依據(隊伍全體對本隊共用兵種troopA/troopB各自的適性等級陣列, 武鋒陣
+    // 「三名武將兵種適性均不相同時」前提所需), 對稱既有factionsA/factionsB。
+    const aptsA = teamA.map(n => (POOL[n].apt || {})[troopA]), aptsB = teamB.map(n => (POOL[n].apt || {})[troopB]);
+    const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA, aptsA), { nm: n, side: "我" }));
+    const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB, aptsB), { nm: n, side: "敵" }));
     const setA = new Set(A);
     const alliesOf = u => setA.has(u) ? A : B, foesOf = u => setA.has(u) ? B : A;
     const bondsA = activeBonds(teamA), bondsB = activeBonds(teamB);
@@ -6259,14 +6315,25 @@
               if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }
               else if (t.lockTarget && cnt <= 1 && !t.hitsRepeat) { const v = resolveLockedTarget(u, t0, foesOf(u)); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }  // lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新物件破壞跨回合鎖定
               else if (t.hitsRepeat) {
+                // 批76: 補齊 _mainHitTgts(群體版本)記錄——過去 hitsRepeat 只更新 _mainHitTgt
+                // (單體, 每次迴圈覆寫, 迴圈結束後只剩「最後一次」命中的目標), 從未填入
+                // _mainHitTgts(複數), 導致本戰法尾端(t.type==="active"時)呼叫 applyEffects()
+                // 傳入的 opt.mainHitTgts 恆為 null, e.sameTargets 效果段(暴斂四方「2次攻擊
+                // 目標獨立判定」需要禁療綁定實際命中的目標)完全讀不到真實命中批次, 被迫沿用
+                // 呼叫端另一個獨立的 pickTargetChaos() 隨機挑選(與本次真實命中的目標脫鉤)。
+                // 現逐次收集進 _hitsRepeatTgts, 迴圈結束後若命中>=1次即賦值給 _mainHitTgts,
+                // 供 e.sameTargets 精確沿用(對稱既有群體 coef 段 vs.length>1 時的既有寫法)。
+                const _hitsRepeatTgts = [];
                 for (let i = 0; i < cnt; i++) {
                   const v = pickTarget(foesOf(u), u);
                   if (v) {
                     if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp);
                     _mainHitTgt = v;
+                    _hitsRepeatTgts.push(v);
                     if (effPerHit && t.type === "active") applyEffects(u, v, t, alliesOf(u), foesOf(u));
                   }
                 }
+                if (_hitsRepeatTgts.length) _mainHitTgts = _hitsRepeatTgts;
               }
               else if (t.coef) { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列
             }

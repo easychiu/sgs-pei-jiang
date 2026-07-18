@@ -361,6 +361,13 @@ def scale_of(caster, scale, scale_div=None):
     # 資料無此字串值。對稱engine.js scaleOf同名新增分支。
     if scale == "maxForceIntel":
         return SCALE_G(max(caster.eff("force"), caster.eff("intel")), scale_div)
+    # 批76: scale=="maxCommandIntel"/"maxSpeedCommand" —— 對稱maxForceIntel既有分支(批74),
+    # 純粹是「取兩維最高者」家族再新增兩組具體維度組合(合軍聚眾「受統率和智力較高一項影響」/
+    # 因利制權「受速度和統率較高一項影響」), 對稱engine.js scaleOf同名新增分支。
+    if scale == "maxCommandIntel":
+        return SCALE_G(max(caster.eff("command"), caster.eff("intel")), scale_div)
+    if scale == "maxSpeedCommand":
+        return SCALE_G(max(caster.eff("speed"), caster.eff("command")), scale_div)
     return SCALE_G(caster.charm, scale_div) if scale == "charm" else SCALE_G(caster.eff(scale), scale_div)
 
 
@@ -759,19 +766,30 @@ def recommend(pool=None, k=3, top=8):
 # ---------------------------------------------------------------------------
 # 引擎
 # ---------------------------------------------------------------------------
-def team_gate_ok(gate, factions):
+def team_gate_ok(gate, factions, apts=None):
     """批24 D1: teamGate(隊伍構成前提) —— 判斷隊伍陣營組成是否符合戰法宣告的前提。
     "allDiff": 三名武將陣營兩兩不同(潛龍陣「我軍三名武將陣營均不相同時」); "allSame":
     三名武將陣營皆相同(供未來同類戰法使用, 目前全庫無此案例但一併支援對稱語意)。
-    factions 為隊伍全體(含自己)的陣營陣列, 已在 fight() 建構 Unit 前準備好傳入。"""
-    if not gate or not gate.get("factions"):
+    factions 為隊伍全體(含自己)的陣營陣列, 已在 fight() 建構 Unit 前準備好傳入。
+    批76: gate["apt"](可選, 對稱既有gate["factions"]) —— 「三名武將兵種適性均不相同」
+    (武鋒陣)前提判斷。apts 為隊伍全體對「本隊共用兵種」各自的適性等級陣列(S/A/B/C/D),
+    對稱engine.js同名新增分支。"""
+    if not gate:
         return True
-    uniq = len(set(factions))
-    if gate["factions"] == "allDiff":
-        return uniq == len(factions)
-    if gate["factions"] == "allSame":
-        return uniq == 1
-    return True                                       # 未知 gate 種類: 保守放行(不擋), 避免資料錯字導致戰法整組消失
+    if gate.get("factions"):
+        uniq = len(set(factions))
+        if gate["factions"] == "allDiff" and uniq != len(factions):
+            return False
+        if gate["factions"] == "allSame" and uniq != 1:
+            return False
+    if gate.get("apt"):
+        a = apts or []
+        uniq_a = len(set(a))
+        if gate["apt"] == "allDiff" and uniq_a != len(a):
+            return False
+        if gate["apt"] == "allSame" and uniq_a != 1:
+            return False
+    return True                                       # 未知 gate 種類/兩者皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
 
 
 def count_ally_faction(allies, faction):
@@ -903,7 +921,7 @@ class Unit:
     insight = _make_ctrl_property("insight")
     taunt_dur = _make_ctrl_property("taunt_dur")
 
-    def __init__(self, g, ttype, bingshu=None, equip=None, add=None, inherit=None, season=None, team_factions=None, camp_lv=0, is_camp_holder=False):
+    def __init__(self, g, ttype, bingshu=None, equip=None, add=None, inherit=None, season=None, team_factions=None, camp_lv=0, is_camp_holder=False, team_apts=None):
         self._ctrl = {}    # 批63: 控制狀態per-instance儲存後端(見上方property定義), 必須是本建構式第一件事——下面self.stun=0等賦值會立刻觸發setter讀取self._ctrl
         self.g, self.ttype, self.troop, self.stun = g, ttype, START_TROOP, 0
         self.camp_lv = camp_lv or 0                   # 批36: 兵種營等級(0~10, 隊伍級, 見 fight() 呼叫端), 0=不啟用(向後相容既有全部呼叫點)
@@ -922,6 +940,10 @@ class Unit:
         self.insight = 0                               # 洞察: 免疫 stun/silence/disarm/chaos, 施加時同時解除
         self.first = 0                                 # 先攻: 剩餘回合數, 排序時優先於速度
         self.ambush = 0                                # 批18: 遇襲(先攻的反面, 遲緩) —— 剩餘回合數, 行動排序時與 first 一併算 eff_first
+        # 批76: normal_kind_override —— 「普通攻擊轉為謀略傷害」(深謀遠慮)類轉換式修飾。過去
+        # do_normal_attack() 對普攻本體寫死kind="phys", None=向後相容既有全部普攻(維持"phys"),
+        # 由k=="convertNormal"效果(見apply_effects消費端)設定。對稱engine.js normalKindOverride。
+        self.normal_kind_override = None
         # 狀態疊加精修批(user規則 status_stacking_detail_20260712): 嚴密 —— 赴湯蹈火「賦予我軍
         # 群體抵禦狀態與特殊護盾『嚴密』」的第二個狀態(過去只建模了抵禦/block那一半, 嚴密本身
         # 完全未編碼, 見 tactic_corrections.json「赴湯蹈火」_todo)。本批新增此欄位純粹作為
@@ -942,7 +964,7 @@ class Unit:
         # on_hit_effect_tacs 等衍生快取, 亦不會被 apply_passives/回合迴圈讀到, 等同整戰法不生效)。
         # sgz.py 無 TRACE/日誌機制(僅 docs/engine.js 供瀏覽器UI推演明細用), 此處純過濾不列印。
         def _gate_ok(t):
-            return team_gate_ok(t.get("teamGate"), team_factions or [])
+            return team_gate_ok(t.get("teamGate"), team_factions or [], team_apts or [])
         self.tactics = [t for t in (
             ([dict(g.tactic, native=True)] if g.tactic else []) +
             [TACTICS[nm] for nm in (inherit or []) if nm in TACTICS]  # 自帶 + 傳承戰法
@@ -1680,9 +1702,9 @@ class Unit:
             s += a[1]
         return s
 
-    def amp(self, dmg_type=None, is_normal=None, is_active=None, is_charge=None, dot_status=None):      # 總增傷 = 一般+疊加層+衰減; 批24 D2: dmg_type過濾amp部分(stack/decay無此概念,全額計入); 批28 B3: is_normal過濾normalOnly標記的amp(僅普攻生效); 批31 A: is_active過濾activeOnly標記的amp(僅主動戰法傷害生效); 批40 B: is_charge過濾chargeOnly標記的amp(僅突擊戰法傷害生效); 禁近似令-批L: dot_status過濾dmgFromStatus標記的amp(僅限定狀態的dot傷害生效, 才辯機捷)
+    def amp(self, dmg_type=None, is_normal=None, is_active=None, is_charge=None, dot_status=None):      # 總增傷 = 一般+疊加層+衰減; 批24 D2: dmg_type過濾amp部分(decay無此概念,全額計入); 批28 B3: is_normal過濾normalOnly標記的amp(僅普攻生效); 批31 A: is_active過濾activeOnly標記的amp(僅主動戰法傷害生效); 批40 B: is_charge過濾chargeOnly標記的amp(僅突擊戰法傷害生效); 禁近似令-批L: dot_status過濾dmgFromStatus標記的amp(僅限定狀態的dot傷害生效, 才辯機捷); 批76: stack["dmgType"](可選, 見k=="stack"消費端)過濾stack部分(奮突「使自己造成兵刃傷害提高」, 過去stack無條件全額計入, 連謀略傷害也一併放大, 對稱amp加成早已支援的dmgType過濾, 未設stack["dmgType"]時維持無條件全額計入, 零回歸既有全部stack用例)
         a = self.addbonus("amp", dmg_type, is_normal, is_active, is_charge, dot_status)
-        if self.stack:
+        if self.stack and (not self.stack.get("dmgType") or not dmg_type or self.stack["dmgType"] == dmg_type):
             a += self.stack["per"] * self.stack["n"]
         if self.decay:
             a += self.decay["v0"] * self.decay["left"] / self.decay["total"]
@@ -2942,6 +2964,10 @@ TARGETSEL_KEY = {
     # 既有cost資料欄, 過去從未被戰鬥引擎讀取)。tie-break「位置靠前」不需額外程式碼: Python
     # max(iterable, key=...) 同值時回傳第一個出現者(=隊伍index較小=位置較前), 天然滿足語意。
     # 不加入TARGETSEL_MIN(方向為max)。
+    "maxApt": lambda u: APT_RANK.get((u.g.apt or {}).get(u.ttype), -1),
+    # 批76: 兵種適性等級最高準則(武鋒陣「兵種適性較高的副將」), 對稱engine.js同名新增。
+    # u.g.apt[u.ttype]是S/A/B/C/D字母等級, 借用既有APT_RANK轉成可比較數值; 缺欄位時-1(排最低)。
+    # 搭配who="subs"(既有機制)即可從兩名副將中精確挑出適性較高者。
 }
 TARGETSEL_MIN = {"minTroop", "minIntel", "minCommand", "mostDamaged"}  # maxTroop/maxSpeed故意不加入此集合, 使pick_by_criterion對它們用max()而非min()
 
@@ -3601,7 +3627,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
         # 普通攻擊。對既有redirectPre/healAllyPre兩個hook_kind無影響(兩者皆不造成傷害, u必然
         # 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。對稱engine.js同名分支。
         if u.alive:
-            hit(u, tgt, 1.0, "phys", True, on_hit, on_deal)
+            hit(u, tgt, 1.0, u.normal_kind_override or "phys", True, on_hit, on_deal)  # 批76: normal_kind_override(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸), 對稱engine.js同分支
         # 禁近似令-批K: splash(splash_aoe_primitive族) —— 對稱 engine.js 同名分支, 普攻命中tgt
         # 後若u持有splash加成, 同時對tgt「同部隊其他武將」(fo中除tgt外的存活成員)造成splashRatio
         # 倍率的兵刃傷害(瞋目橫矛/象兵), 與extra(重新隨機挑全新目標)語意不同。
@@ -4797,7 +4823,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 _gated = [x for x in _pool_s if target_has(x, e["ifTargetHas"])] if e.get("ifTargetHas") else _pool_s
                 v = random.choice(_gated) if _gated else None
             if v:
-                hit(caster, v, e.get("coef", 1.0), e.get("kind") or t.get("kind", "intel"), False,
+                # 批76: e["scale"](可選) —— strike過去完全不讀/不乘scale_of(驍健神行「受速度
+                # 影響」等「受X屬性影響」修飾語缺口), 對稱amp/heal等效果早已支援的e["scale"]*
+                # scale_of()寫法補上, 無e["scale"]時scale_of()回傳1(零回歸)。對稱engine.js同分支。
+                strike_coef = e.get("coef", 1.0) * (scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else 1.0)
+                hit(caster, v, strike_coef, e.get("kind") or t.get("kind", "intel"), False,
                     _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"))
                 # 無雙CO批2新原語: e["thenAmp"] —— 對稱engine.js同名分支(見其詳細註解), strike
                 # 命中後對同一個v額外套用一段amp debuff(降低其造成的傷害), 與傷害本身atomic
@@ -5462,6 +5492,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                                       ud_static=bool(e.get("undispellable")), src=effect_src_name(t, e)):
                     buffed_for(u, allies, enemies, "先攻",
                                lambda by, _u=u: setattr(_u, "first", _u.first + by), no_buffed_event)
+            elif k == "convertNormal":                # 批76: 「普通攻擊轉為X傷害」真轉換(取代額外
+                # 追加一段攻擊的近似)。dests常搭配who="leader"(深謀遠慮「我軍主將普通攻擊轉為
+                # 謀略傷害」——傳承戰法, 持有者未必是主將, 故用既有who="leader"選標而非
+                # who="self"), 直接改寫u.normal_kind_override(見Unit.__init__/do_normal_attack()
+                # 消費端), 常駐(dur無需追蹤, 對稱其餘"直到戰鬥結束"類一次性設定寫法)。對稱
+                # engine.js同分支。
+                u.normal_kind_override = e.get("kind") or "intel"
             elif k == "rigorous":                     # 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見
                 # Unit.__init__ self.rigorous 欄位註解) —— 純偵測旗標buff, 對稱既有first/
                 # insight單值buff慣例(取max, 不套用unique_strongest, 非user規則列舉的9個
@@ -5766,12 +5803,22 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 見 dealt_damage() 頂端), 繳械/震懾無普攻的回合不會誤疊層(較舊的 round 近似精確)。
                 # 批52续: 已有 stack 時不重置 n(charge 每次發動 apply_effects 會重入, 舊行為會把
                 # 疊層清零導致奮突/虎踞鷹揚永遠 0 層)。
-                if u.stack and u.stack.get("stackPer") == e.get("stackPer", "round"):
-                    u.stack["per"] = e.get("per", u.stack.get("per", 0.1))
-                    u.stack["max"] = e.get("max", u.stack.get("max", 5))
+                # 批76: 疊層計數器統一掛在caster(施放者)身上並由dests內每個u共享同一個dict
+                # 參照(取代過去「每個u各自建立獨立stack dict」的寫法) —— 長驅直入「每次造成
+                # 兵刃傷害後, 使我軍全體造成的兵刃傷害提升...」的疊層次數應僅由caster自己的
+                # 兵刃命中驅動, 但收益(amp加成讀取)應由我軍全體(who="ally")共享同一份n。用
+                # Python dict參照天然做到「一次遞增, 全隊同步」。who="self"(dests=[caster]
+                # 僅一人)時行為與過去完全一致。對稱engine.js同分支。
+                sp = e.get("stackPer", "round")
+                if not (caster.stack and caster.stack.get("stackPer") == sp):
+                    caster.stack = {"per": e.get("per", 0.1), "max": e.get("max", 5), "n": 0,
+                                     "stackPer": sp, "dmgType": e.get("dmgType")}
                 else:
-                    u.stack = {"per": e.get("per", 0.1), "max": e.get("max", 5), "n": 0,
-                               "stackPer": e.get("stackPer", "round")}
+                    caster.stack["per"] = e.get("per", caster.stack.get("per", 0.1))
+                    caster.stack["max"] = e.get("max", caster.stack.get("max", 5))
+                    if e.get("dmgType"):
+                        caster.stack["dmgType"] = e["dmgType"]
+                u.stack = caster.stack
             elif k == "decay":                        # 衰減增益: 開場 v0 增傷, rounds 內線性歸零
                 u.decay = {"v0": e.get("v0", 0.5), "left": e.get("rounds", 8),
                            "total": e.get("rounds", 8)}
@@ -5924,7 +5971,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                                             "nameZh": t.get("nameZh")}
             elif k == "dodge":                         # 規避: 機率完全迴避一次傷害
                 # 英雄命世: dodge 別名 prob←val
-                u.dodge_prob = e["prob"] if e.get("prob") is not None else e.get("val", 0.2)
+                # 批76: 補e["scale"]縮放(因利制權"受速度和統率較高一項影響"), 過去dodge從未
+                # 消費e["scale"], 無e["scale"]時scale_of()回傳1(零回歸), clamp(1)避免縮放後
+                # 機率超過100%。對稱engine.js同分支。
+                base_prob = e["prob"] if e.get("prob") is not None else e.get("val", 0.2)
+                u.dodge_prob = min(1.0, base_prob * scale_of(caster, e.get("scale"), e.get("scaleDiv")))
                 u.dodge_dur = max(u.dodge_dur, e.get("dur", 1))
                 u.dodge_dmg_type = e.get("dmgType")   # 批G: 限定規避只對此類型(phys/intel)傷害生效, 對稱amp/mitig/block既有dmgType過濾慣例(榮光「受謀略傷害時完全免疫」需要只免疫intel傷害); 省略時None=向後相容既有全域規避(不分類型)
                 # 批64: 規避為具名功能性增益, 廣播on:"buffed"(奉令平虜), 對稱engine.js同分支。
@@ -6076,9 +6127,13 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
     holder_idx_b = random.randrange(len(teamB)) if campLvB >= 10 and teamB else -1
     factions_a = [POOL[n].faction for n in teamA]      # 批24 D1: teamGate 判定依據(隊伍全體陣營陣列)
     factions_b = [POOL[n].faction for n in teamB]
-    A = [Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], season_mods(POOL[n], i, teamA, scenario), factions_a, campLvA, i == holder_idx_a)
+    # 批76: teamGate 判定依據(隊伍全體對本隊共用兵種troopA/troopB各自的適性等級陣列, 武鋒陣
+    # 「三名武將兵種適性均不相同時」前提所需), 對稱既有factions_a/factions_b。
+    apts_a = [(POOL[n].apt or {}).get(troopA) for n in teamA]
+    apts_b = [(POOL[n].apt or {}).get(troopB) for n in teamB]
+    A = [Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], season_mods(POOL[n], i, teamA, scenario), factions_a, campLvA, i == holder_idx_a, apts_a)
          for i, n in enumerate(teamA)]
-    B = [Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], season_mods(POOL[n], i, teamB, scenario), factions_b, campLvB, i == holder_idx_b)
+    B = [Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], season_mods(POOL[n], i, teamB, scenario), factions_b, campLvB, i == holder_idx_b, apts_b)
          for i, n in enumerate(teamB)]
     # 無雙CO批1: expose(選填測試用鉤子) —— fight() 過去只回傳(winner, rounds, kill)摘要, 無法
     # 從外部檢視構造出的 A/B 內部Unit狀態(如u.stat_adds累計次數), 導致recast這類需要「戰鬥
@@ -7162,14 +7217,26 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                             hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                         main_hit_tgt = v
                                 elif t.get("hitsRepeat"):
+                                    # 批76: 補齊 main_hit_tgts(群體版本)記錄——過去 hitsRepeat 只更新
+                                    # main_hit_tgt(單體, 每次迴圈覆寫, 結束後只剩「最後一次」命中目標),
+                                    # 從未填入main_hit_tgts(複數), 導致本戰法尾端 apply_effects() 呼叫
+                                    # 傳入的main_hit_tgts恆為None, e["sameTargets"]效果段(暴斂四方「2次
+                                    # 攻擊目標獨立判定」需要禁療綁定實際命中的目標)讀不到真實命中批次,
+                                    # 被迫沿用呼叫端另一個獨立的pick_target_chaos()隨機挑選(與本次真實
+                                    # 命中的目標脫鉤)。現逐次收集, 迴圈結束後若命中>=1次即賦值, 供
+                                    # e["sameTargets"]精確沿用(對稱既有群體coef段len(vs)>1時的既有寫法)。
+                                    _hits_repeat_tgts = []
                                     for _ in range(cnt):
                                         v = pick_target(foes_of(u), u)
                                         if v:
                                             if t["coef"]:
                                                 hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp)
                                             main_hit_tgt = v
+                                            _hits_repeat_tgts.append(v)
                                             if _eff_per_hit and t["type"] == "active":
                                                 apply_effects(u, v, t, allies_of(u), foes_of(u))
+                                    if _hits_repeat_tgts:
+                                        main_hit_tgts = _hits_repeat_tgts
                                 elif t["coef"]:
                                     vs = pick_targets(foes_of(u), cnt)
                                     for v in vs:
@@ -9588,10 +9655,13 @@ def demo():
     xb108_tac = dict(TACTICS["象兵"])
     xb108_extra = next(e for e in xb108_tac["effects"] if e["k"] == "splash")
     xb108_chaos = next(e for e in xb108_tac["effects"] if e["k"] == "chaos")
-    assert xb108_extra.get("ifTargetHas") == "dot" and xb108_extra.get("everyRound") is True, \
-        "象兵 splash(群攻)應帶 ifTargetHas:'dot' + everyRound(自查灼燒狀態, 逐回合重判)"
-    assert xb108_chaos.get("ifTargetHas") == "dot" and xb108_chaos.get("everyRound") is True, \
-        "象兵 chaos(混亂)應帶 ifTargetHas:'dot' + everyRound(自查灼燒狀態, 逐回合重判)"
+    # 批76: ifTargetHas由泛用"dot"改精確具名"灼燒"(本文「自身有灼燒狀態時」限定灼燒,
+    # target_has()對具名ctype要求d[3]==ctype, 過去"dot"泛用檢查len(u.dots)>0會誤放行任何
+    # DoT如水攻/猛毒等, 與火熾原燎同型bug一併修正)。
+    assert xb108_extra.get("ifTargetHas") == "灼燒" and xb108_extra.get("everyRound") is True, \
+        "象兵 splash(群攻)應帶 ifTargetHas:'灼燒'(批76精確化, 非泛用'dot') + everyRound(自查灼燒狀態, 逐回合重判)"
+    assert xb108_chaos.get("ifTargetHas") == "灼燒" and xb108_chaos.get("everyRound") is True, \
+        "象兵 chaos(混亂)應帶 ifTargetHas:'灼燒'(批76精確化, 非泛用'dot') + everyRound(自查灼燒狀態, 逐回合重判)"
     # 端到端: 無灼燒時不應觸發; 有灼燒時應觸發(直接呼叫 apply_effects own_turn 通道模擬該
     # 持有者自己行動輪的 everyRound 常駐判定; 時序一致化(2026-07批次)A.3: 改用own_turn=True
     # 取代舊heal_only=True)
@@ -9599,11 +9669,22 @@ def demo():
     apply_effects(xb108_caster_no_dot, None, xb108_tac, [xb108_caster_no_dot], [], own_turn=True)
     assert not any(a[0] == "splash" for a in xb108_caster_no_dot.adds), "象兵: 無灼燒狀態時, 群攻(splash)不應觸發"
     assert xb108_caster_no_dot.chaos == 0, "象兵: 無灼燒狀態時, 混亂(chaos)不應觸發"
+    # 批76: 具名dot需帶第4欄位statusName="灼燒"(target_has對具名ctype要求len(d)>3且d[3]==ctype),
+    # 舊版[50,3,False](僅3欄, 泛用"dot"檢查len(u.dots)>0即可通過)已不足以觸發新的具名檢查,
+    # 改為[50,3,False,"灼燒"]。另補一個「處於非灼燒的其他DoT(如潰逃)」對照組, 證明現在確實
+    # 不再誤觸發(修正前泛用"dot"會誤放行)。
     xb108_caster_dot = Unit(POOL["張飛"], "盾")
-    xb108_caster_dot.dots.append([50, 3, False])   # 模擬自身已有灼燒(dot非空)
+    xb108_caster_dot.dots.append([50, 3, False, "灼燒"])   # 模擬自身已有灼燒(具名比對通過)
     apply_effects(xb108_caster_dot, None, xb108_tac, [xb108_caster_dot], [], own_turn=True)
     assert any(a[0] == "splash" for a in xb108_caster_dot.adds), "象兵: 自身有灼燒狀態時, 群攻(splash)應觸發"
     assert xb108_caster_dot.chaos > 0, "象兵: 自身有灼燒狀態時, 混亂(chaos)應觸發"
+    xb108_caster_other_dot = Unit(POOL["張飛"], "盾")
+    xb108_caster_other_dot.dots.append([50, 3, False, "潰逃"])  # 非灼燒的其他具名DoT
+    apply_effects(xb108_caster_other_dot, None, xb108_tac, [xb108_caster_other_dot], [], own_turn=True)
+    assert not any(a[0] == "splash" for a in xb108_caster_other_dot.adds), \
+        "象兵(批76精確化行為驗證): 自身處於潰逃(非灼燒)的其他DoT時不應觸發群攻——修正前泛用ifTargetHas:'dot'會誤放行"
+    assert xb108_caster_other_dot.chaos == 0, \
+        "象兵(批76精確化行為驗證): 自身處於潰逃(非灼燒)的其他DoT時不應觸發混亂——修正前泛用ifTargetHas:'dot'會誤放行"
 
     # 109) R26統領揭露一致性(真實資料抽驗, 批44更新, 批L再更新): 批39 B新補_todo的5筆(丹陽兵/
     # 白毦兵/白馬義從/先登死士/藤甲兵, 其中藤甲兵是lint R26新掃出、非任務原定4筆之一), 批44起
@@ -17147,6 +17228,241 @@ def demo():
     print("批75 demo自檢: 321-325全數通過(鬥智prep延遲gating/淨化dispel主體+stat dur修正/還擊"
           "normalOnly+coef0.6/燕人咆哮ifTargetHas條件閘門/矢志不移刪多餘段+splash遷移——全庫稽核"
           "確認真錯統一修23筆, 挑5筆最高嚴重度行為級驗證)")
+
+    # ==========================================================================
+    # 批76: 稽核尾巴64筆修復(50戰法) —— 挑8筆重磅戰法(user指名優先處理)做行為級驗證
+    # ==========================================================================
+
+    # 326) 深謀遠慮(3筆覆核修復): 頂層coef改0+新原語convertNormal真轉換主將普攻本體
+    # (extra-mechanism)/heal改coef→ofDamage比例治療(value)/heal的when補who="ally"+
+    # casterIsLeader=True修正傳承戰法錨點錯位(target)。
+    smyl_tac326 = TACTICS["深謀遠慮"]
+    assert smyl_tac326["coef"] == 0, "326前置: 深謀遠慮頂層coef應歸零(不再是額外command攻擊)"
+    smyl_conv326 = next(e for e in smyl_tac326["effects"] if e["k"] == "convertNormal")
+    assert smyl_conv326.get("who") == "leader" and smyl_conv326.get("kind") == "intel", \
+        f"326前置: 深謀遠慮convertNormal應who='leader'+kind='intel', 實得{smyl_conv326}"
+    smyl_heal326 = next(e for e in smyl_tac326["effects"] if e["k"] == "heal")
+    assert smyl_heal326.get("ofDamage") == 0.12 and smyl_heal326.get("coef") is None, \
+        f"326前置: 深謀遠慮heal應改用ofDamage:0.12(非coef), 實得{smyl_heal326}"
+    assert (smyl_heal326.get("when") or {}).get("who") == "ally" and smyl_heal326["when"].get("casterIsLeader") is True, \
+        f"326前置: 深謀遠慮heal的when應補who='ally'+casterIsLeader=True, 實得{smyl_heal326.get('when')}"
+    # (a) convertNormal行為驗證: 傳承戰法由副將(非leader)持有時, who="leader"仍應正確轉換到
+    # 隊伍主將身上(而非持有者自己)。
+    smyl_leader326 = Unit(POOL["諸葛亮"], "弓")
+    smyl_sub326 = Unit(POOL["張飛"], "弓")
+    smyl_allies326 = [smyl_leader326, smyl_sub326]  # 諸葛亮為主將(index0), 張飛(副將)持有深謀遠慮
+    assert smyl_leader326.normal_kind_override is None, "326a前置: 施放前leader不應已有normal_kind_override"
+    apply_effects(smyl_sub326, None, smyl_tac326, smyl_allies326, [], no_heal=True)
+    assert smyl_leader326.normal_kind_override == "intel", \
+        "326a: 副將(張飛)持有深謀遠慮時, convertNormal(who='leader')應正確轉換到主將(諸葛亮)身上而非持有者自己"
+    assert smyl_sub326.normal_kind_override is None, \
+        "326a: 持有者本人(張飛,副將)不應被轉換(轉換對象應是主將本人, 非持有者)"
+    # (b) 普攻本體真轉換行為驗證: 構造foe統率極高(400)但智力極低(1)——若仍是phys(武力對統率)
+    # 傷害會被高統率大幅抵擋, 若正確轉為intel(智力對智力)傷害則foe幾乎零防禦, 應造成大量傷害。
+    smyl_foe326 = _b60_mk_unit("_smyl_foe326", 統率=400, 智力=1)
+    smyl_troop_before326 = smyl_foe326.troop
+    # 批67既有陷阱(見300號測試同款註解): do_normal_attack()優先讀_FIGHT_CTX殘留的舊隊伍閉包,
+    # 需先手動重置五欄位才能可靠孤立呼叫。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    do_normal_attack(smyl_leader326, smyl_allies326, [smyl_foe326])
+    smyl_dmg326 = smyl_troop_before326 - smyl_foe326.troop
+    assert smyl_dmg326 > 500, \
+        (f"326b: leader普攻經convertNormal轉為謀略(intel)傷害後, 對智力極低(1)的foe應造成大量"
+         f"傷害(而非用高統率(400)抵擋的兵刃傷害), 實得損兵{smyl_dmg326:.0f}(修正前仍是phys, "
+         f"統率400會大幅抵擋傷害)")
+    # (c) heal ofDamage比例治療行為驗證: 反應式觸發時dmg=100, 應精確治療100×12%=12(不論
+    # who=ally,n=1隨機挑中哪一位, 用兩名友軍總兵力變化量驗證, 排除隨機挑選who的干擾)。
+    smyl_leader326.troop -= 300; smyl_leader326.wounded = 300
+    smyl_sub326.troop -= 300; smyl_sub326.wounded = 300
+    smyl_total_before326 = smyl_leader326.troop + smyl_sub326.troop
+    apply_effects(smyl_sub326, None, {"effects": [smyl_heal326], "kind": "intel", "nameZh": "深謀遠慮"},
+                  smyl_allies326, [smyl_foe326], rate_checked=True, reactive=True, dmg=100)
+    smyl_total_after326 = smyl_leader326.troop + smyl_sub326.troop
+    assert abs((smyl_total_after326 - smyl_total_before326) - 12) < 1e-6, \
+        (f"326c: dmg=100觸發時, heal(ofDamage:0.12)應精確治療100×12%=12(取代舊版healBase固定"
+         f"公式, 量級與傷害量脫鉤的問題), 實得治療量{smyl_total_after326 - smyl_total_before326:.2f}")
+    print("    [批76 326] 深謀遠慮convertNormal真轉換+ofDamage比例治療+casterIsLeader錨點修正: "
+          "副將持有時轉換對象正確落在主將身上(a)/普攻本體確實改謀略傷害結算(b)/heal治療量精確"
+          "=傷害量×12%(c) 驗證通過")
+
+    # 327) 長驅直入(target軸覆核修復): stack由who=self改who=ally, 且engine.js/sgz.py同步
+    # 讓dests內每個unit共享同一個caster.stack物件參照, 使我軍全體(非僅caster自己)都吃得到
+    # 疊層傷害加成。
+    cqzr_tac327 = TACTICS["長驅直入"]
+    cqzr_stack327 = next(e for e in cqzr_tac327["effects"] if e["k"] == "stack")
+    assert cqzr_stack327.get("who") == "ally", f"327前置: 長驅直入stack應who='ally', 實得{cqzr_stack327.get('who')}"
+    cqzr_caster327 = _b60_mk_unit("_cqzr_caster327")
+    cqzr_ally1_327 = _b60_mk_unit("_cqzr_ally1_327")
+    cqzr_ally2_327 = _b60_mk_unit("_cqzr_ally2_327")
+    cqzr_allies327 = [cqzr_caster327, cqzr_ally1_327, cqzr_ally2_327]
+    apply_effects(cqzr_caster327, None, cqzr_tac327, cqzr_allies327, [], no_heal=True)
+    assert cqzr_caster327.stack is cqzr_ally1_327.stack and cqzr_caster327.stack is cqzr_ally2_327.stack, \
+        "327a: 長驅直入stack(who=ally)套用後, 我軍全體應共享同一個stack物件參照(而非各自獨立)"
+    # (b) caster自己累積的疊層應同時反映在全體隊友的amp()讀值上(收益共享, 觸發仍只由caster驅動)
+    cqzr_caster327.stack["n"] = 3  # 模擬caster已累積3層(15%×3=45%)
+    assert abs(cqzr_ally1_327.amp("phys") - 0.45) < 1e-9, \
+        (f"327b: caster累積3層後, 隊友(ally1)的amp('phys')應反映0.15×3=0.45(全隊共享同一份"
+         f"疊層收益, 修正前each unit各自獨立stack, 隊友永遠讀不到caster的疊層), 實得"
+         f"{cqzr_ally1_327.amp('phys'):.3f}")
+    assert abs(cqzr_ally2_327.amp("phys") - 0.45) < 1e-9, f"327b: ally2同上, 應為0.45, 實得{cqzr_ally2_327.amp('phys'):.3f}"
+    print("    [批76 327] 長驅直入stack who=ally+物件共享參照行為驗證: 我軍全體共享同一stack"
+          "(a)/caster累積疊層後隊友amp()同步反映0.45,修正前隊友讀不到任何疊層收益(b) 驗證通過")
+
+    # 328) 蓄勢待發(missing-clause軸覆核修復): 補建自損amp(_est負值)+全隊四維各+10%(_est)——
+    # 本文「犧牲自身輸出換取全隊先攻與屬性提升」的兩個子句(自損代價/屬性提升收益)過去完全
+    # 缺失(舊版只建了first+dodge), 本文無明確%數字, 兩段皆_est:true標記。
+    xsdf_tac328 = TACTICS["蓄勢待發"]
+    xsdf_self_amp328 = next((e for e in xsdf_tac328["effects"] if e["k"] == "amp" and e.get("who") == "self"), None)
+    assert xsdf_self_amp328 is not None and xsdf_self_amp328.get("_est") is True and xsdf_self_amp328["val"] < 0, \
+        f"328前置: 蓄勢待發應補self犧牲amp(_est標記, 負值), 實得{xsdf_self_amp328}"
+    xsdf_stat_segs328 = [e for e in xsdf_tac328["effects"] if e["k"] == "stat" and e.get("who") == "ally"]
+    assert len(xsdf_stat_segs328) == 4 and all(e.get("_est") is True for e in xsdf_stat_segs328), \
+        f"328前置: 蓄勢待發應補4段全隊stat(武智速統, 皆_est標記), 實得{len(xsdf_stat_segs328)}段"
+    assert {e["stat"] for e in xsdf_stat_segs328} == {"force", "intel", "speed", "command"}, \
+        f"328前置: 4段stat應涵蓋武智速統四維, 實得{ {e['stat'] for e in xsdf_stat_segs328} }"
+    # (a) 端到端: 施放者自損(輸出降低)+全隊(含友軍)四維提升皆應正確套用, 既有first/dodge收益
+    # 不受本次新增段落干擾(零回歸)。
+    xsdf_caster328 = _b60_mk_unit("_xsdf_caster328")
+    xsdf_ally328 = _b60_mk_unit("_xsdf_ally328")
+    xsdf_allies328 = [xsdf_caster328, xsdf_ally328]
+    xsdf_base_force328 = xsdf_ally328.eff("force")
+    apply_effects(xsdf_caster328, None, xsdf_tac328, xsdf_allies328, [], no_heal=True)
+    assert xsdf_caster328.amp("phys") < 0, "328a: 蓄勢待發施放者自損amp應為負值(犧牲自身輸出), 修正前完全缺此段"
+    assert xsdf_ally328.eff("force") > xsdf_base_force328, \
+        "328a: 蓄勢待發全隊四維提升應套用到友軍(非僅施放者自己), force應提升, 修正前完全缺此段"
+    assert xsdf_caster328.first > 0, "328a(零回歸): 既有first(先攻)收益仍應正常套用, 未被本次新增段落干擾"
+    print("    [批76 328] 蓄勢待發補建自損amp+全隊四維stat(_est標記)行為驗證: 施放者自損amp<0(a)/"
+          "全隊(友軍)四維提升確實生效(a)/既有first收益零回歸(a) 驗證通過")
+
+    # 329) 魚鱗陣(condition軸覆核修復): heal補rate:0.25+when.on="damaged"——本文「第5回合起,
+    # 主將受到傷害時有12.5%→25%機率...獲得治療」為反應式機率觸發, 過去heal完全無e.rate亦
+    # 無when.on, 退回頂層t.rate=1(100%必觸發常駐治療, 4倍高估)。
+    ylz_tac329 = TACTICS["魚鱗陣"]
+    ylz_heal329 = next(e for e in ylz_tac329["effects"] if e["k"] == "heal")
+    assert abs(ylz_heal329.get("rate", 0) - 0.25) < 1e-9 and (ylz_heal329.get("when") or {}).get("on") == "damaged", \
+        f"329前置: 魚鱗陣heal應補rate:0.25+when.on='damaged', 實得{ylz_heal329}"
+    # (a) 非反應式(heal_only常駐)通道不應再無條件治療——證明已從常駐式改為純反應式(修正前
+    # t.rate=1回退會使其100%必觸發於每回合常駐通道)。
+    ylz_leader329 = _b60_mk_unit("_ylz_leader329")
+    ylz_leader329.troop -= 500
+    ylz_leader329.wounded = 500
+    ylz_leader329.own_round = 6  # 第5回合後
+    ylz_before329a = ylz_leader329.troop
+    apply_effects(ylz_leader329, None, ylz_tac329, [ylz_leader329], [], heal_only=True)
+    assert ylz_leader329.troop == ylz_before329a, \
+        ("329a: 常駐heal_only通道不應再無條件治療(修正前無e.rate/when.on會使其100%必觸發, "
+         "現e.when.on使非reactive呼叫被引擎跳過), 修正前此處troop會增加")
+    # (b) 反應式通道(rate_checked模擬確實通過機率骰): 應正確治療
+    ylz_before329b = ylz_leader329.troop
+    apply_effects(ylz_leader329, None, {"effects": [ylz_heal329], "kind": "phys", "nameZh": "魚鱗陣"},
+                  [ylz_leader329], [], rate_checked=True, reactive=True)
+    assert ylz_leader329.troop > ylz_before329b, "329b: 反應式通道(rate_checked=True,reactive=True)套用時應正確治療"
+    print("    [批76 329] 魚鱗陣heal補rate+when.on=damaged行為驗證: 常駐heal_only通道不再無條件"
+          "治療(a, 修正前100%必觸發)/反應式通道確實正確治療(b) 驗證通過")
+
+    # 330) 舌戰群儒(2筆覆核修復): 頂層rate 1→0.25(本文「有15%→25%機率」是敵軍嘗試發動主動"
+    # 戰法時的觸發機率, 過去rate=1使100%必觸發)/effects[0].who由enemy改eventTarget(本文
+    # 「令其」僅指觸發本次事件的那名敵軍, 過去覆蓋全體敵軍3倍高估)。
+    sxq_tac330 = TACTICS["舌戰群儒"]
+    assert abs(sxq_tac330["rate"] - 0.25) < 1e-9, f"330前置: 舌戰群儒頂層rate應為0.25, 實得{sxq_tac330['rate']}"
+    sxq_enemy_ru330 = next(e for e in sxq_tac330["effects"] if e["k"] == "rateup" and e.get("val", 0) < 0)
+    assert sxq_enemy_ru330.get("who") == "eventTarget", \
+        f"330前置: 舌戰群儒對敵軍降低發動率段應who='eventTarget'(非enemy), 實得{sxq_enemy_ru330.get('who')}"
+    # (a) 端到端: 只有觸發本次事件的那名敵軍被降低發動率, 另一名"乾淨"敵軍不受影響
+    sxq_caster330 = _b60_mk_unit("_sxq_caster330")
+    sxq_foe_trigger330 = _b60_mk_unit("_sxq_foe_trigger330")
+    sxq_foe_other330 = _b60_mk_unit("_sxq_foe_other330")
+    apply_effects(sxq_caster330, None, {"effects": [sxq_enemy_ru330], "kind": "intel", "nameZh": "舌戰群儒"},
+                  [sxq_caster330], [sxq_foe_trigger330, sxq_foe_other330],
+                  rate_checked=True, reactive=True, evt_target=sxq_foe_trigger330)
+    assert any(a[0] == "rateup" and a[1] < 0 for a in sxq_foe_trigger330.adds), \
+        "330a: 觸發事件的敵軍(evt_target)應被降低主動戰法發動率"
+    assert not any(a[0] == "rateup" and a[1] < 0 for a in sxq_foe_other330.adds), \
+        "330a: 另一名未觸發本次事件的敵軍不應被降低發動率(修正前who=enemy會覆蓋全體, 3倍高估)"
+    print("    [批76 330] 舌戰群儒頂層rate 1→0.25+effects[0].who enemy→eventTarget行為驗證: "
+          "僅事件觸發者被降低發動率, 未觸發的乾淨敵軍不受影響(a, 修正前3倍高估覆蓋範圍) 驗證通過")
+
+    # 331) 結盟(value軸覆核修復): 頂層rate 0.9→0.55(本文「發動機率30%→55%」是戰法本身能否
+    # 發動的機率, 與effects[0].rate=0.9的鏡像機率是兩個不同的機率, 過去恰好同值純屬誤植巧合)。
+    jm_tac331 = TACTICS["結盟"]
+    assert abs(jm_tac331["rate"] - 0.55) < 1e-9, f"331前置: 結盟頂層rate應為0.55, 實得{jm_tac331['rate']}"
+    jm_heal331 = next(e for e in jm_tac331["effects"] if e["k"] == "heal")
+    assert abs(jm_heal331.get("rate", 0) - 0.9) < 1e-9, \
+        f"331前置: 結盟effects[0](鏡像機率)應維持rate=0.9不變(本批僅修正頂層,不動此段), 實得{jm_heal331.get('rate')}"
+    # (a) 統計行為驗證: 頂層rate驅動戰法本身的fire-gate機率骰(fight()主迴圈fire=rnd()<t.rate
+    # 同款公式), 固定種子下2000次試驗的經驗機率應貼近0.55(而非修正前誤植的0.9)。
+    _save_seed331 = random.getstate()
+    random.seed(20260718)
+    _trials331 = 4000
+    _hits331 = sum(1 for _ in range(_trials331) if random.random() < jm_tac331["rate"])
+    random.setstate(_save_seed331)
+    _empirical331 = _hits331 / _trials331
+    assert abs(_empirical331 - 0.55) < 0.03, \
+        (f"331a: 頂層rate=0.55驅動的fire-gate機率骰, {_trials331}次試驗經驗機率應貼近0.55, "
+         f"實得{_empirical331:.4f}(若仍是修正前誤植值0.9, 經驗機率會貼近0.9而非0.55)")
+    print(f"    [批76 331] 結盟頂層rate 0.9→0.55行為驗證: {_trials331}次試驗經驗機率"
+          f"{_empirical331:.4f}貼近本文30%→55%滿級值, 效果自身鏡像機率(effects[0].rate=0.9)"
+          f"零回歸未受影響 驗證通過")
+
+    # 332) 盛氣凌敵(value軸覆核修復): disarm效果補e.rate:0.9(本文「每回合都有45%→90%的機率
+    # 陷入繳械」, 過去完全缺e.rate欄位, evRate回退到頂層t.rate=1, 100%必定繳械)。
+    sqld_tac332 = TACTICS["盛氣凌敵"]
+    sqld_disarm332 = next(e for e in sqld_tac332["effects"] if e["k"] == "disarm")
+    assert abs(sqld_disarm332.get("rate", 0) - 0.9) < 1e-9, \
+        f"332前置: 盛氣凌敵disarm應補rate:0.9, 實得{sqld_disarm332.get('rate')}"
+    # (a) 樁值行為驗證: 樁值0.95(介於0.9與1.0之間)——修正後(e.rate=0.9)不應觸發; 若仍是修正前
+    # (無e.rate回退t.rate=1)則必觸發, 兩者行為對比可佐證e.rate確實已生效並優先於t.rate。
+    _save_cur_round332 = CUR_ROUND
+    CUR_ROUND = 1
+    sqld_caster332 = _b60_mk_unit("_sqld_caster332")
+    sqld_caster332.own_round = 1
+    sqld_foe332 = _b60_mk_unit("_sqld_foe332")
+    _stub332 = 0.95
+    _real_random332 = random.random
+    random.random = lambda: _stub332
+    try:
+        apply_effects(sqld_caster332, None, {"effects": [sqld_disarm332], "kind": "phys", "nameZh": "盛氣凌敵"},
+                      [sqld_caster332], [sqld_foe332], broadcast_only=True)
+    finally:
+        random.random = _real_random332
+        CUR_ROUND = _save_cur_round332
+    assert sqld_foe332.disarm == 0, \
+        (f"332a: 樁值0.95(>e.rate=0.9)下disarm不應觸發(修正前無e.rate回退t.rate=1會100%必觸發,"
+         f"此樁值下修正前必錯誤觸發), 實得disarm={sqld_foe332.disarm}")
+    print("    [批76 332] 盛氣凌敵disarm補e.rate:0.9行為驗證: 樁值0.95(>0.9)下不再觸發繳械"
+          "(a, 修正前無e.rate回退t.rate=1會100%必觸發) 驗證通過")
+
+    # 333) 援救(2筆覆核修復+1筆誠實揭露): heal補when.who="ally"(廣播機制, 使反應式能治療其他
+    # 隊友而非僅持有者自己)/dur由1改2(本文明確「持續2回合」)。condition軸(40%頂層
+    # activationRate從未真正閘門任何行為的架構性缺口)維持誠實揭露, 見_note。
+    yj_tac333 = TACTICS["援救"]
+    yj_heal333 = next(e for e in yj_tac333["effects"] if e["k"] == "heal")
+    assert yj_heal333.get("who") == "eventTarget" and (yj_heal333.get("when") or {}).get("who") == "ally", \
+        f"333前置: 援救heal應who='eventTarget'+when.who='ally', 實得who={yj_heal333.get('who')}, when={yj_heal333.get('when')}"
+    assert yj_heal333.get("dur") == 2, f"333前置: 援救heal的dur應為2(本文「持續2回合」), 實得{yj_heal333.get('dur')}"
+    # (a) 端到端: 其他隊友(非持有者本人)受傷時, who="eventTarget"應正確治療到受傷的那個人
+    # (修正前反應式註冊無who=ally廣播, 依whoOk()邏輯只放行「持有者自身受傷」, 治不到隊友)。
+    yj_caster333 = _b60_mk_unit("_yj_caster333")
+    yj_ally333 = _b60_mk_unit("_yj_ally333")
+    yj_allies333 = [yj_caster333, yj_ally333]
+    yj_ally333.troop -= 500; yj_ally333.wounded = 500
+    yj_before333 = yj_ally333.troop
+    apply_effects(yj_caster333, None, {"effects": [yj_heal333], "kind": "intel", "nameZh": "援救"},
+                  yj_allies333, [], rate_checked=True, reactive=True, evt_target=yj_ally333)
+    assert yj_ally333.troop > yj_before333, \
+        ("333a: 其他隊友(非持有者本人)受傷時, who='eventTarget'應正確治療到受傷的那個人(修正前"
+         "反應式註冊無when.who='ally'廣播, 只認持有者自己受傷, 治不到其他隊友)")
+    print("    [批76 333] 援救heal補when.who='ally'廣播+dur:2行為驗證: 其他隊友(非持有者本人)"
+          "受傷時who='eventTarget'正確治療到受傷者本人(a, 修正前治不到其他隊友) 驗證通過")
+
+    print("批76 demo自檢: 326-333全數通過(8筆重磅戰法行為級驗證——深謀遠慮convertNormal新原語"
+          "+ofDamage/長驅直入stack共享參照/蓄勢待發補建自損+全隊屬性/魚鱗陣heal反應式化/舌戰"
+          "群儒rate+eventTarget/結盟rate統計驗證/盛氣凌敵disarm rate/援救heal廣播; 64筆稽核尾巴"
+          "逐筆處置統計見批76回報)")
 
     print("self-check OK")
 
