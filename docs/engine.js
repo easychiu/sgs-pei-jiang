@@ -3890,6 +3890,15 @@
           for (const a of pool) if (!hurt0 || a.troop < hurt0.troop) hurt0 = a;
           hurts = hurt0 ? [hurt0] : [];
         }
+        // 批75: heal選標結果記錄進opt.mainHitTgts(對稱既有enemy-coef段/who=="enemy"非CTRL
+        // 效果段已有的「命中目標記錄供後續e.sameTargets效果段沿用」慣例, 見上方who==="enemy"
+        // 分支「若尚未有opt.mainHitTgts才更新」同款寫法) —— 過去只有傷害段(coef/非CTRL enemy
+        // 效果)會寫入這份共用記錄, heal完全不寫入, 導致「治療我軍單體並提升『其』統率」這類
+        // 「heal與後續效果段須綁定同一人」的複合語意(勠力同心)因heal與stat各自獨立
+        // pickTargets(allyPool,1)做獨立隨機抽樣而選到不同人。只在尚未被更早的效果段設定過時
+        // 才寫入(避免覆蓋掉更早、更明確的記錄), 對既有全部heal資料零回歸(該欄位純新增讀取,
+        // 沒有任何既有消費端會因此改變行為, 除非效果段自己明確帶上e.sameTargets選擇讀取)。
+        if (opt.mainHitTgts == null) opt.mainHitTgts = hurts;
         const ofDamageScaleMult = e.ofDamage != null ? (e.scale ? lockedScaleOf(caster, e) : 1) : 1;
         // 批52: scaleIfSub / scaleIfLeader —— 僅副將/主將套用 scale
         let scaleOk = true;
@@ -4029,6 +4038,17 @@
         if (e.who === "leader") recipients = (allies[0] && allies[0].alive) ? [allies[0]] : [];
         else if (e.who === "subs") recipients = allies.slice(1).filter(a => a.alive);
         else recipients = allies;
+        // 批75: e.n(選填) —— 從上方who分流後的recipients池隨機篩選至多e.n人, 對稱全庫既有
+        // pickTargets()隨機子集慣例(廬江上甲「並為友軍單體分擔40%傷害」=從隊友池隨機挑1人,
+        // 而非無條件套用到整個who分流後的全體——舊版who:"ally"(=省略e.n之既有行為)使護衛
+        // 範圍放大成「除guard外全體」, 3人隊時等於2人, 較本文「單體」多近2倍)。省略e.n時維持
+        // 原行為(全體套用, 向後相容既有全部redirect資料)。篩選發生在guard/captured排除
+        // 「之前」的原始recipients上、篩選時額外過濾掉guard/captured再交給pickTargets, 避免
+        // guard本身佔用隨機名額導致實際命中人數少於e.n。
+        if (e.n != null) {
+          const pool = recipients.filter(a => a.alive && a !== guard && !a.captured);
+          recipients = pickTargets(pool, e.n);
+        }
         for (const a of recipients) if (a.alive && a !== guard && !a.captured) { a.guardian = guard; a.guardShare = e.share ?? 0.3; a.guardDur = e.dur ?? 99; a.guardNormalOnly = !!e.normalOnly; }  // 讀 e.dur(預設99=近似全程, 向後相容) + e.normalOnly(只代承普攻); 到期由 tick 清除
         if (TRACE) lg(`　▸ ${guard.nm} 代承友軍傷害(分擔${Math.round((e.share ?? 0.3) * 100)}%${e.dur && e.dur < 90 ? `, ${e.dur}回合` : ""})`);
         continue;
@@ -6225,7 +6245,15 @@
               // 批52g: effectsPerHit —— 每次 hitsRepeat 後立即套 effects(五雷震懾)
               const isActiveDmg = t0.type === "active" ? true : undefined;  // 批31 A: 供e.activeOnly amp判定「本段傷害是否為主動戰法所致」; command/passive走同一段程式碼但非主動戰法, 傳undefined(安全側不套用activeOnly加成, 見addbonus()註解)
               // 英雄命世: 主coef kindByStat(maxForceIntel) + forcePierce 透傳 hit→damage
-              const hitKind = t.kindByStat === "maxForceIntel" ? (u.eff("force") >= u.eff("intel") ? "phys" : "intel") : t.kind;
+              // 批75: kindByStat新增"random5050"值——齊射「造成兵刃或謀略傷害」選擇規則本文
+              // 未明言依據(非武/智較高, 純隨機), 對稱co_wushuang.json受禪稱帝(shanrang族)
+              // 「每次獨立50/50」既有詮釋先例, 於本次activation對整組cnt個目標統一擲一次骰
+              // (非逐目標各自獨立擲骰——本戰法單次activation本就只有1~2個目標, 每次activation
+              // 視為一次「攻擊」的類型決定, 比逐目標各自骰更貼合「造成一次攻擊」的措辭; 僅在
+              // 主coef此一分派點消費, extraHits/counter/activeFiredFor等其餘既有kindByStat
+              // 消費點沿用原有maxForceIntel-only判斷, 未擴充, 全庫目前唯一使用者為齊射)。
+              const hitKind = t.kindByStat === "maxForceIntel" ? (u.eff("force") >= u.eff("intel") ? "phys" : "intel")
+                : t.kindByStat === "random5050" ? (rnd() < 0.5 ? "phys" : "intel") : t.kind;
               const fp = !!t.forcePierce;
               const effPerHit = !!t.effectsPerHit;
               if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); _mainHitTgt = v; } }

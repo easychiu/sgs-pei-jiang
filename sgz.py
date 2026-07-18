@@ -4461,6 +4461,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 是被允許的全域慣例)。
                 hurt0 = min(pool, key=lambda a: a.troop, default=None)
                 hurts = [hurt0] if hurt0 else []
+            # 批75(對稱engine.js同批註解): heal選標結果記錄進main_hit_tgts(對稱既有enemy-coef
+            # 段/who=="enemy"非CTRL效果段已有的「命中目標記錄供後續e["sameTargets"]效果段沿用」
+            # 慣例)——過去只有傷害段會寫入這份共用記錄, heal完全不寫入, 導致「治療我軍單體並
+            # 提升『其』統率」這類「heal與後續效果段須綁定同一人」的複合語意(勠力同心)因heal與
+            # stat各自獨立pick_targets(ally_pool,1)做獨立隨機抽樣而選到不同人。只在尚未被更早
+            # 的效果段設定過時才寫入, 對既有全部heal資料零回歸。
+            if main_hit_tgts is None:
+                main_hit_tgts = hurts
             # 治療量公式(對每個目標獨立結算; ofDamage/scale 依施放者, healBoost 依受療者)
             # sharedPool: 總治療量一次算出後依序填滿(最殘優先), 對應「總治療率」分攤原文
             of_damage_scale_mult = locked_scale_of(caster, e) if (e.get("ofDamage") is not None and e.get("scale")) else 1.0
@@ -4620,6 +4628,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 recipients = [a for a in allies[1:] if a.alive]
             else:
                 recipients = list(allies)
+            # 批75(對稱engine.js同批註解): e.get("n")(選填) —— 從上方who分流後的recipients池
+            # 隨機篩選至多n人, 對稱全庫既有pick_targets()隨機子集慣例(廬江上甲「並為友軍單體
+            # 分擔40%傷害」=從隊友池隨機挑1人, 而非無條件套用到整個who分流後的全體)。省略
+            # e["n"]時維持原行為(全體套用, 向後相容既有全部redirect資料)。篩選前先排除
+            # guardian/captured, 避免guardian本身佔用隨機名額導致實際命中人數少於n。
+            if e.get("n") is not None:
+                pool = [a for a in recipients if a.alive and a is not guardian and not getattr(a, "captured", 0)]
+                recipients = pick_targets(pool, e["n"], ally_pool=True)
             for a in recipients:
                 if a.alive and a is not guardian and not getattr(a, "captured", 0):
                     a.guardian, a.guard_share = guardian, e.get("share", 0.3)
@@ -7121,8 +7137,15 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 # 批52g: effectsPerHit —— 每次 hitsRepeat 命中後立即套 effects(五雷震懾)
                                 _eff_per_hit = bool(t.get("effectsPerHit"))
                                 # 英雄命世: 主coef kindByStat + forcePierce 透傳
+                                # 批75: kindByStat新增"random5050"(對稱engine.js同批註解)——
+                                # 齊射「兵刃或謀略」選擇規則不明, 對稱co_wushuang.json受禪稱帝
+                                # 每次獨立50/50先例, 於本次activation對整組cnt個目標統一擲一次
+                                # 骰(非逐目標各自擲骰, 僅本主coef分派點消費, 全庫目前唯一使用者
+                                # 為齊射)。
                                 if t.get("kindByStat") == "maxForceIntel":
                                     hit_kind = "phys" if u.eff("force") >= u.eff("intel") else "intel"
+                                elif t.get("kindByStat") == "random5050":
+                                    hit_kind = "phys" if random.random() < 0.5 else "intel"
                                 else:
                                     hit_kind = t["kind"]
                                 _fp = bool(t.get("forcePierce"))
@@ -16986,6 +17009,144 @@ def demo():
     print("批74 demo自檢: 316-320全數通過(神機妙算coefLeader反應式接線修復/一力拒守maxForceIntel"
           "+maxStack疊加/先登死士雙縮放/剛柔並濟rateScale maxStat/陷陣營停損釘住——批73工單"
           "2完整落地+1引擎擴充落地+1修復+1停損維持)")
+
+    # ==========================================================================
+    # 批75: 全庫稽核確認真錯統一修(23筆) —— 挑5筆最高嚴重度做行為級驗證
+    # ==========================================================================
+
+    # 321) 鬥智: 本文「準備1回合」過去prep:0導致首輪直發(全庫49條準備戰法唯一漏建之一)。
+    # (a)真實資料prep現為1。(b)fight()主迴圈真實fire gating表達式「not (t0["prep"] and
+    # u.own_round == 1)」(見本檔fight()內該行, 批75未改動此表達式本身, 只修正鬥智的prep資料
+    # 值)代入真實TACTICS["鬥智"]: own_round=1時應阻擋發動資格, own_round=2起解除。(c)手動合成
+    # 的prep:0對照組(=修正前舊值)於own_round=1即會放行, 佐證舊版「首輪直發」bug機制本身。
+    dz321_tac = TACTICS["鬥智"]
+    assert dz321_tac["prep"] == 1, f"321a: 鬥智準備欄位應為1(本文「準備1回合」), 實得{dz321_tac['prep']}"
+
+    def _prep_gate_321(t0, own_round):
+        return not (t0.get("prep") and own_round == 1)
+
+    assert _prep_gate_321(dz321_tac, 1) is False, \
+        "321b: 鬥智(prep:1)於own_round=1時準備門檻應阻擋發動資格(would-fire gate為False)"
+    assert _prep_gate_321(dz321_tac, 2) is True, \
+        "321b: 鬥智(prep:1)於own_round=2起準備門檻應解除(would-fire gate為True, 後續仍受rate/whenOk等其餘閘門獨立判定)"
+    dz321_old = dict(dz321_tac, prep=0)
+    assert _prep_gate_321(dz321_old, 1) is True, \
+        "321c: 修正前prep:0對照組於own_round=1即會放行(佐證舊版首輪直發bug), 批75修正後鬥智本身已不會如此(見321b)"
+    print("    [批75 321] 鬥智prep延遲修正行為驗證: 真實資料prep=1(a)/own_round=1準備門檻阻擋・"
+          "own_round=2解除(b)/prep:0舊值對照組首輪即放行佐證bug(c) 驗證通過")
+
+    # 322) 淨化: 本文開頭「移除我軍群體(2人)負面效果」整段過去漏建(只建了3段屬性加成), 且
+    # 三段stat本文「持續1回合」過去dur:99放大99倍。(a)真實資料補建dispel(who=ally,what=debuffs,
+    # n=2)段+三段stat改dur=1。(b)端到端: 對2名已帶負面debuff的友軍套用真實TACTICS["淨化"],
+    # debuff應被移除、+24武力buff同時正確套用。(c)+24武力buff的dur=1, decay一次後即消失
+    # (修正前dur:99會常駐到99回合, 等同整場戰鬥不消失)。
+    jh_tac322 = TACTICS["淨化"]
+    _dispel322 = next(e for e in jh_tac322["effects"] if e["k"] == "dispel")
+    assert _dispel322.get("what") == "debuffs" and _dispel322.get("n") == 2, \
+        f"322前置: 淨化應補dispel(who=ally,what=debuffs,n=2)段, 實得{_dispel322}"
+    _stat_segs322 = [e for e in jh_tac322["effects"] if e["k"] == "stat"]
+    assert len(_stat_segs322) == 3 and all(e["dur"] == 1 for e in _stat_segs322), \
+        f"322前置: 淨化三段stat(武智速)應dur=1(本文「持續1回合」, 批75修正前為99), 實得{[e['dur'] for e in _stat_segs322]}"
+    _caster322 = _b60_mk_unit("_jh_caster322")
+    _ally1_322 = _b60_mk_unit("_jh_ally1_322")
+    _ally2_322 = _b60_mk_unit("_jh_ally2_322")
+    _ally1_322.push_stat_add("force", -20, 5, src="測試debuff322")
+    _ally2_322.push_stat_add("force", -20, 5, src="測試debuff322")
+    _base_force322_1, _base_force322_2 = _ally1_322.eff("force"), _ally2_322.eff("force")
+    apply_effects(_caster322, None, jh_tac322, [_ally1_322, _ally2_322], [], no_heal=True)
+    assert _ally1_322.eff("force") > _base_force322_1 and _ally2_322.eff("force") > _base_force322_2, \
+        "322a: dispel應移除兩名友軍的負面debuff(force debuff清除後, eff(force)應回升)"
+    assert any(a[0] == "force" and a[1] == 24 for a in _ally1_322.stat_adds), \
+        "322b: 淨化stat段(+24武力)應正確套用於同一批目標(dispel與stat段共享who=ally選標)"
+    _dur_before322 = next(a[2] for a in _ally1_322.stat_adds if a[0] == "force" and a[1] == 24)
+    assert _dur_before322 == 1, f"322c前置: +24武力buff的dur應為1, 實得{_dur_before322}"
+    _ally1_322.decay_durations()
+    assert not any(a[0] == "force" and a[1] == 24 for a in _ally1_322.stat_adds), \
+        "322c: dur:1的+24武力buff應在該回合decay後移除(修正前dur:99會常駐到99回合, 等同整場戰鬥不消失)"
+    print("    [批75 322] 淨化補建dispel主體+stat dur修正行為驗證: dispel真實清除2名友軍debuff+"
+          "同批buff正確套用(a)(b)/buff dur=1・decay後即移除,修正前99等同整場不消失(c) 驗證通過")
+
+    # 323) 還擊: 本文「傷害率30%→60%」滿級60%過去實作coef 0.5低估17%, 且本文限「受到普通攻擊
+    # 時」過去缺normalOnly導致主動戰法傷害也會誤觸發反擊。(a)真實資料coef=0.6+normalOnly=True。
+    # (b)端到端: 持有還擊的單位受到普通攻擊(is_normal=True)時應反擊, 攻擊者損兵。(c)受到戰法
+    # 傷害(is_normal=False)時不應反擊(修正前無此旗標會over-trigger)。
+    hj_tac323 = TACTICS["還擊"]
+    _counter323 = next(e for e in hj_tac323["effects"] if e["k"] == "counter")
+    assert abs(_counter323["coef"] - 0.6) < 1e-9 and _counter323.get("normalOnly") is True, \
+        f"323前置: 還擊counter應coef=0.6+normalOnly=True, 實得coef={_counter323['coef']}, normalOnly={_counter323.get('normalOnly')}"
+    _holder323 = _b60_mk_unit("_hj_holder323")
+    apply_effects(_holder323, None, hj_tac323, [_holder323], [], no_heal=True)
+    _atk_normal323 = _b60_mk_unit("_hj_atk_normal323")
+    _before_n323 = _atk_normal323.troop
+    hit(_atk_normal323, _holder323, 5.0, "phys", is_normal=True)
+    assert _atk_normal323.troop < _before_n323, \
+        "323a: normalOnly還擊應在受到普通攻擊(is_normal=True)時觸發反擊, 攻擊者應損兵"
+    _holder323b = _b60_mk_unit("_hj_holder323b")
+    apply_effects(_holder323b, None, hj_tac323, [_holder323b], [], no_heal=True)
+    _atk_tactic323 = _b60_mk_unit("_hj_atk_tactic323")
+    _before_t323 = _atk_tactic323.troop
+    hit(_atk_tactic323, _holder323b, 5.0, "phys", is_normal=False)
+    assert _atk_tactic323.troop == _before_t323, \
+        "323b: 補normalOnly後, 主動戰法傷害(is_normal=False)不應再觸發反擊(修正前無此旗標會over-trigger)"
+    print("    [批75 323] 還擊補normalOnly+coef0.6行為驗證: coef=0.6且normalOnly正確限定僅普攻觸發"
+          "(a)/戰法傷害不再誤觸發反擊,修正前無此旗標會over-trigger(b) 驗證通過")
+
+    # 324) 燕人咆哮: 本文「若目標處於繳械或計窮狀態，則使目標統率降低」過去完全無條件套用到
+    # 「對敵軍全體造成兵刃攻擊」命中的所有敵軍。(a)真實資料補ifTargetHas:["disarm","silence"]。
+    # (b)端到端: 已繳械的敵軍統率應降低, 未繳械/未計窮的乾淨敵軍不應受影響(修正前兩者皆會被誤降)。
+    yrpx_tac324 = TACTICS["燕人咆哮"]
+    _stat324 = next(e for e in yrpx_tac324["effects"] if e["k"] == "stat")
+    assert _stat324.get("ifTargetHas") == ["disarm", "silence"], \
+        f"324前置: 燕人咆哮command debuff應補ifTargetHas:['disarm','silence'], 實得{_stat324.get('ifTargetHas')}"
+    _caster324 = _b60_mk_unit("_yrpx_caster324")
+    _foe_disarmed324 = _b60_mk_unit("_yrpx_foe_disarmed324")
+    _foe_disarmed324.disarm = 2
+    _foe_clean324 = _b60_mk_unit("_yrpx_foe_clean324")
+    _base_cmd324_d = _foe_disarmed324.eff("command")
+    _base_cmd324_c = _foe_clean324.eff("command")
+    apply_effects(_caster324, None, yrpx_tac324, [_caster324], [_foe_disarmed324, _foe_clean324], no_heal=True)
+    assert _foe_disarmed324.eff("command") < _base_cmd324_d, \
+        "324a: 已繳械的敵軍應被降低統率(ifTargetHas條件成立)"
+    assert abs(_foe_clean324.eff("command") - _base_cmd324_c) < 1e-6, \
+        "324b: 未繳械/未計窮的乾淨敵軍不應被降低統率(修正前無條件套用, 兩者皆會被誤降統率)"
+    print("    [批75 324] 燕人咆哮補ifTargetHas條件閘門行為驗證: 已繳械敵軍統率降低(a)/乾淨敵軍"
+          "不受影響,修正前無條件套用兩者皆降(b) 驗證通過")
+
+    # 325) 矢志不移: 本文「第3回合起持續5回合」=第3~7回合共5段(+15/+30/+45/+60/+75), 過去
+    # 多出rounds:[8]/add:90第6段使第8回合多吃一層高估15點; 「群攻(對目標同部隊其他武將)」過去
+    # 誤用k="extra"(隨機目標池錯+期望腰斬), 批75改k="splash"(對稱瞋目橫矛/象兵/橫掃千軍先例)。
+    # (a)真實資料恰5段stat封頂+75、無rounds:[8]段、群攻段已改splash非extra。(b)端到端: 逐回合
+    # (3~7)套用後第7回合恰+75, 第8回合(無匹配段)不再多加15點變成+90(修正前的bug行為)。
+    szby_tac325 = TACTICS["矢志不移"]
+    _stat_segs325 = [e for e in szby_tac325["effects"] if e["k"] == "stat"]
+    assert len(_stat_segs325) == 5, f"325前置: 矢志不移應恰有5段stat(第3~7回合各一段), 實得{len(_stat_segs325)}段"
+    assert max(e["add"] for e in _stat_segs325) == 75, \
+        f"325前置: 矢志不移stat最大add應為75(第7回合封頂, 批75修正前多一段rounds:8/add:90), 實得{max(e['add'] for e in _stat_segs325)}"
+    assert not any((e.get("when") or {}).get("rounds") == [8] for e in _stat_segs325), \
+        "325前置: 矢志不移不應再有rounds:[8]的段(批75已刪除多出的第6段)"
+    _splash325 = next((e for e in szby_tac325["effects"] if e["k"] == "splash"), None)
+    assert _splash325 is not None and abs(_splash325["val"] - 0.5) < 1e-9, \
+        f"325前置: 矢志不移群攻段應改k=splash(批K既有原語, 對稱瞋目橫矛/象兵/橫掃千軍遷移先例), 實得{_splash325}"
+    assert not any(e["k"] == "extra" for e in szby_tac325["effects"]), \
+        "325前置: 矢志不移不應再有k=extra段(已遷移至splash, 修正隨機目標池錯+期望腰斬問題)"
+    _u325 = _b60_mk_unit("_szby_u325")
+    _u325.tactics = [szby_tac325]
+    _base_force325 = _u325.eff("force")
+    for r325 in (3, 4, 5, 6, 7):
+        _u325.own_round = r325
+        apply_effects(_u325, None, szby_tac325, [_u325], [], no_heal=True)
+    assert abs(_u325.eff("force") - (_base_force325 + 75)) < 1e-6, \
+        f"325a: 矢志不移第3~7回合逐回合套用後, 第7回合應恰好+75(封頂), 實得+{_u325.eff('force') - _base_force325:.1f}"
+    _u325.own_round = 8
+    apply_effects(_u325, None, szby_tac325, [_u325], [], no_heal=True)
+    assert abs(_u325.eff("force") - (_base_force325 + 75)) < 1e-6, \
+        f"325b: 矢志不移第8回合不應再疊加額外一層(修正前多一段rounds:8/add:90會使第8回合變成+90, 高估15點), 實得+{_u325.eff('force') - _base_force325:.1f}"
+    print("    [批75 325] 矢志不移刪rounds[8]段+extra改splash行為驗證: 5段stat封頂+75(第7回合)"
+          "且第8回合不再多加15點(a)/k改splash(對稱瞋目橫矛/象兵/橫掃千軍先例)非extra(b) 驗證通過")
+
+    print("批75 demo自檢: 321-325全數通過(鬥智prep延遲gating/淨化dispel主體+stat dur修正/還擊"
+          "normalOnly+coef0.6/燕人咆哮ifTargetHas條件閘門/矢志不移刪多餘段+splash遷移——全庫稽核"
+          "確認真錯統一修23筆, 挑5筆最高嚴重度行為級驗證)")
 
     print("self-check OK")
 

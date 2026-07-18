@@ -3072,6 +3072,30 @@ ENGINE_CAPABILITY_ALIASES = {
                 "這類措辭(神機妙算批73 dead-path發現的根因描述)是本接線落地前的舊揭露, 落地後"
                 "應改寫; 神機妙算coef:1.0+coefLeader:1.28已用此接線正確表達「主將時基礎傷害率"
                 "提升至128%」。",
+    # 批75新原語登記(R20維護規約: 新原語落地必須登記別名) ---------------------------------
+    # 全庫稽核確認真錯統一修23筆批: 3處小引擎擴充, 逐一登記防未來stale措辭復發。
+    "兵刃或謀略傷害的選擇規則": "t.kindByStat:\"random5050\"(批75新增, fireTacticExec()/"
+                "主coef分派段既有kindByStat讀取的新enum值, 對稱既有kindByStat:\"maxForceIntel\"; "
+                "engine.js/sgz.py同段主coef段消費——rnd()<0.5?phys:intel, 每次activation對整組"
+                "cnt個目標統一擲一次骰非逐目標各自骰; 對稱co_wushuang.json受禪稱帝「每次獨立"
+                "50/50」既有詮釋先例。「kindByStat僅支援maxForceIntel, 兵刃或謀略二擇一的隨機"
+                "選擇規則無對應原語」這類措辭是本分支落地前的舊近似說明, 落地後應改寫; 齊射"
+                "為全庫頂層t.kindByStat首例(過去該欄位只在extraHits/counter段使用maxForceIntel)。",
+    "為友軍單體分擔傷害": "redirect效果段e.n/e[\"n\"](批75新增, 從who分流後的recipients池"
+                "(先排除guardian/captured)隨機篩選至多n人, 對稱全庫既有pickTargets()/"
+                "pick_targets()隨機子集慣例)——過去k===\"redirect\"為特例early-continue分支,"
+                "繞過通用dests/e.n/nMax管線, e.n從不被redirect讀取; 廬江上甲「並為友軍單體"
+                "分擔20%→40%傷害」首次落地使用, 取代舊who:\"ally\"(=全體友軍, 3人隊時2倍"
+                "過寬)近似。「redirect無法表達單體/固定人數分擔, 只能全體或依leader/subs"
+                "角色分流」這類措辭是本分支落地前的舊近似說明, 落地後應改寫。",
+    "治療與其他效果段綁定同一人": "heal效果段結果寫入opt.mainHitTgts/main_hit_tgts(批75新增,"
+                "對稱既有enemy-coef段/who==\"enemy\"非CTRL效果段已有的「命中目標記錄供後續"
+                "e.sameTargets/e[\"sameTargets\"]效果段沿用」機制, 只在尚未被更早效果段設定過"
+                "時才寫入)——過去heal完全不寫入這份共用記錄, 導致heal選標與後續帶e.sameTargets"
+                "的效果段(如stat)各自獨立pickTargets, 選到不同人; 勠力同心「治療我軍單體並"
+                "提升『其』統率」首次使用heal→sameTargets銜接。「heal與後續效果段須綁定同一人"
+                "的複合語意無法表達, 只能各自獨立隨機」這類措辭是本分支落地前的舊近似說明,"
+                "落地後應改寫。",
 }
 
 # =============================================================================
@@ -4214,6 +4238,12 @@ _ACPA_SHARED = {
     # u.rateDecayCount, 見engine.js/sgz.py同名段落), active/command/passive三形狀共用同一段
     # baseRate計算(不分type), 故比照既有rateScale同層級登記進_ACPA_SHARED。
     "rateDecayStep",
+    # 批75: kindByStat(頂層) —— fireTacticExec()/主coef分派段既有讀取(engine.js「英雄命世:
+    # 主coef kindByStat + forcePierce 透傳」/ sgz.py同名註解, active/command/passive三形狀
+    # 共用同一段coef_eff/hit_kind計算), 過去全庫無戰法在頂層使用此欄位(僅extraHits/counter
+    # 段有掛, 已各自登記於PER_KIND_FIELDS), 屬「引擎早已讀取但資料從未使用」的既有安全欄位,
+    # 齊射(批75新增kindByStat:"random5050")為全庫頂層首例, 補上登記避免被R32誤判孤兒。
+    "kindByStat",
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
