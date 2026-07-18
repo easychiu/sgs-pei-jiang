@@ -354,6 +354,13 @@ def scale_of(caster, scale, scale_div=None):
         return 1.0
     if scale == "maxStat":
         return SCALE_G(max(caster.eff(s) for s in ("force", "intel", "command", "speed")), scale_div)
+    # 批74: scale=="maxForceIntel" —— 「受武力和智力較高一項影響」(一力拒守本文批H0更新版:
+    # 「自身為副將時, 統率提升和兵力恢復受武力和智力較高一項影響」), 對稱既有maxStat分支
+    # (四維取最高)但只比較武/智兩維, 命名對稱既有kindByStat=="maxForceIntel"慣例(英雄命世
+    # 「武智較高一項決定傷害類型」, 同一個「武智擇高」判斷的縮放消費形態)。零回歸: 既有
+    # 資料無此字串值。對稱engine.js scaleOf同名新增分支。
+    if scale == "maxForceIntel":
+        return SCALE_G(max(caster.eff("force"), caster.eff("intel")), scale_div)
     return SCALE_G(caster.charm, scale_div) if scale == "charm" else SCALE_G(caster.eff(scale), scale_div)
 
 
@@ -513,13 +520,22 @@ RATE_SCALE_DEFAULT_DIV = 1 / RATE_SCALE_C  # ≈384.6154 —— rateup/chargeup 
 # 且base=0。新增此選填第4參數(預設100, 對所有既有呼叫端=不傳第4引數時100%零回歸)僅為了讓
 # 雁行陣這類「基準點非100」的既有官方公式可被精確表達, 對稱engine.js同名新增第4參數。
 
-
+# 批74: scale=="maxStat" —— 對稱 scale_of() 既有的maxStat特判分支(批I, 動態取施放者當下
+# 四維force/intel/command/speed中最高一項代入曲線), 但這裡是「機率縮放」曲線族(rate_scale_of
+# 自己的1+(v-base)/div, 非scale_of的SCALE_G), 過去只有scale_of()支援maxStat, rate_scale_of()
+# 完全不認得這個字串(會落入caster.eff("maxStat")的KeyError/None)。剛柔並濟「受最高屬性影響」
+# 機率段(mitig/amp/immune三段, 見批73帳本複核_todo)首次需要「機率本身受自身最高屬性縮放」,
+# 取代舊版「無處可掛maxStat, 保守取滿級值不縮放」的近似。零回歸: 既有呼叫端一律傳固定屬性
+# 字串或charm, 不受此新增分支影響。對稱engine.js rateScaleOf同名新增分支。
 def rate_scale_of(caster, scale, scale_div=None, scale_base=None):
     if not scale:
         return 1.0
     div = scale_div or RATE_SCALE_DEFAULT_DIV
     base = 100 if scale_base is None else scale_base
-    v = caster.charm if scale == "charm" else caster.eff(scale)
+    if scale == "maxStat":
+        v = max(caster.eff(s) for s in ("force", "intel", "command", "speed"))
+    else:
+        v = caster.charm if scale == "charm" else caster.eff(scale)
     return 1 + (v - base) / div
 
 
@@ -6662,8 +6678,21 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     else:
                         af_kind = t["kind"]
                     _af_fp = bool(t.get("forcePierce"))
+                    # 批74(神機妙算dead-path修復): t["coefLeader"] —— 反應式派發路徑的「主將時
+                    # 基礎傷害率替換值」。coefLeader(批K新增)過去僅接線於fight()主迴圈
+                    # _fire_tactic_exec()的一般派發路徑(coef_eff計算, 見其註解), 神機妙算自批38
+                    # 改type:passive+when.on:"activeFired"後走本路徑, 補coefLeader欄位也不會被
+                    # 讀取——批73帳本複核證實其「主將時128%=基礎100%+28%」設計意圖自批52起
+                    # 以extraHits[0](who:"sameTarget"+n:2恆無main_hit_tgt)死碼形式存在, 從未
+                    # 生效。本批依本文「傷害率100%...自身為主將時, 基礎傷害率提升至128%」改用
+                    # coef:1.0+coefLeader:1.28整段替換式表達(對稱_fire_tactic_exec()同名欄位
+                    # 語意), 主將判準=holder(效果持有者, 本段傷害的實際施放者)是其隊伍index0,
+                    # 與效果級ifLeader同慣例。無coefLeader欄位時_af_coef原樣=t["coef"], 對既有
+                    # 全部activeFired反應式戰法零回歸。對稱engine.js activeFiredFor同名新增。
+                    _af_al = allies_of(holder)
+                    _af_coef = t["coefLeader"] if (t.get("coefLeader") is not None and _af_al and _af_al[0] is holder) else t["coef"]
                     for v in vs:
-                        c = t["coef"] * scale_compare_of(holder, v, t["scaleCompare"]) if t.get("scaleCompare") else t["coef"]
+                        c = _af_coef * scale_compare_of(holder, v, t["scaleCompare"]) if t.get("scaleCompare") else _af_coef
                         hit(holder, v, c, af_kind, False, on_hit, dealt_damage, is_active=True, force_pierce=_af_fp)  # 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, 供同戰法/其他戰法的e.activeOnly amp判定
                     if len(vs) == 1:
                         main_hit_tgt = vs[0]
@@ -16635,8 +16664,12 @@ def demo():
     # (僅len(vs)==1才設定), 傳給fire_extra_hits()的tgt=None令who:"sameTarget"恆解析出空
     # dests, extraHits[0]無論caster是否為主將皆不會產生額外hit()。用spy_fight手法(對稱批71
     # _b71_spy_fight慣例)分別讓神機妙算持有者位於我方index0(主將)/index1(非主將), 記錄
-    # 敵軍發動主動戰法後神機妙算造成的謀略傷害hit()呼叫序列, 驗證兩情境完全一致(canary:
-    # 若未來engine.js/sgz.py修復此死碼, 此斷言應隨之更新, 屆時是進步訊號非退步)。
+    # 敵軍發動主動戰法後神機妙算造成的謀略傷害hit()呼叫序列。
+    # 批74反轉(dead-path已修復): 死碼extraHits[0]已自資料移除, 「主將時128%」改由
+    # coef:1.0+coefLeader:1.28(active_fired_for()批74新增消費)整段替換式正確表達——本斷言
+    # 由「死碼canary(兩情境無差異)」反轉為「修復後regression guard: 不得再出現extraHits
+    # 遺留量級(0.28比例)的獨立hit(), 若再現形代表死碼復活」; 主將>非主將的正向行為斷言
+    # 見批74新增的316號(隔離scaleCompare後精確比對1.28 vs 1.0)。
     def _b73_spy_sjms_fight(leader_holds, seed):
         _orig313 = TACTICS["神機妙算"]
         _t313 = _copy71.deepcopy(_orig313)
@@ -16675,24 +16708,23 @@ def demo():
     _sjms_nonleader_313 = _b73_spy_sjms_fight(False, seed=90731)
     assert _sjms_leader_313 and _sjms_nonleader_313, "313: 兩情境皆應至少觸發1次神機妙算謀略傷害"
     # 兩情境隊伍組成不同(諸葛亮位於index0 vs index1)會使其餘單位的隨機選標/擲骰順序連帶偏移,
-    # 故不比對逐次呼叫序列本身, 改驗證「不變量」: 若extraHits[0](coef:0.28,ifLeader:true)曾
-    # 獨立產生過hit()呼叫, 該次coef應≈0.28×scaleCompare倍率(=主段coef的0.28/1.28≈21.875%),
-    # 與主段本身(1.28×scaleCompare)量級差距達4.5倍以上, 極易區分。兩份紀錄若都只看得到
-    # 「主段量級」的值(不含此21.875%量級的縮小值), 即證實extraHits[0]在主將/非主將情境下
-    # 皆未曾獨立觸發。
+    # 故不比對逐次呼叫序列本身, 改驗證「不變量」: 若舊死碼extraHits[0](coef:0.28,ifLeader:true)
+    # 復活並獨立產生hit()呼叫, 該次coef應≈主段的0.28/1.28≈21.875%量級, 與主段本身量級差距
+    # 達4.5倍以上, 極易區分。兩份紀錄都不得含此縮小量級的值(批74後為regression guard:
+    # extraHits已自資料移除, 主將加成改由coefLeader承載, 不應再有任何0.28比例的殘影)。
     _sjms_extra_ratio_313 = 0.28 / 1.28
     for _label313, _vals313 in (("主將", _sjms_leader_313), ("非主將", _sjms_nonleader_313)):
         _main_vals313 = [v for v in _vals313]
         _small_hits313 = [v for v in _vals313
                            if any(abs(v - m * _sjms_extra_ratio_313) < 1e-3 for m in _main_vals313)]
         assert not _small_hits313, \
-            (f"313: {_label313}情境不應出現extraHits[0]量級(≈主段×{_sjms_extra_ratio_313:.4f})的"
-             f"獨立hit()呼叫, 但偵測到{_small_hits313}——若此斷言未來失敗, 代表extraHits[0]死碼"
-             "已被修復(進步, 應同步更新本斷言與_todo)")
-    print(f"    [批73 313] 神機妙算extraHits[0]死碼canary(假陽性dead-path)驗證: 主將持有"
-          f"({len(_sjms_leader_313)}次hit)/非主將持有({len(_sjms_nonleader_313)}次hit)皆只觀察到"
-          "主段量級的謀略傷害, 無任何extraHits[0](0.28)獨立量級的hit()——「主將時128%="
-          "基礎100%+28%」設計意圖從未真正生效, 現況恆為scaleCompare縮放後的1.28基值 通過")
+            (f"313: {_label313}情境不應出現extraHits遺留量級(≈主段×{_sjms_extra_ratio_313:.4f})的"
+             f"獨立hit()呼叫, 但偵測到{_small_hits313}——批74已移除死碼extraHits[0]並改用"
+             "coefLeader表達主將加成, 此量級再現形代表死碼復活(退步)")
+    print(f"    [批73 313→批74反轉] 神機妙算extraHits死碼regression guard: 主將持有"
+          f"({len(_sjms_leader_313)}次hit)/非主將持有({len(_sjms_nonleader_313)}次hit)皆無"
+          "extraHits遺留量級(0.28比例)的獨立hit()——死碼已移除, 主將+28%改由coefLeader"
+          "正確承載(正向斷言見316) 通過")
 
     # 314) 魅惑: 批73複核發現_todo聲稱「若自身為女性,觸發機率額外受智力影響」仍未建模且需
     # 引擎邏輯擴充/依紅線不動——為假陰性(監統震軍同型): 批52已新增rateScaleIfGender原語
@@ -16724,6 +16756,236 @@ def demo():
     print("批73 demo自檢: 312-315全數通過(帳本總複核: 奪魂挾魄stackKey/魅惑rateScaleIfGender/"
           "高櫓連營ammo共3筆假陰性更正+神機妙算extraHits死碼1筆假陽性發現——完整清單見"
           "scratchpad/todo_ledger_audit.md)")
+
+    # ============================================================================
+    # 批74: 批73工單收割 —— 神機妙算dead-path修復(coefLeader反應式接線)+一力拒守/先登死士/
+    # 剛柔並濟三筆「可建未建」落地(scale:"maxForceIntel"/rateScale:"maxStat"兩個新縮放分支)。
+    # 陷陣營維持停損(卡高順topup校準常數, 見其_todo批74複核戳記)。
+    # ============================================================================
+
+    # 直接屬性樁(scale_of/rate_scale_of僅呼叫caster.eff(stat), charm分支另讀caster.charm,
+    # 本批不涉charm) —— 供316-319的縮放公式精確驗證, 不依賴POOL真實武將的浮動素質。
+    class _B74FakeU:
+        def __init__(self, **st):
+            self._st = st
+
+        def eff(self, s):
+            return self._st[s]
+
+    # 316) 神機妙算 主將>非主將(批73 dead-path工單(a)修復的正向斷言, 313的反面):
+    # (a) 資料結構: coef:1.0(基礎值)+coefLeader:1.28(主將替換值), 死碼extraHits已移除,
+    #     scaleCompare(批I既有智力差縮放)未被本批誤動。
+    # (b) 行為(deterministic): 就地變異真實TACTICS物件(rate→1.0+暫拔scaleCompare隔離智力差
+    #     縮放噪音——自帶戰法引用的是載入時解析的原dict(見Unit.__init__ g.tactic), swap替換
+    #     TACTICS[名]只影響繼承查表, 故必須in-place mutation才能同步自帶份), 諸葛亮(自帶
+    #     神機妙算)分別位於index0(主將)/index1(非主將), spy攔截hit(): 主將情境全部coef應
+    #     恰為1.28, 非主將情境全部恰為1.0——coefLeader整段替換式在active_fired_for()反應式
+    #     路徑正確消費(批74新增接線, 對稱_fire_tactic_exec()既有coef_eff語意)。
+    _sjms_tac316 = TACTICS["神機妙算"]
+    assert abs(_sjms_tac316["coef"] - 1.0) < 1e-9 and abs(_sjms_tac316.get("coefLeader", 0) - 1.28) < 1e-9, \
+        f"316: 神機妙算應為coef:1.0+coefLeader:1.28(批74修復), 實得coef={_sjms_tac316['coef']}, coefLeader={_sjms_tac316.get('coefLeader')}"
+    assert "extraHits" not in _sjms_tac316, "316: 神機妙算死碼extraHits[0]應已於批74自資料移除"
+    assert _sjms_tac316.get("scaleCompare") == {"stat": "intel", "div": 350}, \
+        "316: 神機妙算scaleCompare(批I智力差縮放)不應被批74誤動"
+
+    def _b74_spy_sjms_fight(leader_holds, seed):
+        _orig316 = TACTICS["神機妙算"]
+        _saved_rate316 = _orig316["rate"]
+        _saved_sc316 = _orig316.get("scaleCompare")
+        _orig316["rate"] = 1.0
+        _orig316.pop("scaleCompare", None)              # 隔離智力差縮放: spy攔到的coef恰為_af_coef本身
+        _orig_trig316 = TACTICS["揮砍"]
+        _t_trig316 = _copy71.deepcopy(_orig_trig316)
+        _t_trig316["rate"], _t_trig316["cd"] = 1.0, None
+        TACTICS["揮砍"] = _t_trig316                     # 繼承查表於fight()時解析, swap即可
+        _calls316 = []
+        _real_hit316 = globals()["hit"]
+
+        def _spy316(src, dst, coef, kind, *a, **kw):
+            if kind == "intel" and src.g and src.g.name == "諸葛亮":
+                _calls316.append(round(coef, 6))
+            return _real_hit316(src, dst, coef, kind, *a, **kw)
+
+        globals()["hit"] = _spy316
+        try:
+            random.seed(seed)
+            if leader_holds:
+                fight(["諸葛亮", "夏侯惇", "夏侯淵"], ["張飛", "許褚", "關羽"], troopA="弓", troopB="盾",
+                      inhB=[["揮砍"], None, None])
+            else:
+                fight(["夏侯惇", "諸葛亮", "夏侯淵"], ["張飛", "許褚", "關羽"], troopA="弓", troopB="盾",
+                      inhB=[["揮砍"], None, None])
+        finally:
+            globals()["hit"] = _real_hit316
+            _orig316["rate"] = _saved_rate316
+            if _saved_sc316 is not None:
+                _orig316["scaleCompare"] = _saved_sc316
+            TACTICS["揮砍"] = _orig_trig316
+        return _calls316
+
+    _sjms_ldr_316 = _b74_spy_sjms_fight(True, seed=90741)
+    _sjms_non_316 = _b74_spy_sjms_fight(False, seed=90741)
+    assert _sjms_ldr_316 and _sjms_non_316, "316: 兩情境皆應至少觸發1次神機妙算謀略傷害"
+    assert all(abs(v - 1.28) < 1e-9 for v in _sjms_ldr_316), \
+        f"316: 主將持有情境全部hit coef應恰為coefLeader=1.28(隔離scaleCompare後), 實得{sorted(set(_sjms_ldr_316))}"
+    assert all(abs(v - 1.0) < 1e-9 for v in _sjms_non_316), \
+        f"316: 非主將持有情境全部hit coef應恰為基礎coef=1.0(隔離scaleCompare後), 實得{sorted(set(_sjms_non_316))}"
+    print(f"    [批74 316] 神機妙算dead-path修復正向驗證: 主將持有({len(_sjms_ldr_316)}次hit全="
+          f"1.28)>非主將持有({len(_sjms_non_316)}次hit全=1.0)——「主將時基礎傷害率提升至128%」"
+          "由coefLeader在active_fired_for()反應式路徑正確兌現(批52死碼設計意圖首次真正生效) 通過")
+
+    # 317) 一力拒守(批73可建工單#1落地): 本文「提高10.5→21統率, 可疊加, 持續3回合; 自身為
+    # 副將時, 統率提升和兵力恢復受武力和智力較高一項影響」——
+    # (a) 資料結構: heal段scale改maxForceIntel(舊force單維)+stat段補maxStack:2+scale:
+    #     "maxForceIntel"+scaleIfSub:true。
+    # (b) maxForceIntel縮放語意(scale_of()批74新分支): 武智兩維取較高, 不受統/速影響
+    #     (與maxStat四維取最高判然有別)。
+    # (c) 疊加行為: 副將身份連續施放, 第1/2次各+21×sc(sc=SCALE_G(max(武,智)))獨立疊層,
+    #     第3次封頂(僅刷新dur不再加); 主將身份scaleIfSub閘門擋下縮放, 每層平加21整。
+    _ylj_tac317 = TACTICS["一力拒守"]
+    _ylj_heal317 = _ylj_tac317["effects"][0]
+    _ylj_stat317 = _ylj_tac317["effects"][1]
+    assert _ylj_heal317["k"] == "heal" and _ylj_heal317.get("scale") == "maxForceIntel" \
+        and _ylj_heal317.get("scaleIfSub") is True, \
+        f"317: 一力拒守heal段應為scale:'maxForceIntel'+scaleIfSub:true, 實得{_ylj_heal317}"
+    assert _ylj_stat317["k"] == "stat" and _ylj_stat317.get("add") == 21 \
+        and _ylj_stat317.get("maxStack") == 2 and _ylj_stat317.get("scale") == "maxForceIntel" \
+        and _ylj_stat317.get("scaleIfSub") is True, \
+        f"317: 一力拒守stat段應為add:21+maxStack:2+scale:'maxForceIntel'+scaleIfSub:true, 實得{_ylj_stat317}"
+    _mfi_hiF = _B74FakeU(force=180, intel=120, command=90, speed=300)
+    assert abs(scale_of(_mfi_hiF, "maxForceIntel") - SCALE_G(180, 350)) < 1e-9, \
+        "317: maxForceIntel應取武智較高一項(force=180), 不受speed=300影響"
+    assert abs(scale_of(_mfi_hiF, "maxStat") - SCALE_G(300, 350)) < 1e-9 \
+        and scale_of(_mfi_hiF, "maxStat") > scale_of(_mfi_hiF, "maxForceIntel"), \
+        "317: 同一單位maxStat(四維取最高=speed300)應嚴格大於maxForceIntel(武智較高=180), 兩原語判然有別"
+    _mfi_hiI = _B74FakeU(force=150, intel=200, command=90, speed=80)
+    assert abs(scale_of(_mfi_hiI, "maxForceIntel") - SCALE_G(200, 350)) < 1e-9, \
+        "317: maxForceIntel智力較高時應取智力(intel=200)"
+    _ylj_sub317 = Unit(POOL["諸葛亮"], "槍")
+    _ylj_allies317 = [Unit(POOL["張飛"], "槍"), _ylj_sub317]   # 諸葛亮為副將(index1)
+    _sc317 = SCALE_G(max(_ylj_sub317.eff("force"), _ylj_sub317.eff("intel")), 350)
+    assert _sc317 > 1.0 + 1e-6, "317前置: 諸葛亮武智較高一項應>100(縮放倍率>1)"
+    _cmd0_317 = _ylj_sub317.eff("command")
+    apply_effects(_ylj_sub317, None, _ylj_tac317, _ylj_allies317, [])
+    _cmd1_317 = _ylj_sub317.eff("command")
+    assert abs((_cmd1_317 - _cmd0_317) - 21 * _sc317) < 1e-6, \
+        f"317: 副將第1次施放應+21×{_sc317:.4f}={21*_sc317:.2f}統率, 實得+{_cmd1_317-_cmd0_317:.2f}"
+    apply_effects(_ylj_sub317, None, _ylj_tac317, _ylj_allies317, [])
+    _cmd2_317 = _ylj_sub317.eff("command")
+    assert abs((_cmd2_317 - _cmd0_317) - 2 * 21 * _sc317) < 1e-6, \
+        f"317: 副將第2次施放應疊加至2×21×{_sc317:.4f}={2*21*_sc317:.2f}, 實得+{_cmd2_317-_cmd0_317:.2f}"
+    apply_effects(_ylj_sub317, None, _ylj_tac317, _ylj_allies317, [])
+    _cmd3_317 = _ylj_sub317.eff("command")
+    assert abs(_cmd3_317 - _cmd2_317) < 1e-6, \
+        "317: 第3次施放應被maxStack:2封頂(僅刷新dur), 統率不再增加"
+    _ylj_ldr317 = Unit(POOL["諸葛亮"], "槍")
+    _ylj_allies317b = [_ylj_ldr317, Unit(POOL["張飛"], "槍")]  # 諸葛亮為主將(index0)
+    _cmd0_317b = _ylj_ldr317.eff("command")
+    apply_effects(_ylj_ldr317, None, _ylj_tac317, _ylj_allies317b, [])
+    assert abs((_ylj_ldr317.eff("command") - _cmd0_317b) - 21) < 1e-6, \
+        f"317: 主將身份scaleIfSub閘門應擋下縮放, 每層平加21整, 實得+{_ylj_ldr317.eff('command')-_cmd0_317b:.2f}"
+    print(f"    [批74 317] 一力拒守落地驗證: maxForceIntel武智擇高語意(≠maxStat)+副將21×"
+          f"{_sc317:.3f}/層×2層疊加+第3次封頂+主將平加21整(scaleIfSub閘門) 通過")
+
+    # 318) 先登死士(批73可建工單#2落地): 本文「受到傷害時有30%→60%機率（受攜帶者統率影響）
+    # 觸發...偷取其10.5→21點統率（受攜帶者統率影響）」——
+    # (a) 資料結構: 兩反應分支各補rateScale:"command"(觸發率縮放, on:"damaged"經
+    #     onHitEffectTacs派發, 該通道evRate×rate_scale_of的接線本身已由批59 269系列
+    #     三路徑實跑回歸釘住, 此處驗證資料確實掛上+公式方向), stealStat段補scale:"command"
+    #     (偷取量縮放, 2024-08-28更新版本文)。
+    # (b) 偷取量行為: rate_checked繞過擲骰重演206情境, 實際偷取量應恰為21×scale_of(持有者,
+    #     "command")(而非落地前的固定21)。
+    _xds_tac318 = TACTICS["先登死士"]
+    _xds_steal318 = next(e for e in _xds_tac318["effects"] if e["k"] == "stealStat")
+    _xds_ru318 = next(e for e in _xds_tac318["effects"] if e["k"] == "rateup")
+    assert _xds_steal318.get("rateScale") == "command" and _xds_steal318.get("scale") == "command" \
+        and (_xds_steal318.get("when") or {}).get("on") == "damaged", \
+        f"318: 先登死士stealStat段應帶rateScale:'command'+scale:'command'+on:'damaged', 實得{_xds_steal318}"
+    assert _xds_ru318.get("rateScale") == "command" and (_xds_ru318.get("when") or {}).get("on") == "damaged", \
+        f"318: 先登死士rateup段應帶rateScale:'command'+on:'damaged', 實得{_xds_ru318}"
+    _xds_lo318 = _B74FakeU(force=100, intel=100, command=80, speed=100)
+    _xds_hi318 = _B74FakeU(force=100, intel=100, command=300, speed=100)
+    assert rate_scale_of(_xds_lo318, "command") < 1.0 < rate_scale_of(_xds_hi318, "command"), \
+        "318: 觸發率縮放方向應為統率>100放大/<100縮小(rate_scale_of公式)"
+    assert abs(0.6 * rate_scale_of(_xds_hi318, "command") - 0.6 * (1 + 200 * RATE_SCALE_C)) < 1e-9, \
+        "318: 高統率(300)持有者觸發率應=0.6×(1+200×0.0026)(太平道法曲線)"
+    _xds_h318 = Unit(POOL["張飛"], "弓")
+    _xds_h318.troop = 3000                              # 低兵力% < 攻擊者 → 走stealStat分支
+    _xds_a318 = Unit(POOL["關羽"], "騎")
+    _xds_a318.troop = 9000
+    _xds_before318 = _xds_a318.eff("command")
+    _xds_expect318 = 21 * scale_of(_xds_h318, "command")  # 期望值必須在偷取前計算(偷到的統率會墊高持有者eff)
+    apply_effects(_xds_h318, _xds_a318, {"effects": [_xds_steal318], "kind": "phys", "nameZh": "先登死士"},
+                  [_xds_h318], [_xds_a318], reactive=True, rate_checked=True)
+    _xds_stolen318 = _xds_before318 - _xds_a318.eff("command")
+    assert abs(_xds_stolen318 - _xds_expect318) < 1e-6, \
+        (f"318: 偷取量應恰為21×scale_of(張飛,command)={_xds_expect318:.2f}"
+         f"(受攜帶者統率影響, 批74落地), 實得{_xds_stolen318:.2f}")
+    print(f"    [批74 318] 先登死士落地驗證: 雙分支rateScale:'command'觸發率縮放(0.6×曲線)+"
+          f"偷取量21×統率縮放={_xds_expect318:.2f}(端到端實偷) 通過")
+
+    # 319) 剛柔並濟(批73可建工單#4落地): 本文三段「有X%機率(受最高屬性影響)」——
+    # (a) rate_scale_of()/rateScaleOf()批74新增maxStat分支: 四維取最高代入1+(v-100)×0.0026
+    #     機率曲線(對稱scale_of()批I既有maxStat分支, 但作用於機率曲線族非SCALE_G)。
+    # (b) 資料結構: mitig/amp/immune三段皆補rateScale:"maxStat"。
+    # (c) everyRound通道行為A/B(同一單位+同一機率樁, 唯一變因=效果是否帶rateScale):
+    #     樁值取(基礎0.35, 縮放後0.35×factor)區間中點——帶rateScale的真實效果段應通過擲骰
+    #     施加healblock免疫; 拔掉rateScale的對照副本應失敗——直接證明everyRound分支的
+    #     evRate確實消費了rateScale調整後的eRate(而非原始e.rate)。
+    _grbj_tac319 = TACTICS["剛柔並濟"]
+    _grbj_ks319 = [(e["k"], e.get("rateScale")) for e in _grbj_tac319["effects"]]
+    assert _grbj_ks319 == [("mitig", "maxStat"), ("amp", "maxStat"), ("immune", "maxStat")], \
+        f"319: 剛柔並濟三段皆應帶rateScale:'maxStat', 實得{_grbj_ks319}"
+    _rs_f319 = _B74FakeU(force=300, intel=120, command=90, speed=100)
+    assert abs(rate_scale_of(_rs_f319, "maxStat") - (1 + 200 * RATE_SCALE_C)) < 1e-9, \
+        "319: rate_scale_of maxStat應取四維最高(force=300)代入1+(300-100)×0.0026"
+    assert abs(rate_scale_of(_rs_f319, "maxStat") - rate_scale_of(_rs_f319, "force")) < 1e-12 \
+        and rate_scale_of(_rs_f319, "maxStat") > rate_scale_of(_rs_f319, "intel"), \
+        "319: maxStat應與顯式指定最高維(force)完全一致, 且>非最高維(intel)"
+    _grbj_imm319 = next(e for e in _grbj_tac319["effects"] if e["k"] == "immune")
+    _grbj_u319 = Unit(POOL["張飛"], "槍")
+    _grbj_factor319 = rate_scale_of(_grbj_u319, "maxStat")
+    _grbj_hi_rate319 = min(1.0, 0.35 * _grbj_factor319)
+    assert _grbj_hi_rate319 > 0.35 + 0.02, \
+        f"319前置: 張飛最高屬性縮放後觸發率({_grbj_hi_rate319:.4f})應明顯高於基礎0.35"
+    _stub319 = (0.35 + _grbj_hi_rate319) / 2            # 基礎值擲不過、縮放後擲得過的中點樁
+    _grbj_synth319 = {"type": "command", "kind": "phys", "nameZh": "剛柔並濟", "rate": 1,
+                      "effects": [_grbj_imm319]}
+    _grbj_imm_nosc319 = {k: v for k, v in _grbj_imm319.items() if k != "rateScale"}
+    _grbj_synth_nosc319 = {"type": "command", "kind": "phys", "nameZh": "剛柔並濟", "rate": 1,
+                           "effects": [_grbj_imm_nosc319]}
+    _real_random319 = random.random
+    random.random = lambda: _stub319
+    try:
+        apply_effects(_grbj_u319, None, _grbj_synth319, [_grbj_u319], [], own_turn=True)
+        _grbj_with319 = _grbj_u319.is_immune_to("healblock")
+        _grbj_u319b = Unit(POOL["張飛"], "槍")
+        apply_effects(_grbj_u319b, None, _grbj_synth_nosc319, [_grbj_u319b], [], own_turn=True)
+        _grbj_without319 = _grbj_u319b.is_immune_to("healblock")
+    finally:
+        random.random = _real_random319
+    assert _grbj_with319, \
+        (f"319: 帶rateScale:'maxStat'的真實immune段在樁值{_stub319:.4f}<縮放後機率"
+         f"{_grbj_hi_rate319:.4f}下應施加healblock免疫(everyRound通道消費rateScale)")
+    assert not _grbj_without319, \
+        (f"319: 拔掉rateScale的對照副本在同一樁值{_stub319:.4f}>=基礎0.35下不應施加"
+         "(反向對照: 差異確實來自rateScale, 非其他因素)")
+    print(f"    [批74 319] 剛柔並濟落地驗證: rate_scale_of maxStat四維擇高機率曲線+三段資料"
+          f"掛載+everyRound通道A/B對照(樁{_stub319:.3f}: 帶rateScale施加/不帶不施加) 通過")
+
+    # 320) 陷陣營停損維持(批74複核裁決的結構釘住): heal段刻意不掛rateScale——「若高順統領
+    # 額外受統率影響」是條件式topup(卡校準常數的資料缺口), 與先登死士「無條件受統率影響」
+    # (可直接建)判準不同, 不因同通道可用而擅自套用, 見其_todo批74戳記。若未來取得校準樣本
+    # 正式落地, 本斷言應隨之更新(屆時是進步訊號)。
+    _xzy_tac320 = TACTICS["陷陣營"]
+    _xzy_heal320 = next(e for e in _xzy_tac320["effects"] if e["k"] == "heal")
+    assert "rateScale" not in _xzy_heal320 and abs(_xzy_heal320.get("rate", 0) - 0.4) < 1e-9, \
+        "320: 陷陣營heal段應維持rate:0.4無rateScale(批74停損裁決: 卡高順topup校準常數)"
+    print("    [批74 320] 陷陣營停損維持結構釘住: heal段rate:0.4無rateScale(待實測樣本) 通過")
+
+    print("批74 demo自檢: 316-320全數通過(神機妙算coefLeader反應式接線修復/一力拒守maxForceIntel"
+          "+maxStack疊加/先登死士雙縮放/剛柔並濟rateScale maxStat/陷陣營停損釘住——批73工單"
+          "2完整落地+1引擎擴充落地+1修復+1停損維持)")
 
     print("self-check OK")
 

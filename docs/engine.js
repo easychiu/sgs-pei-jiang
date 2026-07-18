@@ -34,6 +34,10 @@
   const scaleOf = (caster, scale, scaleDiv) => {
     if (!scale) return 1;
     if (scale === "maxStat") return SCALE_G(Math.max(caster.eff("force"), caster.eff("intel"), caster.eff("command"), caster.eff("speed")), scaleDiv);
+    // 批74: scale==="maxForceIntel" —— 「受武力和智力較高一項影響」(一力拒守本文批H0更新版),
+    // 對稱maxStat分支但只比較武/智兩維, 命名對稱既有kindByStat==="maxForceIntel"慣例(英雄
+    // 命世), 見sgz.py scale_of同批詳細註解。零回歸: 既有資料無此字串值。
+    if (scale === "maxForceIntel") return SCALE_G(Math.max(caster.eff("force"), caster.eff("intel")), scaleDiv);
     return scale === "charm" ? SCALE_G(caster.charm, scaleDiv) : SCALE_G(caster.eff(scale), scaleDiv);
   };
   // 批I: e.stat==="maxStat" —— 動態解析為 u 當下四維最高的一項欄位名, 供 k==="stat" 效果
@@ -163,9 +167,13 @@
   // 1+(v-base)/div 且base=0。新增此選填第4參數(預設100, 對所有既有呼叫端=不傳第4引數時
   // 100% 零回歸)僅為了讓雁行陣這類「基準點非100」的既有官方公式可被精確表達, 不改變其餘
   // 曲線族(rateup/chargeup/十二奇策等)的既有行為。
+  // 批74: scale==="maxStat" —— 對稱scaleOf()既有maxStat特判分支(動態取施放者當下四維最高
+  // 一項), 但這裡是rateScaleOf自己的1+(v-base)/div曲線族, 過去完全不認得此字串。剛柔並濟
+  // 「受最高屬性影響」機率段(mitig/amp/immune, 見sgz.py同批rate_scale_of註解)首次需要。
   const rateScaleOf = (caster, scale, scaleDiv, base) => {
     const div = scaleDiv || RATE_SCALE_DEFAULT_DIV;
     const b = base != null ? base : 100;
+    if (scale === "maxStat") return 1 + (Math.max(caster.eff("force"), caster.eff("intel"), caster.eff("command"), caster.eff("speed")) - b) / div;
     return scale === "charm" ? 1 + (caster.charm - b) / div : (scale ? 1 + (caster.eff(scale) - b) / div : 1);
   };
   // 批18: 傷兵池(治療上限) —— user 遊戲實測: 受到的傷害按「當時回合數」轉化為「可救援(計入
@@ -5837,8 +5845,20 @@
             // 無此欄位則行為完全不變(向後相容)。
             // 英雄命世: kindByStat 主段 + forcePierce 透傳
             const afKind = t.kindByStat === "maxForceIntel" ? (holder.eff("force") >= holder.eff("intel") ? "phys" : "intel") : t.kind;
+            // 批74(神機妙算dead-path修復): t.coefLeader —— 反應式派發路徑的「主將時基礎傷害率
+            // 替換值」。coefLeader(批K新增)過去僅接線於fight()主迴圈_fireTacticExec的一般派發
+            // 路徑(coefEff計算, 見其註解), 神機妙算自批38改type:passive+when.on:"activeFired"
+            // 後走本路徑, 補coefLeader欄位也不會被讀取——批73帳本複核證實其「主將時128%=基礎
+            // 100%+28%」設計意圖自批52起以extraHits[0](who:"sameTarget"+n:2恆無mainHitTgt)死碼
+            // 形式存在, 從未生效。本批依本文「傷害率100%...自身為主將時, 基礎傷害率提升至128%」
+            // 改用coef:1.0+coefLeader:1.28整段替換式表達(對稱coefEff同名欄位語意), 主將判準=
+            // holder(效果持有者, 本段傷害的實際施放者)是其隊伍index0, 與效果級ifLeader同慣例。
+            // 無coefLeader欄位時afCoef原樣=t.coef, 對既有全部activeFired反應式戰法零回歸。
+            // 對稱sgz.py active_fired_for()同名新增。
+            const afAl = alliesOf(holder);
+            const afCoef = (t.coefLeader != null && afAl && afAl[0] === holder) ? t.coefLeader : t.coef;
             for (const v of vs) {
-              const c = t.scaleCompare ? t.coef * scaleCompareOf(holder, v, t.scaleCompare) : t.coef;
+              const c = t.scaleCompare ? afCoef * scaleCompareOf(holder, v, t.scaleCompare) : afCoef;
               hit(holder, v, c, afKind, false, onHit, dealtDamage, true, undefined, !!t.forcePierce);  // 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, isActive=true供同戰法/其他戰法的e.activeOnly amp判定
             }
             if (vs.length === 1) mainHitTgt = vs[0];

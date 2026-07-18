@@ -3045,10 +3045,33 @@ ENGINE_CAPABILITY_ALIASES = {
                 "反應式派發通道, 見先登死士/蕙質蘭心/陷陣營precedent)。「反應式事件本身是否"
                 "觸發的機率獨立於scale閘門之外, 無法套用scale縮放」這類措辭, 若該反應式效果"
                 "確實掛在上述5個通道之一(可用engine_limitations.md/本檔案R20比對), 是"
-                "e.rateScale落地前的舊近似說明, 落地後應改寫; 但若該機率需要縮放的來源是"
-                "「最高屬性(maxStat)」或「自身另一項機率的累積值」等rate_scale_of()/"
-                "rateScaleOf()尚未支援的特殊縮放來源(剛柔並濟/一身是膽/西涼鐵騎), 本別名"
-                "不適用, 仍屬正當缺口, 不可一概而論已解決。",
+                "e.rateScale落地前的舊近似說明, 落地後應改寫(批74更新: 「最高屬性(maxStat)」"
+                "縮放來源亦已支援, 見下方批74「機率受最高屬性影響」條目); 但若該機率需要縮放"
+                "的來源是「自身另一項機率的累積值」等rate_scale_of()/rateScaleOf()仍未支援的"
+                "特殊縮放來源(一身是膽「機率被自身累積critUp值放大」/西涼鐵騎「條件式scale"
+                "覆寫」), 本別名不適用, 仍屬正當缺口, 不可一概而論已解決。",
+    # 批74新原語登記(R20維護規約: 新原語落地必須登記別名) ---------------------------------
+    # 批73可建工單落地批: 一力拒守/先登死士/剛柔並濟三筆「可建未建」清零+神機妙算dead-path
+    # 修復, 過程新增2個縮放分支+1條反應式路徑接線, 逐一登記防未來stale措辭復發。
+    "受武力和智力較高一項影響": "scale:\"maxForceIntel\"(批74新增scale_of()/scaleOf()分支, "
+                "武/智兩維取較高代入SCALE_G曲線, 命名對稱既有kindByStat:\"maxForceIntel\""
+                "(英雄命世「傷害類型依武智較高決定」)慣例但作用於數值縮放; 一力拒守「自身為"
+                "副將時, 統率提升和兵力恢復受武力和智力較高一項影響」首次落地, 搭配既有"
+                "scaleIfSub閘門)。「武智較高一項的數值縮放無對應原語/只能固定取單一屬性近似」"
+                "這類措辭是本分支落地前的舊近似說明, 落地後應改寫。",
+    "機率受最高屬性影響": "rateScale:\"maxStat\"(批74新增rate_scale_of()/rateScaleOf()分支, "
+                "動態取施放者當下四維force/intel/command/speed最高一項代入1+(v-base)/div機率"
+                "曲線, 對稱scale_of()批I既有maxStat分支但作用於機率縮放曲線族; 剛柔並濟"
+                "mitig/amp/immune三段「有X%機率(受最高屬性影響)」首次落地, everyRound分支"
+                "evRate自「每回合自參照時序修正批」起已讀取含rateScale調整後的eRate)。"
+                "「rate_scale_of()/rateScaleOf()僅支援固定屬性, maxStat變體仍缺/機率受最高"
+                "屬性縮放是真缺口」這類措辭是本分支落地前的舊揭露, 落地後應改寫。",
+    "反應式派發路徑的主將基礎係數": "t.coefLeader之active_fired_for()/activeFiredFor()接線"
+                "(批74新增消費端, 對稱fight()主迴圈_fire_tactic_exec()/coefEff批K既有讀取)——"
+                "「coefLeader僅接線於一般派發路徑, activeFired反應式戰法補此欄位也不會被讀取」"
+                "這類措辭(神機妙算批73 dead-path發現的根因描述)是本接線落地前的舊揭露, 落地後"
+                "應改寫; 神機妙算coef:1.0+coefLeader:1.28已用此接線正確表達「主將時基礎傷害率"
+                "提升至128%」。",
 }
 
 # =============================================================================
@@ -4230,7 +4253,14 @@ PER_SHAPE_TOP_FIELDS = {
     # 批I(禁近似令-scale/比較族): active_fired_for()/activeFiredFor() 新增讀取頂層
     # t["scaleCompare"](僅本函式的主coef傷害段, 神機妙算「並基於雙方智力差額外提高」), 依
     # 施放者vs本次命中目標的屬性差值額外縮放coef, 見scale_compare_of()/scaleCompareOf()。
-    "reactive:activeFired": {"scaleCompare"},
+    # 批74(神機妙算dead-path修復): active_fired_for()/activeFiredFor() 新增讀取頂層
+    # t["coefLeader"](主coef傷害段的主將時整段替換值, 對稱fight()主迴圈coef_eff/coefEff
+    # 批K既有語意), 神機妙算coef:1.0+coefLeader:1.28「主將時基礎傷害率提升至128%」——
+    # 上方註解「active_fired_for()皆不讀本規則列管的任何頂層稀有欄位」自批I起已不再全真
+    # (scaleCompare), 批74再加coefLeader; rateScale亦為本通道既有讀取(戰法級t.rateScale,
+    # 無雙CO批2, 見active_fired_for()的_t_fire_rate計算), 一併補登記(過去漏登, 全庫該
+    # shape戰法目前僅神機妙算/十二奇策等少數, 皆未帶頂層rateScale, 零回歸)。
+    "reactive:activeFired": {"scaleCompare", "coefLeader", "rateScale", "rateScaleDiv"},
     "reactive:healed": set(),
     "reactive:controlled": set(),
 }
