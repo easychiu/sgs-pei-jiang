@@ -534,16 +534,39 @@ RATE_SCALE_DEFAULT_DIV = 1 / RATE_SCALE_C  # ≈384.6154 —— rateup/chargeup 
 # 機率段(mitig/amp/immune三段, 見批73帳本複核_todo)首次需要「機率本身受自身最高屬性縮放」,
 # 取代舊版「無處可掛maxStat, 保守取滿級值不縮放」的近似。零回歸: 既有呼叫端一律傳固定屬性
 # 字串或charm, 不受此新增分支影響。對稱engine.js rateScaleOf同名新增分支。
-def rate_scale_of(caster, scale, scale_div=None, scale_base=None):
+
+# 批77: scale=="teamIntelSum"(第5參數team_sum選填) —— 眾志成城「自身每回合有18%→36%機率
+# (受我軍全體智力之和影響)治療...並...造成謀略傷害」, 發動率縮放依據不是施放者「個人」屬性
+# (既有全部rate_scale_of呼叫皆是caster.eff(單一屬性)), 而是「整支隊伍3人智力總和」——過去
+# rate_scale_of完全不支援跨單位聚合縮放。新增team_sum參數(呼叫端於fight()主迴圈算好
+# allies_of(u)全隊智力和後傳入, 見sum_stat_of()), 傳入時優先於caster.eff(scale)本身; 未傳
+# (其餘既有呼叫端一律不傳第5引數)時fallback caster.eff("intel")(單人近似, 理論上不會被實際
+# 觸發, 純防禦)。base用第4參數(眾志成城傳300=3人×100基準, 見sum_stat_of()相鄰註解), 使
+# team_sum=300(隊伍3人皆恰為基準值100)時倍率=1.0, 對應本文36%即為此基準點下的滿級值; div
+# 沿用預設RATE_SCALE_DEFAULT_DIV(未獨立測得team曲線, 假設與個體同斜率的線性疊加——3人各自
+# 太平道法曲線1+(v_i-100)/384.6相加即等於1+(Σv_i-300)/384.6, 純代數推導非隨意套用, 但實測
+# 樣本仍缺, 標_est見tactics_parsed.json「眾志成城」_note, 待user樣本校準)。對稱engine.js
+# rateScaleOf同批新增分支。
+def rate_scale_of(caster, scale, scale_div=None, scale_base=None, team_sum=None):
     if not scale:
         return 1.0
     div = scale_div or RATE_SCALE_DEFAULT_DIV
     base = 100 if scale_base is None else scale_base
     if scale == "maxStat":
         v = max(caster.eff(s) for s in ("force", "intel", "command", "speed"))
+    elif scale == "teamIntelSum":
+        v = team_sum if team_sum is not None else caster.eff("intel")
     else:
         v = caster.charm if scale == "charm" else caster.eff(scale)
     return 1 + (v - base) / div
+
+
+# 批77: sum_stat_of —— 隊伍(存活成員)某屬性加總, 供rate_scale_of的teamIntelSum通道使用(「發動
+# 率受我軍全體智力之和影響」, 眾志成城首例)。只加總存活單位(陣亡武將不再貢獻我軍集體判定,
+# 比照全庫「我軍全體」類效果排除陣亡者的既有慣例), 沿用既有.eff(stat)取戰鬥內即時屬性(含
+# buff/debuff)。對稱engine.js sumStatOf。
+def sum_stat_of(units, stat):
+    return sum(v.eff(stat) for v in units if v.alive)
 
 
 def morale_mult(m):
@@ -4055,7 +4078,7 @@ def resolve_dur(e, caster, allies):
 def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=False, skip_when_effects=False,
                    rate_checked=False, reactive=False, dmg=None, evt_target=None, heal_amt=None, main_hit_tgts=None,
                    no_ctrl_reflect=False, only_kinds=None, own_turn=False, broadcast_only=False,
-                   only_always_on=False, no_buffed_event=False):
+                   only_always_on=False, no_buffed_event=False, only_via_main_fire=False):
     # 批64: no_buffed_event(可選) —— 對稱engine.js opt.noBuffedEvent遞迴斷路旗標: buffed_for()
     # 套用e["onEveryN"]追加效果(奉令平虜每3次觸發的攻心/倒戈授予)時傳True, 使該次呼叫內部
     # 所有具名增益k分支的buffed_for()廣播直接早退, 鏈長恆為1無遞迴(見buffed_for()docstring)。
@@ -4103,6 +4126,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 此旗標限定只放行這些效果, 其餘(含反應式本體)一律跳過(改由on_hit等既有反應式路徑
         # 處理, 不受影響, 見apply_passives()呼叫端)。對稱engine.js同名分支。
         if only_always_on and not e.get("alwaysOn"):
+            continue
+        # 批77: only_via_main_fire —— 對稱only_kinds/only_always_on, 限定本次只處理帶
+        # e["viaMainFire"]=True的效果段(見k=="heal"分支e["viaMainFire"] docstring/
+        # _fire_tactic_exec()新增呼叫點), 其餘一律跳過。唯一用途: command/passive型戰法主coef
+        # 段fire成功後, 補套「本應與coef共用同一次擲骰」的效果(眾志成城heal)。對稱engine.js
+        # opt.onlyViaMainFire。
+        if only_via_main_fire and not e.get("viaMainFire"):
             continue
         # 批35 B: block 的「準備階段鎖定」scale 值優先算定, 放在所有 continue 閘門(heal_only/
         # skip_when_effects/when.on/rate/ifLeader/everyRound...)之前 —— 必須確保 prep 呼叫
@@ -4409,6 +4439,16 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             #      治療(急救/休整類戰法本意如此)。
             #   以上都通過後才擲 e["rate"]??t["rate"] 骰(rate<1 時只有部分回合真正治療, 而非年年必中)。
             if heal_only:
+                # 批77: e["viaMainFire"] —— 此heal效果不透過heal_only常駐通道獨立擲骰(改由
+                # main coef段本次fire成功時, _fire_tactic_exec()以only_via_main_fire另外呼叫
+                # 一次apply_effects()套用, 見該處新增分支)。眾志成城「有O%機率...治療...並...
+                # 造成謀略傷害」本文明確兩效果共用同一次擲骰, 但引擎舊架構把頂層coef(main迴圈
+                # fire)與effects[](heal_only逐回合獨立擲骰)拆成兩條各自擲骰的通道——即使兩者
+                # 共用同一個t["rate"]數值, 仍是兩次獨立事件(機率被平方, 而非原文單一事件語意)。
+                # 標記viaMainFire的heal效果在這裡直接跳過(不擲骰、不治療), 統一交給main coef
+                # fire成功時的補套呼叫處理, 使兩效果精確共用同一次擲骰結果。對稱engine.js。
+                if e.get("viaMainFire"):
+                    continue
                 # 時序徹底一致化批(戰報實證: 左慈金丹秘術/夏侯惇陷陣營): 改用caster(=呼叫端的u,
                 # 即持有者自己)own_round為基準, 取代全局CUR_ROUND —— heal_only現改於fight()主
                 # 迴圈逐單位處理輪到u時呼叫(u自己行動輪, 行動前), 取代舊「回合迴圈頂端全體單位
@@ -7028,8 +7068,17 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     if _is_leader and t0.get("rateLeader") is not None:
                         _base_rate = t0["rateLeader"]
                     # 批52i: rateScale —— 頂層發動率受屬性縮放(垂心萬物 70%受智力影響)
+                    # 批77: t0.get("rateScaleBase")(頂層, 新增) —— 過去這裡從未forward第4參數
+                    # (base), 全庫既有頂層t0["rateScale"]資料皆用固定屬性字串+預設base=100足夠。
+                    # 眾志成城「發動率受我軍全體智力之和影響」首次需要非100基準(300=3人×100基準,
+                    # 見rate_scale_of docstring)——補上t0.get("rateScaleBase")透傳(未設時None,
+                    # rate_scale_of內部scale_base is None判斷式沿用預設100, 全庫既有資料零回歸)。
+                    # scale=="teamIntelSum"時額外算出隊伍(allies_of(u))存活成員智力總和當
+                    # team_sum傳入(其餘scale值不受影響, team_sum留None, rate_scale_of內部
+                    # fallback caster.eff("intel")單人近似不會被觸發)。
                     if t0.get("rateScale"):
-                        _base_rate = min(1.0, _base_rate * rate_scale_of(u, t0["rateScale"], t0.get("scaleDiv")))
+                        _team_sum77 = sum_stat_of(allies_of(u), "intel") if t0["rateScale"] == "teamIntelSum" else None
+                        _base_rate = min(1.0, _base_rate * rate_scale_of(u, t0["rateScale"], t0.get("scaleDiv"), t0.get("rateScaleBase"), _team_sum77))
                     # 批62新原語: t0["rateDecayStep"] —— 「該戰法每次發動後, 自身未來發動率
                     # 永久降低X」(同戰身先「該戰法每次發動後發動率降低10%」), 讀取
                     # u.rate_decay_count(見Unit.__init__詳細docstring, 終身單調遞增、不隨
@@ -7278,6 +7327,17 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 # 全在choices[].effects裡), heal_only通道對空effects列表天然no-op,
                                 # 不會與此處重複治療。
                                 apply_effects(u, main_hit_tgt, t, allies_of(u), foes_of(u), no_heal=False, main_hit_tgts=main_hit_tgts)
+                            # 批77: e["viaMainFire"] —— command/passive型戰法主coef段(上方)
+                            # 本次fire已成功時, 補套「本應與coef共用同一次擲骰」的effects[]段
+                            # (眾志成城heal, 見k=="heal"分支heal_only頂端e["viaMainFire"] skip
+                            # 的docstring)。只在effects[]內確實有標記viaMainFire的效果時才呼叫
+                            # (對全庫其餘command/passive戰法零回歸, 與上方_has_proxy/
+                            # t0.get("choices")兩個既有分支同層級但互斥條件不同, 三者不會同時
+                            # 為真: 眾志成城無proxyNormal無choices)。only_via_main_fire限定只
+                            # 套用被標記的效果段; main_hit_tgts沿用本次主coef段記錄。
+                            elif t0["type"] in ("command", "passive") and any(e.get("viaMainFire") for e in (t.get("effects") or [])):
+                                apply_effects(u, pick_target_chaos(u, allies_of(u), foes_of(u)), t,
+                                              allies_of(u), foes_of(u), only_via_main_fire=True, main_hit_tgts=main_hit_tgts)
 
                         _fire_tactic_exec()
                         # 無雙CO批1新原語: recast —— t0(自身剛成功發動的主動戰法)有機率(scale可
@@ -17463,6 +17523,161 @@ def demo():
           "+ofDamage/長驅直入stack共享參照/蓄勢待發補建自損+全隊屬性/魚鱗陣heal反應式化/舌戰"
           "群儒rate+eventTarget/結盟rate統計驗證/盛氣凌敵disarm rate/援救heal廣播; 64筆稽核尾巴"
           "逐筆處置統計見批76回報)")
+
+    # =========================================================================
+    # 批77: user遊戲截圖權威裁決落地(2戰法) —— 沉斷機謀(334)/眾志成城(335/336)
+    # =========================================================================
+
+    # 334) 沉斷機謀(user遊戲截圖權威裁決, 批77): coef=1.56確認正確結案(_todo懸案移除)+30%
+    # 固定降雙防不隨施放者智力縮放(effects[0]/[1]之scale:"intel"移除)+healblock效果整段移除
+    # (遊戲內本文無禁療語意, 原effects[2]刪除)。
+    cdjm_tac334 = TACTICS["沉斷機謀"]
+    assert abs(cdjm_tac334["coef"] - 1.56) < 1e-9, f"334前置: 沉斷機謀coef應為1.56, 實得{cdjm_tac334['coef']}"
+    assert "_todo" not in cdjm_tac334, "334前置: 沉斷機謀_todo懸案應已由user截圖裁決移除"
+    cdjm_effs334 = cdjm_tac334["effects"]
+    assert len(cdjm_effs334) == 2 and all(e["k"] == "stat" for e in cdjm_effs334), \
+        f"334前置: 沉斷機謀effects應只剩2段stat(healblock段已移除), 實得{[e.get('k') for e in cdjm_effs334]}"
+    assert all("scale" not in e for e in cdjm_effs334), \
+        (f"334前置: 沉斷機謀2段stat效果不應再帶scale欄位(本文無「受智力影響」字樣, 固定值), "
+         f"實得{[e.get('scale') for e in cdjm_effs334]}")
+    cdjm_cmd_e334 = next(e for e in cdjm_effs334 if e["stat"] == "command")
+    cdjm_int_e334 = next(e for e in cdjm_effs334 if e["stat"] == "intel")
+
+    def _cdjm334_run(intel_val):
+        caster = _b60_mk_unit_exact(f"_cdjm334_caster_{intel_val}", intel=intel_val)
+        foe = _b60_mk_unit(f"_cdjm334_foe_{intel_val}")
+        base_command, base_intel = foe.eff("command"), foe.eff("intel")
+        # 兩效果皆帶 sameTargets:true(沿用main coef段命中的同一批目標, 見dests解析elif
+        # e.get("sameTargets")分支優先於who=="enemy"), 孤立測試需自行提供main_hit_tgts模擬
+        # 「main coef段已命中foe」這個前置條件, 否則main_hit_tgts=None會使dests落空。
+        apply_effects(caster, foe, {"effects": [cdjm_cmd_e334, cdjm_int_e334], "kind": "intel", "nameZh": "沉斷機謀"},
+                      [caster], [foe], rate_checked=True, main_hit_tgts=[foe])
+        return foe.eff("command") / base_command, foe.eff("intel") / base_intel, foe
+
+    # (a) 行為驗證: 兩個智力懸殊的施放者(80 vs 500)分別套用同一組stat效果, 降防幅度應完全
+    # 一致(固定×0.7=-30%, 不隨施放者智力縮放)——若scale仍生效, 高智力施放者的降防幅度會不同。
+    _cmd_ratio_lo334, _int_ratio_lo334, _foe_lo334 = _cdjm334_run(80)
+    _cmd_ratio_hi334, _int_ratio_hi334, _foe_hi334 = _cdjm334_run(500)
+    assert abs(_cmd_ratio_lo334 - 0.7) < 1e-6 and abs(_cmd_ratio_hi334 - 0.7) < 1e-6, \
+        f"334a: 統率降幅應恆為×0.7(固定30%), 實得低智力{_cmd_ratio_lo334}/高智力{_cmd_ratio_hi334}"
+    assert abs(_int_ratio_lo334 - 0.7) < 1e-6 and abs(_int_ratio_hi334 - 0.7) < 1e-6, \
+        f"334a: 智力降幅應恆為×0.7(固定30%), 實得低智力{_int_ratio_lo334}/高智力{_int_ratio_hi334}"
+    # (b) healblock不應再存在: 目標不應被施加禁療狀態(遊戲內本文無禁療語意)
+    assert _foe_lo334.healblock == 0 and _foe_hi334.healblock == 0, \
+        "334b: 沉斷機謀不應再施加healblock(遊戲內本文無禁療語意, 原effects[2]已整段移除)"
+    print("    [批77 334] 沉斷機謀(user遊戲截圖權威裁決)驗證: coef=1.56結案+30%固定降雙防"
+          "不隨施放者智力縮放(a, 智力80/500皆恆×0.7)/healblock已移除不再誤禁療(b) 驗證通過")
+
+    # 335) 眾志成城(user遊戲截圖權威裁決, 批77): rate 1→0.36(Lv10滿級值)+新增rateScale
+    # teamIntelSum縮放通道(rateScaleBase=300, _est錨點)+targetSel mostDamaged→minTroop(語意
+    # 精確化)+dur:99死欄位移除+viaMainFire使heal與頂層coef傷害段共用同一次擲骰(取代舊架構
+    # 治療/傷害各自獨立擲骰、機率被平方的缺口)。
+    zzcc_tac335 = TACTICS["眾志成城"]
+    assert abs(zzcc_tac335["rate"] - 0.36) < 1e-9, f"335前置: 眾志成城rate應為0.36, 實得{zzcc_tac335['rate']}"
+    assert zzcc_tac335.get("rateScale") == "teamIntelSum", \
+        f"335前置: 眾志成城應有rateScale='teamIntelSum', 實得{zzcc_tac335.get('rateScale')}"
+    assert zzcc_tac335.get("rateScaleBase") == 300, \
+        f"335前置: 眾志成城rateScaleBase應為300, 實得{zzcc_tac335.get('rateScaleBase')}"
+    zzcc_heal335 = zzcc_tac335["effects"][0]
+    assert zzcc_heal335["k"] == "heal"
+    assert zzcc_heal335.get("targetSel") == "minTroop", \
+        f"335前置: 眾志成城heal應targetSel='minTroop', 實得{zzcc_heal335.get('targetSel')}"
+    assert "dur" not in zzcc_heal335, "335前置: 眾志成城heal不應再帶dur欄位(死欄位, heal不讀dur, 已移除)"
+    assert zzcc_heal335.get("viaMainFire") is True, "335前置: 眾志成城heal應標記viaMainFire=True"
+    assert abs(zzcc_heal335["coef"] - 0.96) < 1e-9 and zzcc_heal335.get("scale") == "intel", \
+        "335前置: 眾志成城heal的coef=0.96/scale='intel'應維持不動"
+
+    # (a) rate_scale_of teamIntelSum曲線驗證: team_sum=300(3人隊伍皆恰為基準值100)時倍率應
+    # 精確=1.0(對應本文36%即滿級值); team_sum再+RATE_SCALE_DEFAULT_DIV(一個標準太平道法
+    # 斜率單位)應精確=2.0(對應本文36%→72%的一倍距離, 佐證曲線接線正確)。
+    zzcc_probe335 = _b60_mk_unit("_zzcc_probe335")
+    _factor_base335 = rate_scale_of(zzcc_probe335, "teamIntelSum", None, 300, 300.0)
+    assert abs(_factor_base335 - 1.0) < 1e-9, f"335a: team_sum=300(基準)時倍率應=1.0, 實得{_factor_base335}"
+    _factor_double335 = rate_scale_of(zzcc_probe335, "teamIntelSum", None, 300, 300.0 + RATE_SCALE_DEFAULT_DIV)
+    assert abs(_factor_double335 - 2.0) < 1e-9, \
+        f"335a: team_sum=300+{RATE_SCALE_DEFAULT_DIV:.4f}時倍率應=2.0, 實得{_factor_double335}"
+
+    # (b) heal_only常駐通道應已跳過viaMainFire heal效果(不再獨立擲骰治療)——即使樁值0.0
+    # (舊邏輯 e.rate缺席時擲t.rate骰, 0.0必定<任何正rate通過)也不應治療。
+    zzcc_ally335 = _b60_mk_unit("_zzcc_ally335")
+    zzcc_ally335.troop -= 5000
+    zzcc_ally335.wounded = 5000
+    _before335b = zzcc_ally335.troop
+    _real_random335b = random.random
+    random.random = lambda: 0.0
+    try:
+        apply_effects(zzcc_probe335, None, zzcc_tac335, [zzcc_probe335, zzcc_ally335], [], heal_only=True)
+    finally:
+        random.random = _real_random335b
+    assert zzcc_ally335.troop == _before335b, \
+        (f"335b: heal_only常駐通道應完全跳過viaMainFire heal效果(不再獨立擲骰), 樁值0.0(舊邏輯"
+         f"下必定治療)但實得troop從{_before335b}變為{zzcc_ally335.troop}")
+
+    # (c) only_via_main_fire=True通道應無條件套用viaMainFire heal效果(不擲骰, 樁值0.99不利值
+    # 亦無影響), 且targetSel minTroop應精確挑中兵力最低的友軍(而非caster/固定順位)。3名友軍
+    # 兵力刻意設為不同, 兵力最低者(a1)應被治療, 其餘2人(lead/a2)不應被治療。
+    zzcc_c_lead335 = _b60_mk_unit("_zzcc_c_lead335")
+    zzcc_c_a1_335 = _b60_mk_unit("_zzcc_c_a1_335")
+    zzcc_c_a2_335 = _b60_mk_unit("_zzcc_c_a2_335")
+    for _u335, _dmg335 in ((zzcc_c_lead335, 1000.0), (zzcc_c_a1_335, 4000.0), (zzcc_c_a2_335, 2000.0)):
+        _u335.troop -= _dmg335
+        _u335.wounded = _dmg335
+    zzcc_allies335 = [zzcc_c_lead335, zzcc_c_a1_335, zzcc_c_a2_335]
+    _before_lead335c, _before_a1_335c, _before_a2_335c = (zzcc_c_lead335.troop, zzcc_c_a1_335.troop, zzcc_c_a2_335.troop)
+    _real_random335c = random.random
+    random.random = lambda: 0.99  # 不利樁值——驗證此通道真的無條件(不受任何殘留機率閘門影響)
+    try:
+        apply_effects(zzcc_c_lead335, None, zzcc_tac335, zzcc_allies335, [], only_via_main_fire=True)
+    finally:
+        random.random = _real_random335c
+    assert zzcc_c_a1_335.troop > _before_a1_335c, \
+        (f"335c: only_via_main_fire=True應無條件治療minTroop挑中的兵力最低者(a1, 樁值0.99不利值"
+         f"下仍應治療), 實得troop從{_before_a1_335c}變為{zzcc_c_a1_335.troop}")
+    assert zzcc_c_lead335.troop == _before_lead335c and zzcc_c_a2_335.troop == _before_a2_335c, \
+        ("335c: minTroop應精確只挑中兵力最低的a1, 兵力較高的lead/a2不應被治療, 實得"
+         f"lead:{_before_lead335c}->{zzcc_c_lead335.troop}, a2:{_before_a2_335c}->{zzcc_c_a2_335.troop}")
+    print("    [批77 335] 眾志成城(user遊戲截圖權威裁決)驗證: rate=0.36+teamIntelSum曲線"
+          "team_sum=300時倍率精確=1.0/+1個斜率單位精確=2.0(a)/heal_only通道已跳過viaMainFire"
+          "不再獨立擲骰(b, 樁值0.0仍不治療)/only_via_main_fire通道無條件套用且minTroop精確"
+          "挑中兵力最低者(c, 樁值0.99不利值下a1仍被治療、lead與a2不受影響) 驗證通過")
+
+    # 336) 眾志成城端到端fight()零崩潰煙霧測試(批77): 真實3人隊伍(智力皆100→team_sum=300
+    # 基準)透過inhA掛載眾志成城, 驗證teamIntelSum新通道(sum_stat_of(allies_of(u),"intel")+
+    # rate_scale_of teamIntelSum分支+fireTacticExec()新增viaMainFire分派)於真實fight()主
+    # 迴圈call site不崩潰, 全程正常結算(對稱248d等既有端到端煙霧測試precedent)。
+    _raw_zzcc336_lead = {"name": "_zzcc336_lead", "faction": "test", "gender": "Male",
+                          "affinity": {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"},
+                          "stats": {"武力": 60, "智力": 100, "統率": 80, "速度": 80, "魅力": 60}}
+    _raw_zzcc336_a1 = {"name": "_zzcc336_a1", "faction": "test", "gender": "Male",
+                        "affinity": {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"},
+                        "stats": {"武力": 60, "智力": 100, "統率": 80, "速度": 70, "魅力": 60}}
+    _raw_zzcc336_a2 = {"name": "_zzcc336_a2", "faction": "test", "gender": "Male",
+                        "affinity": {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"},
+                        "stats": {"武力": 60, "智力": 100, "統率": 80, "速度": 60, "魅力": 60}}
+    _raw_zzcc336_foe = {"name": "_zzcc336_foe", "faction": "test", "gender": "Male",
+                         "affinity": {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"},
+                         "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 200, "魅力": 60}}
+    POOL["_zzcc336_lead"] = General(_raw_zzcc336_lead)
+    POOL["_zzcc336_a1"] = General(_raw_zzcc336_a1)
+    POOL["_zzcc336_a2"] = General(_raw_zzcc336_a2)
+    POOL["_zzcc336_foe"] = General(_raw_zzcc336_foe)
+    random.seed(20260719)
+    _crash336 = 0
+    for _ in range(60):
+        try:
+            fight(["_zzcc336_lead", "_zzcc336_a1", "_zzcc336_a2"], ["_zzcc336_foe"],
+                  inhA=[["眾志成城"], None, None], inhB=[None])
+        except Exception:  # noqa: BLE001
+            _crash336 += 1
+    assert _crash336 == 0, f"336: 眾志成城端到端fight()應零崩潰(teamIntelSum新通道), 實測{_crash336}次崩潰"
+    for _k336 in ("_zzcc336_lead", "_zzcc336_a1", "_zzcc336_a2", "_zzcc336_foe"):
+        POOL.pop(_k336, None)
+    print("    [批77 336] 眾志成城端到端fight()煙霧測試: teamIntelSum新通道(sum_stat_of+"
+          "rate_scale_of teamIntelSum分支+viaMainFire分派)於真實fight()主迴圈60場零崩潰 驗證通過")
+
+    print("批77 demo自檢: 334-336全數通過(user遊戲截圖權威裁決落地——沉斷機謀30%固定降雙防"
+          "+healblock移除/眾志成城rate 0.36+teamIntelSum新通道+minTroop目標選擇+viaMainFire"
+          "單擲雙效耦合+端到端煙霧測試)")
 
     print("self-check OK")
 

@@ -706,6 +706,14 @@ KNOWN_EFFECT_FIELDS = {
     # 而非100), 新增此欄位覆蓋基準點(見rateScaleOf/rate_scale_of第4參數docstring)。與
     # e.rateScale/e.rateScaleDiv同層級, 只在雁行陣三效果(stealStat/transferMitig/
     # transferDebuff)首次使用, 其餘效果不傳此欄位時預設100(零回歸)。
+    "viaMainFire",  # 批77: 效果級旗標——標記此效果(眾志成城heal首例)不透過heal_only/healOnly
+    # 常駐通道獨立擲骰, 改由command/passive型戰法主coef段(頂層fire, 已消耗掉頂層rate+
+    # rateScale的那一次骰)本次fire成功時, _fire_tactic_exec()/fireTacticExec()以
+    # only_via_main_fire/opt.onlyViaMainFire另外呼叫一次apply_effects()/applyEffects()套用,
+    # 使兩效果精確共用同一次擲骰結果(取代舊架構「頂層coef與effects[]各自獨立擲骰, 即使共用
+    # 同一機率值仍是機率被平方的兩次獨立事件」缺口)。見apply_effects()/applyEffects()
+    # k=="heal"分支heal_only/opt.healOnly頂端的e["viaMainFire"]/e.viaMainFire skip、以及
+    # only_via_main_fire/opt.onlyViaMainFire過濾閘門(函式頂端, 對稱only_kinds/onlyAlwaysOn)。
     "casterIsCostMax",  # when子欄位(非頂層effect欄位, 隨when一起巢狀, 比照既有casterIsLeader
     # 慣例不另立獨立技術白名單條目, 純文件登記): activeFired反應式的效果級/戰法級/兵書級旗標,
     # 限定觸發者u(而非持有者holder)必須是其隊伍cost值最高者(targetSel:"maxCost")才放行, 對稱
@@ -3243,6 +3251,13 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 不支援」的通用自然語言對照措辭(judgeCount/rateCompare已在「敵軍主將行動前」別名條目
     # 內文提及, 不重複登記), 比照alwaysOn/dynamicKind等同類窄用欄位慣例列入忽略清單。
     "selfSpeedIfLeader", "selfSpeedVal", "selfSpeedDur",
+    # 批77: viaMainFire(眾志成城heal專屬) —— 純粹是「此heal效果與頂層coef共用同一次擲骰」的
+    # 內部架構耦合旗標(見apply_effects()/applyEffects() k=="heal"分支heal_only/opt.healOnly
+    # 頂端skip+_fire_tactic_exec()/fireTacticExec()新增分支, KNOWN_EFFECT_FIELDS已登記完整
+    # 語意), 不是「本文常見措辭對應的機制」——原文從未直接措辭「與傷害段共用同一次擲骰」這種
+    # 工程實作細節, 沒有自然語言對照描述會被誤稱「引擎不支援」, 比照alwaysOn/dynamicKind/
+    # rigorous等同類窄用架構性旗標慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
+    "viaMainFire",
 }
 
 
@@ -4264,6 +4279,15 @@ _ACPA_SHARED = {
     # (獅子奮迅dot段e.pierce:true), 百計多謀為全庫頂層t.forcePierce首例(取代舊版效果級
     # k:"pierce"全域穿透近似, 見tactics_parsed.json該戰法_note), 補上登記避免被R32誤判孤兒。
     "forcePierce",
+    # 批77: rateScaleBase(頂層, 新增) —— fight()主迴圈/fight()對應段baseRate計算既有讀取
+    # (engine.js「t0.rateScaleBase」/sgz.py「t0.get("rateScaleBase")」, active/command/
+    # passive三形狀共用同一段baseRate計算, 見rateScaleOf/rate_scale_of第4參數docstring)。
+    # 過去這條call site從未forward第4參數(base), 全庫既有頂層t0.rateScale資料皆用固定屬性
+    # 字串+預設base:100足夠。眾志成城「發動率受我軍全體智力之和影響」(rateScale:
+    # "teamIntelSum")首次需要非100基準(300=3人×100基準), 為全庫頂層t0.rateScaleBase首例,
+    # 補上登記避免被R32誤判孤兒(此前rateScaleBase只登記於KNOWN_EFFECT_FIELDS供effects[]
+    # 陣列內單一效果使用, 如雁行陣, 頂層與效果級是兩個獨立的欄位白名單, 需分別登記)。
+    "rateScaleBase",
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到

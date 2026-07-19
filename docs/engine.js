@@ -176,12 +176,30 @@
   // 批74: scale==="maxStat" —— 對稱scaleOf()既有maxStat特判分支(動態取施放者當下四維最高
   // 一項), 但這裡是rateScaleOf自己的1+(v-base)/div曲線族, 過去完全不認得此字串。剛柔並濟
   // 「受最高屬性影響」機率段(mitig/amp/immune, 見sgz.py同批rate_scale_of註解)首次需要。
-  const rateScaleOf = (caster, scale, scaleDiv, base) => {
+  // 批77: scale==="teamIntelSum"(第5參數teamSum選填) —— 眾志成城「自身每回合有18%→36%機率
+  // (受我軍全體智力之和影響)治療...並...造成謀略傷害」, 發動率的縮放依據不是施放者「個人」
+  // 屬性(既有全部rateScaleOf呼叫皆是caster.eff(單一屬性)), 而是「整支隊伍3人智力總和」——
+  // 過去rateScaleOf完全不支援跨單位聚合縮放, 只能讀caster自己。新增teamSum參數(呼叫端於
+  // fight()主迴圈算好alliesOf(u)全隊智力和後傳入, 見fight()對應段sumStatOf()), 傳入時優先
+  // 於caster.eff(scale)本身;未傳(其餘既有呼叫端一律不傳第5引數)時fallback caster.eff("intel")
+  // (單人近似, 理論上不會被實際觸發, 純防禦)。base用第4參數(眾志成城傳300=3人×100基準,
+  // 見rateScaleBase docstring), 使teamSum=300(隊伍3人皆恰為基準值100)時倍率=1.0, 對應本文
+  // 36%即為此基準點下的滿級值; div沿用預設RATE_SCALE_DEFAULT_DIV(未獨立測得team曲線, 假設
+  // 與個體同斜率的線性疊加——3人各自韋太平道法曲線1+(v_i-100)/384.6相加即等於
+  // 1+(Σv_i-300)/384.6, 純代數推導非隨意套用, 但實測樣本仍缺, 標_est見tactics_parsed.json
+  // 「眾志成城」_note, 待user樣本校準)。
+  const rateScaleOf = (caster, scale, scaleDiv, base, teamSum) => {
     const div = scaleDiv || RATE_SCALE_DEFAULT_DIV;
     const b = base != null ? base : 100;
     if (scale === "maxStat") return 1 + (Math.max(caster.eff("force"), caster.eff("intel"), caster.eff("command"), caster.eff("speed")) - b) / div;
+    if (scale === "teamIntelSum") return 1 + ((teamSum != null ? teamSum : caster.eff("intel")) - b) / div;
     return scale === "charm" ? 1 + (caster.charm - b) / div : (scale ? 1 + (caster.eff(scale) - b) / div : 1);
   };
+  // 批77: sumStatOf —— 隊伍(存活成員)某屬性加總, 供rateScaleOf的teamIntelSum通道使用(「發動率
+  // 受我軍全體智力之和影響」, 眾志成城首例)。只加總存活單位(陣亡武將不再貢獻我軍集體判定,
+  // 比照全庫「我軍全體」類效果排除陣亡者的既有慣例——co_wushuang.json「我軍全體智力+18」等
+  // stat效果亦只施加於pool.filter(alive)), 沿用既有.eff(stat)取戰鬥內即時屬性(含buff/debuff)。
+  const sumStatOf = (units, stat) => units.filter(v => v.alive).reduce((s, v) => s + v.eff(stat), 0);
   // 批18: 傷兵池(治療上限) —— user 遊戲實測: 受到的傷害按「當時回合數」轉化為「可救援(計入
   // 傷兵池, 治療只能回這部分)」vs「不可救援(直接陣亡, 治療無法挽回)」, 轉化率隨回合遞減
   // (見 docs/data/calibration_anchors.json → wounded_pool)。1~3回合90%、4~6回合80%、
@@ -3550,6 +3568,13 @@
       // 此旗標限定只放行這些效果, 其餘(含反應式本體)一律跳過(改由onHit等既有反應式路徑
       // 處理, 不受影響, 見applyPassives()呼叫端)。
       if (opt.onlyAlwaysOn && !e.alwaysOn) continue;
+      // 批77: opt.onlyViaMainFire —— 對稱onlyKinds/onlyAlwaysOn, 限定本次只處理帶
+      // e.viaMainFire:true的效果段(見k==="heal"分支e.viaMainFire頂層docstring/
+      // fireTacticExec()新增呼叫點), 其餘一律跳過。唯一用途: command/passive型戰法主coef段
+      // fire成功後, 補套「本應與coef共用同一次擲骰」的效果(眾志成城heal), 不重複套用其餘
+      // (若有)未標記viaMainFire的效果——本戰法effects[]目前僅此一段, 但保留過濾以防未來
+      // 同戰法混掛非viaMainFire效果時被誤套。
+      if (opt.onlyViaMainFire && !e.viaMainFire) continue;
       // 批35 B: block 的「準備階段鎖定」scale 值優先算定, 放在所有 continue 閘門(healOnly/
       // skipWhenEffects/when.on/rate/ifLeader/everyRound...)之前 —— 必須確保 prep 呼叫
       // (fight() 開場的 applyPassives({prep:true, skipWhenEffects:true}))第一次掃描到
@@ -3841,6 +3866,15 @@
         //   以上都通過後, 若 e.rate 缺席才擲 t.rate 骰(rate<1 時只有部分回合真正治療, 而非
         //   年年必中)。
         if (opt.healOnly) {
+          // 批77: e.viaMainFire —— 此heal效果不透過healOnly常駐通道獨立擲骰(改由main coef段
+          // 本次fire成功時, fireTacticExec()以opt.onlyViaMainFire另外呼叫一次applyEffects()
+          // 套用, 見該處新增分支)。眾志成城「有O%機率...治療...並...造成謀略傷害」本文明確
+          // 兩效果共用同一次擲骰, 但引擎舊架構把頂層coef(main迴圈fire)與effects[](healOnly
+          // 逐回合獨立擲骰)拆成兩條各自擲骰的通道——即使兩者共用同一個t.rate數值, 仍是兩次
+          // 獨立事件(機率被平方, 而非原文單一事件語意)。標記viaMainFire的heal效果在這裡直接
+          // 跳過(不擲骰、不治療), 統一交給main coef fire成功時的補套呼叫處理, 使兩效果精確
+          // 共用同一次擲骰結果。
+          if (e.viaMainFire) continue;
           // 時序徹底一致化批(戰報實證: 左慈金丹秘術/夏侯惇陷陣營): 改用caster(=呼叫端的u,
           // 即持有者自己)ownRound為基準, 取代全局CUR_R —— healOnly現改於fight()主迴圈逐單位
           // 處理輪到u時呼叫(u自己行動輪, 行動前), 取代舊「回合迴圈頂端全體單位批次」通道,
@@ -6169,7 +6203,17 @@
           let baseRate = t0.rate;
           if (isLeader && t0.rateLeader != null) baseRate = t0.rateLeader;
           // 批52i: rateScale 頂層發動率受屬性縮放
-          if (t0.rateScale) baseRate = Math.min(1, baseRate * rateScaleOf(u, t0.rateScale, t0.scaleDiv));
+          // 批77: t0.rateScaleBase(頂層, 新增) —— 過去這裡從未forward第4參數(base), 全庫既有
+          // 頂層t0.rateScale資料皆用固定屬性字串+預設base:100足夠。眾志成城「發動率受我軍全體
+          // 智力之和影響」首次需要非100基準(300=3人×100基準, 見rateScaleOf docstring)——補上
+          // t0.rateScaleBase透傳(未設時undefined, rateScaleOf內部base!=null判斷式沿用預設100,
+          // 全庫既有資料零回歸)。scale==="teamIntelSum"時額外算出隊伍(alliesOf(u))存活成員
+          // 智力總和當第5參數teamSum傳入(其餘scale值不受影響, teamSum留undefined,
+          // rateScaleOf內部fallback caster.eff("intel")單人近似不會被觸發)。
+          if (t0.rateScale) {
+            const teamSum77 = t0.rateScale === "teamIntelSum" ? sumStatOf(alliesOf(u), "intel") : undefined;
+            baseRate = Math.min(1, baseRate * rateScaleOf(u, t0.rateScale, t0.scaleDiv, t0.rateScaleBase, teamSum77));
+          }
           // 批62新原語: t0.rateDecayStep —— 「該戰法每次發動後, 自身未來發動率永久降低X」
           // (同戰身先「該戰法每次發動後發動率降低10%」), 讀取u.rateDecayCount(見Unit建構式
           // 詳細docstring, 終身單調遞增、不隨own_round重置)算出本次動態baseRate, 地板0(對稱
@@ -6364,6 +6408,17 @@
               // t0.effects本身為空(內容全在choices[].effects裡), healOnly通道對空effects陣列
               // 天然no-op, 不會與此處重複治療。
               applyEffects(u, _mainHitTgt, t, alliesOf(u), foesOf(u), { mainHitTgts: _mainHitTgts });
+            }
+            // 批77: e.viaMainFire —— command/passive型戰法主coef段(上方)本次fire已成功時,
+            // 補套「本應與coef共用同一次擲骰」的effects[]段(眾志成城heal, 見k==="heal"分支
+            // opt.healOnly頂端e.viaMainFire skip的docstring)。只在effects[]內確實有標記
+            // viaMainFire的效果時才呼叫(避免對全庫其餘command/passive戰法零回歸——它們的
+            // effects[]沒有任何效果帶此旗標, some()恆false, 這個新分支對它們完全不觸發,
+            // 與既有 hasProxy/t0.choices 兩個既有分支同層級但互斥條件不同, 三者不會同時為真:
+            // 眾志成城無proxyNormal無choices)。opt.onlyViaMainFire限定只套用被標記的效果段
+            // (見其定義); mainHitTgts沿用本次主coef段記錄(對稱其餘分支)。
+            else if ((t0.type === "command" || t0.type === "passive") && (t.effects || []).some(e => e.viaMainFire)) {
+              applyEffects(u, pickTargetChaos(u, alliesOf(u), foesOf(u)), t, alliesOf(u), foesOf(u), { onlyViaMainFire: true, mainHitTgts: _mainHitTgts });
             }
             };
             fireTacticExec();
