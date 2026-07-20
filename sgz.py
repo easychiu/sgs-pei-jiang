@@ -4269,6 +4269,21 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             _names = e["ifLeaderIs"] if isinstance(e["ifLeaderIs"], list) else [e["ifLeaderIs"]]
             if not (allies and allies[0] is caster and caster.g and caster.g.name in _names):
                 continue
+        # 批78: e["ifLeaderAptIs"] —— 對稱 engine.js 同名分支(見其詳細註解)。效果級「隊伍主將
+        # (allies[0])對其當前兵種的適性字母」絕對值條件閘門, 對稱既有 e["ifLeaderIs"](比對主將
+        # "武將名"), 這裡改比對主將"兵種適性等級"(虛實奇謀「若我軍主將當前兵種適應性為A, 則使
+        # 其...；若為S則使其...」——與施放者(caster)本身是否為主將無關, 純粹查詢隊伍主將這個
+        # 位置當下的適性字母, 借用既有 u.g.apt[u.ttype] 欄位(對稱 maxApt targetSel 既有讀法,
+        # 見 APT_RANK 表)。接受單一字母或list(OR語意, 對稱 ifLeaderIs list慣例)。與
+        # who="leader" 是不同軸: who 決定「效果套用給誰」, 這裡決定「效果是否成立」, 兩者常搭配
+        # 使用(虛實奇謀 who="leader"+ifLeaderAptIs 同掛一效果)但各自獨立。主將不存在/已陣亡/
+        # 無適性資料時視為不符合。
+        if e.get("ifLeaderAptIs"):
+            _apt_want = e["ifLeaderAptIs"] if isinstance(e["ifLeaderAptIs"], list) else [e["ifLeaderAptIs"]]
+            _ld = allies[0] if allies else None
+            _apt_got = (_ld.g.apt or {}).get(_ld.ttype) if (_ld and _ld.alive and _ld.g) else None
+            if not (_apt_got and _apt_got in _apt_want):
+                continue
         # 無雙CO批2新原語: e["ifSelfAllyRank"] / e["ifSelfAllyRankNot"] —— 對稱engine.js同名
         # 分支, 見 self_ally_rank_ok() 頂層定義處詳細docstring。caster自身條件(非per-target
         # 過濾), 故與ifLeaderIs同層級, 放在dests解析之前, 不成立則整個效果段跳過。鬼神之女
@@ -17678,6 +17693,213 @@ def demo():
     print("批77 demo自檢: 334-336全數通過(user遊戲截圖權威裁決落地——沉斷機謀30%固定降雙防"
           "+healblock移除/眾志成城rate 0.36+teamIntelSum新通道+minTroop目標選擇+viaMainFire"
           "單擲雙效耦合+端到端煙霧測試)")
+
+    # =============================================================================
+    # 批78: 天梯Top-30稽核4真錯修復行為級驗證(scratchpad/batch78_audit.md)
+    # =============================================================================
+    print("\n--- 批78: 虛實奇謀/威震華夏/臥薪嘗膽/錦囊妙計 行為級驗證 ---")
+
+    def _b78_mk_unit(name, apt_letter, ttype="騎", tactic=None):
+        raw = {"name": name, "faction": "test", "gender": "Male",
+               "affinity": {t: apt_letter for t in ("騎", "盾", "弓", "槍", "器")},
+               "stats": {"武力": 70, "智力": 100, "統率": 80, "速度": 70, "魅力": 60}}
+        if tactic:
+            raw["tactic"] = tactic
+        g = General(raw)
+        return Unit(g, ttype)
+
+    # 337) 虛實奇謀(批78, user抓錯核實): who:"ally"改who:"leader" + 新原語ifLeaderAptIs
+    # 精確表達適性A/S互斥分支, S分支補nativeOnly。5個子項驗證目標軸(who)/條件軸(ifLeaderAptIs)/
+    # nativeOnly範圍旗標三者組合後的精確行為, 對稱既有批76/77行為級驗證手法(直接apply_effects
+    # 樁測+統計/結構雙軌)。
+    vsq337 = TACTICS["虛實奇謀"]
+    stat337 = vsq337["effects"][0]     # A分支: who:leader+ifLeaderAptIs:"A"+stat(all,mult1.08)
+    rateup337 = vsq337["effects"][1]   # S分支: who:leader+ifLeaderAptIs:"S"+nativeOnly+rateup
+
+    # (a) A適性主將得戰鬥屬性+8%; 非A適性主將(B)不得——ifLeaderAptIs絕對值閘門精確生效
+    ld_a337 = _b78_mk_unit("_vsq337_leader_a", "A")
+    caster_a337 = _b78_mk_unit("_vsq337_caster_a", "A")   # 持有者(SP法正代打), 位於allies[1](副將)
+    before_a337 = ld_a337.eff("force")
+    apply_effects(caster_a337, None, {"effects": [stat337]}, [ld_a337, caster_a337], [])
+    assert ld_a337.eff("force") > before_a337, \
+        f"337a: 主將適性A時應獲得戰鬥屬性提升(ifLeaderAptIs:A), 實得{before_a337}->{ld_a337.eff('force')}"
+    ld_b337 = _b78_mk_unit("_vsq337_leader_b", "B")
+    before_b337 = ld_b337.eff("force")
+    apply_effects(_b78_mk_unit("_vsq337_caster_b", "B"), None, {"effects": [stat337]},
+                  [ld_b337, _b78_mk_unit("_vsq337_caster_b2", "B")], [])
+    assert ld_b337.eff("force") == before_b337, \
+        f"337a: 主將適性B(非A)時不應觸發ifLeaderAptIs:A閘門, 實得{before_b337}->{ld_b337.eff('force')}"
+
+    # (b) S適性主將得自帶主動戰法發動率加成(nativeOnly池有值); nativeOnly正確排除非自帶(傳承)
+    # 戰法——加成只計入native:True的戰法, 對稱既有太平道法/武聖裝備nativeOnly驗證手法
+    ld_s337 = _b78_mk_unit("_vsq337_leader_s", "S")
+    caster_s337 = _b78_mk_unit("_vsq337_caster_s", "S")
+    apply_effects(caster_s337, None, {"effects": [rateup337]}, [ld_s337, caster_s337], [])
+    _native_active337 = {"type": "active", "native": True}
+    _inherited_active337 = {"type": "active", "native": False}
+    assert ld_s337.addbonus_for("rateup", _native_active337) > 0, \
+        "337b: 主將適性S時應獲得自帶(native)主動戰法發動率加成(ifLeaderAptIs:S)"
+    assert ld_s337.addbonus_for("rateup", _inherited_active337) == 0, \
+        "337b: nativeOnly應排除傳承(非自帶)戰法, 加成不應計入inherited active戰法"
+    ld_a2_337 = _b78_mk_unit("_vsq337_leader_a2", "A")   # 適性A(非S)不應觸發S分支
+    apply_effects(_b78_mk_unit("_vsq337_caster_a2", "A"), None, {"effects": [rateup337]},
+                  [ld_a2_337, _b78_mk_unit("_vsq337_caster_a2b", "A")], [])
+    assert ld_a2_337.addbonus_for("rateup", _native_active337) == 0, \
+        "337b: 主將適性A(非S)時不應觸發ifLeaderAptIs:S閘門"
+
+    # (c)+(d) 副將(含持有者本人若非主將)與隊伍第三人皆不得——who:"leader"精確限定僅套用
+    # allies[0], 與caster(持有者)是否為主將無關(取代批20舊who:"ally"全隊3人皆受益的近似)
+    ld337cd = _b78_mk_unit("_vsq337cd_leader", "A")
+    holder337cd = _b78_mk_unit("_vsq337cd_holder", "A")   # 持有者, 位於allies[1](副將位)
+    sub2_337cd = _b78_mk_unit("_vsq337cd_sub2", "A")      # 隊伍第三人, 位於allies[2]
+    before_holder337 = holder337cd.eff("force")
+    before_sub2_337 = sub2_337cd.eff("force")
+    apply_effects(holder337cd, None, {"effects": [stat337]}, [ld337cd, holder337cd, sub2_337cd], [])
+    assert holder337cd.eff("force") == before_holder337, \
+        "337c: 持有者(caster)身居副將位時不應獲得效果(who:leader與caster身份無關)"
+    assert sub2_337cd.eff("force") == before_sub2_337, \
+        "337d: 隊伍第三人不應獲得效果(取代批20舊who:ally全隊3人皆受益的近似, 全隊不再吃)"
+
+    # (e) 批78稽核問題C結構性驗證: SP法正自任主將+適性S時, S分支(rateup+nativeOnly)加成雖確實
+    # 寫入其自身adds池(addbonus_for查詢技術上非0), 但虛實奇謀本身kind為COMMAND(指揮)非ACTIVE
+    # (主動)——真實fight()主迴圈唯一consult "rateup" addbonus_for的呼叫點嚴格要求
+    # t0["type"]=="active"(見下方原始碼字面比對), COMMAND分支(t0["type"] in ("command","passive"))
+    # 完全不讀取rateup加成。故此加成對SP法正自己的虛實奇謀重觸發機率而言結構性無效(天然空轉),
+    # 忠實反映原文邏輯本身的固有情形, 非本次修法遺漏(user抓錯核實, 見批78稽核問題C)。
+    assert vsq337["type"] == "command", "337e前置: 虛實奇謀應為COMMAND(指揮)型戰法, 非ACTIVE(主動)"
+    _own_native_command337 = dict(vsq337)
+    _own_native_command337["native"] = True
+    assert ld_s337.addbonus_for("rateup", _own_native_command337) > 0, \
+        "337e: 池內技術上確實含有S分支加成(證明效果本身已正確套用, 只是COMMAND型無處讀取)"
+    import inspect as _inspect337
+    _fight_src337 = _inspect337.getsource(fight)
+    assert 't0["type"] == "active" and (t0["coef"]' in _fight_src337, \
+        "337e: fight()主迴圈應仍以t0[\"type\"]==\"active\"作為唯一consult rateup addbonus_for的閘門" \
+        "(結構性佐證COMMAND型戰法讀不到此加成, 若此原始碼字面消失代表架構已變動需重新裁決337e)"
+    print("    [批78 337] 虛實奇謀(who:ally→leader+新原語ifLeaderAptIs+S分支nativeOnly, user抓錯核實)"
+          "驗證: 適性A主將得屬性/非A不得(a)/適性S主將得自帶主動發動率且nativeOnly排除傳承戰法/"
+          "非S不得(b)/持有者身居副將位不得(c)/隊伍第三人不得,全隊不再吃(d)/SP法正自領隊+適性S時"
+          "對虛實奇謀自身(COMMAND非ACTIVE)結構性無效,池內有值但無讀取路徑(e, 批78稽核問題C) 驗證通過")
+
+    # 338) 威震華夏(批78): disarm/silence兩效果補rateLeader:0.65, 主將施放時獨立控制觸發率
+    # 0.5→0.65(相對提升23%), 副將維持基礎0.5——過去_note誤稱"仍無對應原語"為stale說法(見
+    # scratchpad/batch78_audit.md), e.rateLeader早於批52即存在(仁德載世amp已是precedent)。
+    wzhx338 = TACTICS["威震華夏"]
+    disarm338 = next(e for e in wzhx338["effects"] if e["k"] == "disarm")
+    silence338 = next(e for e in wzhx338["effects"] if e["k"] == "silence")
+    assert abs(disarm338.get("rateLeader", 0) - 0.65) < 1e-9 and abs(silence338.get("rateLeader", 0) - 0.65) < 1e-9, \
+        "338前置: 威震華夏disarm/silence應皆帶rateLeader:0.65"
+    random.seed(20260720)
+    _N338 = 4000
+    _ld_hits338 = 0
+    _u_ld338 = Unit(POOL["張飛"], "盾")
+    _enemy338 = Unit(POOL["劉備"], "盾")
+    for _ in range(_N338):
+        _enemy338.disarm = 0
+        apply_effects(_u_ld338, None, {"effects": [disarm338]}, [_u_ld338], [_enemy338])
+        if _enemy338.disarm > 0:
+            _ld_hits338 += 1
+    _ld_rate338 = _ld_hits338 / _N338
+    assert abs(_ld_rate338 - 0.65) < 0.03, \
+        f"338: 主將施放威震華夏繳械經驗機率應收斂至rateLeader=0.65, 實測{_ld_rate338:.3f}"
+    _sub_hits338 = 0
+    _u_ld2_338 = Unit(POOL["張飛"], "盾")
+    _u_sub338 = Unit(POOL["關羽"], "盾")
+    for _ in range(_N338):
+        _enemy338.disarm = 0
+        apply_effects(_u_sub338, None, {"effects": [disarm338]}, [_u_ld2_338, _u_sub338], [_enemy338])
+        if _enemy338.disarm > 0:
+            _sub_hits338 += 1
+    _sub_rate338 = _sub_hits338 / _N338
+    assert abs(_sub_rate338 - 0.5) < 0.03, \
+        f"338: 副將施放威震華夏繳械經驗機率應維持基礎rate=0.5(不吃rateLeader), 實測{_sub_rate338:.3f}"
+    print(f"    [批78 338] 威震華夏rateLeader行為級驗證: 主將施放繳械經驗機率≈{_ld_rate338:.3f}"
+          f"(收斂至0.65, 過去恆0.5) / 副將施放≈{_sub_rate338:.3f}(維持基礎0.5) 驗證通過")
+
+    # 339) 臥薪嘗膽(批78): stun效果補rateBonusPerBuffType({per:0.1,types:五種功能性增益}),
+    # engine.js countActiveBuffTypes()docstring明載此函式即為臥薪嘗膽而建, 但資料entry從未
+    # 真正接上——現補上, 持有者每多一種連擊/洞察/先攻/必中/破陣狀態, 震懾機率+10%(封頂1.0)。
+    wxcd339 = TACTICS["臥薪嘗膽"]
+    stun339 = next(e for e in wxcd339["effects"] if e["k"] == "stun")
+    assert stun339.get("rateBonusPerBuffType") == {"per": 0.1, "types": ["extra", "insight", "first", "surehit", "pierce"]}, \
+        "339前置: 臥薪嘗膽stun應帶rateBonusPerBuffType:{per:0.1,types:[連擊/洞察/先攻/必中/破陣五鍵]}"
+    random.seed(20260720)
+    _N339 = 4000
+    _enemy339 = Unit(POOL["劉備"], "盾")
+    _u0_339 = Unit(POOL["張飛"], "盾")   # 0種功能性增益狀態
+    _hits0_339 = 0
+    for _ in range(_N339):
+        _enemy339.stun = 0
+        apply_effects(_u0_339, None, {"effects": [stun339]}, [_u0_339], [_enemy339])
+        if _enemy339.stun > 0:
+            _hits0_339 += 1
+    _rate0_339 = _hits0_339 / _N339
+    assert abs(_rate0_339 - 0.25) < 0.03, \
+        f"339: 0種增益狀態時震懾經驗機率應收斂至基礎值0.25, 實測{_rate0_339:.3f}"
+    _u5_339 = Unit(POOL["張飛"], "盾")   # 5種功能性增益狀態全開(連擊/洞察/先攻/必中/破陣)
+    _u5_339.push_add("extra", 0.1, 99)
+    _u5_339.insight = 3
+    _u5_339.first = 3
+    _u5_339.surehit_dur = 3
+    _u5_339.push_add("pierce", 0.1, 99)
+    _hits5_339 = 0
+    for _ in range(_N339):
+        _enemy339.stun = 0
+        apply_effects(_u5_339, None, {"effects": [stun339]}, [_u5_339], [_enemy339])
+        if _enemy339.stun > 0:
+            _hits5_339 += 1
+    _rate5_339 = _hits5_339 / _N339
+    assert abs(_rate5_339 - 0.75) < 0.03, \
+        f"339: 5種增益狀態疊滿時震懾經驗機率應收斂至0.25+5*0.10=0.75, 實測{_rate5_339:.3f}"
+    print(f"    [批78 339] 臥薪嘗膽rateBonusPerBuffType行為級驗證: 0種增益狀態≈{_rate0_339:.3f}"
+          f"(基礎0.25) / 5種(連擊+洞察+先攻+必中+破陣)全開≈{_rate5_339:.3f}(0.25+5×10%=0.75,"
+          "engine.js countActiveBuffTypes()明文為本戰法而建卻從未接線的缺口現已補上) 驗證通過")
+
+    # 340) 錦囊妙計(批78): 兩heal效果補ifLeader:true, 「自身為主將時,觸發時治療...」為
+    # leader-exclusive整段payload, 過去無ifLeader閘門導致副將位持有者也無條件治療(不該存在的
+    # 效果被套用, 較單純數值近似更嚴重, user抓錯核實)。
+    jnmj340 = TACTICS["錦囊妙計"]
+    heals340 = [e for e in jnmj340["effects"] if e["k"] == "heal"]
+    assert len(heals340) == 2 and all(e.get("ifLeader") is True for e in heals340), \
+        "340前置: 錦囊妙計兩heal效果應皆帶ifLeader:true"
+    _leader340 = Unit(POOL["劉備"], "盾")
+    _holder_sub340 = Unit(POOL["諸葛亮"], "盾")   # 持有者身居副將位(非主將)
+    _holder_sub340.troop -= 5000
+    _holder_sub340.wounded = 5000
+    _holder_sub340.own_round = 1
+    _before_sub340 = _holder_sub340.troop
+    _real_random340 = random.random
+    random.random = lambda: 0.0   # 最有利樁值——舊行為下必定治療(無ifLeader閘門時)
+    try:
+        for e in heals340:
+            apply_effects(_holder_sub340, None, {"effects": [e]}, [_leader340, _holder_sub340], [], heal_only=True)
+    finally:
+        random.random = _real_random340
+    assert _holder_sub340.troop == _before_sub340, \
+        (f"340: 持有者身居副將位時, 兩heal效果皆應被ifLeader閘門擋下, 完全不觸發治療("
+         f"樁值0.0最有利情形下仍不應治療), 實得兵力{_before_sub340}->{_holder_sub340.troop}")
+    _holder_leader340 = Unit(POOL["諸葛亮"], "盾")   # 持有者身居主將位
+    _ally340 = Unit(POOL["張飛"], "盾")
+    _ally340.troop -= 5000
+    _ally340.wounded = 5000
+    _holder_leader340.own_round = 1
+    _before_ally340 = _ally340.troop
+    random.random = lambda: 0.0
+    try:
+        for e in heals340:
+            apply_effects(_holder_leader340, None, {"effects": [e]}, [_holder_leader340, _ally340], [], heal_only=True)
+    finally:
+        random.random = _real_random340
+    assert _ally340.troop > _before_ally340, \
+        (f"340: 持有者身居主將位時, 治療效果應正常觸發(ifLeader閘門放行), 實得兵力"
+         f"{_before_ally340}->{_ally340.troop}")
+    print(f"    [批78 340] 錦囊妙計ifLeader行為級驗證: 持有者身居副將位時治療完全不觸發"
+          f"(樁值0.0最有利情形下仍為0, 修正前會憑空多送治療)/身居主將位時正常觸發"
+          f"({_before_ally340:.0f}->{_ally340.troop:.0f}) 驗證通過")
+
+    print("批78 demo自檢: 337-340全數通過(天梯Top-30稽核4真錯修復——虛實奇謀who:ally→leader+"
+          "新原語ifLeaderAptIs+S分支nativeOnly/威震華夏rateLeader:0.65/臥薪嘗膽"
+          "rateBonusPerBuffType/錦囊妙計ifLeader, user抓錯核實, 見scratchpad/batch78_audit.md)")
 
     print("self-check OK")
 

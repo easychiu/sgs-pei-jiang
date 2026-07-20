@@ -3693,6 +3693,22 @@
       // 的判斷(ifLeaderIs 蘊含 ifLeader, 但額外要求身份匹配), 兩者不會同時出現在同一效果上,
       // 若同時存在則兩個條件皆需滿足(允許但無實際資料使用此組合)。
       if (e.ifLeaderIs) { const names = Array.isArray(e.ifLeaderIs) ? e.ifLeaderIs : [e.ifLeaderIs]; if (!(allies && allies[0] === caster && caster.g && names.includes(caster.g.name))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限${names.join("/")}統領〕${caster.nm}非${names.join("/")}或非主將, 未觸發`); continue; } }
+      // 批78: e.ifLeaderAptIs —— 效果級「隊伍主將(allies[0])對其當前兵種的適性字母」絕對值
+      // 條件閘門, 對稱既有 e.ifLeaderIs(比對主將"武將名"), 這裡改比對主將"兵種適性等級"(虛實
+      // 奇謀「若我軍主將當前兵種適應性為A, 則使其...；若為S則使其...」——與施放者(caster)本身
+      // 是否為主將無關, 純粹查詢隊伍主將這個位置當下的適性字母, 借用既有 u.g.apt[u.ttype]
+      // 欄位(對稱 aptPct()/maxApt targetSel 既有讀法, 見 bestTroop() 同一張 APT_RANK 表)。
+      // 接受單一字母或陣列(OR語意, 對稱 ifLeaderIs 陣列慣例)。與 who:"leader" 是不同軸: who
+      // 決定「效果套用給誰」, 這裡決定「效果是否成立」, 兩者常搭配使用(虛實奇謀 who:"leader"+
+      // ifLeaderAptIs 同掛一效果)但各自獨立, 即使 who 不是 leader 理論上仍可用本欄位查詢隊伍
+      // 主將的適性狀態(如「若我軍主將適性為S, 則使全隊XX」這類跨目標條件, 目前無此類資料但
+      // 架構上不排除)。主將不存在/已陣亡/無適性資料時 apt 為 null, 一律視為不符合。
+      if (e.ifLeaderAptIs) {
+        const aptWant = Array.isArray(e.ifLeaderAptIs) ? e.ifLeaderAptIs : [e.ifLeaderAptIs];
+        const ld = allies && allies[0];
+        const aptGot = (ld && ld.alive && ld.g) ? (ld.g.apt || {})[ld.ttype] : null;
+        if (!(aptGot && aptWant.includes(aptGot))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限主將適性${aptWant.join("/")}〕主將適性為${aptGot || "?"}, 未觸發`); continue; }
+      }
       // 無雙CO批2新原語: e.ifSelfAllyRank / e.ifSelfAllyRankNot —— 見 selfAllyRankOk() 頂層
       // 定義處詳細docstring。caster自身條件(非per-target過濾), 故與ifLeaderIs同層級, 放在
       // dests解析之前, 不成立則整個效果段跳過。鬼神之女(CO呂玲綺)「若自身武力高於其他友軍」

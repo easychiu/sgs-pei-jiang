@@ -556,6 +556,10 @@ KNOWN_EFFECT_FIELDS = {
     "undispellable", "_est", "_todo", "_note", "_note2", "_approx", "_src",
     "n", "nMax", "rate", "ifLeader",  # ifLeader: 批26 B1, 施放者須為隊伍主將(index 0)才套用該效果段
     "ifLeaderIs",  # 批44 A: 施放者須為隊伍主將(index 0)且武將名匹配指定值(字串或陣列OR)才套用該效果段, 對稱ifLeader, 跨所有k種類通用
+    "ifLeaderAptIs",  # 批78: 隊伍主將(allies[0])對其當前兵種的適性字母(u.g.apt[u.ttype])須匹配
+    # 指定值(單一字母或陣列OR, 對稱ifLeaderIs但比對「適性等級」而非「武將名」)才套用該效果段,
+    # 跨所有k種類通用, 與who(套用對象)是不同軸。虛實奇謀「若我軍主將當前兵種適應性為A/S」首次
+    # 落地使用, 見engine.js/sgz.py applyEffects對e.ifLeaderAptIs的判斷。
     "maxStackIfLeaderIs",  # 禁近似令-批L: {who, max} —— 對稱coefLeader/rateLeader(基礎值+主將時
     # 替代值)家族, 但套用維度是maxStack本身(封頂整數, 無法像coef/rate用base+topup相加表達),
     # 施放者恰為隊伍主將且武將名匹配時整個覆寫e.maxStack為指定值。跨k種類通用(見resolveMaxStack/
@@ -3118,6 +3122,17 @@ ENGINE_CAPABILITY_ALIASES = {
                 "提升『其』統率」首次使用heal→sameTargets銜接。「heal與後續效果段須綁定同一人"
                 "的複合語意無法表達, 只能各自獨立隨機」這類措辭是本分支落地前的舊近似說明,"
                 "落地後應改寫。",
+    # 批78新原語登記(R20維護規約: 新原語落地必須登記別名) ---------------------------------
+    "無法按適性分支": "ifLeaderAptIs(批78新增, 效果級「隊伍主將(allies[0])對其當前兵種的適性"
+                "字母」絕對值條件閘門, 對稱既有ifLeaderIs(比對主將「武將名」)但這裡比對主將"
+                "「兵種適性等級」, 讀取u.g.apt[u.ttype]/u[\"g\"][\"apt\"][u.ttype]既有欄位(對稱"
+                "maxApt targetSel/APT_RANK既有比較表), 見engine.js/sgz.py applyEffects對"
+                "e.ifLeaderAptIs的判斷; 接受單一字母(\"A\"/\"S\"/...)或陣列(OR語意, 對稱"
+                "ifLeaderIs陣列慣例)。虛實奇謀「若我軍主將當前兵種適應性為A/S,則使其...」首次"
+                "落地使用(who:\"leader\"決定套用對象、ifLeaderAptIs決定是否成立, 兩者不同軸但"
+                "常搭配)。「主將適性為A/S,engine無法按適性分支」這類措辭是本分支落地前的舊近似"
+                "說明, 落地後應改寫並補上e.ifLeaderAptIs。",
+    "適性等級判斷": "ifLeaderAptIs(同上)",
 }
 
 # =============================================================================
