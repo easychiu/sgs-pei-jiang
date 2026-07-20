@@ -958,6 +958,12 @@
       this.exploitGlobal = null;
       this.healRoundsFired = null;                  // 批15: heal 效果 e.when.rounds(明確列出的特定回合)的「每回合各觸發一次」去重, Map<效果物件, Set<已觸發回合數>>, 惰性建立(見 applyEffects 的 heal 分支)
       this.tacCd = {};                              // 批52: 戰法冷卻 {nameZh: 剩餘回合}
+      // 批83: 準備戰法佇列 —— 真實語意「本回合讀條、下回合結算」(威震華夏/刀出如霆/杯蛇等
+      // prep:1)。舊版僅「ownRound===1 禁止發動」近似。鍵=戰法物件參考(不可用 nameZh:
+      // 自帶+同名傳承會撞 key, 同回合「進準備又立刻結算」)。下個 own_round 無再擲骰直接 fire。
+      // skipPrepDur: 錦囊妙計「跳過1回合準備」——>0 時 prep 成功擲骰當回合直接結算並消耗。
+      this.prepPending = new Map();
+      this.skipPrepDur = 0;
       this.hitFlags = new Set();                    // 反應式觸發(when.on) 本回合已觸發的戰法, 每回合重置(防無限鏈)
       // 批58: counterFireCount —— counter(反擊)效果級「每回合最多觸發N次」上限(e.maxPerRound)
       // 的計數器, 鍵=counter效果物件本身(同hitFlags慣例, 用物件參考當鍵), 值=本回合(該持有者
@@ -1620,6 +1626,7 @@
       this.reactFireCount.clear();                      // 批64: 通用化maxPerRound計數(healedFor等), 每回合重置, 與 hitFlags/counterFireCount 同cadence
       if (this.immune.length) this.immune = this.immune.filter(a => --a[1] > 0);  // 批16: immuneTo 逐回合遞減
       this.fakeReportDur = Math.max(0, this.fakeReportDur - 1);  // 批16: 偽報 逐回合遞減
+      this.skipPrepDur = Math.max(0, this.skipPrepDur - 1);      // 批83: 跳過準備 逐回合遞減
       // 批52: 戰法冷卻逐回合遞減
       if (this.tacCd) {
         const next = {};
@@ -2786,7 +2793,12 @@
                   const v = pickTarget(fo);
                   if (v) {
                     hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
-                    if (t.effectsPerHit) applyEffects(u, v, t, al, fo);
+                    // 批85: 補 opt.mainHitTgts:[v] —— e.sameTargets 族效果(批82新增, 摧鋒斷刃amp)
+                    // 只讀 opt.mainHitTgts, 不吃這裡的顯式 tgt/v 參數(見 applyEffects sameTargets
+                    // 分支/126號測試「未傳 mainHitTgts 時應落空」向後相容設計), 過去逐hit呼叫從未
+                    // 補這個參數, 此缺口因批82(sameTargets)晚於批67(effectsPerHit)加入而從未被
+                    // 驗證覆蓋到(對稱 sgz.py 同批修正)。
+                    if (t.effectsPerHit) applyEffects(u, v, t, al, fo, { mainHitTgts: [v] });
                   }
                 }
               } else {
@@ -5392,8 +5404,13 @@
           // 批64: 攻心/倒戈為具名功能性增益, 廣播on:"buffed"(奉令平虜); upsertNamedStatus現
           // 回傳寫入實例(批64新增回傳值), 延長閉包直接lsEnt.dur+=1。注意奉令平虜自己onEveryN
           // 授予的攻心/倒戈不會再廣播(opt.noBuffedEvent斷路, 見buffedFor()節流設計註解)。
+          // 批84: e.valLeader —— 對稱rateup分支既有寫法(見下方k==="rateup"詳細docstring),
+          // 施放者為隊伍主將時整個改用此替代值取代e.val。經天緯地「自身為主將時,攻心效果
+          // 提高至10%→20%」首次落地(舊資料寫valLeader但本分支從未讀取, 是R9登記缺口兼真
+          // 缺口——欄位寫了但引擎不讀, 批84對賬時發現並補上消費端, 而非僅補白名單)。
+          const lsVal = (e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val;
           const lsEnt = upsertNamedStatus(u.lifesteals, ["攻心倒戈", e], {
-            val: e.val, dur: e.dur ?? 99, statusName: "攻心/倒戈", srcName: effectSrcName(t, e),
+            val: lsVal, dur: e.dur ?? 99, statusName: "攻心/倒戈", srcName: effectSrcName(t, e),
           });
           buffedFor(u, allies, enemies, "攻心/倒戈", by => { lsEnt.dur += by; }, opt);
         }
@@ -5431,6 +5448,20 @@
           // damage()呼叫端fight()主迴圈的addbonusFor("rateup",...)對任意來源的rateup adds
           // 一視同仁加總, 負值天然表達debuff方向, 無需另立新k)。
           u.pushAdd("rateup", rv, e.dur, rSrc, flags, resolveMaxStack(caster, e, allies));
+          // 批83: rateup 可附帶 skipPrep —— 錦囊妙計「+100% 自帶主動且有 X% 跳過1回合準備」。
+          // 與 rateup 同一次觸發/同一目標; skipPrepRate 為附加子判定(主將可用 skipPrepRateLeader)。
+          if (e.skipPrepRate != null || e.skipPrep) {
+            let spR = e.skipPrepRate != null ? e.skipPrepRate : 1;
+            if (e.skipPrepRateLeader != null && allies && allies[0] === caster) spR = e.skipPrepRateLeader;
+            if (rnd() < spR) {
+              u.skipPrepDur = Math.max(u.skipPrepDur || 0, e.skipPrepDur ?? e.dur ?? 1);
+              if (TRACE) lg(`　▸ ${u.nm} 獲得【跳過準備】(${u.skipPrepDur}回合)`);
+            }
+          }
+        }
+        else if (k === "skipPrep") {                     // 批83: 獨立原語——直接授予跳過準備狀態
+          u.skipPrepDur = Math.max(u.skipPrepDur || 0, e.dur ?? 1);
+          if (TRACE) lg(`　▸ ${u.nm} 獲得【跳過準備】(${u.skipPrepDur}回合)`);
         }
         else if (k === "chargeup") {                    // 提高(自身或對象)突擊戰法發動機率; 排除 t.proc===true 特技偽戰法見突擊擲骰處註解
           // chargeup 同樣支援 scale(未有實測前與 rateup 共用預設曲線, 假設同曲線, 見上方常數註解); e.scaleDiv 比照 rateup 透傳(批46 A, 目前 chargeup 尚無獨立實測需要非預設曲線的樣本, 保留擴充點)
@@ -6110,7 +6141,7 @@
         const ap = (u.g.apt || {})[u.ttype] || "—";
         lg(`【${u.side}】${u.nm}（${u.ttype}兵·適性${ap}）　武${Math.round(u.eff("force"))} 智${Math.round(u.eff("intel"))} 統${Math.round(u.eff("command"))} 速${Math.round(u.eff("speed"))}`);
       }
-      for (const u of [...A, ...B]) for (const t of u.tactics) if (t.type === "active" && t.prep) lg(`【${u.side}】${u.nm} 戰法【${t.nameZh}】進入預備(首回合後生效)`);
+      for (const u of [...A, ...B]) for (const t of u.tactics) if (t.type === "active" && t.prep) lg(`【${u.side}】${u.nm} 戰法【${t.nameZh}】為準備戰法(成功發動後下回合結算；可被跳過準備取消)`);
     }
 
     for (let r = 1; r <= ROUNDS; r++) {
@@ -6259,14 +6290,34 @@
             return false;
           };
           const hasProxy = (t0.effects || []).some(e => e.k === "proxyNormal" || e.k === "proxyHit");
-          // 批58: prepStart事件 —— u 自身準備發動「自帶(native)」準備戰法時廣播(僅原生INNATE,
-          // 傳承的準備戰法不算「自帶」, 見prepStartEffectTacs定義處註解; 千里走單騎「自身準備
-          // 發動自帶準備戰法時,有35%→70%機率...」user抓錯: 舊版誤植為開戰prep無條件常駐發動)。
-          // 掛在下一行既有「t0.prep && u.ownRound===1」prep gating判斷式旁——這是引擎現有
-          // 「該主動戰法本回合(u自己第1個行動輪)不會發動, 進入準備」的既有定義, 本批新增的只是
-          // 在這個既有時點上額外廣播一個事件, 不改變prep gating本身的行為(fire仍然是false)。
-          if (t0.type === "active" && t0.prep && t0.native && u.ownRound === 1) prepStart(u);
-          if (t0.type === "active" && (t0.coef || t0.effects.length || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length)) && !(t0.prep && u.ownRound === 1) && whenOk(t0) && !onCd) fire = rnd() < baseRate + u.addbonusFor("rateup", t0);  // rateup: 提高自身主動戰法發動機率(如白眉); addbonusFor 依 t.prep/t.native 篩選 prepOnly/nativeOnly 修飾的加成(批7: 太平道法)
+          // 批83: 準備戰法真實語意(威震華夏/刀出如霆/杯蛇/威謀等 prep≥1)
+          //   A) 上回合已讀條(prepPending) → 本 own_round 無再擲骰, 直接 fire 結算傷害/效果
+          //   B) 本回合擲骰成功 + prep + 無 skipPrep → 進入 prepPending, 本回合不 fire
+          //      (並對 native 廣播 prepStart, 供千里走單騎等)
+          //   C) 本回合擲骰成功 + prep + skipPrepDur>0 → 跳過準備, 當回合 fire, 消耗 skipPrep
+          //   D) 無 prep → 舊行為(當回合擲骰 fire)
+          // 取代舊版「!(prep && ownRound===1)」僅擋首動一次的近似。
+          if (t0.type === "active" && u.prepPending.has(t0)) {
+            fire = true;
+            u.prepPending.delete(t0);
+            if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】準備完成，發動`);
+          } else if (t0.type === "active" && (t0.coef || t0.effects.length || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length)) && whenOk(t0) && !onCd) {
+            // rateup: 提高自身主動戰法發動機率(如白眉/錦囊); addbonusFor 依 t.prep/t.native 篩選
+            if (rnd() < baseRate + u.addbonusFor("rateup", t0)) {
+              if (t0.prep && !(u.skipPrepDur > 0)) {
+                u.prepPending.set(t0, true);
+                if (t0.native) prepStart(u);           // 進入準備時廣播(千里走單騎)
+                if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】進入準備(下回合結算)`);
+                fire = false;
+              } else {
+                if (t0.prep && u.skipPrepDur > 0) {
+                  u.skipPrepDur = 0;                   // 消耗「跳過準備」(錦囊授予)
+                  if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】跳過準備，立即發動`);
+                }
+                fire = true;
+              }
+            }
+          }
           else if ((t0.type === "command" || t0.type === "passive") && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) fire = rnd() < baseRate;  // 指揮/被動: 每回合以資料 rate 擲骰; 批52续: whenLeader + extraHits 亦可觸發; 批52i: proxyNormal
           // 批52g: ammo —— 主將每回合補箭, 耗盡不發射(高櫓連營)
           if (fire && t0.ammo != null && t0.nameZh) {

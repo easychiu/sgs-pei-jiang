@@ -171,7 +171,14 @@ def check_r1(p, txt):
             # 誤判為"受智力影響"的動詞根據, 但"受智力影響"實際修飾的是後面的"機率"(抗驅散
             # 觸發率, 與amp/stat無關))。改為只取「本次匹配」往前最近一個逗號(，,)分隔的
             # 局部片語, 比照_nearest_pct_before"就近"精神, 避免跨越同句更早、不相干的動詞。
-            local_start = max(clause.rfind("，", 0, sm.start()), clause.rfind(",", 0, sm.start())) + 1
+            # 批84: 補頓號(、)同列為局部窗口邊界——閉月「註：發動率由40%→60%提升至40%→75%、
+            # 並使分擔傷害受智力影響」這則版本註記用頓號分隔兩個獨立的歷史變更(發動率調整/
+            # 分擔傷害調整), 舊只認全形逗號會讓「提升」跨過頓號誤綁到「受智力影響」(本應只
+            # 修飾「分擔傷害」=redirect.share, 該效果已有scale:"intel"; 「提升」其實描述的是
+            # 前一句的發動率, 與此處amp虛弱效果無關), 與功不唐捐同一類「local跨越不相干動詞」
+            # 假陽性, 頓號在中文書寫慣例上與逗號同屬子句內列舉/並列邊界, 一併列入邊界字元。
+            local_start = max(clause.rfind("，", 0, sm.start()), clause.rfind(",", 0, sm.start()),
+                               clause.rfind("、", 0, sm.start())) + 1
             local = clause[local_start:sm.start()]
             candidate_kinds = []
             if "治療" in local:
@@ -890,7 +897,20 @@ PER_KIND_FIELDS = {
     # 額外專屬欄位)。u.untargetableDur/untargetable_dur剩餘回合數旗標, 消費端見
     # doNormalAttack()/do_normal_attack()「排除出普攻隨機目標池」過濾。純潔之花(CO小喬)
     # 「小喬將不會被選定為普通攻擊目標」首次落地。
-    "healblock": set(), "lifesteal": {"val"}, "rateup": {"val", "prepOnly", "nativeOnly", "inheritedOnly", "valLeader"},
+    "healblock": set(), "lifesteal": {"val", "valLeader"},
+    "rateup": {"val", "prepOnly", "nativeOnly", "inheritedOnly", "valLeader",
+               "skipPrep", "skipPrepDur", "skipPrepRate", "skipPrepRateLeader"},
+    # 批84: lifesteal.valLeader —— 對賬時發現經天緯地資料已寫valLeader(「自身為主將時,攻心
+    # 效果提高至10%→20%」)但引擎lifesteal分支從未讀取(rateup分支才有), 屬既R9登記缺口
+    # 兼真缺口雙重問題, 已補上engine.js/sgz.py k=="lifesteal"消費端(見兩檔案「批84」註解),
+    # 此處連帶登記, 使valLeader在lifesteal下不再是幽靈欄位。
+    # 批84: rateup.skipPrep/skipPrepDur/skipPrepRate/skipPrepRateLeader —— 批83新增「跳過
+    # 準備」原語家族(見engine.js/sgz.py「批83」註解, ENGINE_CAPABILITY_ALIASES「跳過準備」
+    # 條目), 落地時登記進PER_KIND_FIELDS漏了本表, 純粹R9登記缺口(非真缺口, 消費端批83已
+    # 存在)。skipPrep: truthy旗標, 獨立原語直接授予跳過準備狀態; skipPrepDur: 跳過準備
+    # 附加時搭配rateup使用時的持續回合數(預設沿用e.dur); skipPrepRate/skipPrepRateLeader:
+    # rateup觸發時是否額外授予跳過準備狀態的子機率(主將可用不同值), 錦囊妙計「觸發時另有
+    # 35%跳過準備(主將100%)」首次落地。
     # 無雙CO批2新增 valLeader: 效果級「施放者為隊伍主將時, 整個改用此替代值」取代e.val, 對稱
     # rateLeader(e.rate的主將替代值)/coefLeader(t.coef的主將替代值)命名家族但作用於e.val,
     # 保證同一次e.rate擲骰命中只產生一個確定結果(不像base+topup兩條rateup並存可能各自獨立
@@ -3133,6 +3153,23 @@ ENGINE_CAPABILITY_ALIASES = {
                 "常搭配)。「主將適性為A/S,engine無法按適性分支」這類措辭是本分支落地前的舊近似"
                 "說明, 落地後應改寫並補上e.ifLeaderAptIs。",
     "適性等級判斷": "ifLeaderAptIs(同上)",
+    # 批84: 準備戰法真語意(prepPending) —— 原本擲骰成功但天生需準備(t.prep>0)的戰法, prep
+    # 回合只是「判定成功但不結算」的空轉近似(dur/顯示層面近似, 見批83以前engine_limitations
+    # 相關節); 批83重建為真正的prepPending佇列: 擲骰成功後進入prepPending, 下一回合才真正
+    # 結算/fire, 除非持有者當下帶「跳過準備」狀態(u.skipPrepDur>0)則當回合直接結算並消耗掉
+    # 這1層。
+    "跳過準備": "skipPrep/skipPrepDur/skipPrepRate/skipPrepRateLeader(批83新增, 見engine.js/"
+                "sgz.py「批83」註解與fight()主迴圈prepPending判定分支)——skipPrep: 效果級"
+                "truthy旗標, 獨立原語直接授予跳過準備狀態(dur取e.dur, 預設1回合); skipPrepDur/"
+                "skipPrepRate/skipPrepRateLeader: 掛在k==\"rateup\"效果上的附加子判定, 與"
+                "rateup本身共用同一次e.rate擲骰, 命中後另以skipPrepRate機率(主將可用"
+                "skipPrepRateLeader替代值)判定是否額外授予跳過準備, 命中則dur取skipPrepDur"
+                "(或無此欄位時fallback e.dur), 見applyEffects/apply_effects的u.skipPrepDur/"
+                "u.skip_prep_dur消費端。錦囊妙計「觸發時另有35%跳過準備(主將100%)」首次"
+                "落地。「跳過準備/跳過1回合準備原語仍未建」這類措辭是skipPrep落地前(批83"
+                "以前)的舊近似說明, 落地後應改寫並補上skipPrepRate/skipPrepRateLeader/"
+                "skipPrepDur或獨立skipPrep。",
+    "跳過1回合準備": "skipPrep/skipPrepDur/skipPrepRate/skipPrepRateLeader(同上「跳過準備」條目)",
 }
 
 # =============================================================================
