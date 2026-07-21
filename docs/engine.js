@@ -1069,8 +1069,23 @@
       // dmgType(選填, "phys"/"intel"): 區分「造成兵刃傷害時」vs「造成謀略傷害時」兩種不同
       // 觸發條件(白衣渡江 disarm 段只在兵刃傷害後觸發, silence 段只在謀略傷害後觸發), 沿用
       // amp/mitig 既有 dmgType 欄位命名慣例, 無此欄位視為兩種傷害類型皆可觸發(向後相容)。
+      // 批87: onDealEffectTacs 型別白名單補上 "charge" —— 稽核發現奮矛英姿(type:"charge")
+      // 的effects[1](k:"stat"+e.stackKey+when:{on:"dealtDamage"})雖已在批K正確重建反應式
+      // 疊層結構, 卻因本白名單過去只收 passive/command/active 三型、不含 charge, 導致此效果
+      // 從未被收進任何單位的 onDealEffectTacs——dealtDamageFor() 早退閘門(!holder.onDealTacs.
+      // length && !holder.onDealEffectTacs.length && !holder.onDealEq.length 時直接return)
+      // 與本函式頂端 applyEffects() 的 e.when.on 反應式閘門(非opt.reactive呼叫一律continue)
+      // 雙重擋下, 使該效果段自建置以來實質死碼(node trace實測: 持有者自身武力全場8回合恆定
+      // 不變, 從未疊層)。與同款「普通攻擊後...疊層」但type=passive的奮突(見其effects[1]
+      // disarm+when.dealtDamage, 已透過現行passive白名單正確運作)形成鮮明對照, 確認問題出在
+      // 型別白名單而非疊層機制本身。charge型戰法本身透過doNormalAttack()的t.rate擲骰決定
+      // 「是否在本次普通攻擊後觸發」, 與被動/指揮/主動三型走同一份onDeal廣播機制並不衝突
+      // (doNormalAttack()自身對charge效果的直接呼叫—— 2811行fireChargeOnce()內
+      // applyEffects(u,tgt,t,al,fo)——因無opt.reactive早已跳過帶e.when.on的效果段, 不會與
+      // 廣播機制重複觸發)。全庫掃描僅奮矛英姿/引弦力戰兩筆charge型戰法帶此結構, 後者為同款
+      // 死碼, 一併受益修復(結構相同, 未逐筆覆核其個別數值, 已於批87報告揭露)。
       this.onDealTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && t.when.on === "dealtDamage");
-      this.onDealEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active") && (t.effects || []).some(e => e.when && e.when.on === "dealtDamage"));
+      this.onDealEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active" || t.type === "charge") && (t.effects || []).some(e => e.when && e.when.on === "dealtDamage"));
       // 批31 A: on:"activeFired" —— 「自身成功發動主動(或突擊)戰法時/後」反應式掛鉤(對比
       // onDealTacs 的「造成傷害」視角, 這裡是「戰法本身成功擲骰命中fire」視角, 不要求真的造成
       // 傷害, 如士爭先赴「成功發動自帶主動戰法前，50%機率對敵軍2人造成兵刃傷害」——現行版本把
@@ -4044,6 +4059,15 @@
         const poolR = allies.filter(a => a.alive && !a.healblock && !a.captured);
         let targetsR;
         if (e.targetSel) { const picked = pickByCriterion(poolR, e.targetSel); targetsR = picked ? [picked] : []; }
+        // 批87: e.sameTargets —— 對稱既有 heal/一般dests-resolution 的 e.sameTargets 慣例
+        // (沿用 opt.mainHitTgts, 即同一效果陣列內較早的效果段已選定的那批目標), 供嬰城自守
+        // 「休整」段精確沿用「立即治療」段(effects[0], heal)已選定的同一批2人, 而非regen
+        // 過去唯一支援的「self/leader/targetSel/(無這些時)我方全體」四選項——原本若直接把
+        // heal改成regen但不補此選項, who:"ally"+e.n:2 的 e.n 不會被regen讀取(regen無e.n/
+        // nMax矩陣, 只有這裡列出的四種), 會靜默塌縮成「我方全體」(3人)而非本文「同一批2人」,
+        // 高估受益人數。heal分支既有「若opt.mainHitTgts尚未設定則寫入」慣例(見k==="heal"
+        // 分支), 故排在effects[]陣列中heal之後的regen效果可直接沿用。
+        else if (e.sameTargets) targetsR = (opt.mainHitTgts || []).filter(a => a.alive && !a.healblock && !a.captured);
         else if (whoR === "self") targetsR = (caster.alive && !caster.healblock) ? [caster] : [];
         else if (whoR === "leader") targetsR = (allies[0] && allies[0].alive && !allies[0].healblock) ? [allies[0]] : [];
         else targetsR = poolR.slice();
@@ -5120,7 +5144,15 @@
           // 時, 每次施加dot皆獨立擲骰(見rollAutoUndispel()), 命中則OR進本次dot的undispellable
           // 旗標(||e.undispellable, 資料撰寫時的靜態旗標優先/並存, 兩者皆可使其undispellable)。
           const dotUD = !!e.undispellable || rollAutoUndispel(caster);
-          const dotEntry = [damage(caster, u, dotCoef, e.kind || t.kind || "intel", undefined, undefined, undefined, undefined, !!e.pierce, dotStatusName), e.dur, dotUD, dotStatusName, dotKey];
+          // 批87: e.kindByStat === "maxForceIntel" —— dot 傷害類型不再只能靜態寫死 e.kind/
+          // t.kind, 而是依施放者當下武力/智力較高一項動態決定(十面埋伏/圍師必闕本文「受武力
+          // 或智力最高一項影響」——過去 dot 分支結構性不支援 kindByStat(僅主coef段/extraHits/
+          // activeFiredFor 三處既有支援, 見批A/批75), 兩筆資料只能靜態選 kind:"phys" 且未
+          // _note揭露為近似)。對稱既有主coef段(6448行)/extraHits段(2967行)的同名判斷式, 僅
+          // 新增這一個判斷分支, e.kindByStat 缺席時完整維持原行為 e.kind||t.kind||"intel"
+          // (零回歸)。
+          const dotKind = e.kindByStat === "maxForceIntel" ? (caster.eff("force") >= caster.eff("intel") ? "phys" : "intel") : (e.kind || t.kind || "intel");
+          const dotEntry = [damage(caster, u, dotCoef, dotKind, undefined, undefined, undefined, undefined, !!e.pierce, dotStatusName), e.dur, dotUD, dotStatusName, dotKey];
           const dotIdx = u.dots.findIndex(dd => dd.length > 4 && dd[4] === dotKey);
           if (dotIdx >= 0) u.dots[dotIdx] = dotEntry; else u.dots.push(dotEntry);
           // 遊戲式戰報批: DoT施加瞬間過去無TRACE(見上方dotSettle()逐回合掉血的對應補充), 用

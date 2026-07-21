@@ -1436,10 +1436,14 @@ class Unit:
         # dmgType(選填, "phys"/"intel"): 區分「造成兵刃傷害時」vs「造成謀略傷害時」兩種不同
         # 觸發條件(白衣渡江 disarm 段只在兵刃傷害後觸發, silence 段只在謀略傷害後觸發), 沿用
         # amp/mitig 既有 dmgType 欄位命名慣例, 無此欄位視為兩種傷害類型皆可觸發(向後相容)。
+        # 批87: on_deal_effect_tacs 型別白名單補上 "charge"(同engine.js對稱修正, 見其詳細
+        # 註解) —— 奮矛英姿(type:"charge")的效果級dealtDamage反應式(自身武力疊層段)過去因
+        # 白名單不含charge而從未被收錄, 實質死碼(node trace實測驗證), 對照同款但type:passive
+        # 的奮突(已正確運作)確認問題出在白名單而非疊層機制本身。
         self.on_deal_tacs = [t for t in self.tactics
                              if t["type"] in ("passive", "command") and (t.get("when") or {}).get("on") == "dealtDamage"]
         self.on_deal_effect_tacs = [t for t in self.tactics
-                                    if not t.get("when") and t["type"] in ("passive", "command", "active")
+                                    if not t.get("when") and t["type"] in ("passive", "command", "active", "charge")
                                     and any((e.get("when") or {}).get("on") == "dealtDamage" for e in t.get("effects", []))]
         # 批31 A: on:"activeFired" —— 「自身成功發動主動(或突擊)戰法時/後」反應式掛鉤(對比
         # on_deal_tacs 的「造成傷害」視角, 這裡是「戰法本身成功擲骰命中fire」視角, 不要求真的
@@ -4623,6 +4627,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             if e.get("targetSel"):
                 picked = pick_by_criterion(pool_r, e["targetSel"])
                 targets_r = [picked] if picked else []
+            # 批87: e.sameTargets(對稱engine.js同名修正, 見其詳細註解) —— 沿用本函式參數
+            # main_hit_tgts(同一效果陣列內較早的heal段已選定的同一批目標,對稱既有dests-
+            # resolution/heal兩處main_hit_tgts消費慣例, 見5134/5178行), 供嬰城自守「休整」
+            # 段精確沿用「立即治療」段選定的同一批2人, 而非regen過去唯一支援的self/leader/
+            # targetSel/(無這些時)我方全體四選項(會靜默塌縮成全體, 高估人數)。
+            elif e.get("sameTargets"):
+                targets_r = [a for a in (main_hit_tgts or []) if a.alive and not a.healblock and not a.captured]
             elif who_r == "self":
                 targets_r = [caster] if (caster.alive and not caster.healblock) else []
             elif who_r == "leader":
@@ -5801,8 +5812,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 則OR進本次dot的undispellable旗標(與e["undispellable"]靜態旗標並存, 兩者皆可
                 # 使其undispellable)。
                 _dot_ud = bool(e.get("undispellable")) or roll_auto_undispel(caster)
+                # 批87(對稱engine.js同名修正, 見其詳細註解): e["kindByStat"]=="maxForceIntel"
+                # —— dot 傷害類型依施放者當下武力/智力較高一項動態決定(十面埋伏/圍師必闕本文
+                # 「受武力或智力最高一項影響」), 對稱既有主coef段/extraHits段/activeFiredFor
+                # 段同名判斷式, 過去dot分支結構性不支援此欄位, 兩筆資料只能靜態選kind:"phys"。
+                # 缺席時完整維持原行為(零回歸)。
+                _dot_kind = ("phys" if caster.eff("force") >= caster.eff("intel") else "intel") \
+                    if e.get("kindByStat") == "maxForceIntel" else (e.get("kind") or t.get("kind", "intel"))
                 _dot_entry = [damage(caster, u, _dot_coef,
-                                     e.get("kind") or t.get("kind", "intel"),
+                                     _dot_kind,
                                      force_pierce=bool(e.get("pierce")),
                                      dot_status=_dot_status_name), e["dur"],
                               _dot_ud, _dot_status_name, _dot_key]
@@ -18514,6 +18532,150 @@ def demo():
           "遞增模式+dmgType:\"phys\"過濾+driver共享/驅動分離閘門, 取代預設round白嫖ramp+連謀略"
           "傷害都被放大的雙重高估, 見docs/engine.js/sgz.py k==\"stack\"消費端與dealt_damage()"
           "新增分支)")
+
+    # ---------------------------------------------------------------------------------------
+    # 批87: 全庫重查chunk01-03真錯修復 —— 342-346 行為級端到端驗證(真實TACTICS資料+真實
+    # apply_effects()/Unit, 非重新實作邏輯的影子測試)
+    # ---------------------------------------------------------------------------------------
+
+    # 342) 三勢陣(批87): 補頂層teamGate:{"factions":"allDiff"}——原文「我軍三名武將陣營均不
+    # 相同...」是全部4個effects(mitig/amp on subs, rateup/chargeup on leader)的共同前提,
+    # 過去完全無teamGate導致任何隊伍組成(含3人同陣營)都無條件套用全部4個效果段, 同精確條件
+    # 的潛龍陣早已使用team_gate_ok()卻未套用於本戰法。
+    ssz342_tac = TACTICS["三勢陣"]
+    assert ssz342_tac.get("teamGate") == {"factions": "allDiff"}, \
+        "342前置: 三勢陣應帶teamGate:{'factions':'allDiff'}"
+    ssz342_u_pass = Unit(POOL["張飛"], "盾", None, None, None, ["三勢陣"], None, ["魏", "蜀", "吳"])
+    assert any(t["nameZh"] == "三勢陣" for t in ssz342_u_pass.tactics), \
+        "342a: 隊伍三陣營均不同時, 三勢陣應保留在tactics中(4個效果段皆可生效)"
+    ssz342_u_block = Unit(POOL["張飛"], "盾", None, None, None, ["三勢陣"], None, ["魏", "魏", "吳"])
+    assert not any(t["nameZh"] == "三勢陣" for t in ssz342_u_block.tactics), \
+        "342b: 隊伍有陣營重複時, 三勢陣應被teamGate整條過濾掉(修復前: 任何隊伍組成皆無條件套用)"
+    print("    [批87 342] 三勢陣teamGate行為級驗證: 三陣營均異時戰法保留/有陣營重複時整條過濾掉 驗證通過")
+
+    # 343) 以寡敵眾(批87): 3段stat mult補everyRound:true+dur:99——原稽核僅診斷「dur缺席→套用
+    # 後立即被NaN衰減清除」, 但code trace+node trace進一步發現更深層問題: 本戰法頂層
+    # t.when={rounds:[5]}已把整個戰法排除在「e.when泛化」逐回合掃描通道(明確排除帶t.when的
+    # 戰法)之外, 這3段stat效果本身若缺e.everyRound又會被own_turn通道「僅放行everyRound效果」
+    # 的閘門擋下——雙重排除下實質從未觸發。本測試驗證: (a)第2回合套用1.1x; (b)經過2個
+    # own_round的decay_durations()後(尚未到第4回合檢查點)buff仍持續(dur:99遠未到期, 若無dur
+    # 欄位, decay_durations()對undefined dur做--運算會產生NaN, NaN>0為false, mod會在此處
+    # 被立即清除); (c)第4回合覆蓋為累計1.2x(同src刷新覆蓋機制)。
+    ygdz343_tac = TACTICS["以寡敵眾"]
+    ygdz343_stats = [e for e in ygdz343_tac["effects"] if e["k"] == "stat"]
+    assert len(ygdz343_stats) == 3 and all(e.get("everyRound") is True and e.get("dur") == 99 for e in ygdz343_stats), \
+        "343前置: 以寡敵眾3段stat mult應皆補everyRound:true+dur:99"
+    ygdz343_u = Unit(POOL["典韋"], "盾")
+    _force0_343 = ygdz343_u.eff("force")
+    ygdz343_u.own_round = 2
+    apply_effects(ygdz343_u, None, ygdz343_tac, [ygdz343_u], [], own_turn=True)
+    _force2_343 = ygdz343_u.eff("force")
+    assert abs(_force2_343 - _force0_343 * 1.1) < 1e-6, \
+        f"343(a): 第2回合應套用force×1.1, 實得{_force2_343:.2f} 預期{_force0_343 * 1.1:.2f}"
+    ygdz343_u.decay_durations()      # 模擬第2回合own_round結束
+    ygdz343_u.own_round = 3
+    apply_effects(ygdz343_u, None, ygdz343_tac, [ygdz343_u], [], own_turn=True)  # window[2]/[4]/[6]不含3, 不應觸發新效果
+    _force3_343 = ygdz343_u.eff("force")
+    assert abs(_force3_343 - _force0_343 * 1.1) < 1e-6, \
+        (f"343(b, 第4回合前置檢查點「第4回合仍在」): 經過1次decay_durations()(own_round2結束)"
+         f"後, dur:99的buff應仍持續1.1x, 實得{_force3_343:.2f}(若舊版無dur欄位, 此處會因NaN"
+         f"衰減被清除回1.0x)")
+    ygdz343_u.decay_durations()      # 模擬第3回合own_round結束
+    ygdz343_u.own_round = 4
+    apply_effects(ygdz343_u, None, ygdz343_tac, [ygdz343_u], [], own_turn=True)
+    _force4_343 = ygdz343_u.eff("force")
+    assert abs(_force4_343 - _force0_343 * 1.2) < 1e-6, \
+        f"343(c): 第4回合應覆蓋為force×1.2(累計20%,同src刷新), 實得{_force4_343:.2f} 預期{_force0_343 * 1.2:.2f}"
+    print(f"    [批87 343] 以寡敵眾everyRound+dur行為級驗證: 第2回合1.1x/歷經2個own_round後"
+          f"(第4回合檢查點前)buff仍持續1.1x(未被NaN衰減清除)/第4回合覆蓋1.2x 驗證通過")
+
+    # 344) 天降火雨(批87): dot效果補e.kind:"intel"、移除死欄位e.scale:"intel"——過去e.kind
+    # 缺席回退t.kind("phys"), 使灼燒段傷害受施放者武力而非智力影響。本測試直接比對dot實際
+    # 結算傷害與damage()以kind="intel"/kind="phys"兩種公式的直接呼叫值, 驗證dot確實走intel
+    # 公式(而非巧合般與phys公式相等)。
+    thy344_tac = TACTICS["天降火雨"]
+    thy344_e = next(e for e in thy344_tac["effects"] if e["k"] == "dot")
+    assert thy344_e.get("kind") == "intel" and "scale" not in thy344_e, \
+        "344前置: 天降火雨dot效果應帶kind:'intel'且不帶scale(死欄位已清空)"
+    thy344_caster = Unit(POOL["諸葛亮"], "弓")
+    thy344_tgt = Unit(POOL["張飛"], "槍")
+    # effects[0]帶sameTargets:true(沿用主coef段命中的批次), 直接呼叫apply_effects()須明確
+    # 傳入main_hit_tgts(對稱fight()主迴圈coef段命中後才會自動記錄的既有慣例, 見main_hit_tgts
+    # 參數docstring), 否則dests會因main_hit_tgts=None而落空、完全不施加dot(非本測試要驗證的
+    # 缺陷, 純粹是繞開main coef段直接呼叫時需補的既有慣例)。
+    apply_effects(thy344_caster, thy344_tgt, thy344_tac, [thy344_caster], [thy344_tgt], main_hit_tgts=[thy344_tgt])
+    assert len(thy344_tgt.dots) == 1, "344前置: 應成功施加1筆dot"
+    _dot_dmg_actual = thy344_tgt.dots[0][0]
+    _expect_intel = damage(thy344_caster, thy344_tgt, thy344_e["coef"], "intel")
+    _expect_phys = damage(thy344_caster, thy344_tgt, thy344_e["coef"], "phys")
+    assert abs(_dot_dmg_actual - _expect_intel) < 1e-6, \
+        f"344a: dot傷害應等於kind='intel'公式值, 實得{_dot_dmg_actual:.2f} 預期{_expect_intel:.2f}"
+    assert abs(_expect_intel - _expect_phys) > 1.0, \
+        "344前置: 本測試選用武力/智力差異夠大的武將組合(諸葛亮智>力/張飛力>智), 確保intel/phys兩公式值有可辨識差異"
+    print(f"    [批87 344] 天降火雨dot改kind:'intel'行為級驗證: 實際dot傷害{_dot_dmg_actual:.1f}"
+          f"精確等於kind='intel'公式值{_expect_intel:.1f}(與kind='phys'公式值{_expect_phys:.1f}"
+          f"有顯著差異, 確認kind確實驅動屬性選擇) 驗證通過")
+
+    # 345) 工神(批87): effects[0]/[1] decay(線性遞減至0)誤用改flat amp+dur:3——decay語意是
+    # v0×left/total逐回合線性遞減, 但工神原文「戰鬥前3回合...我軍主將造成傷害提升15%→30%」
+    # 純粹是flat視窗加成, 全文無遞減措辭。本測試驗證: 套用後amp="0.3"滿級值, 且經過1次
+    # decay_durations()(模擬進入第2回合)後仍維持0.3不衰減(若沿用decay, v0=0.3/rounds=3會使
+    # 第2回合腰斬至約0.3×2/3≈0.20)。
+    gs345_tac = TACTICS["工神"]
+    gs345_leader_e = next(e for e in gs345_tac["effects"] if e["k"] == "amp" and e.get("who") == "leader")
+    assert gs345_leader_e.get("val") == 0.3 and gs345_leader_e.get("dur") == 3 \
+        and "v0" not in gs345_leader_e and "rounds" not in gs345_leader_e, \
+        "345前置: 工神主將段應為flat amp(val:0.3,dur:3), 不含decay的v0/rounds"
+    gs345_u = Unit(POOL["黃月英"], "盾")
+    apply_effects(gs345_u, None, {"effects": [gs345_leader_e], "kind": "phys"}, [gs345_u], [])
+    _amp_r1_345 = gs345_u.amp("phys")
+    assert abs(_amp_r1_345 - 0.3) < 1e-9, f"345a: 套用flat amp後應恰為0.3滿級值, 實得{_amp_r1_345:.4f}"
+    gs345_u.decay_durations()   # 模擬進入第2回合(經過1個own_round)
+    _amp_r2_345 = gs345_u.amp("phys")
+    assert abs(_amp_r2_345 - 0.3) < 1e-9, \
+        (f"345b(第2回合不衰減): dur:3的flat amp在經過1回合後(尚未到期)應維持不衰減0.3, 實得"
+         f"{_amp_r2_345:.4f}(若沿用舊decay版本v0=0.3/rounds=3, 第2回合會腰斬至約0.3×2/3≈0.20)")
+    print(f"    [批87 345] 工神decay改flat amp行為級驗證: 套用後0.3滿級值/經過1回合(進入第2"
+          f"回合)後仍維持0.3不衰減(對比decay版本會腰斬至≈0.20) 驗證通過")
+
+    # 346) 嬰城自守(批87): effects[1] heal改k:"regen"+sameTargets+scale:intel——engine.js
+    # 批77/批G註解明確heal效果的e.when/dur逐回合重觸發僅在opt.heal_only通道生效, 本戰法
+    # type="active"效果只在該次active成功fire時呼叫一次apply_effects(無heal_only重播), 過去
+    # 「立即治療」與「休整逐回合恢復」會在同一瞬間一起結算而非兩段式時序。本測試驗證:
+    # (a)heal段精確治療2人; (b)regen段(休整)精確登記到與heal相同的那2人(sameTargets), 而非
+    # regen預設fallback的我方全體3人(若不補sameTargets, e.n:2會被regen靜默忽略而套用全體)。
+    yc346_tac = TACTICS["嬰城自守"]
+    yc346_heal_e, yc346_regen_e = yc346_tac["effects"]
+    assert yc346_regen_e["k"] == "regen" and yc346_regen_e.get("sameTargets") is True, \
+        "346前置: 嬰城自守effects[1]應為regen+sameTargets:true"
+    yc346_caster = Unit(POOL["審配"], "盾")
+    yc346_a1 = Unit(POOL["張飛"], "盾"); yc346_a1.troop -= 5000; yc346_a1.wounded = 5000
+    yc346_a2 = Unit(POOL["趙雲"], "盾"); yc346_a2.troop -= 5000; yc346_a2.wounded = 5000
+    yc346_a3 = Unit(POOL["關羽"], "盾"); yc346_a3.troop -= 5000; yc346_a3.wounded = 5000
+    # allies池刻意不含caster自己(who:"ally"+e.n:2的heal選標池包含全體allies參數, 若caster也
+    # 在池內且未受傷, 有機率被隨機挑中排擠掉a1/a2/a3其中一人, 使「精確治療2人」斷言產生非
+    # 本測試要驗證範圍內的隨機性)——caster仍以第1參數方式提供(供scale:"intel"讀取施放者
+    # 智力), 與allies池(治療對象候選)是各自獨立的兩個維度。
+    random.seed(3461)
+    apply_effects(yc346_caster, None, yc346_tac, [yc346_a1, yc346_a2, yc346_a3], [])
+    _healed_346 = [u for u in (yc346_a1, yc346_a2, yc346_a3) if u.troop > 5000 + 1e-6]
+    assert len(_healed_346) == 2, f"346a: heal段應精確治療2人(群體2人), 實際受益人數{len(_healed_346)}"
+    _regen_named_346 = [u for u in (yc346_a1, yc346_a2, yc346_a3)
+                         if any(len(rg) > 2 and rg[2] == "休整" for rg in u.regens)]
+    assert len(_regen_named_346) == 2, \
+        f"346b: regen(休整)應僅套用到2人(sameTargets沿用heal段main_hit_tgts), 實得{len(_regen_named_346)}人(若regen未支援sameTargets, e.n:2會被忽略而套用我方全體3人)"
+    assert set(map(id, _regen_named_346)) == set(map(id, _healed_346)), \
+        "346c: 「休整」regen應精確命中與heal段相同的那2人, 而非regen預設fallback選到的另一批人"
+    print(f"    [批87 346] 嬰城自守heal改regen+sameTargets行為級驗證: heal段精確治療2人/"
+          f"regen(休整)段精確沿用同一批2人(而非塌縮成我方全體3人) 驗證通過")
+
+    print("批87 demo自檢: 342-346全數通過(全庫重查chunk01-03真錯修復——三勢陣teamGate/"
+          "以寡敵眾everyRound+dur雙重排除修復/天降火雨dot改kind:intel/工神decay誤用改flat"
+          "amp/嬰城自守heal改regen+sameTargets, 另有乘敵不虞enemyLeader/亂世奸雄ifLeader/"
+          "因利制權dodge scale/十面埋伏+圍師必闕dot kindByStat/奇兵間道skipPrep/奮矛英姿"
+          "effects[0]對稱重建+onDealEffectTacs白名單納入charge型/將行其疾silence移至"
+          "extraHits+ifSameTargetIsLeader等修復未在此逐一附加行為級測試, 已於資料層assert"
+          "前置檢查與批87報告詳述, 見docs/data/tactics_parsed.json各效果_note)")
 
     print("self-check OK")
 
