@@ -3714,7 +3714,29 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
             if t["type"] == "charge" and random.random() < t["rate"] + up:
                 # 英雄命世: 抽出一次突擊完整結算, 供 recast(沈姮風焰相形)再執行一次(不遞迴)
                 def _fire_charge_once(_t=t):
-                    if _t["coef"]:
+                    # 批94(對稱engine.js同批fireChargeOnce, 見其詳細註解; user戰報裁決解煩衛
+                    # 互斥轉化) —— _t["effects"]內若含e["replacesMain"]==True的效果(如解煩衛
+                    # heal), 本次結算最開頭先用該效果自身rate當「轉化率」擲一次骰, 決定本次是
+                    # 「轉化」(只套用該效果, 主coef攻擊/extraHits整段跳過)或「維持原樣」(只有
+                    # 主coef攻擊, 該效果不生效), 二者恆互斥——取代舊有「主coef攻擊必定觸發+該
+                    # 效果又依自己rate獨立擲一次骰」的雙獨立擲骰結構(遊戲戰報2026-07-22, 5張
+                    # 戰報, 兩次「解煩[預備]」觸發皆為純治療無兵刃傷害, 證實原文「或」字為互斥
+                    # 語意, 見tactics_parsed.json解煩衛_note)。eff_obj複製一份effects, 把
+                    # rm_eff["rate"]改寫成1.0(已轉化, 保證apply_effects內同一效果rate判定必過)
+                    # 或0.0(未轉化, 保證必被跳過), 避免apply_effects對同一效果的rate再擲一次骰。
+                    # 全庫僅解煩衛使用replacesMain, 其餘26個charge型戰法effects皆無此旗標,
+                    # rm_eff恆為None, transformed維持None, 下方`transformed is not True`恆真、
+                    # eff_obj即_t本身, 零回歸。
+                    transformed = None
+                    eff_obj = _t
+                    rm_eff = next((e for e in (_t.get("effects") or []) if e.get("replacesMain")), None)
+                    if rm_eff is not None:
+                        p = max(0.0, min(1.0, rm_eff.get("rate", 1.0)))
+                        transformed = random.random() < p
+                        new_effects = [dict(e, rate=(1.0 if transformed else 0.0)) if e is rm_eff else e
+                                       for e in _t["effects"]]
+                        eff_obj = dict(_t, effects=new_effects)
+                    if _t["coef"] and transformed is not True:
                         # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
                         # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
                         # 攻擊」(一騎當千 n:3 意圖AoE全體)與「發動三次隨機打擊」(摧鋒斷刃
@@ -3750,17 +3772,20 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                                         # 應落空」向後相容設計), 過去逐hit呼叫從未補這個參數, 此缺口
                                         # 因批82(sameTargets)晚於批67(effectsPerHit)加入而從未被驗證
                                         # 覆蓋到(300號測試因批84軟化長期被跳過, 批85還原後才現形)。
-                                        apply_effects(u, v, _t, al, fo, main_hit_tgts=[v])
+                                        apply_effects(u, v, eff_obj, al, fo, main_hit_tgts=[v])
                         else:
                             for v in pick_targets(fo, cnt):
                                 hit(u, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
-                    if _t.get("extraHits"):
+                    # 批94: extraHits屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rm_eff註解);
+                    # 全庫27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed
+                    # 恆為None時`transformed is not True`恆真, 零回歸。
+                    if _t.get("extraHits") and transformed is not True:
                         fire_extra_hits(u, _t, tgt, allies_of if callable(allies_of) else (lambda x: al),
                                         foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
                     # 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
                     # (對稱批52g active型的同款 not effectsPerHit 後衛guard)。
                     if not _t.get("effectsPerHit"):
-                        apply_effects(u, tgt, _t, al, fo)
+                        apply_effects(u, tgt, eff_obj, al, fo)
                 _fire_charge_once()
                 # 英雄命世: recast 亦掃描突擊成功後(只再跑一次, 不遞迴)
                 for rt in u.tactics:
@@ -19621,6 +19646,76 @@ def demo():
           "counterfactual驗證80%加成只吃普攻不吃戰法傷害(371)/高櫓連營·魅惑·奪魂挾魄三筆批73"
           "假陰性_todo文字回歸(批84-85靜默打回, 本批92還原)後行為金絲雀複核確認未受波及(372,"
           "既有312/314/315號斷言涵蓋, 不重寫); 詳見scratchpad/recheck_findings_11.json)")
+
+    # ==========================================================================
+    # 批94: 解煩衛「或轉化為治療」互斥語意重構(user遊戲戰報2026-07-22裁決, 5張戰報, 2次
+    # 「[解煩·預備]」觸發皆為純治療、無任何一次伴隨兵刃傷害) —— 過去頂層coef(兵刃攻擊,
+    # t["rate"]:1恆定觸發)與heal效果(獨立rate:0.6額外機率)兩段完全獨立擲骰, 每次發動必攻擊
+    # +60%機率額外治療疊加, 與原文「機率發動兵刃攻擊或轉化為治療效果」的「或」字互斥語意不符
+    # (批91僅記錄存疑未修)。本批effects[1].heal補replacesMain:true, 與頂層coef共用同一次
+    # 轉化骰(見engine.js fireChargeOnce()/sgz.py _fire_charge_once()新增消費邏輯)。
+    # ==========================================================================
+
+    # 373) 解煩衛 replacesMain 互斥轉化統計驗證(400次試驗, no_basic_attack隔離普攻本身雜訊,
+    # 只看charge段自己): (a)單次發動絕不同時出現攻擊(敵方兵力減損)與治療(自身兵力回補);
+    # (b)每次發動都應恰有其一(頂層t["rate"]:1恆定觸發, 不應有「兩者皆無」的第三種結果);
+    # (c)轉化率(治療發動比例)應約等於heal.rate(0.6); (d)兩分支都應被真實觀察到(而非恆定
+    # 落在單一分支)。
+    _jfw373 = TACTICS["解煩衛"]
+    _jfw_heal373 = next(e for e in _jfw373["effects"] if e["k"] == "heal")
+    assert _jfw_heal373.get("replacesMain") is True, \
+        "373前置: 解煩衛heal效果應帶replacesMain:true(批94 user戰報裁決)"
+    assert _jfw_heal373.get("scale") == "maxForceIntel", \
+        "373前置: 解煩衛heal.scale應改maxForceIntel(批94, 取代過時的近似force, 對應原文「受武力或智力最高一項影響」)"
+    # 既有陷阱(見253/300/357等既有測試同款註解): _FIGHT_CTX殘留前面測試的隊伍閉包,
+    # do_normal_attack()優先讀_FIGHT_CTX, 必須先重置五欄位才能可靠孤立呼叫。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    random.seed(373)
+    _N373 = 400
+    _healed373 = _attacked373 = _both373 = _neither373 = 0
+    for _ in range(_N373):
+        _c373 = Unit(POOL["甘寧"], "槍")
+        _c373.tactics = [_jfw373]      # 只保留解煩衛本身, 排除甘寧自帶戰法/裝備proc干擾(對稱既有300號測試慣例)
+        _c373.no_basic_attack = True   # 隔離普攻本身傷害雜訊, 只看charge段(對稱既有253c測試慣例)
+        _c373.troop = 6000.0
+        _c373.wounded = 4000.0         # 預先扣血, 使heal若觸發能被明確觀察到(非滿兵溢出=0的情形)
+        _foe373 = Unit(POOL["張飛"], "盾")
+        _foe_before373 = _foe373.troop
+        _self_before373 = _c373.troop
+        do_normal_attack(_c373, [_c373], [_foe373])
+        _healed = _c373.troop > _self_before373 + 1e-6
+        _attacked = _foe373.troop < _foe_before373 - 1e-6
+        if _healed:
+            _healed373 += 1
+        if _attacked:
+            _attacked373 += 1
+        if _healed and _attacked:
+            _both373 += 1
+        if not _healed and not _attacked:
+            _neither373 += 1
+    assert _both373 == 0, \
+        f"373a: {_N373}次試驗中不應有任何一次同時出現攻擊與治療(互斥違反), 實得{_both373}次"
+    assert _neither373 == 0, \
+        f"373b: {_N373}次試驗中每次發動都應恰好命中「攻擊或治療」其中一種(頂層rate:1恆定觸發), 實得{_neither373}次兩者皆無"
+    _rate373 = _healed373 / _N373
+    assert abs(_rate373 - _jfw_heal373["rate"]) < 0.07, \
+        f"373c: 轉化率(治療發動比例)應約等於heal.rate={_jfw_heal373['rate']}, 實測{_rate373:.3f}({_healed373}/{_N373})"
+    assert _attacked373 > 0 and _healed373 > 0, \
+        f"373d: {_N373}次試驗應同時觀察到攻擊({_attacked373}次)與治療({_healed373}次)兩種分支, 而非恆定落在單一分支"
+    print(f"    [批94 373] 解煩衛replacesMain互斥轉化統計驗證({_N373}次試驗, no_basic_attack隔離"
+          f"普攻雜訊): 單次發動絕不同時出現攻擊+治療(a, both={_both373})/每次恰有其一(b, "
+          f"neither={_neither373})/轉化率{_rate373:.3f}≈heal.rate{_jfw_heal373['rate']}(c)/"
+          f"兩分支皆確實觀察到(d, 攻擊{_attacked373}次/治療{_healed373}次) 驗證通過")
+
+    print("批94 demo自檢: 373全數通過(user遊戲戰報2026-07-22裁決——解煩衛「機率發動兵刃攻擊或"
+          "轉化為治療效果」的「或」字證實為互斥語意, 2次「解煩[預備]」觸發皆為純治療無兵刃傷害;"
+          "新增replacesMain原語(engine.js fireChargeOnce()/sgz.py _fire_charge_once()), 取代"
+          "批91記錄的雙獨立擲骰結構; heal.scale同步由過時的近似force改maxForceIntel(批74既有"
+          "列舉值); 詳見docs/data/tactics_parsed.json解煩衛effects[1]._note)")
 
     print("self-check OK")
 

@@ -2805,7 +2805,30 @@
           if (TRACE) lg(`【${u.side}】${u.nm} 發動突擊【${t.nameZh}】`);
           // 英雄命世: 抽出一次突擊完整結算, 供 recast(沈姮風焰相形)再執行一次(不遞迴、不重播activeFired)
           const fireChargeOnce = () => {
-            if (t.coef) {
+            // 批94(user戰報裁決, 解煩衛互斥轉化) —— t.effects 內若含 e.replacesMain:true 的
+            // 效果(如解煩衛heal), 本次結算最開頭先用該效果自身 e.rate 當「轉化率」擲一次骰,
+            // 決定本次是「轉化」(只套用該效果, 主coef攻擊/extraHits整段跳過)或「維持原樣」
+            // (只有主coef攻擊, 該效果不生效), 二者恆互斥——取代舊有「主coef攻擊必定觸發(頂層
+            // t.rate已在外層判定過本次要突擊) + 該效果又依自己的e.rate獨立擲一次骰」的雙獨立
+            // 擲骰結構(舊結構下, 攻擊100%觸發、heal額外60%機率疊加, 而非文字「或」字暗示的互斥
+            // 擇一)。實測依據: 遊戲戰報(2026-07-22, 5張戰報)兩次「解煩[預備]」觸發皆為純治療
+            // (無兵刃傷害), 證實原文「機率發動兵刃攻擊或轉化為治療效果」的「或」字是互斥語意
+            // (見tactics_parsed.json解煩衛_note)。effObj複製一份effects, 把rmEff.rate改寫成
+            // 1(已轉化, 保證applyEffects內對同一效果的e.rate判定必過)或0(未轉化, 保證必被跳過),
+            // 避免applyEffects對同一效果的rate再擲一次骰(骰兩次會使機率被錯誤地二次篩選)。全庫
+            // 僅解煩衛使用replacesMain, 其餘26個charge型戰法(一騎當千/摧鋒斷刃等)effects皆無
+            // 此旗標, rmEff恆為undefined, transformed維持null, 下方`transformed !== true`恆真、
+            // effObj===t, 零回歸。
+            let transformed = null;
+            let effObj = t;
+            const rmEff = (t.effects || []).find(e => e.replacesMain);
+            if (rmEff) {
+              const p = Math.max(0, Math.min(1, rmEff.rate ?? 1));
+              transformed = rnd() < p;
+              effObj = Object.assign({}, t, { effects: t.effects.map(e => e === rmEff ? Object.assign({}, e, { rate: transformed ? 1 : 0 }) : e) });
+              if (TRACE) lg(`　▸ ${u.nm}〔${t.nameZh}〕轉化骰(${Math.round(p * 100)}%)：${transformed ? "轉化為治療效果" : "維持兵刃攻擊"}`);
+            }
+            if (t.coef && transformed !== true) {
               // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
               // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
               // 「發動三次隨機打擊」(摧鋒斷刃 hitsRepeat)皆被靜默塌縮成單體單次。cnt<=1 維持
@@ -2832,17 +2855,20 @@
                     // 分支/126號測試「未傳 mainHitTgts 時應落空」向後相容設計), 過去逐hit呼叫從未
                     // 補這個參數, 此缺口因批82(sameTargets)晚於批67(effectsPerHit)加入而從未被
                     // 驗證覆蓋到(對稱 sgz.py 同批修正)。
-                    if (t.effectsPerHit) applyEffects(u, v, t, al, fo, { mainHitTgts: [v] });
+                    if (t.effectsPerHit) applyEffects(u, v, effObj, al, fo, { mainHitTgts: [v] });
                   }
                 }
               } else {
                 for (const v of pickTargets(fo, cnt)) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
               }
             }
-            if (t.extraHits) fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal);
+            // 批94: extraHits 屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rmEff註解); 全庫
+            // 27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed恆為null時
+            // `transformed !== true`恆真, 零回歸。
+            if (t.extraHits && transformed !== true) fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal);
             // 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
             // (對稱批52g active型的同款 !t.effectsPerHit 後衛guard)。
-            if (!t.effectsPerHit) applyEffects(u, tgt, t, al, fo);
+            if (!t.effectsPerHit) applyEffects(u, tgt, effObj, al, fo);
           };
           fireChargeOnce();
           // 英雄命世: recast 亦掃描突擊成功後(與主動 fireTacticExec 後同機率語意, 只再跑一次)

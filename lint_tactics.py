@@ -761,6 +761,17 @@ KNOWN_EFFECT_FIELDS = {
     # 等價, 僅語意標籤區分「反應式事件tgt-follow的opt-out」(randomTarget)與「單體active新
     # 預設的opt-out」(independentTarget)兩個不同引入脈絡。十二奇策(dispel段, 結構性反例:
     # 「移除敵軍群體」與後段「對敵軍單體」是兩個不同目標子句)首次落地。
+    # 批94新原語 --------------------------------------------------------------------
+    "replacesMain",  # truthy旗標, 目前僅用於charge型戰法的effects[]單一效果——標記此效果與
+    # 頂層coef主攻擊(含extraHits)共用同一次擲骰, 二者互斥(轉化命中則只套用本效果、主攻擊/
+    # extraHits整段跳過; 未轉化則只有主攻擊, 本效果不生效), 對稱既有viaMainFire(command/
+    # passive型「頂層coef與effects[]共用同一次擲骰」)但語意從「疊加共用」改為「互斥擇一」。
+    # 見engine.js fireChargeOnce()/sgz.py _fire_charge_once()對e.replacesMain的判讀(rmEff/
+    # rm_eff: 用該效果自身rate當轉化率擲一次骰, 決定transformed後, 把effects陣列複製一份、
+    # 該效果的rate改寫成1或0, 避免apply_effects對同一效果的rate二次擲骰)。解煩衛(user遊戲
+    # 戰報2026-07-22裁決: 「機率發動兵刃攻擊或轉化為治療效果」的「或」字為互斥語意, 2次
+    # 「解煩[預備]」觸發皆為純治療無兵刃傷害, 取代舊有「攻擊必發+heal額外60%機率疊加」的
+    # 雙獨立擲骰結構)首次落地。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -3240,6 +3251,19 @@ ENGINE_CAPABILITY_ALIASES = {
                 "擅權「若目標武力高於自身則額外造成一次謀略傷害」首次落地(「目標」回指前句"
                 "「敵軍群體(2人)」, 非全體敵軍)。「extraHits.sameTargets尚未支援」這類措辭是"
                 "本原語落地前的舊近似說明, 落地後應改寫。",
+    # 批94新原語登記(R20維護規約: 新原語落地必須登記別名) ---------------------------------
+    "或轉化為": "replacesMain/e[\"replacesMain\"](批94新增, charge型戰法effects[]效果級truthy"
+                "旗標)——標記此效果與頂層coef主攻擊(含extraHits)共用同一次骰, 二者互斥: 轉化"
+                "命中則只套用本效果、主攻擊/extraHits整段跳過; 未轉化則只有主攻擊, 本效果不"
+                "生效。見engine.js fireChargeOnce()/sgz.py _fire_charge_once()對rmEff/rm_eff"
+                "的判讀(用該效果自身e.rate當轉化率擲一次骰, 決定transformed後複製effects陣列、"
+                "把該效果rate改寫成1或0, 避免apply_effects對同一效果的rate二次擲骰)。解煩衛"
+                "「機率發動兵刃攻擊或轉化為治療效果」首次落地——user遊戲戰報(2026-07-22, 5張"
+                "戰報, 2次「解煩[預備]」觸發皆為純治療無兵刃傷害)裁決「或」字為互斥語意, 取代"
+                "舊有「頂層coef必發+該效果依自身rate獨立擲骰疊加」的雙獨立擲骰結構(該結構下"
+                "攻擊100%觸發、額外機率疊加治療, 而非文字暗示的互斥擇一)。「機率發動X或轉化為"
+                "Y」這類措辭若聲稱「引擎只能雙獨立擲骰疊加, 無法表達互斥擇一」屬replacesMain"
+                "落地前的舊近似說明, 落地後應改寫並補上e.replacesMain。",
 }
 
 # =============================================================================
