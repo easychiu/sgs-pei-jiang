@@ -19136,6 +19136,120 @@ def demo():
           "timesRandom)為資料層清償/存疑覆核/駁回稽核/資料衛生, 已由lint_tactics.py既有規則"
           "(R14/R32/R9/--selftest R20)全覆蓋, 見docs/data/tactics_parsed.json逐筆_note)")
 
+    # ============================================================
+    # 批90: 工程A(5f1bcf6靜默回退全量掃描還原, 22筆) + 工程B(chunk07-08七真錯, 4筆新落地)
+    # 斷言#359起, 見scratchpad/b90_wave_diff.json(結構化diff)/recheck_findings_07+08.json
+    # ============================================================
+
+    # 359) 破陣摧堅(chunk08 finding-08, high, 批90工程B#4): 「所有戰鬥屬性降低40→80點」四維
+    # 全降驗證——本庫「所有戰鬥屬性」為明確術語(對照臻於至善「武、智、統、速四維」precedent),
+    # 原僅statcommand/intel 2段, 本批補武力(force)/速度(speed) 2段。
+    pzcj359_tac = TACTICS["破陣摧堅"]
+    pzcj359_stats = {e["stat"]: e for e in pzcj359_tac["effects"] if e["k"] == "stat"}
+    assert set(pzcj359_stats.keys()) == {"command", "intel", "force", "speed"}, \
+        f"359前置: 破陣摧堅應有四維(command/intel/force/speed)全部debuff, 實得{sorted(pzcj359_stats.keys())}"
+    for _st359 in ("command", "intel", "force", "speed"):
+        _e359 = pzcj359_stats[_st359]
+        assert _e359.get("add") == -80 and _e359.get("scale") == "force" and _e359.get("dur") == 2 \
+            and _e359.get("n") == 2 and _e359.get("sameTargets") is True, \
+            f"359: 破陣摧堅{_st359}段應為add:-80/scale:force/dur:2/n:2/sameTargets:true, 實得{_e359}"
+    _pzcj_c359 = Unit(POOL["呂布"], "槍")
+    _pzcj_e1_359, _pzcj_e2_359 = Unit(POOL["張飛"], "槍"), Unit(POOL["關羽"], "槍")
+    _before359 = {id(u): (u.eff("force"), u.eff("intel"), u.eff("command"), u.eff("speed"))
+                  for u in (_pzcj_e1_359, _pzcj_e2_359)}
+    apply_effects(_pzcj_c359, _pzcj_e1_359, pzcj359_tac, [_pzcj_c359], [_pzcj_e1_359, _pzcj_e2_359],
+                  main_hit_tgts=[_pzcj_e1_359, _pzcj_e2_359])
+    for _u359 in (_pzcj_e1_359, _pzcj_e2_359):
+        _bf, _bi, _bc, _bs = _before359[id(_u359)]
+        assert _u359.eff("force") < _bf and _u359.eff("intel") < _bi and \
+            _u359.eff("command") < _bc and _u359.eff("speed") < _bs, \
+            f"359: 破陣摧堅命中目標的武智統速四維皆應被削弱, before={_before359[id(_u359)]}, " \
+            f"after=({_u359.eff('force')},{_u359.eff('intel')},{_u359.eff('command')},{_u359.eff('speed')})"
+    print("    [批90 359] 破陣摧堅四維(武智統速)全降驗證: 資料結構+行為級皆通過")
+
+    # 360) 神火計(chunk08 finding-08, mid, 批90工程B#5): 兩缺失子句清償驗證——
+    # (a)「目標已灼燒則額外34%謀略傷害」用extraHits+ifTargetHas:"灼燒"(火熾原燎批26precedent);
+    # (b)「主將時25%→50%機率施加灼燒」用effects[0].ifLeader+rate:0.5
+    shhj360_tac = TACTICS["神火計"]
+    assert shhj360_tac.get("extraHits"), "360前置: 神火計應有extraHits段(灼燒目標額外傷害)"
+    shhj360_eh = shhj360_tac["extraHits"][0]
+    assert shhj360_eh.get("ifTargetHas") == "灼燒" and abs(shhj360_eh.get("coef", 0) - 0.34) < 1e-9, \
+        f"360前置a: 神火計extraHits應為coef:0.34+ifTargetHas:灼燒, 實得{shhj360_eh}"
+    shhj360_dot = next(e for e in shhj360_tac["effects"] if e["k"] == "dot")
+    assert shhj360_dot.get("ifLeader") is True and abs(shhj360_dot.get("rate", 0) - 0.5) < 1e-9, \
+        f"360前置b: 神火計dot段應補ifLeader:true+rate:0.5(滿級值), 實得{shhj360_dot}"
+    # (a) extraHits端到端: 已灼燒目標應觸發額外傷害, 未灼燒目標不觸發
+    _shhj_c360 = Unit(POOL["諸葛亮"], "弓")
+    _shhj_burning360 = Unit(POOL["曹操"], "槍")
+    _shhj_burning360.dots.append([50, 3, False, "灼燒"])
+    _shhj_clean360 = Unit(POOL["劉備"], "槍")
+    _before_burn360, _before_clean360 = _shhj_burning360.troop, _shhj_clean360.troop
+    fire_extra_hits(_shhj_c360, shhj360_tac, None, lambda u: [_shhj_c360],
+                     lambda u: [_shhj_burning360, _shhj_clean360], None, None)
+    assert _shhj_burning360.troop < _before_burn360 - 1e-6, "360a: 已灼燒目標應被extraHits額外命中(謀略傷害)"
+    assert _shhj_clean360.troop == _before_clean360, "360b: 未灼燒目標不應被extraHits命中"
+    # (b) dot(施加灼燒)端到端: 非主將恆不觸發; 主將時約50%機率觸發(rate:0.5骰)
+    _shhj_sub360 = Unit(POOL["張飛"], "槍")
+    _shhj_leader360 = Unit(POOL["呂布"], "槍")
+    _shhj_tgt360a = Unit(POOL["劉備"], "槍")
+    apply_effects(_shhj_sub360, _shhj_tgt360a, shhj360_tac, [_shhj_leader360, _shhj_sub360], [_shhj_tgt360a],
+                  reactive=True)
+    assert len(_shhj_tgt360a.dots) == 0, "360c: 非主將持有者不應觸發「施加灼燒」子句(ifLeader閘門)"
+    random.seed(20260721)
+    _fire360, _n360 = 0, 400
+    for _ in range(_n360):
+        _tgt360b = Unit(POOL["劉備"], "槍")
+        apply_effects(_shhj_leader360, _tgt360b, shhj360_tac, [_shhj_leader360, _shhj_sub360], [_tgt360b],
+                      reactive=True)
+        if len(_tgt360b.dots) > 0:
+            _fire360 += 1
+    _ratio360 = _fire360 / _n360
+    assert 0.4 < _ratio360 < 0.6, f"360d: 主將時施加灼燒觸發率應約50%(rate:0.5), 實測{_ratio360:.3f}"
+    print(f"    [批90 360] 神火計兩缺失子句清償驗證: extraHits灼燒目標額外傷害(a/b)+"
+          f"主將限定施加灼燒(c非主將0次/d主將約50%={_ratio360:.3f}) 皆通過")
+
+    # 361) 符命自立(chunk08 finding-08, mid, 批90工程B#6): 兩段rateup補ifLeader:true驗證——
+    # 副將(非主將)不應獲得準備/瞬發戰法發動率加成, 僅主將持有時才應獲得
+    fmzl361_tac = TACTICS["符命自立"]
+    fmzl361_rateups = [e for e in fmzl361_tac["effects"] if e["k"] == "rateup"]
+    assert len(fmzl361_rateups) == 2 and all(e.get("ifLeader") is True for e in fmzl361_rateups), \
+        f"361前置: 符命自立兩段rateup應皆補ifLeader:true, 實得{fmzl361_rateups}"
+    _fmzl_sub361 = Unit(POOL["呂布"], "槍")
+    _fmzl_other361 = Unit(POOL["張飛"], "槍")
+    apply_effects(_fmzl_sub361, None, fmzl361_tac, [_fmzl_other361, _fmzl_sub361], [])
+    assert not any(a[0] == "rateup" for a in _fmzl_sub361.adds), \
+        "361a: 符命自立由副將(非主將)持有時, 不應獲得任何rateup加成(ifLeader閘門應擋下)"
+    _fmzl_leader361 = Unit(POOL["呂布"], "槍")
+    _fmzl_ally361 = Unit(POOL["張飛"], "槍")
+    apply_effects(_fmzl_leader361, None, fmzl361_tac, [_fmzl_leader361, _fmzl_ally361], [])
+    assert any(a[0] == "rateup" for a in _fmzl_leader361.adds), \
+        "361b: 符命自立由主將(隊伍index0)持有時, 應正常獲得rateup加成"
+    print("    [批90 361] 符命自立ifLeader補建驗證: 副將無加成(a)/主將有加成(b) 皆通過")
+
+    # 362) 獅子奮迅(chunk07 finding-07, high, 交叉確認工程A已還原批76值): rateup應為0.15
+    sznf362_tac = TACTICS["獅子奮迅"]
+    sznf362_ru = next(e for e in sznf362_tac["effects"] if e["k"] == "rateup")
+    assert abs(sznf362_ru.get("val", 0) - 0.15) < 1e-9, \
+        f"362: 獅子奮迅rateup應為0.15(批76 9c970ff修正值, 5f1bcf6快照回退victim已由批90工程A還原), 實得{sznf362_ru}"
+    print("    [批90 362] 獅子奮迅rateup 0.15還原驗證: 通過(交叉確認工程A掃描已覆蓋此chunk07真錯)")
+
+    # 363) 百計多謀(chunk07 finding-07, high, 交叉確認工程A已還原批76結構): 單一穿透路徑驗證——
+    # 只保留頂層forcePierce:true, effects陣列不應再有幽靈全域pierce效果
+    bjdm363_tac = TACTICS["百計多謀"]
+    assert bjdm363_tac.get("forcePierce") is True, "363前置: 百計多謀應保留頂層forcePierce:true"
+    assert not any(e.get("k") == "pierce" for e in bjdm363_tac["effects"]), \
+        "363: 百計多謀effects陣列不應再含k==pierce的全域穿透幽靈效果(批76 9c970ff已移除一次," \
+        "5f1bcf6快照回退復活, 已由批90工程A再次移除)"
+    print("    [批90 363] 百計多謀單一穿透路徑(僅forcePierce, 無幽靈pierce)驗證: 通過"
+          "(交叉確認工程A掃描已覆蓋此chunk07真錯)")
+
+    print("批90 demo自檢: 359-363全數通過(工程B chunk07-08七真錯中4筆新落地的行為級驗證——"
+          "破陣摧堅四維全降/神火計extraHits灼燒額外傷害+主將限定施加灼燒/符命自立ifLeader副將"
+          "無加成; 另2筆獅子奮迅rateup 0.15/百計多謀單一穿透路徑為工程A全庫回退掃描的22筆"
+          "victim之交叉確認, 破甲add -18/其餘19筆victim為資料層還原, 已由lint_tactics.py/"
+          "--selftest全覆蓋, 見docs/data/tactics_parsed.json逐筆_note與本檔案scratchpad/"
+          "b90_wave_diff.json)")
+
     print("self-check OK")
 
 
