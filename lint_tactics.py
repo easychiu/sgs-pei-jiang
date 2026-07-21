@@ -839,6 +839,12 @@ PER_KIND_FIELDS = {
     # "redirectPre"(guard準則轉由隊友代承)/"healAllyPre"(coef/scale治療隨機隊友), 消費於
     # do_normal_attack()/doNormalAttack(), 雲聚影從/益其金鼓首次落地, 見上方別名「即將受到
     # 普通攻擊」條目。
+    # 批92: rateScale/rateScaleDiv(雲聚影從「受武力影響」觸發率縮放缺口修復, 消費於
+    # doNormalAttack()/do_normal_attack()對h.rateScale/h["rate_scale"]的新判讀)——不需在此
+    # 逐k補列, 兩欄位早已登記於上方全域KNOWN_EFFECT_FIELDS(批62無雙CO批2「效果機率受屬性
+    # 影響」條目, R9檢查式allowed=KNOWN_EFFECT_FIELDS|PER_KIND_FIELDS.get(k)|MISC_DISCLOSURE_
+    # FIELDS三者聯集, 見本表開頭"故加進全域...不需要為每個k逐一在PER_KIND_FIELDS補列"註解),
+    # 對preAttackHook自動生效, 無需重複註冊。
     # 無雙CO批4(最終批)新增hookKind:"contestPre"(堅強之花「角力」)專屬欄位——baseRate/
     # baseRateScale/rateDecayStep(動態衰減觸發機率, 每次觸發後遞減, own_round變動重置)/
     # ampVal/ampScale/ampDur(角力前對武力最高友軍套用的傷害提升)/winProb/winProbScale/

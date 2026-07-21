@@ -3655,7 +3655,15 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                 # 無雙CO批4: hook_kind=="contestPre"(堅強之花「角力」)自帶動態衰減機率(見
                 # fire_contest_pre()), 不吃這裡專為redirectPre/healAllyPre設計的通用固定
                 # h["rate"]閘門(該兩者才用h["rate"]; contestPre的h["rate"]恆為None, 不受影響)。
-                if h.get("hook_kind") != "contestPre" and random.random() >= h.get("rate", 1.0):
+                # 批92: h["rate_scale"](雲聚影從「50%機率(受武力影響)」缺口修復, 對稱engine.js
+                # 同名分支)——觸發率本身乘上rate_scale_of(tgt, ...)並clamp[0,1]; 區別於下面
+                # healAllyPre分支讀的h["scale"](那個縮放的是治療係數, 語意獨立不共用欄位)。
+                # 未設rate_scale的既有戰法(healAllyPre益其金鼓/contestPre堅強之花)恆為None,
+                # 此處不生效, 零回歸。
+                _h_rate = h.get("rate", 1.0)
+                if h.get("rate_scale"):
+                    _h_rate = max(0.0, min(1.0, _h_rate * rate_scale_of(tgt, h["rate_scale"], h.get("rate_scale_div"))))
+                if h.get("hook_kind") != "contestPre" and random.random() >= _h_rate:
                     continue
                 if h.get("hook_kind") == "redirectPre" and tgt_mates:
                     guard = tgt_mates[0]
@@ -5898,6 +5906,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 u.pre_attack_hooks.append({
                     "hook_kind": e.get("hookKind"), "rate": e.get("rate"), "guard": e.get("guard"),
                     "coef": e.get("coef"), "scale": e.get("scale"), "dur": e.get("dur", 99) or 99,
+                    # 批92: rate_scale/rate_scale_div(雲聚影從「受武力影響」觸發率縮放)——與
+                    # 上面e.get("scale")(healAllyPre專用, 縮放的是治療係數而非觸發率)獨立欄位,
+                    # 對稱engine.js同名分支, 消費端見do_normal_attack()對h["rate_scale"]的判讀。
+                    "rate_scale": e.get("rateScale"), "rate_scale_div": e.get("rateScaleDiv"),
                     # 無雙CO批4新增: hookKind:"contestPre"(堅強之花「角力」)專屬欄位, 其餘
                     # hookKind(redirectPre/healAllyPre)不讀這些欄位(皆為None, 無副作用)。
                     # caster/src供fire_contest_pre()回溯持有者身分(動態衰減機率計數器掛在
@@ -19490,6 +19502,125 @@ def demo():
           "控制實驗分離sqrt(troop)confound); 另3筆(胡笳十八拍mitig補n:2/至柔動剛stealStat"
           "dur 99→5/藏器待時mitig補normalOnly)為單純資料層數值/欄位清償, 已由lint_tactics.py"
           "全覆蓋, 見docs/data/tactics_parsed.json逐筆_note與批91回報)")
+
+    # =========================================================================
+    # 批92: chunk11複核真引擎缺口修復(雲聚影從preAttackHook.rateScale)+資料層清償
+    # (鴟苕鳳姿normalOnly) 行為級驗證。詳見scratchpad/recheck_findings_11.json。
+    # =========================================================================
+
+    # 370) 雲聚影從(chunk11 finding-11-1, 批92真引擎缺口修復): preAttackHook(redirectPre)
+    # 「50%機率(受武力影響)」過去doNormalAttack()/do_normal_attack()消費端固定只讀h.rate/
+    # h["rate"], 完全不讀取任何scale/rateScale欄位(即使資料層補上scale也無用, 見
+    # scratchpad/recheck_findings_11.json finding-11-1「雲聚影從」)——真正的引擎級缺口, 非單純
+    # 資料漏填。本批同步擴充engine.js/sgz.py doNormalAttack()/do_normal_attack()消費端新增
+    # h.rateScale/h["rate_scale"]判讀(比照全庫rateScaleOf/rate_scale_of慣例, 觸發率本身乘上
+    # scaleOf(tgt,"force")並clamp[0,1], 與同一hook既有的h.scale——只給healAllyPre縮放治療係數
+    # 用——語意/欄位皆獨立), 並在雲聚影從preAttackHook效果補資料rateScale:"force"。
+    for _k in ("allies_of", "foes_of", "on_hit", "on_deal", "active_fired"):
+        _FIGHT_CTX[_k] = None   # 既有陷阱(見257-261/300號測試同款註解): do_normal_attack()優先讀
+        # _FIGHT_CTX殘留閉包, 不先清空會誤讀到先前fight()呼叫殘留的舊隊伍, 而非本測試自建單位。
+
+    _yjyc370 = TACTICS["雲聚影從"]
+    _yjyc_hook370 = next(e for e in _yjyc370["effects"] if e["k"] == "preAttackHook")
+    assert _yjyc_hook370.get("rateScale") == "force", \
+        f"370前置: 雲聚影從preAttackHook應帶rateScale:'force'(批92補), 實得{_yjyc_hook370.get('rateScale')}"
+
+    def _b370_hook(with_scale):
+        h = {"hook_kind": "redirectPre", "guard": "max_force", "rate": _yjyc_hook370["rate"], "dur": 99}
+        if with_scale:
+            h["rate_scale"] = _yjyc_hook370["rateScale"]
+            h["rate_scale_div"] = _yjyc_hook370.get("rateScaleDiv")
+        return h
+
+    def _b370_trial(force_val, with_scale):
+        holder = _b59_mk_unit("_b370_holder", 武力=force_val)
+        holder.tactics = []
+        holder.pre_attack_hooks = [_b370_hook(with_scale)]
+        guard = _b59_mk_unit("_b370_guard", 武力=80)
+        guard.tactics = []
+        atk = _b59_mk_unit("_b370_atk", 武力=80)
+        atk.tactics = []
+        return do_normal_attack(atk, [atk], [holder, guard], forced_tgt=holder) is guard
+
+    random.seed(20260792001)
+    _N370 = 2000
+    _lo370_force, _hi370_force = 20, 300
+    _lo370_probe = _b59_mk_unit("_b370_probe_lo", 武力=_lo370_force)
+    _hi370_probe = _b59_mk_unit("_b370_probe_hi", 武力=_hi370_force)
+    _lo370_expect = min(1.0, _yjyc_hook370["rate"] * rate_scale_of(_lo370_probe, "force"))
+    _hi370_expect = min(1.0, _yjyc_hook370["rate"] * rate_scale_of(_hi370_probe, "force"))
+    _lo370_rate = sum(1 for _ in range(_N370) if _b370_trial(_lo370_force, True)) / _N370
+    _hi370_rate = sum(1 for _ in range(_N370) if _b370_trial(_hi370_force, True)) / _N370
+    assert abs(_lo370_rate - _lo370_expect) < 0.05, \
+        f"370a低武力: 雲聚影從代承觸發率應≈{_lo370_expect:.3f}(0.5×rateScaleOf(force={_lo370_probe.eff('force'):.0f})), 實測{_lo370_rate:.3f}"
+    assert abs(_hi370_rate - _hi370_expect) < 0.05, \
+        f"370a高武力: 雲聚影從代承觸發率應≈{_hi370_expect:.3f}(0.5×rateScaleOf(force={_hi370_probe.eff('force'):.0f})), 實測{_hi370_rate:.3f}"
+    assert _hi370_rate > _lo370_rate + 0.2, \
+        f"370a: 高武力代承觸發率應顯著高於低武力(rateScale確實生效, 非批92前的固定50%), 低{_lo370_rate:.3f} 高{_hi370_rate:.3f}"
+
+    # 370b(regression guard): h["rate_scale"]欄位缺席時(對照既有healAllyPre/contestPre兩個
+    # hookKind皆不帶此欄位)觸發率應維持固定h.rate不隨武力變動——證明新增判讀對未設此欄位者
+    # 零回歸(而非意外全域套用縮放到所有preAttackHook)。
+    random.seed(20260792002)
+    _lo370b_rate = sum(1 for _ in range(_N370) if _b370_trial(_lo370_force, False)) / _N370
+    _hi370b_rate = sum(1 for _ in range(_N370) if _b370_trial(_hi370_force, False)) / _N370
+    assert abs(_lo370b_rate - _yjyc_hook370["rate"]) < 0.05, \
+        f"370b低武力(無rate_scale): 觸發率應維持固定{_yjyc_hook370['rate']}不受武力影響, 實測{_lo370b_rate:.3f}"
+    assert abs(_hi370b_rate - _yjyc_hook370["rate"]) < 0.05, \
+        f"370b高武力(無rate_scale): 觸發率應維持固定{_yjyc_hook370['rate']}不受武力影響, 實測{_hi370b_rate:.3f}"
+    assert abs(_lo370b_rate - _hi370b_rate) < 0.06, \
+        f"370b: 無rate_scale欄位時低/高武力觸發率應無顯著差異(零回歸), 低{_lo370b_rate:.3f} 高{_hi370b_rate:.3f}"
+    print(f"    [批92 370] 雲聚影從preAttackHook(redirectPre)真引擎缺口修復驗證: (a)補rateScale:"
+          f"\"force\"後低武力{_lo370_probe.eff('force'):.0f}經驗代承率{_lo370_rate:.3f}≈{_lo370_expect:.3f}/"
+          f"高武力{_hi370_probe.eff('force'):.0f}經驗代承率{_hi370_rate:.3f}≈{_hi370_expect:.3f}, 精確符合"
+          "rate_scale_of()縮放公式(非批92前的固定50%); (b)無rate_scale欄位時(對照既有healAllyPre/"
+          f"contestPre)低{_lo370b_rate:.3f}/高{_hi370b_rate:.3f}皆維持固定{_yjyc_hook370['rate']}無顯著"
+          "差異(zero regression) 驗證通過")
+
+    # 371) 鴟苕鳳姿(chunk11 finding-11對應資料層清償, 批92 normalOnly補齊): 「自身普通攻擊
+    # 傷害提高80%」過去缺normalOnly旗標, 連主動戰法傷害也被一併放大(至柔動剛同型高估, 見
+    # working tree批92對effects[0]補normalOnly:true)。用damage()直接比對is_normal=True(普攻)/
+    # False(戰法傷害)兩條路徑, 確認80%加成precisely只作用於普攻傷害(counterfactual)。
+    _cqfz371 = TACTICS["鴟苕鳳姿"]
+    _cqfz_amp371 = next(e for e in _cqfz371["effects"] if e["k"] == "amp")
+    assert _cqfz_amp371.get("normalOnly") is True, \
+        f"371前置: 鴟苕鳳姿amp應帶normalOnly:true(批92補), 實得{_cqfz_amp371.get('normalOnly')}"
+    _cqfz_src371 = Unit(POOL["呂布"], "騎")
+    apply_effects(_cqfz_src371, None, _cqfz371, [_cqfz_src371], [], no_heal=True)
+    _cqfz_dst371 = Unit(POOL["張飛"], "盾")
+    _d_normal371 = damage(_cqfz_src371, _cqfz_dst371, 1.0, "phys", is_normal=True)
+    _d_tactic371 = damage(_cqfz_src371, _cqfz_dst371, 1.0, "phys", is_normal=False)
+    _d_baseline371 = damage(Unit(POOL["呂布"], "騎"), Unit(POOL["張飛"], "盾"), 1.0, "phys", is_normal=False)
+    assert _d_normal371 > _d_baseline371 * 1.5, \
+        f"371a: 鴟苕鳳姿normalOnly amp應在普攻(is_normal=True)時套用80%加成, d_normal={_d_normal371:.1f} baseline={_d_baseline371:.1f}"
+    assert abs(_d_tactic371 - _d_baseline371) < _d_baseline371 * 0.15, \
+        f"371b: 鴟苕鳳姿normalOnly amp在主動戰法傷害(is_normal=False)時不應生效(批92修復normalOnly缺席的高估), d_tactic={_d_tactic371:.1f} baseline={_d_baseline371:.1f}"
+    print(f"    [批92 371] 鴟苕鳳姿normalOnly補齊驗證: 普攻傷害(is_normal=True)精確吃80%加成"
+          f"(d_normal={_d_normal371:.1f}≈1.8×baseline{_d_baseline371:.1f})/主動戰法傷害(is_normal=False)"
+          f"不吃加成(d_tactic={_d_tactic371:.1f}≈baseline{_d_baseline371:.1f}) 驗證通過")
+
+    # 372) 高櫓連營/魅惑/奪魂挾魄三筆批73假陰性_todo文字被批84-85靜默回退、本批92還原後的
+    # 行為金絲雀複核——確認底層行為本身從未受_todo文字回歸波及(純文件型回歸): 既有312號
+    # (奪魂挾魄stackKey疊層至-76量級, 見上方批73區塊)/314號(魅惑rateScaleIfGender生效)/315號
+    # (高櫓連營ammo/ammoReloadLeader結構)三筆斷言在_todo文字還原前後皆針對同一份effects/頂層
+    # 欄位斷言, 不涉及_todo文字本身, 故文字回歸不影響其通過與否——複核確認三者現仍成立,
+    # 不重寫(見scratchpad/recheck_findings_11.json「高櫓連營」「魅惑」finding的fix建議)。
+    assert TACTICS["奪魂挾魄"]["effects"][0].get("stackKey") is True and TACTICS["奪魂挾魄"]["effects"][0].get("maxStacks") == 2, \
+        "372前置: 奪魂挾魄stackKey疊層結構應維持(見312號行為驗證), _todo文字還原不應動到此欄位"
+    assert TACTICS["高櫓連營"].get("ammo") == 10 and TACTICS["高櫓連營"].get("ammoReloadLeader") == 1, \
+        "372前置: 高櫓連營ammo結構應維持(見315號行為驗證), _todo文字還原不應動到此欄位"
+    assert TACTICS["魅惑"].get("rateScaleIfGender") == "Female" and TACTICS["魅惑"].get("rateScale") == "intel", \
+        "372前置: 魅惑rateScaleIfGender結構應維持(見314號行為驗證), _todo文字還原不應動到此欄位"
+    print("    [批92 372] 高櫓連營/魅惑/奪魂挾魄三筆_todo文字還原(批73文字回正)後行為金絲雀複核: "
+          "312(奪魂挾魄stackKey)/314(魅惑rateScaleIfGender)/315(高櫓連營ammo)三筆既有斷言涵蓋的"
+          "底層欄位結構皆未受純文字回歸波及, 確認成立不重寫 通過")
+
+    print("批92 demo自檢: 370-372全數通過(chunk11複核: 雲聚影從preAttackHook.rateScale真引擎"
+          "缺口修復——雙引擎doNormalAttack()/do_normal_attack()消費端新增h.rateScale判讀, 統計"
+          "驗證代承觸發率精確隨武力縮放且無rateScale欄位時零回歸(370)/鴟苕鳳姿normalOnly補齊,"
+          "counterfactual驗證80%加成只吃普攻不吃戰法傷害(371)/高櫓連營·魅惑·奪魂挾魄三筆批73"
+          "假陰性_todo文字回歸(批84-85靜默打回, 本批92還原)後行為金絲雀複核確認未受波及(372,"
+          "既有312/314/315號斷言涵蓋, 不重寫); 詳見scratchpad/recheck_findings_11.json)")
 
     print("self-check OK")
 

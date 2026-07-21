@@ -2742,7 +2742,14 @@
         // 無雙CO批4: hookKind:"contestPre"(堅強之花「角力」)自帶動態衰減機率(見
         // fireContestPre()), 不吃這裡專為redirectPre/healAllyPre設計的通用固定h.rate閘門
         // (該兩者才用h.rate; contestPre的h.rate恆為undefined, 不受影響)。
-        if (h.hookKind !== "contestPre" && rnd() >= (h.rate ?? 1)) continue;
+        // 批92: h.rateScale(雲聚影從「50%機率(受武力影響)」缺口修復)——觸發率本身乘上
+        // rateScaleOf(tgt, h.rateScale, h.rateScaleDiv)並clamp[0,1], 比照全庫既有rateScaleOf
+        // 慣例; 區別於下面healAllyPre分支讀的h.scale(那個縮放的是治療係數, 語意獨立不共用
+        // 欄位)。未設rateScale的既有戰法(healAllyPre益其金鼓/contestPre堅強之花)h.rateScale
+        // 恆為undefined, 此處不生效, 零回歸。
+        let hRate = h.rate ?? 1;
+        if (h.rateScale) hRate = Math.max(0, Math.min(1, hRate * rateScaleOf(tgt, h.rateScale, h.rateScaleDiv)));
+        if (h.hookKind !== "contestPre" && rnd() >= hRate) continue;
         if (h.hookKind === "redirectPre" && tgtMates.length) {
           let guard = tgtMates[0];
           if (h.guard === "max_force") for (const a of tgtMates) if (a.eff("force") > guard.eff("force")) guard = a;
@@ -5303,6 +5310,10 @@
         else if (k === "preAttackHook") {
           u.preAttackHooks.push({
             hookKind: e.hookKind, rate: e.rate, guard: e.guard, coef: e.coef, scale: e.scale, dur: e.dur ?? 99,
+            // 批92: rateScale/rateScaleDiv(雲聚影從「受武力影響」觸發率縮放)——與上面e.scale
+            // (healAllyPre專用, 縮放的是治療係數而非觸發率)獨立欄位, 比照全庫rateScale/
+            // rateScaleDiv命名慣例, 消費端見doNormalAttack()對h.rateScale的判讀。
+            rateScale: e.rateScale, rateScaleDiv: e.rateScaleDiv,
             // 無雙CO批4新增: hookKind:"contestPre"(堅強之花「角力」)專屬欄位, 其餘hookKind
             // (redirectPre/healAllyPre)不讀這些欄位(皆為undefined, 無副作用)。caster/src供
             // fireContestPre()回溯持有者身分(動態衰減機率計數器掛在caster身上, 非掛在受益的
