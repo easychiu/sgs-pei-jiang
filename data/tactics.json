@@ -3815,7 +3815,7 @@
   "source": "INNATE",
   "kind": "ACTIVE",
   "quality": "S",
-  "effectText": "對敵軍2人造成謀略傷害並施加禁療與降低雙防，持續2回合。",
+  "effectText": "使敵軍群體（2人）統率、智力降低30%，持續2回合，並造成謀略傷害（傷害率78%→156%，受智力影響）",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -4811,7 +4811,7 @@
   "source": "EVENT",
   "kind": "COMMAND",
   "quality": "S",
-  "effectText": "戰鬥中每回合判定：治療我方最低血量單位並對隨機敵人造成謀略傷害。",
+  "effectText": "戰鬥中，自身每回合有18%→36%機率（受我軍全體智力之和影響）治療我軍兵力最低武將（治療率48%→96%，受智力影響），並對敵軍隨機單體造成一次謀略傷害（傷害率48%→96%，受智力影響）",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -5280,7 +5280,7 @@
   "source": "INNATE",
   "kind": "ACTIVE",
   "quality": "S",
-  "effectText": "準備1回合，對敵軍全體（3人）造成一次兵刃傷害（傷害率126%），並施加灼燒狀態（傷害率76%，受智力影響），持續2回合。自身為主將時，提高我軍全體（3人）40點->80點統率（可疊加），持續3回合。（此為",
+  "effectText": "準備1回合，對敵軍全體造成一次兵刃傷害（傷害率63%→126%）並施加2回合灼燒狀態（傷害率38%→76%，受智力影響）；自身為主將時，提高我軍全體40→80點統率，可疊加，持續3回合",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -9201,7 +9201,7 @@
   "source": "INHERITANCE",
   "kind": "ACTIVE",
   "quality": "B",
-  "effectText": "待補充",
+  "effectText": "對敵軍單體施加潰逃狀態（傷害率35%→70%，受武力影響），持續3回合",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -9295,7 +9295,7 @@
   "source": "INHERITANCE",
   "kind": "ACTIVE",
   "quality": "B",
-  "effectText": "待補充",
+  "effectText": "使敵軍群體（2人）造成傷害降低7.5%→15%，持續2回合",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -9544,7 +9544,7 @@
   "source": "INHERITANCE",
   "kind": "ACTIVE",
   "quality": "B",
-  "effectText": "待補充",
+  "effectText": "對敵軍單體施加灼燒狀態（傷害率35%→70%，受智力影響），持續3回合",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -9571,7 +9571,7 @@
   "source": "INHERITANCE",
   "kind": "ACTIVE",
   "quality": "B",
-  "effectText": "待補充",
+  "effectText": "使自己獲得群攻狀態（傷害率20%→40%），持續1回合",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -9625,7 +9625,7 @@
   "source": "INHERITANCE",
   "kind": "ACTIVE",
   "quality": "B",
-  "effectText": "待補充",
+  "effectText": "準備1回合，對敵軍單體造成謀略傷害（傷害率50%→100%）並施加中毒狀態，每回合持續造成傷害（傷害率25%→50%，受智力影響），持續2回合",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
