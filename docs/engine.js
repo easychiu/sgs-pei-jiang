@@ -631,6 +631,13 @@
       // 途徑能真正把「普攻」本身(非額外追加一段攻擊)的傷害類型換成謀略。null=向後相容既有
       // 全部普攻(維持"phys"), 由k==="convertNormal"效果(見applyEffects消費端)設定。
       this.normalKindOverride = null;
+      // 批89: normalCoefOverride —— 對稱normalKindOverride, 但補齊「轉換後傷害率」這個過去
+      // 完全遺失的維度。批76落地convertNormal時只搬過去kind(傷害類型), doNormalAttack()對
+      // 普攻本體的coef仍寫死1.0, 導致深謀遠慮「普攻轉為謀略傷害(傷害率60%→120%)」的120%被
+      // 硬編碼1.0吃掉(轉換後傷害率降回100%基準, 比原文低估約17%), 全庫稽核(批89)發現此為
+      // convertNormal落地時的遺漏而非刻意設計。null=向後相容既有全部普攻(維持1.0基準),
+      // 由k==="convertNormal"效果(若帶e.coef)設定, 見applyEffects消費端。
+      this.normalCoefOverride = null;
       // 狀態疊加精修批(user規則 status_stacking_detail_20260712): 嚴密 —— 赴湯蹈火「賦予我軍
       // 群體抵禦狀態與特殊護盾『嚴密』」的第二個狀態(過去只建模了抵禦/block那一半, 嚴密本身
       // 完全未編碼)。本批新增此欄位純粹作為「持有者是否處於嚴密」的偵測旗標(單一剩餘回合數
@@ -2755,7 +2762,7 @@
     // 於此處之前就已陣亡(如我方角力先出手直接打死u), 陣亡單位不應再發動這一下「原本」的
     // 普通攻擊。對既有redirectPre/healAllyPre兩個hookKind無影響(兩者皆不造成傷害, u必然
     // 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。
-    if (u.alive) hit(u, tgt, 1.0, u.normalKindOverride || "phys", true, onHit, onDeal);  // 批76: normalKindOverride(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸)
+    if (u.alive) hit(u, tgt, u.normalCoefOverride ?? 1.0, u.normalKindOverride || "phys", true, onHit, onDeal);  // 批76: normalKindOverride(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸); 批89: normalCoefOverride——同上補上傷害率倍率, 未設定時維持1.0基準(零回歸)
     // 禁近似令-批K: splash(splash_aoe_primitive族) —— 普攻命中tgt後, 若u持有splash加成
     // (val=濺射比例), 同時對tgt「同部隊其他武將」(即tgt所在敵隊除tgt外的存活成員)造成
     // splashRatio倍率的兵刃傷害, 與extra(重新隨機挑一個全新目標, 不保證同隊)語意不同——
@@ -4034,6 +4041,15 @@
         const ofEventAmt = opt.dmg != null ? opt.dmg : opt.healAmt;
         const poolWant = (e.ofDamage != null && ofEventAmt != null) ? e.ofDamage * ofDamageScaleMult * ofEventAmt : hcoef * healTroopBase;
         const shared = !!e.sharedPool;
+        // 批89(深藏若虛): e.timesRandom([min,max]) —— 「每回合治療N次(N為min~max均勻隨機整數)」
+        // 重複次數原語, 對稱既有hitsRepeat(傷害段的多次獨立命中)但作用在heal段。本次healOnly/
+        // when視窗等呼叫已判定「這次要治療」之後, 整套「逐目標實際回復」流程(下方for迴圈本體)
+        // 重複執行timesCount次——各次獨立讀當下hurt.troop/hurt.wounded即時值(故傷勢隨每次治療
+        // 遞減, 非同一份快照重複套用同一扣血), sharedPool的remain池每次重複各自重新裝滿poolWant
+        // (現行全庫僅深藏若虛使用且非sharedPool, 純防禦性設計, 零交互風險)。未帶e.timesRandom
+        // 時timesCount恆為1, 對既有全部heal資料零回歸(逐位元等同原單次迴圈)。
+        const timesCount = e.timesRandom ? (e.timesRandom[0] + Math.floor(rnd() * (e.timesRandom[1] - e.timesRandom[0] + 1))) : 1;
+        for (let _healRep = 0; _healRep < timesCount; _healRep++) {
         let remain = shared ? poolWant : null;
         for (const hurt of hurts) {
           if (!hurt) continue;
@@ -4057,6 +4073,7 @@
           healedFor(hurt, caster, hurt.troop - before, allies, enemies);
           dealtHealFor(hurt, caster, hurt.troop - before, allies, enemies);  // 批61: 「自身造成治療效果時」caster-framed事件(義心昭烈), 對稱healedFor(receiver-framed)並列呼叫
         }
+        }  // 批89: end for(_healRep) timesRandom重複迴圈
         continue;
       }
       // 禁近似令-批K: k==="regen"(engine_wiring_gaps_misc族) —— 「每回合恢復一次兵力,持續N
@@ -4905,7 +4922,7 @@
         // 未必是主將, 故用既有who:"leader"選標而非who:"self"), 直接改寫u.normalKindOverride
         // (見Unit建構式/doNormalAttack()消費端), 常駐(dur無需追蹤, 對稱其餘"直到戰鬥結束"類
         // 一次性設定寫法, 如teamGate/pierce等)。
-        else if (k === "convertNormal") { u.normalKindOverride = e.kind || "intel"; }
+        else if (k === "convertNormal") { u.normalKindOverride = e.kind || "intel"; if (e.coef != null) u.normalCoefOverride = e.coef; }  // 批89: e.coef(可選)——轉換後普攻本體的傷害率倍率(深謀遠慮1.2), 見Unit建構式normalCoefOverride註解
         // 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見 Unit 建構子 this.rigorous 欄位註解) —— 純
         // 偵測旗標buff, 對稱既有first/insight單值buff慣例(取max, 不套用unique_strongest,
         // 非user規則列舉的9個具名狀態之一, 屬本批為實作抵禦conditional例外開關新增的輔助
@@ -6364,11 +6381,21 @@
             return false;
           };
           const hasProxy = (t0.effects || []).some(e => e.k === "proxyNormal" || e.k === "proxyHit");
+          // 批89: skipPrepFirstRound(頂層旗標) —— 「若該戰法首回合發動則無需準備」(決水潰城)
+          // 的自我條件式跳過準備, 與既有skipPrepDur(外部授予的可消耗資源池, 如錦囊妙計)是兩種
+          // 不同語意: skipPrepDur是「別的戰法給我一次跳過準備的機會」, 本欄位是「這個戰法自己
+          // 只在首回合(u.ownRound===1)有這個豁免, 不需要任何外部授予」。u.ownRound在此處已於
+          // 本單位行動段開頭遞增完成(見fight()主迴圈「u.ownRound += 1」, 早於此fire判定式),
+          // 故ownRound===1精確對應「首回合」(該持有者自己的第1個行動輪, 對稱全庫「回合」= own_
+          // round的既有定則)。不消耗任何資源池(非pool, 每次u.ownRound===1天然只成立一次, 不需
+          // 額外歸零邏輯), 第2回合起u.ownRound!==1, 條件自然不再成立, 精確對應「僅首回合」。
+          const selfSkipPrepFirst = !!(t0.skipPrepFirstRound && u.ownRound === 1);
           // 批83: 準備戰法真實語意(威震華夏/刀出如霆/杯蛇/威謀等 prep≥1)
           //   A) 上回合已讀條(prepPending) → 本 own_round 無再擲骰, 直接 fire 結算傷害/效果
-          //   B) 本回合擲骰成功 + prep + 無 skipPrep → 進入 prepPending, 本回合不 fire
-          //      (並對 native 廣播 prepStart, 供千里走單騎等)
-          //   C) 本回合擲骰成功 + prep + skipPrepDur>0 → 跳過準備, 當回合 fire, 消耗 skipPrep
+          //   B) 本回合擲骰成功 + prep + 無 skipPrep(含skipPrepDur/skipPrepFirstRound皆無)
+          //      → 進入 prepPending, 本回合不 fire(並對 native 廣播 prepStart, 供千里走單騎等)
+          //   C) 本回合擲骰成功 + prep + skipPrepDur>0 或 skipPrepFirstRound且首回合 → 跳過
+          //      準備, 當回合 fire, 消耗 skipPrepDur(skipPrepFirstRound非資源池, 不消耗)
           //   D) 無 prep → 舊行為(當回合擲骰 fire)
           // 取代舊版「!(prep && ownRound===1)」僅擋首動一次的近似。
           if (t0.type === "active" && u.prepPending.has(t0)) {
@@ -6378,7 +6405,7 @@
           } else if (t0.type === "active" && (t0.coef || t0.effects.length || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length)) && whenOk(t0) && !onCd) {
             // rateup: 提高自身主動戰法發動機率(如白眉/錦囊); addbonusFor 依 t.prep/t.native 篩選
             if (rnd() < baseRate + u.addbonusFor("rateup", t0)) {
-              if (t0.prep && !(u.skipPrepDur > 0)) {
+              if (t0.prep && !(u.skipPrepDur > 0) && !selfSkipPrepFirst) {
                 u.prepPending.set(t0, true);
                 if (t0.native) prepStart(u);           // 進入準備時廣播(千里走單騎)
                 if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】進入準備(下回合結算)`);
@@ -6387,6 +6414,8 @@
                 if (t0.prep && u.skipPrepDur > 0) {
                   u.skipPrepDur = 0;                   // 消耗「跳過準備」(錦囊授予)
                   if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】跳過準備，立即發動`);
+                } else if (t0.prep && selfSkipPrepFirst) {
+                  if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】首回合發動，無需準備`);
                 }
                 fire = true;
               }

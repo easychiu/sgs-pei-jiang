@@ -930,7 +930,10 @@ PER_KIND_FIELDS = {
     "chargeup": {"val", "prepOnly", "nativeOnly", "leaderBonus"}, "healBoost": {"val"},
     "healGiven": {"val"}, "fakeReport": set(), "dispel": {"what"}, "heal": {"coef", "once", "rate", "ofDamage",
                                                                               "all", "preferLowest", "sharedPool", "maxPerRound",
-                                                                              "ofMissingTroop"},
+                                                                              "ofMissingTroop", "timesRandom"},
+    # 批89: timesRandom([min,max]) —— 「每回合治療N次(N為min~max均勻隨機整數)」重複次數
+    # (深藏若虛「每回合治療自身1-3次」), 見engine.js/sgz.py k==="heal"分支times_count/timesCount
+    # 計算, 對稱既有hitsRepeat(傷害段的多次獨立命中)但作用在heal段。
     # 批64(離月C8圖文不符覆核): maxPerRound(僅on:"healed"反應式heal生效) —— 對稱既有counter
     # 的同名欄位(見PER_KIND_FIELDS["counter"]), 通用化為healed_for()「每回合最多觸發N次」
     # 上限(react_fire_count計數器, 取代過去healed_for()一律用hit_flags(每回合最多1次)節流的
@@ -1021,10 +1024,12 @@ PER_KIND_FIELDS = {
     # 的對象, 可與srcSel出手者不同人)、srcSel(依準則挑選實際出手的我軍武將)、ifNoExtra/
     # ifHasExtra(同proxyNormal, 依checkSrcSel挑出的人當下是否連擊決定觸發)、coef/kind(本次
     # 直傷的傷害率與類型, 對稱一般hit()呼叫), 見engine.js/sgz.py k=="proxyHit"分支。
-    "convertNormal": {"kind"},  # 批76: 真轉換普通攻擊本體的傷害類型(取代額外追加一段攻擊的
+    "convertNormal": {"kind", "coef"},  # 批76: 真轉換普通攻擊本體的傷害類型(取代額外追加一段攻擊的
     # 近似) —— kind(轉換後的傷害類型, 如"intel"), 見engine.js/sgz.py Unit.normalKindOverride
     # 欄位 + doNormalAttack()/do_normal_attack()消費端(深謀遠慮「我軍主將普通攻擊轉為謀略
-    # 傷害」首次使用)。
+    # 傷害」首次使用)。批89: coef(可選)——轉換後普攻本體的傷害率倍率(深謀遠慮1.2, 過去被
+    # doNormalAttack()硬編碼1.0吃掉), 見normalCoefOverride/normal_coef_override消費端,
+    # 對稱kind(傷害類型)但作用於倍率維度。
     "huchen": {"base", "per", "maxHits", "kind", "ampOnSettle", "ampMaxStack"},  # 批52d: 虎嗔
     # (將門虎女負面狀態, 專為本戰法建置的原語) —— base(初始結算傷害率, 預設0.20)、per(每次
     # 受傷疊加量, 預設0.30)、maxHits(滿幾次疊層立即提前結算, 預設3)、kind(結算時的傷害類型,
@@ -3061,6 +3066,11 @@ ENGINE_CAPABILITY_ALIASES = {
                 "perWant/per_want計算。奉令平虜「治療率20%→40%, 受已損兵力影響」首次落地。"
                 "(依我軍整體兵力損失比例動態縮放『傷害輸出』的措辭是不同機制, 該縮放仍缺,"
                 "非本欄位涵蓋。)",
+    "治療自身1-3次": "e.timesRandom([min,max])(批89新增, heal效果欄位, 每回合治療N次(N為"
+                "min~max均勻隨機整數), 見engine.js/sgz.py k===\"heal\"分支timesCount/"
+                "times_count計算, 對稱既有hitsRepeat(傷害段多次獨立命中)但作用在heal段。"
+                "深藏若虛「每回合治療自身1-3次」首次落地。",
+    "隨機治療次數": "e.timesRandom(同上「治療自身1-3次」條目)",
     "on:\"healed\"效果每回合最多觸發N次": "heal效果e.maxPerRound(批64新增, int, 對稱批58"
                 "counter.maxPerRound)——healedFor()/healed_for()帶此欄位者改走reactFireCount/"
                 "react_fire_count計數節流(每回合own_round週期重置), 未帶者沿用hitFlags(每回合"
@@ -4381,6 +4391,14 @@ _ACPA_SHARED = {
     # 補上登記避免被R32誤判孤兒(此前rateScaleBase只登記於KNOWN_EFFECT_FIELDS供effects[]
     # 陣列內單一效果使用, 如雁行陣, 頂層與效果級是兩個獨立的欄位白名單, 需分別登記)。
     "rateScaleBase",
+    # 批89: skipPrepFirstRound(頂層, 新增) —— fight()主迴圈/fight()對應段prep判定式既有讀取
+    # (engine.js「t0.skipPrepFirstRound && u.ownRound === 1」/sgz.py「t0.get("skipPrepFirstRound")
+    # ... and u.own_round == 1」, active/command/passive三形狀共用同一段prep gating邏輯, 雖然
+    # 目前僅active型戰法帶t.prep才有意義消費, 三形狀共用同一段判定式碼故沿用_ACPA_SHARED慣例
+    # 登記)。決水潰城「若該戰法首回合發動則無需準備」首次落地使用, 全庫頂層t0.skipPrepFirstRound
+    # 首例, 補上登記避免被R32誤判孤兒(對稱既有skipPrepDur族, 但本欄位是「自我條件式」而非「外部
+    # 授予的資源池」, 不消耗、不需要另外的授予端戰法)。
+    "skipPrepFirstRound",
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到

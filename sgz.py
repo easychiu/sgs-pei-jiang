@@ -967,6 +967,11 @@ class Unit:
         # do_normal_attack() 對普攻本體寫死kind="phys", None=向後相容既有全部普攻(維持"phys"),
         # 由k=="convertNormal"效果(見apply_effects消費端)設定。對稱engine.js normalKindOverride。
         self.normal_kind_override = None
+        # 批89: normal_coef_override —— 對稱normal_kind_override, 補齊「轉換後傷害率」這個過去
+        # 完全遺失的維度(批76只搬過去kind, do_normal_attack()對普攻本體coef仍寫死1.0, 深謀遠慮
+        # 「傷害率60%→120%」的120%被硬編碼1.0吃掉)。None=向後相容既有全部普攻(維持1.0基準),
+        # 由k=="convertNormal"效果(若帶e["coef"])設定, 對稱engine.js normalCoefOverride。
+        self.normal_coef_override = None
         # 狀態疊加精修批(user規則 status_stacking_detail_20260712): 嚴密 —— 赴湯蹈火「賦予我軍
         # 群體抵禦狀態與特殊護盾『嚴密』」的第二個狀態(過去只建模了抵禦/block那一半, 嚴密本身
         # 完全未編碼, 見 tactic_corrections.json「赴湯蹈火」_todo)。本批新增此欄位純粹作為
@@ -3668,7 +3673,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
         # 普通攻擊。對既有redirectPre/healAllyPre兩個hook_kind無影響(兩者皆不造成傷害, u必然
         # 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。對稱engine.js同名分支。
         if u.alive:
-            hit(u, tgt, 1.0, u.normal_kind_override or "phys", True, on_hit, on_deal)  # 批76: normal_kind_override(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸), 對稱engine.js同分支
+            hit(u, tgt, u.normal_coef_override if u.normal_coef_override is not None else 1.0, u.normal_kind_override or "phys", True, on_hit, on_deal)  # 批76: normal_kind_override(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸); 批89: normal_coef_override——同上補上傷害率倍率, 未設定時維持1.0基準(零回歸), 對稱engine.js同分支
         # 禁近似令-批K: splash(splash_aoe_primitive族) —— 對稱 engine.js 同名分支, 普攻命中tgt
         # 後若u持有splash加成, 同時對tgt「同部隊其他武將」(fo中除tgt外的存活成員)造成splashRatio
         # 倍率的兵刃傷害(瞋目橫矛/象兵), 與extra(重新隨機挑全新目標)語意不同。
@@ -4599,31 +4604,38 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             else:
                 pool_want = hcoef * heal_troop_base
             shared = bool(e.get("sharedPool"))
-            remain = pool_want if shared else None
-            for hurt in hurts:
-                if not hurt:
-                    continue
-                boost_mult = max(0.0, 1 + hurt.addbonus("healBoost")) * max(0.0, 1 + caster.addbonus("healGiven"))
-                if shared:
-                    if remain is None or remain <= 0:
-                        break
-                    want = remain * boost_mult
-                else:
-                    # 批64: e["ofMissingTroop"] —— 「治療率X%, 受已損兵力影響」(奉令平虜)的
-                    # 治療基準: 治療量=coef×(受療者已損兵力), 取代屬性公式基準, 逐目標各自
-                    # 計算(受療者越殘血治療越多), 對稱engine.js同分支perWant(語意判讀「已損
-                    # 兵力」=受療者的已損失兵力, 詳見該處註解與tactics_parsed.json _note)。
-                    per_want = (e.get("coef", 0.8) * max(0.0, START_TROOP - hurt.troop)) if e.get("ofMissingTroop") else pool_want
-                    want = per_want * boost_mult
-                actual = max(0.0, min(want, hurt.wounded, START_TROOP - hurt.troop))
-                hurt.troop += actual
-                hurt.wounded -= actual
-                if shared:
-                    # 扣掉「未乘 boost 前」消耗的池量, 避免 healBoost 把總池放大/縮小失真
-                    used = actual / boost_mult if boost_mult > 0 else actual
-                    remain -= used
-                healed_for(hurt, caster, actual, allies, enemies)
-                dealt_heal_for(hurt, caster, actual, allies, enemies)  # 批61: 「自身造成治療效果時」caster-framed事件(義心昭烈), 對稱healed_for(receiver-framed)並列呼叫
+            # 批89(深藏若虛, 對稱engine.js同批註解): e["timesRandom"]([min,max]) —— 「每回合
+            # 治療N次(N為min~max均勻隨機整數)」重複次數原語, 對稱既有hitsRepeat但作用在heal段。
+            # 本次(heal_only/when視窗等呼叫已判定「這次要治療」之後)整套「逐目標實際回復」流程
+            # 重複執行times_count次, 各次獨立讀當下hurt.troop/hurt.wounded即時值。未帶
+            # e["timesRandom"]時times_count恆為1, 對既有全部heal資料零回歸。
+            times_count = (e["timesRandom"][0] + random.randint(0, e["timesRandom"][1] - e["timesRandom"][0])) if e.get("timesRandom") else 1
+            for _heal_rep in range(times_count):
+                remain = pool_want if shared else None
+                for hurt in hurts:
+                    if not hurt:
+                        continue
+                    boost_mult = max(0.0, 1 + hurt.addbonus("healBoost")) * max(0.0, 1 + caster.addbonus("healGiven"))
+                    if shared:
+                        if remain is None or remain <= 0:
+                            break
+                        want = remain * boost_mult
+                    else:
+                        # 批64: e["ofMissingTroop"] —— 「治療率X%, 受已損兵力影響」(奉令平虜)的
+                        # 治療基準: 治療量=coef×(受療者已損兵力), 取代屬性公式基準, 逐目標各自
+                        # 計算(受療者越殘血治療越多), 對稱engine.js同分支perWant(語意判讀「已損
+                        # 兵力」=受療者的已損失兵力, 詳見該處註解與tactics_parsed.json _note)。
+                        per_want = (e.get("coef", 0.8) * max(0.0, START_TROOP - hurt.troop)) if e.get("ofMissingTroop") else pool_want
+                        want = per_want * boost_mult
+                    actual = max(0.0, min(want, hurt.wounded, START_TROOP - hurt.troop))
+                    hurt.troop += actual
+                    hurt.wounded -= actual
+                    if shared:
+                        # 扣掉「未乘 boost 前」消耗的池量, 避免 healBoost 把總池放大/縮小失真
+                        used = actual / boost_mult if boost_mult > 0 else actual
+                        remain -= used
+                    healed_for(hurt, caster, actual, allies, enemies)
+                    dealt_heal_for(hurt, caster, actual, allies, enemies)  # 批61: 「自身造成治療效果時」caster-framed事件(義心昭烈), 對稱healed_for(receiver-framed)並列呼叫
             continue
         # 禁近似令-批K: k=="regen"(engine_wiring_gaps_misc族, 對稱engine.js同名分支) ——
         # 「每回合恢復一次兵力,持續N回合」的休整類狀態, 登記到目標的u.regens清單(見tick()
@@ -5588,8 +5600,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 謀略傷害」——傳承戰法, 持有者未必是主將, 故用既有who="leader"選標而非
                 # who="self"), 直接改寫u.normal_kind_override(見Unit.__init__/do_normal_attack()
                 # 消費端), 常駐(dur無需追蹤, 對稱其餘"直到戰鬥結束"類一次性設定寫法)。對稱
-                # engine.js同分支。
+                # engine.js同分支。批89: e["coef"](可選)——轉換後普攻本體的傷害率倍率(深謀遠慮
+                # 1.2), 見Unit.__init__ normal_coef_override註解。
                 u.normal_kind_override = e.get("kind") or "intel"
+                if e.get("coef") is not None:
+                    u.normal_coef_override = e["coef"]
             elif k == "rigorous":                     # 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見
                 # Unit.__init__ self.rigorous 欄位註解) —— 純偵測旗標buff, 對稱既有first/
                 # insight單值buff慣例(取max, 不套用unique_strongest, 非user規則列舉的9個
@@ -7216,6 +7231,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 批83: 準備戰法真實語意(對稱 engine.js)——成功擲骰後進入 prep_pending,
                     # 下個 own_round 直接 fire; skip_prep_dur>0 則當回合結算。取代舊
                     # 「not (prep and own_round==1)」僅擋首動近似。鍵=id(t0) 防同名撞車。
+                    # 批89: skip_prep_first_round(頂層旗標, 對稱engine.js selfSkipPrepFirst)——
+                    # 「若該戰法首回合發動則無需準備」(決水潰城)的自我條件式跳過準備, 與
+                    # skip_prep_dur(外部授予的可消耗資源池, 如錦囊妙計)是兩種不同語意: 本欄位
+                    # 不消耗任何資源池, u.own_round===1天然只成立一次, 第2回合起自然不再成立。
+                    _self_skip_prep_first = bool(t0.get("skipPrepFirstRound")) and u.own_round == 1
                     _tid = id(t0)
                     if t0["type"] == "active" and _tid in u.prep_pending:
                         fire = True
@@ -7223,7 +7243,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     elif t0["type"] == "active" and (t0["coef"] or t0["effects"] or t0.get("choices") or t0.get("extraHits")) \
                             and _when_ok(t0) and not _on_cd:
                         if random.random() < _base_rate + u.addbonus_for("rateup", t0):
-                            if t0.get("prep") and not (u.skip_prep_dur > 0):
+                            if t0.get("prep") and not (u.skip_prep_dur > 0) and not _self_skip_prep_first:
                                 u.prep_pending.add(_tid)
                                 if t0.get("native"):
                                     prep_start(u)      # 進入準備時廣播(千里走單騎)
@@ -18956,6 +18976,165 @@ def demo():
           "run-level驗證/承天靖世silence段補e.n:3解耦/彎弓飲羽stat段補e.n:1單體綁定; 挑釁自身"
           "減傷缺漏(mitig _est+_todo)因數值本身為保守估計無精確值可驗算, 未附加獨立行為級"
           "assert, 已於資料層_note/_todo誠實揭露, 見docs/data/tactics_parsed.json)")
+
+    # ==========================================================================
+    # 批89: 全庫重查chunk05-06真錯修復(14筆) —— 5筆行為級驗證(工單acceptance明定至少
+    # 覆蓋此5項; 其餘9筆為資料層清償/存疑覆核/駁回稽核/資料衛生, 已由lint_tactics.py
+    # R14(stale數字)/R32(頂層欄位白名單)/R9(效果欄位白名單)/--selftest(R20能力別名)
+    # 等既有規則覆蓋, 不逐筆重複行為級assert)。
+    # ==========================================================================
+
+    # 354) 暴斂四方(chunk05 finding-05-01, high): hitsRepeat 2次獨立命中, 過去healblock+
+    # ifTargetHas("stun")只在頂層effectsPerHit缺席時對「最後一次命中目標」套用一次, 若2次
+    # 命中打在不同敵軍, 前一次命中目標即使處於震懾也不會被禁療。本批補effectsPerHit:true
+    # (見fight()主迴圈hitsRepeat分支「if _eff_per_hit and t["type"]=="active": apply_effects
+    # (u, v, t, allies_of(u), foes_of(u))」逐hit呼叫), 驗證2次獨立per-hit呼叫應「各自」查
+    # ifTargetHas("stun"), 而非只查其中一次/互相污染。
+    bldf354_tac = TACTICS["暴斂四方"]
+    assert bldf354_tac.get("hitsRepeat") is True and bldf354_tac.get("effectsPerHit") is True, \
+        "354前置: 暴斂四方應hitsRepeat:true+effectsPerHit:true(批89修復)"
+    _caster354 = _b60_mk_unit("_bldf_caster354")
+    _foe_stunned354 = _b60_mk_unit("_bldf_foe_stunned354")
+    _foe_stunned354.stun = 1
+    _foe_clear354 = _b60_mk_unit("_bldf_foe_clear354")
+    # 逐hit各自呼叫apply_effects(對稱fight()主迴圈effectsPerHit分支的真實呼叫方式), 模擬2次
+    # hitsRepeat命中分別落在「已震懾」與「未震懾」兩個不同敵軍身上。
+    apply_effects(_caster354, _foe_stunned354, bldf354_tac, [_caster354], [_foe_stunned354, _foe_clear354])
+    apply_effects(_caster354, _foe_clear354, bldf354_tac, [_caster354], [_foe_stunned354, _foe_clear354])
+    assert _foe_stunned354.healblock > 0, \
+        "354a: 處於震懾狀態的命中目標應被施加禁療(effectsPerHit逐hit套用, 各自獨立檢查ifTargetHas)"
+    assert _foe_clear354.healblock == 0, \
+        "354b: 未處於震懾狀態的命中目標不應被禁療(即使同一戰法內另一次命中的目標符合條件, 不應互相污染/誤觸發)"
+    print("    [批89 354] 暴斂四方effectsPerHit修復驗證: 2次獨立命中各自查ifTargetHas(\"stun\") "
+          "驗證通過(震懾目標被禁療/未震懾目標未被禁療)")
+
+    # 355) 槊血縱橫(chunk05 finding-05-03, high, 本chunk最高嚴重度): coef改0+新增splash取代
+    # 過去type:"charge"對tgt本人的重複攻擊近似, 驗證群攻應濺射到目標的隊友, 而非再打目標
+    # 本人一次(splash明確排除tgt本人, 見engine.js/sgz.py `if mate is not tgt`)。用「目標本人
+    # (100%普攻單一份)」與「隊友(60%splash單一份)」的傷害比例(≈100/60≈1.667)反推目標本人
+    # 是否被重複命中——修復前的舊bug會讓目標本人承受100%+60%=160%(比例160/60≈2.667), 與
+    # 修復後的1.667有顯著區別。
+    sxzh355_tac = TACTICS["槊血縱橫"]
+    assert sxzh355_tac["coef"] == 0 and any(e["k"] == "splash" for e in sxzh355_tac["effects"]), \
+        "355前置: 槊血縱橫應coef=0+effects含splash(批89修復)"
+    _c355 = _b60_mk_unit("_sxzh_caster355")
+    apply_effects(_c355, None, sxzh355_tac, [_c355], [], no_heal=True)
+    assert _c355.addbonus("splash") > 0, "355前置: 施放槊血縱橫後caster應獲得splash加成"
+    _foeA355 = _b60_mk_unit("_sxzh_foeA355")
+    _foeB355 = _b60_mk_unit("_sxzh_foeB355")
+    _foeC355 = _b60_mk_unit("_sxzh_foeC355")
+    _foes355 = [_foeA355, _foeB355, _foeC355]
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    do_normal_attack(_c355, [_c355], _foes355, forced_tgt=_foeA355)
+    _dmgA355 = START_TROOP - _foeA355.troop
+    _dmgB355 = START_TROOP - _foeB355.troop
+    _dmgC355 = START_TROOP - _foeC355.troop
+    assert _dmgA355 > 0, "355a: 目標本人(foeA, forced_tgt)應被普攻命中, 兵力應減少"
+    assert _dmgB355 > 0 and _dmgC355 > 0, \
+        "355b: 群攻(splash)應濺射到目標的隊友(foeB/foeC), 兩者兵力皆應減少"
+    assert abs(_dmgB355 - _dmgC355) < 1e-6, "355c: foeB/foeC同素質應承受相同的splash傷害"
+    _ratio355 = _dmgA355 / _dmgB355
+    assert 1.5 < _ratio355 < 1.8, \
+        (f"355d: 目標本人(100%普攻)與隊友(60%splash)的傷害比例應約為100/60≈1.667(單次各自結算,"
+         f"目標本人未被重複命中); 修復前的舊bug(對tgt本人再打一次60%)理論比例應≈160/60≈2.667,"
+         f"與此有顯著區別。實得比例{_ratio355:.3f}(foeA損兵{_dmgA355:.1f}, foeB損兵{_dmgB355:.1f})")
+    print(f"    [批89 355] 槊血縱橫splash方向修正驗證: 目標本人/隊友傷害比例={_ratio355:.3f}"
+          "(≈1.667, 目標未被重複命中, 群攻正確濺射到隊友) 驗證通過")
+
+    # 356) 淑懿之德(chunk06 finding-06-05, high, 高嚴重度回歸修復): 批59_note聲稱已補
+    # alwaysOn:true但JSON從未真正寫入, 本批89真正寫入。驗證prep階段(only_always_on呼叫慣例,
+    # 對稱apply_passives() t["when"]存在時的alwaysOn例外路徑)兩段stat效果應無條件套用,
+    # 不受t["when"]:{"from":3}(只gating主coef傷害段)影響, 不需要等到第3回合/機率拋硬幣。
+    smyd356_tac = TACTICS["淑懿之德"]
+    assert all(e.get("alwaysOn") for e in smyd356_tac["effects"] if e["k"] == "stat"), \
+        "356前置: 淑懿之德兩段stat效果應皆帶alwaysOn:true(批89修復)"
+    _c356 = _b60_mk_unit("_smyd_caster356")
+    _intel_before356 = _c356.eff("intel")
+    _command_before356 = _c356.eff("command")
+    # 對稱apply_passives()的alwaysOn例外呼叫慣例(t["when"]存在時, 只放行帶alwaysOn的效果)——
+    # 修復前(alwaysOn缺席)這裡會找不到任何符合only_always_on的效果, 兩項屬性應完全不變。
+    apply_effects(_c356, None, smyd356_tac, [_c356], [], only_always_on=True)
+    assert _c356.eff("intel") > _intel_before356 + 1e-6, \
+        (f"356a: alwaysOn生效後智力應提升(不受when.from:3限制, prep階段即無條件生效), "
+         f"生效前{_intel_before356:.2f}, 生效後{_c356.eff('intel'):.2f}")
+    assert _c356.eff("command") > _command_before356 + 1e-6, \
+        (f"356b: alwaysOn生效後統率應提升(同上), 生效前{_command_before356:.2f}, "
+         f"生效後{_c356.eff('command'):.2f}")
+    print(f"    [批89 356] 淑懿之德alwaysOn真正生效驗證: prep階段(only_always_on)智力"
+          f"{_intel_before356:.1f}→{_c356.eff('intel'):.1f}/統率{_command_before356:.1f}→"
+          f"{_c356.eff('command'):.1f}, 不受when.from:3限制 驗證通過")
+
+    # 357) 深謀遠慮(chunk06 finding-06-07, high): convertNormal轉換後傷害率120%過去被
+    # doNormalAttack()/do_normal_attack()硬編碼的1.0係數吃掉。本批新增normal_coef_override
+    # (對稱既有normal_kind_override), 由convertNormal的e["coef"]設定。用counterfactual對照:
+    # 兩組獨立單位(素質相同), 一組正常套用convertNormal(含coef:1.2), 另一組模擬「修復前」
+    # (手動清除normal_coef_override, 回到硬編碼1.0基準)分別普攻同素質foe, 傷害比例應≈1.2。
+    smyl357_tac = TACTICS["深謀遠慮"]
+    smyl_conv357 = next(e for e in smyl357_tac["effects"] if e["k"] == "convertNormal")
+    assert smyl_conv357.get("coef") == 1.2, "357前置: 深謀遠慮convertNormal應補coef:1.2(批89修復)"
+    _leader_with357 = _b60_mk_unit("_smyl_leader_with357")
+    _leader_without357 = _b60_mk_unit("_smyl_leader_without357")
+    _foe_with357 = _b60_mk_unit("_smyl_foe_with357")
+    _foe_without357 = _b60_mk_unit("_smyl_foe_without357")
+    apply_effects(_leader_with357, None, smyl357_tac, [_leader_with357], [_foe_with357], no_heal=True)
+    apply_effects(_leader_without357, None, smyl357_tac, [_leader_without357], [_foe_without357], no_heal=True)
+    assert _leader_with357.normal_coef_override == 1.2, "357前置: convertNormal應設定normal_coef_override=1.2"
+    _leader_without357.normal_coef_override = None  # 模擬修復前的硬編碼1.0基準(counterfactual)
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    do_normal_attack(_leader_with357, [_leader_with357], [_foe_with357])
+    do_normal_attack(_leader_without357, [_leader_without357], [_foe_without357])
+    _dmg_with357 = START_TROOP - _foe_with357.troop
+    _dmg_without357 = START_TROOP - _foe_without357.troop
+    assert _dmg_with357 > 0 and _dmg_without357 > 0, "357前置: 兩組普攻皆應造成傷害"
+    _ratio357 = _dmg_with357 / _dmg_without357
+    assert 1.15 < _ratio357 < 1.25, \
+        (f"357a: 補coef:1.2後的普攻傷害應為未補時(硬編碼1.0基準的counterfactual)的約1.2倍, "
+         f"實得比例{_ratio357:.3f}(有coef傷害{_dmg_with357:.1f}, 無coef傷害{_dmg_without357:.1f})")
+    print(f"    [批89 357] 深謀遠慮convertNormal傷害率1.2生效驗證(counterfactual對照): "
+          f"傷害比例={_ratio357:.3f}(≈1.2) 驗證通過")
+
+    # 358) 淵然難測(chunk06 finding-06-08, high): amp誤植n:2/nMax:3曾導致「使傷害來源受到
+    # 傷害提升」從精確打擊攻擊者(單體)擴大成敵軍全隊隨機2-3人(幾乎必中未參戰的第三方)。本批
+    # 改n:1(不設nMax), 驗證amp(引擎內部因who=="enemy"+v>0轉譯為對該單位的負值mitig, 即「易傷/
+    # 受到傷害提升」, 見k=="amp"分支特殊處理)只會精確套用在真正的攻擊者(src)身上, 不誤傷未
+    # 參戰的第三方敵軍(bystander)。用on_hit_for()的實際呼叫慣例
+    # apply_effects(holder, src, t, ..., reactive=True, evt_target=dst)直接呼叫(對稱engine.js/
+    # sgz.py onHitFor()/on_hit_for()真實派發, 不依賴隨機的完整attack管線)。
+    yrnc358_tac = TACTICS["淵然難測"]
+    amp358 = next(e for e in yrnc358_tac["effects"] if e["k"] == "amp")
+    assert amp358.get("n") == 1 and "nMax" not in amp358, \
+        "358前置: 淵然難測amp應改為n:1且無nMax(批89修復)"
+    _holder358 = _b60_mk_unit("_yrnc_holder358")
+    _attacker358 = _b60_mk_unit("_yrnc_attacker358")   # 觸發本次事件的真正攻擊者(src)
+    _bystander358 = _b60_mk_unit("_yrnc_bystander358")  # 未參戰的第三方敵軍, 不應被誤打
+    apply_effects(_holder358, _attacker358, yrnc358_tac, [_holder358], [_attacker358, _bystander358],
+                  reactive=True, evt_target=_holder358)
+    assert _attacker358.addbonus("mitig") < 0, \
+        ("358a: amp(who=\"enemy\",正值)因who==\"enemy\"轉譯為負值mitig(「受到傷害提升」/易傷"
+         "既有慣例, 見k==\"amp\"分支`who==\"enemy\" and v>0 → push_add(\"mitig\",-v,...)`), "
+         "應精確套用在真正的攻擊者(attacker)身上")
+    assert _bystander358.addbonus("mitig") == 0, \
+        ("358b: 未參戰的第三方敵軍(bystander)不應被誤打(修復前n:2/nMax:3會隨機命中2-3人"
+         "=幾乎全隊, 極可能誤中bystander)")
+    print("    [批89 358] 淵然難測amp精確回擊攻擊者驗證: 攻擊者(attacker)被精確命中"
+          "(易傷生效)/未參戰第三方(bystander)未被誤傷 驗證通過")
+
+    print("批89 demo自檢: 354-358全數通過(全庫重查chunk05-06真錯修復5筆行為級驗證——暴斂"
+          "四方effectsPerHit逐hit查條件/槊血縱橫splash方向修正(目標不再被重複命中)/淑懿之德"
+          "alwaysOn真正寫入(開戰即生效)/深謀遠慮convertNormal傷害率1.2生效(counterfactual"
+          "對照)/淵然難測amp精確回擊攻擊者(n:1不誤傷第三方); 另9筆(槍舞如風expireRounds/"
+          "校勝帷幄lifesteal/橫掃千軍存疑覆核裁決/放火機略縱橫dot死欄位清理/武鋒陣maxApt接線/"
+          "死戰不退rateScale/決水潰城skipPrepFirstRound/沉斷機謀駁回稽核補回_note/深藏若虛"
+          "timesRandom)為資料層清償/存疑覆核/駁回稽核/資料衛生, 已由lint_tactics.py既有規則"
+          "(R14/R32/R9/--selftest R20)全覆蓋, 見docs/data/tactics_parsed.json逐筆_note)")
 
     print("self-check OK")
 
