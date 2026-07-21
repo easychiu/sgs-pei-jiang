@@ -8044,8 +8044,7 @@
     "who": "enemy",
     "coef": 0.76,
     "dur": 2,
-    "scale": "intel",
-    "_note": "批22官方卡精確重建: 灼燒2回合, 滿級76%(38%->76%取滿級), 受智力影響(原批19版本coef:0.6無scale, 為前一輪估值, 已被官方卡取代) || 批90工程A(全庫靜默回退掃描): 補回kind:\"intel\"(批68修正: kind無此欄位時fallback至t.kind=\"phys\", 與本文「受智力影響」矛盾; scale:\"intel\"為批68後dead field不影響傷害計算, kind才是真正載體)。累世立名之data/tactics.json來源effectText本身有截斷缺陷(另案, 非本次範圍, 見報告)。",
+    "_note": "批22官方卡精確重建: 灼燒2回合, 滿級76%(38%->76%取滿級), 受智力影響(原批19版本coef:0.6無scale, 為前一輪估值, 已被官方卡取代) || 批90工程A(全庫靜默回退掃描): 補回kind:\"intel\"(批68修正: kind無此欄位時fallback至t.kind=\"phys\", 與本文「受智力影響」矛盾; scale:\"intel\"為批68後dead field不影響傷害計算, kind才是真正載體)。累世立名之data/tactics.json來源effectText本身有截斷缺陷(另案, 非本次範圍, 見報告)。 | 批93: user截圖核實全實作吻合(126%兵刃/灼燒76%智力載體2回合/主將全體統率+80疊加3回合); 刪dot死欄位scale(批68後不消費)",
     "kind": "intel"
    },
    {
@@ -8071,7 +8070,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_note": " || 批K(A): 補e.ifLeader=true(精確表達「僅自身為主將時觸發」的施放者身份條件, 原_approx誤判此條件無法表達——ifLeader語意正是此意,為stale分析)。maxStack=8取engine硬性回合上限ROUNDS常數(非設計猜測數字, 8回合戰鬥結構上不可能觸發超過8次, 用結構性上限而非任意猜測值表達「可疊加」)。"
+  "_note": "批K(A): 補e.ifLeader=true(精確表達「僅自身為主將時觸發」的施放者身份條件, 原_approx誤判此條件無法表達——ifLeader語意正是此意,為stale分析)。maxStack=8取engine硬性回合上限ROUNDS常數(非設計猜測數字, 8回合戰鬥結構上不可能觸發超過8次, 用結構性上限而非任意猜測值表達「可疊加」)。 | 批93: 完整本文由user截圖回寫overrides(源文截斷案結案)"
  },
  {
   "nameZh": "結盟",
