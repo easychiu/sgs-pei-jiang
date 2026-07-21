@@ -5166,6 +5166,12 @@
         // 批37 B: 第三種遞增時機 "attack" —— 「每次普通攻擊後+1層」(如奮突「普通攻擊之後...
         // 最多疊加3次」), 掛在 dealtDamage 事件點(普攻確實命中造成傷害後遞增, 見 dealtDamage()
         // 頂端), 繳械/震懾無普攻的回合不會誤疊層(較舊的 round 近似精確)。
+        // 批86: 第四種遞增時機 "dealtDamage" —— 「每次造成XX傷害後+1層」, 不限普攻(涵蓋普攻/
+        // 兵刃戰法/突擊等任何造成傷害的手段), 對比"attack"模式硬性要求isNormal(僅普通攻擊)。
+        // 長驅直入「戰鬥中，每次造成兵刃傷害後...」原文主語是「每次造成兵刃傷害」而非「每次
+        // 普通攻擊」, 過去漏建stackPer導致落回預設"round"逐回合白嫖ramp(疊層與是否真的打中
+        // 兵刃傷害完全脫鉤)——本模式改依e.dmgType(kind===stack.dmgType)精確限定觸發傷害類型,
+        // 不看isNormal, 見dealtDamage()新增判斷式。
         else if (k === "stack") {
           // 批52续: 已有 stack 不重置 n(避免 charge 重入清零)
           const sp = e.stackPer || "round";
@@ -5176,8 +5182,14 @@
           // "attack"分支), 但收益(amp加成讀取)應由我軍全體(who:"ally")共享同一份n。用JS物件
           // 參照天然做到「一次遞增, 全隊同步」, 不需額外廣播機制。who:"self"(dests=[caster]
           // 僅一人)時行為與過去完全一致(caster.stack===caster.stack, 零回歸)。
+          // 批86: driver欄位(新增) —— 記錄「這份共享stack物件的真正持有者(caster)是誰」。
+          // who:"ally"廣播下dests內每個u都指向同一個caster.stack物件參照, 若dealtDamage事件
+          // 只認"src.stack.stackPer===sp"、不進一步核對src是否就是caster本人, 會讓任何一個
+          // 共享此物件的隊友造成傷害都誤觸發遞增(收益共享≠驅動也共享, 見長驅直入「每次造成
+          // 兵刃傷害後」主語省略=持有者自己, 非我軍全體任一人)。stackPer:"dealtDamage"消費端
+          // (dealtDamage()新增分支)以此欄位限定只有caster自己的傷害才能推進n。
           if (!(caster.stack && caster.stack.stackPer === sp)) {
-            caster.stack = { per: e.per ?? 0.1, max: e.max ?? 5, n: 0, stackPer: sp, dmgType: e.dmgType || null };
+            caster.stack = { per: e.per ?? 0.1, max: e.max ?? 5, n: 0, stackPer: sp, dmgType: e.dmgType || null, driver: caster };
           } else {
             caster.stack.per = e.per ?? caster.stack.per;
             caster.stack.max = e.max ?? caster.stack.max;
@@ -5847,6 +5859,19 @@
       // 同時有 when.on:"dealtDamage" 反應式戰法, 不能被該早退擋掉)。此段是src自身狀態變化,
       // 與who廣播無關, 維持只對src本身執行, 不隨廣播迴圈重複執行。
       if (isNormal && src.alive && src.stack && src.stack.stackPer === "attack") src.stack.n = Math.min(src.stack.max, src.stack.n + 1);
+      // 批86: stackPer:"dealtDamage" —— 「每次造成XX傷害後+1層」, 不限普攻(涵蓋普攻/兵刃戰法/
+      // 突擊等任何造成傷害的手段, 對比上面"attack"模式硬性要求isNormal), 改依e.dmgType(kind
+      // ===stack.dmgType)精確限定觸發的傷害類型(長驅直入「每次造成兵刃傷害後...」——原文主語
+      // 是「造成兵刃傷害」而非「普通攻擊」, 過去漏建stackPer落回預設"round"逐回合白嫖ramp,
+      // 現改認dealtDamage事件本身+dmgType過濾, 取代round近似)。driver閘門(見k==="stack"新增
+      // driver欄位docstring)——src必須就是這份共享stack物件的真正持有者(caster)本人, 疊層
+      // 才推進; who:"ally"廣播下其餘共享此物件的隊友造成傷害不應重複驅動(收益共享≠驅動共享)。
+      // 與"attack"分支各自獨立if(非else if): 兩者是互斥的stackPer字串值, 不會有單一stack物件
+      // 同時滿足兩個條件而重複遞增。
+      if (src.alive && src.stack && src.stack.stackPer === "dealtDamage" && src === src.stack.driver
+          && (!src.stack.dmgType || src.stack.dmgType === kind)) {
+        src.stack.n = Math.min(src.stack.max, src.stack.n + 1);
+      }
       const dealtDamageFor = (src, dst, isNormal, kind, dmg, holder, wantWho) => {  // holder: 效果持有者(可能不同於src本身); wantWho: 同onHitFor慣例
         // 批G: 早退判斷補上onDealEq(裝備效果級dealtDamage), 否則只帶裝備級dealtDamage反應式
         // (無戰法級onDealTacs/onDealEffectTacs)的持有者會在此處被提前擋掉, 永遠進不到下方
@@ -6197,8 +6222,9 @@
         // 自己的DoT(取代舊「回合末全體同時tick()」), 取代處見下方 decayDurations()。
         u.dotSettle();
         if (!u.alive) continue;  // DoT致死: 死亡不行動(也不再decayDurations, 已死無意義)
-        // 時序徹底一致化批(本批新增): stack.stackPer==="round"(如長驅直入)的逐回合遞增, 移到
-        // 這裡(u自己行動前, dotSettle之後、applyOwnTurnEffects之前) —— 取代前批(時序一致化)
+        // 時序徹底一致化批(本批新增): stack.stackPer==="round"(如乘勝長驅/弓腰姬——批86後長驅
+        // 直入已改stackPer:"dealtDamage", 不再是本模式的例子, 見dealtDamage()新增分支)的逐回合
+        // 遞增, 移到這裡(u自己行動前, dotSettle之後、applyOwnTurnEffects之前) —— 取代前批(時序一致化)
         // 誤放decayDurations()(行動後)的做法。對局歸因發現「行動後遞增」使爬坡比「行動前遞增」
         // 晚1輪(長驅直入-7.6pp, 見交接文件), 不符合user權威規則「回合開始、行動前就會檢查」,
         // 故拆出獨立方法tickStack()移到行動前, 使u這回合行動時已吃到當回合的疊層值。

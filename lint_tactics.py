@@ -2143,10 +2143,17 @@ ENGINE_CAPABILITY_ALIASES = {
     "每次發動": "stackPer(批26新增, stack 效果欄位 stackPer:\"cast\", 每次成功發動遞增疊層,"
                 "對比預設 stackPer:\"round\" 逐回合遞增, 見 engine.js/sgz.py applyStackCast();"
                 "批37 B 新增第三種模式 stackPer:\"attack\", 每次普攻確實命中造成傷害後遞增,"
-                "掛 dealtDamage 事件點, 見 dealtDamage()/dealt_damage() 頂端)",
+                "掛 dealtDamage 事件點, 見 dealtDamage()/dealt_damage() 頂端; 批86 新增第四種模式"
+                "stackPer:\"dealtDamage\", 每次造成指定 dmgType 傷害後遞增(不限普攻, 涵蓋普攻/"
+                "兵刃戰法/突擊等任何造成傷害的手段), 同樣掛 dealtDamage 事件點, 對比 \"attack\""
+                "模式硬性要求 isNormal, 見長驅直入批86重建)",
     "普攻疊加": "stackPer(批37 B 新增 stackPer:\"attack\", 每次普攻命中後+1層, 見上方「每次發動」"
                 "條目; 「stack以回合遞增近似逐次普攻疊加」這類措辭是 attack 模式落地前的舊近似"
                 "說明, 落地後應改寫並補上 stackPer:\"attack\")",
+    "每次造成傷害後疊加": "stackPer:\"dealtDamage\"(批86新增, 見上方「每次發動」條目;"
+                "「stack以回合遞增近似每次造成傷害疊加」這類措辭是 dealtDamage 模式落地前的舊"
+                "近似說明, 落地後應改寫並補上 stackPer:\"dealtDamage\"+e.dmgType, 長驅直入首次"
+                "落地)",
     "普攻後觸發": "when.normalOnly(批37 B新增, dealtDamage 反應式的觸發過濾旗標(戰法級 t.when 與"
                 "效果級 e.when 皆可), 限「普通攻擊」造成的傷害才觸發(dmgType:\"phys\" 無法區分普攻"
                 "與兵刃戰法傷害), 見 engine.js dealtDamage()/sgz.py dealt_damage() 的 normalOnly 判斷)",

@@ -1893,7 +1893,8 @@ class Unit:
 
     def tick_stack(self):
         """時序徹底一致化批(本批新增, 取代前批誤放decay_durations的做法): stack.stackPer=="round"
-        (預設值, 向後相容, 如長驅直入)的逐回合遞增, 呼叫點在 fight() 主迴圈「該單位自己行動前」
+        (預設值, 向後相容, 如乘勝長驅/弓腰姬——批86後長驅直入已改stackPer:"dealtDamage", 不再是
+        本模式的例子, 見 dealt_damage() 新增分支)的逐回合遞增, 呼叫點在 fight() 主迴圈「該單位自己行動前」
         (dot_settle 之後、apply_own_turn_effects/主行動之前), 使該單位這回合行動時已吃到「當回合」
         的疊層值(而非上一輪的舊值)——對稱 dot_settle/apply_own_turn_effects/settle_tick 等既有
         「先結算才行動」掛點, 落實「回合開始、行動前就檢查」的user權威規則。
@@ -5875,10 +5876,21 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 兵刃命中驅動, 但收益(amp加成讀取)應由我軍全體(who="ally")共享同一份n。用
                 # Python dict參照天然做到「一次遞增, 全隊同步」。who="self"(dests=[caster]
                 # 僅一人)時行為與過去完全一致。對稱engine.js同分支。
+                # 批86: 第四種遞增時機 "dealtDamage" —— 「每次造成XX傷害後+1層」, 不限普攻(涵蓋
+                # 普攻/兵刃戰法/突擊等任何造成傷害的手段), 對比"attack"模式硬性要求is_normal。
+                # 長驅直入原文主語是「每次造成兵刃傷害」而非「每次普通攻擊」, 過去漏建stackPer
+                # 落回預設"round"逐回合白嫖ramp——本模式改依e["dmgType"](kind===stack["dmgType"])
+                # 精確限定觸發傷害類型, 不看is_normal, 見dealt_damage()新增判斷式。
+                # driver欄位(新增) —— 記錄「這份共享stack dict的真正持有者(caster)是誰」。
+                # who="ally"廣播下dests內每個u都指向同一個caster.stack參照, 若dealt_damage事件
+                # 只認"src.stack['stackPer']==sp"、不進一步核對src是否就是caster本人, 會讓任何
+                # 共享此dict的隊友造成傷害都誤觸發遞增(收益共享≠驅動也共享, 見長驅直入「每次
+                # 造成兵刃傷害後」主語省略=持有者自己, 非我軍全體任一人)。stackPer=="dealtDamage"
+                # 消費端(dealt_damage()新增分支)以此欄位限定只有caster自己的傷害才能推進n。
                 sp = e.get("stackPer", "round")
                 if not (caster.stack and caster.stack.get("stackPer") == sp):
                     caster.stack = {"per": e.get("per", 0.1), "max": e.get("max", 5), "n": 0,
-                                     "stackPer": sp, "dmgType": e.get("dmgType")}
+                                     "stackPer": sp, "dmgType": e.get("dmgType"), "driver": caster}
                 else:
                     caster.stack["per"] = e.get("per", caster.stack.get("per", 0.1))
                     caster.stack["max"] = e.get("max", caster.stack.get("max", 5))
@@ -6586,6 +6598,19 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # 狀態變化, 與who廣播無關, 維持只對src本身執行, 不隨廣播迴圈重複執行。
         if is_normal and src.alive and src.stack and src.stack.get("stackPer") == "attack":
             src.stack["n"] = min(src.stack["max"], src.stack["n"] + 1)
+        # 批86: stackPer=="dealtDamage" —— 「每次造成XX傷害後+1層」, 不限普攻(涵蓋普攻/兵刃
+        # 戰法/突擊等任何造成傷害的手段, 對比上面"attack"模式硬性要求is_normal), 改依
+        # e["dmgType"](kind===stack["dmgType"])精確限定觸發的傷害類型(長驅直入「每次造成兵刃
+        # 傷害後...」——原文主語是「造成兵刃傷害」而非「普通攻擊」, 過去漏建stackPer落回預設
+        # "round"逐回合白嫖ramp, 現改認dealt_damage事件本身+dmgType過濾, 取代round近似)。
+        # driver閘門(見k=="stack"新增driver欄位docstring)——src必須就是這份共享stack dict的
+        # 真正持有者(caster)本人, 疊層才推進; who=="ally"廣播下其餘共享此dict的隊友造成傷害
+        # 不應重複驅動(收益共享≠驅動共享)。與"attack"分支各自獨立if(非elif): 兩者是互斥的
+        # stackPer字串值, 不會有單一stack dict同時滿足兩個條件而重複遞增。
+        if (src.alive and src.stack and src.stack.get("stackPer") == "dealtDamage"
+                and src is src.stack.get("driver")
+                and (not src.stack.get("dmgType") or src.stack["dmgType"] == kind)):
+            src.stack["n"] = min(src.stack["max"], src.stack["n"] + 1)
 
         def dealt_damage_for(src, dst, is_normal, kind, dmg, holder, want_who):  # holder: 效果持有者(可能不同於src); want_who: 同on_hit_for慣例
             # 批G: 早退判斷補上on_deal_eq(裝備效果級dealtDamage), 否則只帶裝備級dealtDamage
@@ -7046,8 +7071,9 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
             u.dot_settle()
             if not u.alive:
                 continue  # DoT致死: 死亡不行動(也不再decay_durations, 已死無意義)
-            # 時序徹底一致化批(本批新增): stack.stackPer=="round"(如長驅直入)的逐回合遞增,
-            # 移到這裡(u自己行動前, dot_settle之後、apply_own_turn_effects之前) —— 取代前批
+            # 時序徹底一致化批(本批新增): stack.stackPer=="round"(如乘勝長驅/弓腰姬——批86後
+            # 長驅直入已改stackPer:"dealtDamage", 不再是本模式的例子, 見dealt_damage()新增分支)
+            # 的逐回合遞增, 移到這裡(u自己行動前, dot_settle之後、apply_own_turn_effects之前) —— 取代前批
             # (時序一致化)誤放decay_durations()(行動後)的做法。對局歸因發現「行動後遞增」使
             # 爬坡比「行動前遞增」晚1輪(長驅直入-7.6pp, 見交接文件), 不符合user權威規則「回合
             # 開始、行動前就會檢查」, 故拆出獨立方法tick_stack()移到行動前, 使u這回合行動時
@@ -12147,7 +12173,8 @@ def demo():
     # 狀態持續時序重構, 本批處理上批遺留待user確認的三類全局回合cadence機制)
     # ------------------------------------------------------------------
 
-    # 216) 時序徹底一致化批: stack.stackPer=="round"(如長驅直入) 的逐回合遞增, cadence改為該
+    # 216) 時序徹底一致化批: stack.stackPer=="round"(如乘勝長驅/弓腰姬——批86後長驅直入已改
+    # stackPer:"dealtDamage", 不再是本模式的例子, 見341號測試) 的逐回合遞增, cadence改為該
     # 持有者自己的行動輪, 但呼叫點本批從 decay_durations()(行動後)拆出、移到新方法
     # tick_stack()(行動前) —— 直接呼叫 tick_stack() N 次應精確遞增N層(封頂於max), 且與全局
     # CUR_ROUND是否變動完全無關。decay_durations()改為完全不涉及stack(已拆分乾淨, 呼叫N次
@@ -18385,6 +18412,108 @@ def demo():
     print("批78 demo自檢: 337-340全數通過(天梯Top-30稽核4真錯修復——虛實奇謀who:ally→leader+"
           "新原語ifLeaderAptIs+S分支nativeOnly/威震華夏rateLeader:0.65/臥薪嘗膽"
           "rateBonusPerBuffType/錦囊妙計ifLeader, user抓錯核實, 見scratchpad/batch78_audit.md)")
+
+    # ---------------------------------------------------------------------------------------
+    # 341) 長驅直入(批86, user抓錯: 天梯Top-30配置17處滲透, 真實遊戲排名低=嚴重高估) —— 補
+    # stackPer:"dealtDamage"(新增第四種遞增模式, engine.js/sgz.py同批新增)+dmgType:"phys"
+    # 行為級端到端驗證: 不造成兵刃傷害則n不增/兵刃傷害後n+1(不限普攻)/謀略傷害不被stack放大/
+    # 兵刃傷害被stack放大/driver閘門(疊層驅動者僅認持有者自己, 隊友的傷害不重複驅動共享計數
+    # 器)/疊滿5層才mitig觸發。用真實 TACTICS["長驅直入"] 資料+真實 dealt_damage() 閉包(經
+    # module級_FIGHT_CTX暖機取得, 對稱既有243/256號測試對_FIGHT_CTX殘留現象的既有處理慣例)
+    # 端到端驗證, 非重新實作邏輯的影子測試。
+    # ---------------------------------------------------------------------------------------
+    cqzr341_tac = TACTICS["長驅直入"]
+    cqzr341_stack_e = next(e for e in cqzr341_tac["effects"] if e["k"] == "stack")
+    assert cqzr341_stack_e.get("stackPer") == "dealtDamage", \
+        "341前置: 長驅直入stack應為stackPer:'dealtDamage'(批86新增, 每次造成兵刃傷害後才疊, 取代預設round的白嫖ramp)"
+    assert cqzr341_stack_e.get("dmgType") == "phys", \
+        "341前置: 長驅直入stack應補dmgType:'phys'(本文限定只提升兵刃傷害, 過去謀略傷害也被放大)"
+
+    cqzr341_caster = Unit(POOL["張飛"], "槍")
+    cqzr341_ally = Unit(POOL["張飛"], "槍")
+    cqzr341_foe = Unit(POOL["張飛"], "槍")
+    apply_effects(cqzr341_caster, None, cqzr341_tac, [cqzr341_caster, cqzr341_ally], [], no_heal=True)
+    assert cqzr341_caster.stack is cqzr341_ally.stack and cqzr341_caster.stack["n"] == 0, \
+        "341前置: prep套用後應共享同一份stack物件參照(對稱327)且初始0層"
+
+    # 暖機: 呼叫一次simulate()讓module級_FIGHT_CTX綁定真實dealt_damage閉包(對稱既有243/256
+    # 號測試對_FIGHT_CTX殘留的既有處理慣例)——本段呼叫的閉包內部allies_of/foes_of綁定的是
+    # 暖機用的獨立隊伍, 但本測試只呼叫dealt_damage()本身(不經fight()主迴圈), 而該函式對
+    # src.stack的判斷式(本批新增)在任何跨隊伍廣播之前就已求值完畢, 不受暖機殘留隊伍影響。
+    random.seed(8601)
+    simulate(["張飛"], ["張飛"], n=1, troopA="盾", troopB="盾")
+    cqzr341_real_dd = _FIGHT_CTX["on_deal"]
+    assert callable(cqzr341_real_dd), "341前置: 暖機後應取得真實dealt_damage閉包"
+
+    # (1) 不造成兵刃傷害(此處以造成謀略傷害為例)則n不應增加
+    cqzr341_real_dd(cqzr341_caster, cqzr341_foe, False, "intel", 50)
+    assert cqzr341_caster.stack["n"] == 0, \
+        f"341(1): 持有者造成謀略傷害(非兵刃)不應驅動長驅直入疊層(dmgType='phys'過濾), 實得n={cqzr341_caster.stack['n']}"
+
+    # (2) 造成兵刃傷害後n應+1, 且不限普通攻擊(此處is_normal=False, 模擬兵刃戰法/突擊傷害)
+    cqzr341_real_dd(cqzr341_caster, cqzr341_foe, False, "phys", 50)
+    assert cqzr341_caster.stack["n"] == 1, \
+        f"341(2): 持有者造成兵刃傷害後應立即+1層(不限普攻, stackPer='dealtDamage'涵蓋任何造成兵刃傷害的手段), 實得n={cqzr341_caster.stack['n']}"
+    assert cqzr341_ally.stack["n"] == 1, "341(2b): 共享物件參照下, 隊友應同步看到疊層數(收益共享)"
+    # 普通攻擊(is_normal=True)造成兵刃傷害同樣應驅動(本模式不像"attack"模式限定is_normal)
+    cqzr341_real_dd(cqzr341_caster, cqzr341_foe, True, "phys", 50)
+    assert cqzr341_caster.stack["n"] == 2, \
+        f"341(2c): 普通攻擊造成兵刃傷害同樣應驅動疊層(stackPer='dealtDamage'不看is_normal), 實得n={cqzr341_caster.stack['n']}"
+
+    # driver閘門: 隊友(非持有者本人)造成兵刃傷害不應驅動共享計數器(疊層驅動者=持有者自己,
+    # 收益才共享, 見k=="stack"消費端新增driver欄位)
+    cqzr341_real_dd(cqzr341_ally, cqzr341_foe, False, "phys", 50)
+    assert cqzr341_caster.stack["n"] == 2, \
+        f"341(driver): 隊友(非持有者)造成兵刃傷害不應驅動共享計數器, 實得n={cqzr341_caster.stack['n']}(若>2代表driver閘門失效, 任一共享此物件的隊友都能誤驅動)"
+
+    # (3)(4) dmgType過濾: 謀略傷害不被stack放大(amp('intel')不含stack加成)/兵刃傷害被stack放大
+    assert abs(cqzr341_caster.amp("intel") - 0) < 1e-9, \
+        f"341(3): stack.dmgType='phys'不應放大謀略傷害, amp('intel')應為0, 實得{cqzr341_caster.amp('intel'):.4f}"
+    assert abs(cqzr341_caster.amp("phys") - 0.15 * 2) < 1e-9, \
+        f"341(4): stack.dmgType='phys'應放大兵刃傷害, amp('phys')應為0.15×2層=0.30, 實得{cqzr341_caster.amp('phys'):.4f}"
+
+    # 續驅動至疊滿5層(3次兵刃傷害, 2+3=5)
+    for _ in range(3):
+        cqzr341_real_dd(cqzr341_caster, cqzr341_foe, False, "phys", 10)
+    assert cqzr341_caster.stack["n"] == 5, f"341前置: 累計5次兵刃傷害後應疊滿5層(max=5), 實得{cqzr341_caster.stack['n']}"
+    for _ in range(3):  # 封頂: 繼續造成兵刃傷害不應超過max
+        cqzr341_real_dd(cqzr341_caster, cqzr341_foe, False, "phys", 10)
+    assert cqzr341_caster.stack["n"] == 5, f"341前置: 疊層應封頂於max=5, 實得{cqzr341_caster.stack['n']}"
+
+    # (5) 疊滿5層才mitig觸發(effects[1], ifStackMaxed) —— 用獨立單位模擬「未滿5層」與「恰滿
+    # 5層」兩種狀態各自套用mitig效果, 對稱既有120號測試手法, 差異在於本測試的n是由上方真實
+    # dealt_damage()呼叫鏈驅動而來(端到端), 而非直接寫死。
+    cqzr341_mitig_e = next(e for e in cqzr341_tac["effects"] if e["k"] == "mitig")
+    cqzr341_u_below = Unit(POOL["張飛"], "槍")
+    cqzr341_u_below.stack = {"per": 0.15, "max": 5, "n": 4, "stackPer": "dealtDamage",
+                              "dmgType": "phys", "driver": cqzr341_u_below}
+    cqzr341_u_below.own_round = 1
+    cqzr341_ally_below = Unit(POOL["張飛"], "槍")
+    apply_effects(cqzr341_u_below, None, {"effects": [cqzr341_mitig_e], "kind": "phys", "nameZh": "長驅直入"},
+                  [cqzr341_u_below, cqzr341_ally_below], [], own_turn=True)
+    assert abs(cqzr341_ally_below.addbonus("mitig") - 0) < 1e-9, "341(5a): n=4(未滿5層)時mitig不應觸發"
+    cqzr341_u_below.stack["n"] = 5
+    cqzr341_u_below.own_round = 2
+    apply_effects(cqzr341_u_below, None, {"effects": [cqzr341_mitig_e], "kind": "phys", "nameZh": "長驅直入"},
+                  [cqzr341_u_below, cqzr341_ally_below], [], own_turn=True)
+    assert cqzr341_ally_below.addbonus("mitig") > 0, "341(5b): n=5(疊滿5層)後mitig應觸發"
+    assert abs(cqzr341_ally_below.addbonus("mitig") - (0.16 * scale_of(cqzr341_u_below, "force"))) < 1e-6, \
+        "341(5b): mitig應為0.16(滿級值)×武力縮放"
+
+    # 收尾: 重置module級_FIGHT_CTX(對稱既有243/256號測試慣例), 避免殘留影響本測試之後任何
+    # 直接呼叫do_normal_attack()/hit()等不經完整fight()包裝的單元測試。
+    for _k in ("allies_of", "foes_of", "on_hit", "on_deal", "active_fired"):
+        _FIGHT_CTX[_k] = None
+
+    print(f"    [批86 341] 長驅直入stack語意修復行為級驗證: 謀略傷害不驅動疊層(1)/兵刃傷害"
+          f"(不限普攻)後n+1且隊友同步共享(2)/driver閘門排除隊友誤驅動(driver)/dmgType過濾"
+          f"謀略不放大(3)兵刃確實放大0.30(4)/疊層封頂於5(前置)/疊滿5層才mitig觸發"
+          f"(5a: 0.0 / 5b: {cqzr341_ally_below.addbonus('mitig'):.4f}) 驗證通過")
+
+    print("批86 demo自檢: 341全數通過(長驅直入stack語意修復——stackPer:\"dealtDamage\"新增第四種"
+          "遞增模式+dmgType:\"phys\"過濾+driver共享/驅動分離閘門, 取代預設round白嫖ramp+連謀略"
+          "傷害都被放大的雙重高估, 見docs/engine.js/sgz.py k==\"stack\"消費端與dealt_damage()"
+          "新增分支)")
 
     print("self-check OK")
 
