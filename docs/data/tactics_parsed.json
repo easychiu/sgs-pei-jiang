@@ -1557,7 +1557,8 @@
     "what": "buffs",
     "n": 1,
     "nMax": 2,
-    "_note": "批24 A: stale揭露清剿: 原_todo稱「dispel語意上可用但本戰法此分支尚未落地」, 現補dispel(who:enemy, what:buffs, n:1~nMax:2對應原文「敵軍群體1→2人」)落地。"
+    "independentTarget": true,
+    "_note": "批24 A: stale揭露清剿: 原_todo稱「dispel語意上可用但本戰法此分支尚未落地」, 現補dispel(who:enemy, what:buffs, n:1~nMax:2對應原文「敵軍群體1→2人」)落地。 || 批88(全庫反例掃描, 結構性反例): 本效果為active+n:1+coef>0掃描命中候選, 但effectText「移除敵軍群體（1→2人）增益狀態」與後段「（我軍全體發動主動戰法後）對敵軍單體造成謀略攻擊」是兩個不同的目標子句(前者是移除1-2名敵軍的增益, 後者是另一件事的單體傷害), 並非「對同一目標造成傷害並降低其XX」的同指語意, 補independentTarget:true(新原語opt-out)使本效果維持原有pickTargets真隨機選標, 不因批88單體active目標綁定新預設而誤與coef段命中目標耦合。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -3543,10 +3544,11 @@
      "stat": "force",
      "op": "lt"
     },
-    "_note": "批79(本文vs實作稽核修復): 本文「若目標武力高於自身，則額外…98%」——ifStatCompare {force,op:lt} 表達 caster.force < target.force。竊幸乘寵同構(反方向 intel gt)。"
+    "sameTargets": true,
+    "_note": "批79(本文vs實作稽核修復): 本文「若目標武力高於自身，則額外…98%」——ifStatCompare {force,op:lt} 表達 caster.force < target.force。竊幸乘寵同構(反方向 intel gt)。 || 批88: 補sameTargets:true(engine.js/sgz.py新增fireExtraHits/fire_extra_hits原語)——過去主coef段命中2人(群體)時只設定_mainHitTgts, 未設定_mainHitTgt(單體), fireExtraHits收到tgt=null, ifStatCompare的候選池退回foesOf(u)全體敵軍(3人隊含完全沒被主coef命中的第3人), 「目標」回指前句「敵軍群體（2人）」的語意被違反。sameTargets:true使候選池限縮為_mainHitTgts(主coef段實際命中的那2人), 再依ifStatCompare篩選, 精確對應「若目標武力高於自身」的「目標」=前句已受傷那2人之一。"
    }
   ],
-  "_note": "批79(本文vs實作稽核修復): 條件補刀落地；清除 stale _todo。"
+  "_note": "批79(本文vs實作稽核修復): 條件補刀落地；清除 stale _todo。 || 批88: extraHits補sameTargets:true(見extraHits[0]._note), 修復補刀候選池與主coef段命中目標脫鉤問題。"
  },
  {
   "nameZh": "弓腰姬",
@@ -3594,7 +3596,7 @@
   "nameZh": "引弦力戰",
   "type": "charge",
   "kind": "phys",
-  "coef": 0.52,
+  "coef": 0,
   "rate": 1,
   "n": 1,
   "prep": 0,
@@ -3628,7 +3630,7 @@
     "_note": "群攻(普攻命中目標同部隊其他武將)近似為敵軍群體2人"
    }
   ],
-  "_note2": "批13: 新增extraHits補建45%機率群攻段(52%傷害率, 近似敵軍群體2人); 原_approx只處理武力疊層段, 完全遺漏這段核心傷害效果",
+  "_note2": "批13: 新增extraHits補建45%機率群攻段(52%傷害率, 近似敵軍群體2人); 原_approx只處理武力疊層段, 完全遺漏這段核心傷害效果 || 批88(幽靈傷害族清除): 頂層coef由0.52改為0——effectText全文「普通攻擊後，有45%機率獲得群攻...傷害率26%→52%...若已處於群攻狀態則提高武力」沒有任何「無條件對同一目標再打52%」的描述, 但doNormalAttack() charge分派(engine.js L2780起)過去對cnt<=1恆呼叫hit(u,tgt,coefEff,...)、coefEff取自舊頂層coef值(52%)且t.rate為1(rnd()<1+up恆真), 使每次普攻後都無條件對同一目標追加一次52%傷害, 與批13補建的45%機率extraHits群攻段(真正的傷害來源)完全獨立疊加, 形成雙重傷害(同「批71: 幽靈傷害族清除」同類, 本筆漏網)。頂層coef改為0後charge分派仍會走(因effects/extraHits走同一次rnd()<rate判定, 不受頂層coef數值影響)、只是不再對tgt產生額外hit()傷害, stat反應式段/extraHits段皆不受影響(各自獨立rate/when判定)。",
   "troopLimit": [
    "BOW"
   ],
@@ -3981,8 +3983,9 @@
     "everyRound": true,
     "broadcast": true,
     "rate": 0.12,
-    "_note": "批30 A: 原文『每回合開始有6%→12%機率(受統帥影響)威懾敵軍全體』改用e.everyRound(新原語, 非heal效果的逐回合重擲通道)精確表達, 取代舊版prob-ev(command型戰法的非choices effects只在prep套用一次, 開場單次判定近似整場~1次期望)近似。rate改回原文滿級值0.12(12%), 每回合獨立擲骰。仍未解決: 『受統帥影響』無對應scale(command效果的機率縮放非val縮放, 現有原語無此機制)、『威懾次數』疊層計數(供coef段傷害公式依威懾次數放大)未建模, 維持既有近似。時序徹底一致化批: 本文「每回合開始有機率威懾敵軍全體」——「每回合開始」+ who=enemy控制(silence/威懾) = 相一(回合開頭統一施加, 使被威懾的敵軍在其行動前就失效, 不隨持有者出手順序), 補broadcast:true。",
-    "rateScale": "command"
+    "_note": "批30 A: 原文『每回合開始有6%→12%機率(受統帥影響)威懾敵軍全體』改用e.everyRound(新原語, 非heal效果的逐回合重擲通道)精確表達, 取代舊版prob-ev(command型戰法的非choices effects只在prep套用一次, 開場單次判定近似整場~1次期望)近似。rate改回原文滿級值0.12(12%), 每回合獨立擲骰。仍未解決: 『受統帥影響』無對應scale(command效果的機率縮放非val縮放, 現有原語無此機制)、『威懾次數』疊層計數(供coef段傷害公式依威懾次數放大)未建模, 維持既有近似。時序徹底一致化批: 本文「每回合開始有機率威懾敵軍全體」——「每回合開始」+ who=enemy控制(silence/威懾) = 相一(回合開頭統一施加, 使被威懾的敵軍在其行動前就失效, 不隨持有者出手順序), 補broadcast:true。 || 批88(跨批次維護滯後修正): 補e.n:3(固定值, 非區間)——本效果(CTRL_K)過去無e.n時退回`hasEN?e.n:(t.n||1)`分支讀頂層t.n=2/t.nMax=3, 但這組頂層n/nMax其實是effects[1](本文第3句「敵軍收到高於最大兵力6%傷害時...威懾隨機敵軍」, 亦誤讀且已用e.n:1自行修正)之外、真正屬於coef段「每回合結束對敵軍2~3人造成謀略傷害」的欄位, 與本句「威懾敵軍全體」是完全不同的兩件事卻共用同一組頂層n/nMax, 導致cnt=2+floor(rnd()*2)有50%機率只威懾2人(3人隊漏1人), 與「全體」應恆100%全員矛盾。補e.n:3後與頂層t.n/t.nMax解耦, 確保每次判定成功時必為3人全員(3人隊上限, 隊伍不足3人時gatePool/pickTargets自然收斂到實際存活人數, 非誤把「全體」寫死成常數3而忽略隊伍規模)。",
+    "rateScale": "command",
+    "n": 3
    },
    {
     "k": "silence",
@@ -4242,10 +4245,9 @@
     "dur": 1,
     "scale": "force",
     "dmgType": "phys",
-    "_note": "批24 D2: dmgType落地: 原_approx稱「引擎mitig無傷害類型區分, 範圍較原文寬鬆(連謀略傷害也一併提高受傷)」, 批24新增e.dmgType原語後補dmgType:phys(原文「使敵軍單體受到的兵刃傷害提高15%」明確僅限兵刃), 不再誤及謀略傷害。 批81: 原文敵單體；補 n:1+randomTarget（舊 who:enemy 無 n=全體）。",
+    "_note": "批24 D2: dmgType落地: 原_approx稱「引擎mitig無傷害類型區分, 範圍較原文寬鬆(連謀略傷害也一併提高受傷)」, 批24新增e.dmgType原語後補dmgType:phys(原文「使敵軍單體受到的兵刃傷害提高15%」明確僅限兵刃), 不再誤及謀略傷害。 批81: 原文敵單體；補 n:1+randomTarget（舊 who:enemy 無 n=全體）。 || 批88(root cause修復, 見finding-04-03): 移除randomTarget:true——批81補randomTarget當時, 主coef段命中目標(_mainHitTgt)與effects[]呼叫收到的ambient目標各自獨立擲骰(engine.js L6517根因), 「沿用tgt」與「強制獨立隨機」實質上同樣不精確, randomTarget:true只是當時的權宜選擇。批88已於engine.js/sgz.py修復L6517根因(cnt<=1時ambient目標改直接沿用_mainHitTgt, 不再重新呼叫pickTargetChaos()獨立選標), 此時randomTarget:true反而會阻擋mitig吃到已修復的正確ambient目標(繼續強制獨立隨機, 與stun段各自獨立), 移除後mitig與stun皆自然沿用_mainHitTgt, 三段(208%兵刃傷害/15%降防/1回合震懾)精確命中同一敵軍, 對齊effectText「使敵單體受傷提高15%,隨後兵刃傷害並震懾1回合」。",
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
-    "n": 1,
-    "randomTarget": true
+    "n": 1
    },
    {
     "k": "stun",
@@ -4263,7 +4265,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_note": "批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。"
+  "_note": "批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。 || 批88(單體active戰法目標綁定根治, flagship): engine.js/sgz.py修復L6517/_fire_tactic_exec()根因(effects[]呼叫的ambient目標改沿用主coef段_mainHitTgt, 不再獨立重擲)+移除mitig的randomTarget:true(見effects[0]._note)後, mitig(降防15%)/stun(震懾1回合)皆自然沿用_mainHitTgt, 與主coef段208%兵刃傷害精確命中同一敵軍, 三段行為對齊本文。"
  },
  {
   "nameZh": "揮兵謀勝",
@@ -12580,7 +12582,9 @@
     "who": "enemy",
     "stat": "command",
     "dur": 1,
-    "add": -150
+    "add": -150,
+    "n": 1,
+    "_note": "批88: 補e.n:1——本效果非CTRL_K(stat不在stun/silence/disarm/taunt/chaos/fear清單), 過去無e.n時直接落到全體敵軍分支(engine.js applyEffects who==enemy無has_en/CTRL_K的else分支), 對「使攻擊目標降低75→150點統率」誤套全隊, 與同段silence(CTRL_K, 無e.n退回頂層t.n=1恰好命中單體)覆蓋範圍互相矛盾。補n:1後charge型ambient tgt全程一致(doNormalAttack()選定tgt後全程沿用, 不受批88單體active目標綁定根治影響, 該修法只針對type:active), 與silence精確命中同一個「普通攻擊之後的攻擊目標」。"
    },
    {
     "k": "silence",
@@ -14035,6 +14039,15 @@
     "k": "taunt",
     "who": "enemy",
     "dur": 1
+   },
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.1,
+    "dur": 1,
+    "_est": true,
+    "_note": "批75補建: 原文「嘲諷敵軍全體並降低自身所受傷害，持續1回合」——「並降低自身所受傷害」整段完全缺失(過去只建了taunt)。本文未給任何具體百分比(無「X%」數字, 亦無「受XX屬性影響」措辭), 對稱知己知彼「首回合降低敵我雙方傷害」同型無數值案例的既有取捨(取象徵性-10%作_est保守估計), 補mitig(who:self,val:0.1,dur:1)精確對應「持續1回合」的時間窗, 數值本身誠實標記_est(非本文明示, 待未來查得精確數字再覆寫)。 || 批88重建: 批84-85修正浪對賬(commit 5f1bcf6, 訊息稱「12歷史批次被快照覆蓋的53戰法修復疊回」)實際上把本效果段連同其餘戰法一併回退清空, 且回退後未在_note留下任何揭露痕跡, 使這處缺漏看似「從未被記錄過」(chunk04全庫稽核finding-04-05一度誤判為全新缺陷)。經對照git show 387c293(批75原始commit)逐字複原本效果段內容, 重新補回, 並在此記錄清空事件本身, 避免同一筆修復再度被靜默沖銷。",
+    "_todo": "mitig值0.1(自身所受傷害-10%)為批75_est保守估計值, 非本文明示百分比(root data effectText為「[C級]」簡化詞條, 無「→」百分比錨點可用)——待未來查得官方精確數字後覆寫, 現行數值不可視為定案, 亦不應在缺乏新證據時被再次靜默移除(見上方_note揭露的批84-85回退事件)。"
    }
   ],
   "quality": "B",

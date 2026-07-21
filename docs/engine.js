@@ -2865,7 +2865,12 @@
   // pickTargets(敵方, 依 n/nMax)。與主 coef 段完全獨立(各自的 kind 可不同, 如兵刃主傷+謀略
   // 補刀), 不與 hitsRepeat/lockTarget 互斥(hitsRepeat/lockTarget 只影響主 coef 段的選標方式,
   // extraHits 段固定用上述規則)。
-  function fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal) {
+  // 批88: mainHitTgts(選填, 對稱applyEffects既有opt.mainHitTgts) —— 供eh.sameTargets(新增)
+  // 使用: 「對敵軍群體(N人)造成傷害...若目標武力較高則額外補刀」這類措辭, 過去補刀段的
+  // gatePool候選池恆為foesOf(u)全體敵軍, 與主coef段實際命中的那N人脫鉤(帷內擅權: 主coef
+  // 命中2人, 補刀卻可能打中完全沒被主段傷害命中的第3人)。eh.sameTargets:true 時把候選池
+  // 限縮為mainHitTgts(過濾存活), 其餘gatePool過濾(ifStatCompare等)照舊在此限縮後的池上進行。
+  function fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal, mainHitTgts) {
     if (!t.extraHits) return;
     // 批52f: 預解析 srcSel —— 判定「武力/智力最高是否同一人」供 sameSrcCoef(眾望所歸)
     const agentSrcs = t.extraHits.filter(eh => eh.srcSel).map(eh => pickByCriterion(alliesOf(u), eh.srcSel));
@@ -2955,7 +2960,12 @@
         // ifTargetHas/ifStatCompare等資格gate時, 先過濾foesOf(u)成合格池再pickTargets, 避免
         // 「隨機挑中不合格目標, 過濾後dests落空」(百步穿楊 extraHits ifTargetHas陣列案例:
         // 對1個已控制+1個乾淨的敵組, 應100%命中控制中的目標)。
-        const fo = foesOf(u);
+        // 批88: eh.sameTargets —— 候選池限縮為主coef段實際命中的那一批目標(mainHitTgts, 過濾
+        // 存活), 而非foesOf(u)全體敵軍, 使補刀只可能命中「剛被主段傷害命中」的目標(見帷內
+        // 擅權: 主coef命中2人群體時, extraHits補刀應只在這2人中依ifStatCompare篩選, 不應
+        // 波及完全未受主段命中的第3名敵軍)。未設或mainHitTgts未傳入(如反應式等非群體命中
+        // 呼叫路徑)時維持原foesOf(u)全體候選池, 向後相容零回歸。
+        const fo = eh.sameTargets ? (mainHitTgts || []).filter(x => x.alive) : foesOf(u);
         dests = pickTargets(gatePool(fo, eh, atk, alliesOf(atk), fo), cnt);
       }
       if (mainTargetAllyAtk) atk = mainTargetAllyAtk;    // 覆寫本段攻擊者為 tgt 本身(見上方who==="mainTargetAlly"分支)
@@ -4601,10 +4611,16 @@
           // 天然=本次攻擊命中的那個敵人, 若不加此旗標, 「隨機」會被tgt-follow default蓋過,
           // 使受debuff者恆等於被攻擊者(而非真正獨立於攻擊目標的隨機挑選)——與原文「隨機」
           // 語意不符, 見溯江搖櫓_note詳細揭露此判讀與旗標用途。
-          dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
+          // 批88: e.independentTarget(truthy旗標, 對稱e.randomTarget) —— 單體active戰法目標
+          // 綁定新預設(見fight()主迴圈applyEffects呼叫端L6517註解)的opt-out: 原文若明確要求
+          // 「另一名敵軍/其他敵軍單體」等獨立於主coef段命中目標的語意, 標記此旗標使該效果
+          // 略過新的ambient tgt(=_mainHitTgt)follow, 強制走pickTargets真隨機選標; 與既有
+          // e.randomTarget行為完全等價, 僅語意標籤不同(randomTarget原為反應式事件tgt-follow
+          // 設計, independentTarget專指本次新增的單體active預設)。
+          dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget && !e.independentTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
         } else if (hasEN) {                            // 批23 A1: 非CTRL效果讀 e.n/e.nMax
           const cnt = e.nMax ? e.n + Math.floor(rnd() * (e.nMax - e.n + 1)) : e.n;
-          dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
+          dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget && !e.independentTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
           // 批45 A: 若本效果本身是「首次」命中群體(cnt>1)的來源(無 coef 段可沿用時, 如誘敵深入
           // coef=0, dot+amp 兩個效果皆為 effects 陣列內的同層 sibling), 就地更新 opt.mainHitTgts,
           // 讓本戰法內排在後面、帶 e.sameTargets 的效果可以沿用「前一個效果實際命中的那一批
@@ -6506,7 +6522,7 @@
               }
               else if (t.coef) { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列
             }
-            if (t.extraHits) fireExtraHits(u, t, _mainHitTgt, alliesOf, foesOf, onHit, dealtDamage);  // 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等)
+            if (t.extraHits) fireExtraHits(u, t, _mainHitTgt, alliesOf, foesOf, onHit, dealtDamage, _mainHitTgts);  // 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等); 批88: 補傳_mainHitTgts, 供eh.sameTargets(帷內擅權群體補刀候選池限縮)沿用
             // 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pickTargetChaos); 群體/AoE(who=enemy 全體/
             // n>1)維持 applyEffects 內部既有邏輯不變 —— 這裡傳入的 tgt 只影響「單體優先鎖定」分支,
             // 群體戰法本就走 pickTargets(enemies,...) 不受此參數影響(近似, 群體戰法混亂下仍只打敵方)。
@@ -6514,7 +6530,19 @@
             // (與混亂互斥: lockTarget 戰法目前資料上未與 chaos 共存, 若未來衝突以 lockTarget 優先,
             // 因 lockTarget 語意更明確針對特定戰法設計)。
             // 批52g: effectsPerHit 已逐 hit 套過, 跳過二次
-            if (t.type === "active" && !t.effectsPerHit) applyEffects(u, t.lockTarget ? resolveLockedTarget(u, t0, foesOf(u)) : pickTargetChaos(u, alliesOf(u), foesOf(u)), t, alliesOf(u), foesOf(u), { mainHitTgts: _mainHitTgts });  // 批45 A: 傳入本次主coef段的群體目標陣列, 供 e.sameTargets 沿用
+            // 批88(單體active戰法目標綁定根治, root cause見掣刀斫敵/振軍擊營/挾勢弄權全庫稽核):
+            // 過去 cnt<=1(_mainHitTgt 已設定, 主coef段確實命中單體) 時, 這裡仍無條件重新呼叫
+            // pickTargetChaos() 對 effects[] 獨立擲骰選標, 與主coef段命中的目標各自獨立、互不
+            // 相關(3人隊實測約65-70%機率不同人, 見掣刀斫敵scratchpad/_engine_probe.js實測)。
+            // 遊戲文本慣例「對敵單體造成傷害並使其X」的「其/該目標」幾乎總是回指主段命中的
+            // 同一目標, 故改為: _mainHitTgt truthy 時直接沿用(不再重新擲骰), 只有 _mainHitTgt
+            // 為 null(主coef段本身是群體/coef=0純狀態戰法/尚未命中單體)時才維持原
+            // pickTargetChaos() 行為(含混亂敵我不分, 零回歸)。lockTarget 分支不變
+            // (resolveLockedTarget 本身跨呼叫一致, 不受此問題影響)。個別效果若原文明確要求
+            // 「另一名敵軍」等獨立於主目標的語意, 用e.independentTarget:true opt-out(見
+            // applyEffects CTRL_K/hasEN 分支新增的 !e.independentTarget 判斷), 或沿用既有
+            // e.randomTarget(兩者效果相同, 語意上independentTarget專指本次新預設的opt-out)。
+            if (t.type === "active" && !t.effectsPerHit) applyEffects(u, t.lockTarget ? resolveLockedTarget(u, t0, foesOf(u)) : (_mainHitTgt || pickTargetChaos(u, alliesOf(u), foesOf(u))), t, alliesOf(u), foesOf(u), { mainHitTgts: _mainHitTgts });  // 批45 A: 傳入本次主coef段的群體目標陣列, 供 e.sameTargets 沿用
             else if (hasProxy) {
               // 批52i: 垂心萬物等 proxyNormal command —— fire 後套 effects(noHeal, heal 走 everyRound)
               applyEffects(u, pickTargetChaos(u, alliesOf(u), foesOf(u)), t, alliesOf(u), foesOf(u), { noHeal: true });

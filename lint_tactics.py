@@ -745,6 +745,15 @@ KNOWN_EFFECT_FIELDS = {
     # dealtDamage/onHit等派發時預設沿用「觸發本次事件的另一方」)。原文明寫「隨機」且該反應式
     # 效果緊跟在「自身造成傷害時」之後時, tgt天然=本次攻擊命中的敵人, 若不加此旗標「隨機」
     # 會被tgt-follow default蓋過。溯江搖櫓「隨機敵軍單體」首次落地。
+    # 批88新原語 --------------------------------------------------------------------
+    "independentTarget",  # truthy旗標, 跨k種類通用(CTRL_K/hasEN選標分支, 對稱randomTarget)——
+    # 批88單體active戰法目標綁定根治(fight()主迴圈applyEffects呼叫端, cnt<=1時ambient tgt
+    # 改預設沿用主coef段_mainHitTgt, 不再重新呼叫pickTargetChaos()獨立選標)新增的opt-out:
+    # 原文若明確要求「另一名敵軍/其他敵軍單體」等獨立於主coef段命中目標的語意, 標記此旗標使
+    # 該效果略過新的ambient tgt follow, 強制走pickTargets真隨機選標。與randomTarget行為完全
+    # 等價, 僅語意標籤區分「反應式事件tgt-follow的opt-out」(randomTarget)與「單體active新
+    # 預設的opt-out」(independentTarget)兩個不同引入脈絡。十二奇策(dispel段, 結構性反例:
+    # 「移除敵軍群體」與後段「對敵軍單體」是兩個不同目標子句)首次落地。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -3177,6 +3186,31 @@ ENGINE_CAPABILITY_ALIASES = {
                 "以前)的舊近似說明, 落地後應改寫並補上skipPrepRate/skipPrepRateLeader/"
                 "skipPrepDur或獨立skipPrep。",
     "跳過1回合準備": "skipPrep/skipPrepDur/skipPrepRate/skipPrepRateLeader(同上「跳過準備」條目)",
+    # 批88新原語登記(R20維護規約: 新原語落地必須登記別名) ---------------------------------
+    "單體active目標綁定根治": "fight()主迴圈applyEffects()呼叫端(engine.js~L6517/sgz.py"
+                "_fire_tactic_exec()同段, 批88新增)——type===\"active\"戰法過去對effects[]呼叫"
+                "無條件重新呼叫pickTargetChaos()/pick_target_chaos()獨立選標, 與主coef段實際"
+                "命中的目標(_mainHitTgt/main_hit_tgt)各自獨立擲骰(3人隊實測約65-70%機率不同人,"
+                "見掣刀斫敵/振軍擊營/挾勢弄權全庫稽核finding-04-03)。改為: _mainHitTgt truthy時"
+                "直接沿用(不重擲), 只有為null(主coef段是群體/coef=0純狀態戰法)時才維持原"
+                "pickTargetChaos()行為(含混亂敵我不分, 零回歸)。lockTarget分支不變。「單體active"
+                "戰法coef段與effects[]段目標脫鉤/兩者各自獨立選標」這類措辭是本修復前的舊近似"
+                "說明, 落地後應改寫。",
+    "另一名敵軍單體": "e.independentTarget/e[\"independentTarget\"](批88新增, truthy旗標, 跨k"
+                "種類通用, 對稱既有e.randomTarget但專指「單體active目標綁定根治」新預設的"
+                "opt-out)——見上方「單體active目標綁定根治」條目; 十二奇策(dispel段, 結構性"
+                "反例: 「移除敵軍群體」與後段「對敵軍單體」是兩個不同目標子句, 非同指語意)"
+                "首次落地。",
+    "extraHits補刀候選池限縮": "eh.sameTargets/eh[\"sameTargets\"](批88新增, extraHits段欄位,"
+                "對稱既有effects段e.sameTargets但作用於fireExtraHits()/fire_extra_hits()——主"
+                "coef段命中N人群體(vs.length>1)時只設定mainHitTgts(複數), 未設定mainHitTgt"
+                "(單體), fireExtraHits收到tgt參數為null, 過去落回foesOf(u)/foes_of(u)全體敵軍"
+                "候選池, 與主coef段實際命中的那N人脫鉤(帷內擅權: 主coef命中2人, 補刀卻可能"
+                "打中完全沒被主段命中的第3人)。eh.sameTargets:true時把候選池限縮為mainHitTgts"
+                "(過濾存活), 其餘gatePool過濾(ifStatCompare等)照舊在限縮後的池上進行。帷內"
+                "擅權「若目標武力高於自身則額外造成一次謀略傷害」首次落地(「目標」回指前句"
+                "「敵軍群體(2人)」, 非全體敵軍)。「extraHits.sameTargets尚未支援」這類措辭是"
+                "本原語落地前的舊近似說明, 落地後應改寫。",
 }
 
 # =============================================================================

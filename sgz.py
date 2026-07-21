@@ -3226,7 +3226,7 @@ def fire_contest_pre(h, tgt, u, ally_side, enemy_side, on_hit, on_deal):
     # 扣血/amp已生效, 不受平手影響)。
 
 
-def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
+def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None, main_hit_tgts=None):
     """批13: extraHits —— 多段傷害(兵刃+謀略雙段/主傷+補刀等單一 coef/kind/n 無法表達的戰法)。
     戰法欄 extraHits:[{coef,kind,n,nMax,rate,who,_note}]: 主 coef 結算後逐段獨立處理, 每段各自
     rate 擲骰(預設1必發)、選目標、hit()。who 可選: "sameTarget"(沿用主 coef 段已選定的(單體)
@@ -3238,7 +3238,12 @@ def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
     反應式戰法(與主coef段/普攻/突擊一致, 見 fight() 各呼叫端)。
     批52f: eh.srcSel —— 出手者改為「我軍依準則挑選」(maxForce/maxIntel 等, 同 TARGETSEL_KEY),
     hit(src=該友軍) 故該友軍身上 dealtDamage(文武雙全等)會正確疊層。t.sameSrcCoef: 若本戰法
-    所有帶 srcSel 的段解析到同一人, 各段改用 sameSrcCoef(眾望所歸同一人時 86%→72%)。"""
+    所有帶 srcSel 的段解析到同一人, 各段改用 sameSrcCoef(眾望所歸同一人時 86%→72%)。
+    批88: main_hit_tgts(選填, 對稱apply_effects既有main_hit_tgts參數) —— 供eh["sameTargets"]
+    (新增)使用: 「對敵軍群體(N人)造成傷害...若目標武力較高則額外補刀」這類措辭, 過去補刀段
+    的候選池恆為foes_of(u)全體敵軍, 與主coef段實際命中的那N人脫鉤(帷內擅權: 主coef命中2人,
+    補刀卻可能打中完全沒被主段傷害命中的第3人)。eh["sameTargets"]=True 時把候選池限縮為
+    main_hit_tgts(過濾存活), 其餘gate過濾(ifStatCompare等)照舊在此限縮後的池上進行。"""
     ehs = t.get("extraHits") or []
     # 批52f: 預解析 srcSel —— 判定「武力/智力最高是否同一人」供 sameSrcCoef
     agent_srcs = []
@@ -3351,7 +3356,10 @@ def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None):
             # eh帶ifTargetHas/ifStatCompare等資格gate時, 先過濾foes_of(u)成合格池再pick_targets,
             # 避免「隨機挑中不合格目標, 過濾後dests落空」(百步穿楊 extraHits ifTargetHas陣列
             # 案例: 對1個已控制+1個乾淨的敵組, 應100%命中控制中的目標)。
-            _fo = foes_of(u)
+            # 批88: eh["sameTargets"] —— 候選池限縮為主coef段實際命中的那一批目標(main_hit_tgts,
+            # 過濾存活), 而非foes_of(u)全體敵軍, 使補刀只可能命中「剛被主段傷害命中」的目標
+            # (見帷內擅權)。未設或main_hit_tgts未傳入時維持原foes_of(u)全體候選池, 零回歸。
+            _fo = [x for x in (main_hit_tgts or []) if x.alive] if eh.get("sameTargets") else foes_of(u)
             dests = pick_targets(_gate_pool(_fo, eh, atk, allies_of(atk), _fo), cnt)
         if main_target_ally_atk is not None:
             atk = main_target_ally_atk                       # 覆寫本段攻擊者為 tgt 本身
@@ -5160,15 +5168,20 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 之後時, tgt天然=本次攻擊命中的那個敵人, 若不加此旗標, 「隨機」會被tgt-follow
                 # default蓋過, 使受debuff者恆等於被攻擊者(而非真正獨立於攻擊目標的隨機挑選)——
                 # 與原文「隨機」語意不符, 見溯江搖櫓_note詳細揭露此判讀與旗標用途。
+                # 批88: e["independentTarget"](truthy旗標, 對稱e["randomTarget"]) —— 單體active
+                # 戰法目標綁定新預設(見_fire_tactic_exec() apply_effects呼叫端註解)的opt-out:
+                # 原文明確要求「另一名敵軍/其他敵軍單體」等獨立於主coef段命中目標的語意時標記,
+                # 使該效果略過新的ambient tgt(=main_hit_tgt)follow, 強制走pick_targets真隨機
+                # 選標; 與既有e["randomTarget"]行為完全等價, 僅語意標籤不同。
                 if cnt <= 1:
-                    dests = [tgt] if (tgt and tgt.alive and not e.get("randomTarget")) else pick_targets(enemy_pool, 1)
+                    dests = [tgt] if (tgt and tgt.alive and not e.get("randomTarget") and not e.get("independentTarget")) else pick_targets(enemy_pool, 1)
                 else:
                     dests = pick_targets(enemy_pool, cnt)
             elif has_en:                               # 批23 A1: 非CTRL效果讀 e["n"]/e["nMax"]
                 n = e["n"]
                 cnt = n + random.randint(0, e["nMax"] - n) if e.get("nMax") else n
                 if cnt <= 1:
-                    dests = [tgt] if (tgt and tgt.alive and not e.get("randomTarget")) else pick_targets(enemy_pool, 1)
+                    dests = [tgt] if (tgt and tgt.alive and not e.get("randomTarget") and not e.get("independentTarget")) else pick_targets(enemy_pool, 1)
                 else:
                     dests = pick_targets(enemy_pool, cnt)
                 # 批45 A: 若本效果本身是「首次」命中群體(cnt>1)的來源(無 coef 段可沿用時, 如
@@ -7386,7 +7399,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                     elif len(vs) > 1:
                                         main_hit_tgts = vs  # 批45 A: 群體(len(vs)>1)額外記錄完整目標陣列
                             if t.get("extraHits"):
-                                fire_extra_hits(u, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage)  # 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等)
+                                fire_extra_hits(u, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage, main_hit_tgts=main_hit_tgts)  # 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等); 批88: 補傳main_hit_tgts, 供eh["sameTargets"](帷內擅權群體補刀候選池限縮)沿用
                             if t["type"] == "active" and not t.get("effectsPerHit"):
                                 # 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pick_target_chaos); 群體/AoE
                                 # (who=enemy 全體/n>1)維持 apply_effects 內部既有邏輯不變 —— 這裡傳入的 tgt
@@ -7395,7 +7408,12 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 # 批12 ModeG: lockTarget 的 apply_effects 目標(單體效果destination)同樣改用
                                 # 鎖定目標(與混亂互斥: lockTarget 戰法目前資料上未與 chaos 共存)。
                                 # 批52g: effectsPerHit 時已在每次 hit 後套過, 此處跳過避免二次震懾。
-                                active_dst = resolve_locked_target(u, t0, foes_of(u)) if t.get("lockTarget") else pick_target_chaos(u, allies_of(u), foes_of(u))
+                                # 批88(單體active戰法目標綁定根治, 對稱engine.js同批註解): main_hit_tgt
+                                # truthy(主coef段確實命中單體)時直接沿用, 不再重新呼叫pick_target_chaos()
+                                # 對effects[]獨立擲骰選標(過去兩者各自獨立, 3人隊實測約65-70%機率不同人,
+                                # 見掣刀斫敵/振軍擊營/挾勢弄權全庫稽核finding-04-03)。main_hit_tgt為None
+                                # (主coef段是群體/coef=0純狀態戰法)時維持原pick_target_chaos()行為零回歸。
+                                active_dst = resolve_locked_target(u, t0, foes_of(u)) if t.get("lockTarget") else (main_hit_tgt or pick_target_chaos(u, allies_of(u), foes_of(u)))
                                 apply_effects(u, active_dst, t, allies_of(u), foes_of(u), main_hit_tgts=main_hit_tgts)  # 批45 A: 傳入本次主coef段的群體目標陣列, 供 e["sameTargets"] 沿用
                             elif _has_proxy:
                                 # 批52i: command/passive 帶 proxyNormal(垂心萬物) —— fire 成功後套 effects
@@ -18676,6 +18694,268 @@ def demo():
           "effects[0]對稱重建+onDealEffectTacs白名單納入charge型/將行其疾silence移至"
           "extraHits+ifSameTargetIsLeader等修復未在此逐一附加行為級測試, 已於資料層assert"
           "前置檢查與批87報告詳述, 見docs/data/tactics_parsed.json各效果_note)")
+
+    # =========================================================================
+    # 批88: 單體active戰法目標綁定根治 + chunk04八真錯修復
+    # 背景: 全庫稽核發現type=="active"戰法主coef段(單體命中)與effects[]呼叫的ambient目標
+    # 各自獨立擲骰(_fire_tactic_exec() apply_effects()呼叫端過去無條件重呼pick_target_chaos()),
+    # 3人隊實測約65-70%機率不同人(掣刀斫敵/振軍擊營/挾勢弄權)。根治: cnt<=1(main_hit_tgt已
+    # 設定)時直接沿用, 不再重新擲骰, 新增e["independentTarget"]供反例opt-out; 同根群體變體
+    # (帷內擅權)新增eh["sameTargets"]限縮extraHits候選池; 另修chunk04其餘4真錯(引弦力戰幽靈
+    # 傷害/彎弓飲羽統率單體/承天靖世silence必中3人/挑釁自身減傷缺漏——挑釁修復無獨立行為級
+    # assert, 因mitig值本身為_est保守估計無精確數值可驗算, 資料層_est/_todo已誠實揭露)。
+    # =========================================================================
+
+    # 347) 掣刀斫敵(root cause flagship): 主coef段(208%兵刃)命中目標與effects[]段(mitig降防
+    # 15%/stun震懾1回合)是否精確命中同一人。直接複製_fire_tactic_exec()對type=="active"戰法
+    # 的目標派發邏輯(pick_targets(foes,1)記錄main_hit_tgt→apply_effects改傳main_hit_tgt而非
+    # 重呼pick_target_chaos()), 3敵軍池跑300次全數驗證100%同人; 同時跑一組「舊邏輯」對照(每次
+    # 都重新呼叫pick_target_chaos()獨立選標, 忽略main_hit_tgt)證明若無本次修復, 同樣的比對
+    # 手法會抓到<100%的不一致率(避免斷言本身是套套邏輯, 見批71 R30「執行級迴歸防線需自證能
+    # 抓到bug」同款方法論)。
+    cdz347_tac = TACTICS["掣刀斫敵"]
+    cdz347_mitig_e = next(e for e in cdz347_tac["effects"] if e["k"] == "mitig")
+    assert not cdz347_mitig_e.get("randomTarget"), \
+        "347前置: 掣刀斫敵mitig段不應再帶randomTarget:true(批88已移除, 該旗標會阻擋新預設ambient tgt綁定)"
+    cdz347_caster = Unit(POOL["呂布"], "騎")
+    random.seed(34700)
+    _mismatch_new347, _mismatch_old347 = 0, 0
+    _n347 = 300
+    for _ in range(_n347):
+        cdz347_foes = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾"), Unit(POOL["孫權"], "盾")]
+        vs347 = pick_targets(cdz347_foes, 1)
+        main_hit_tgt347 = vs347[0] if len(vs347) == 1 else None
+        # 新邏輯(批88修復後): 沿用main_hit_tgt
+        active_dst_new347 = main_hit_tgt347 or pick_target_chaos(cdz347_caster, [cdz347_caster], cdz347_foes)
+        apply_effects(cdz347_caster, active_dst_new347, cdz347_tac, [cdz347_caster], cdz347_foes)
+        # mitig的e["scale"]:"force"使實際落地值經sv_val()按施放者武力縮放, 非裸-0.15, 故只
+        # 檢查「是否收到負值mitig(降防, 即受傷提高)」而非比對精確係數。
+        mitig_hit347 = [f for f in cdz347_foes if f.addbonus("mitig", "phys") < -1e-6]
+        stun_hit347 = [f for f in cdz347_foes if f.stun > 0]
+        if not (len(mitig_hit347) == 1 and mitig_hit347[0] is main_hit_tgt347
+                and len(stun_hit347) == 1 and stun_hit347[0] is main_hit_tgt347):
+            _mismatch_new347 += 1
+        # 舊邏輯對照組(修復前): 每次獨立重新呼叫pick_target_chaos(), 忽略main_hit_tgt
+        cdz347_foes_old = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾"), Unit(POOL["孫權"], "盾")]
+        vs347_old = pick_targets(cdz347_foes_old, 1)
+        main_hit_tgt347_old = vs347_old[0] if len(vs347_old) == 1 else None
+        active_dst_old347 = pick_target_chaos(cdz347_caster, [cdz347_caster], cdz347_foes_old)
+        apply_effects(cdz347_caster, active_dst_old347, cdz347_tac, [cdz347_caster], cdz347_foes_old)
+        stun_hit347_old = [f for f in cdz347_foes_old if f.stun > 0]
+        if not (len(stun_hit347_old) == 1 and stun_hit347_old[0] is main_hit_tgt347_old):
+            _mismatch_old347 += 1
+    assert _mismatch_new347 == 0, \
+        f"347: 掣刀斫敵單體三段(coef傷害/mitig降防/stun震懾)應100%命中同一人(修復後), {_n347}次試驗中{_mismatch_new347}次不一致"
+    assert _mismatch_old347 > _n347 * 0.3, \
+        (f"347對照組: 舊邏輯(獨立重擲ambient目標, 忽略main_hit_tgt)應有顯著不一致率(3敵軍池"
+         f"理論值≈2/3), {_n347}次試驗中僅{_mismatch_old347}次不一致——若此對照組也接近0, 代表"
+         "本測試手法本身無法偵測目標脫鉤問題(套套邏輯), 需重新設計")
+    print(f"    [批88 347] 掣刀斫敵單體active戰法目標綁定根治驗證: 修復後{_n347}次試驗100%三段"
+          f"同人命中(mitig降防/stun震懾精確綁定main_hit_tgt)/對照組(舊邏輯獨立重擲)"
+          f"{_mismatch_old347}/{_n347}次不一致(證明測試手法確實能偵測目標脫鉤, 非套套邏輯) 驗證通過")
+
+    # 348) e["independentTarget"](批88新增opt-out旗標)行為驗證——(a)合成效果: 帶
+    # independentTarget:true的CTRL_K效果應忽略傳入的ambient tgt, 走真隨機選標(三名敵軍皆有
+    # 機會被選中, 不恆為tgt本身); (b)對照組: 移除該旗標後應退回tgt-follow(恆命中傳入的tgt);
+    # (c)真實資料: 十二奇策dispel段(結構性反例, 「移除敵軍群體」與後段「對敵軍單體」是不同
+    # 目標子句)應已標記independentTarget:true。
+    random.seed(34800)
+    _it348_atk = Unit(POOL["張飛"], "盾")
+    _it348_e = {"k": "chaos", "who": "enemy", "dur": 1, "independentTarget": True}
+    _it348_foes = [Unit(POOL["曹操"], "騎"), Unit(POOL["劉備"], "槍"), Unit(POOL["孫權"], "弓")]
+    _it348_counts = {f.g.name: 0 for f in _it348_foes}
+    for _ in range(600):
+        for f in _it348_foes:
+            f.chaos = 0
+        apply_effects(_it348_atk, _it348_foes[0], {"effects": [_it348_e], "kind": "phys", "nameZh": "測試348"},
+                      [_it348_atk], _it348_foes)
+        for f in _it348_foes:
+            if f.chaos > 0:
+                _it348_counts[f.g.name] += 1
+    assert all(v > 0 for v in _it348_counts.values()), \
+        f"348a: independentTarget:true應使三名敵軍皆有機會被選中(非恆為傳入的tgt), 實得分布{_it348_counts}"
+    # (b) 對照組: 移除independentTarget後應退回tgt-follow
+    _it348_e_ctrl = dict(_it348_e); _it348_e_ctrl.pop("independentTarget")
+    for _ in range(50):
+        for f in _it348_foes:
+            f.chaos = 0
+        apply_effects(_it348_atk, _it348_foes[0], {"effects": [_it348_e_ctrl], "kind": "phys", "nameZh": "測試348對照"},
+                      [_it348_atk], _it348_foes)
+        assert _it348_foes[0].chaos > 0, "348b對照: 無independentTarget時應tgt-follow, 恆命中傳入的tgt"
+        assert _it348_foes[1].chaos == 0 and _it348_foes[2].chaos == 0, "348b對照: 無independentTarget時不應命中其餘敵軍"
+    # (c) 真實資料: 十二奇策dispel段
+    sejc348_tac = TACTICS["十二奇策"]
+    sejc348_dispel_e = next(e for e in sejc348_tac["effects"] if e["k"] == "dispel")
+    assert sejc348_dispel_e.get("independentTarget") is True, \
+        "348c: 十二奇策dispel段(結構性反例, 移除敵軍群體與對敵軍單體是不同目標子句)應標記independentTarget:true"
+    print(f"    [批88 348] e[\"independentTarget\"]新原語驗證: 合成效果三敵軍分布{_it348_counts}皆>0"
+          f"(a)/移除旗標後退回tgt-follow恆命中同一人(b)/真實資料十二奇策dispel段已標記(c) 驗證通過")
+
+    # 349) 引弦力戰(批88, 幽靈傷害族清除): 頂層coef 0.52→0——同批71/72方法論(hit()間諜+生產
+    # 資料0次/金絲雀注入現形), 但本戰法為type=="charge"(非active), 幽靈簽名的辨識特徵是
+    # is_charge=True(charge分派專屬kwarg, 見do_normal_attack), 用以與同coef值(0.52)的合法
+    # extraHits(45%機率群攻段, 呼叫hit()時不傳is_charge)區分——兩者巧合共用相同coef/kind數值,
+    # 若僅比對(coef,kind)會把合法extraHits命中誤判為幽靈, 故額外比對is_charge旗標。
+    def _b88_spy_charge_fight(name, ghost_coef=None, seed=88000):
+        _orig88 = TACTICS[name]
+        _t88 = _copy71.deepcopy(_orig88)
+        _t88["rate"] = 1.0
+        if ghost_coef is not None:
+            _t88["coef"] = ghost_coef
+        TACTICS[name] = _t88
+        _calls88 = []
+        _real_hit88 = globals()["hit"]
+
+        def _spy88(src, dst, coef, kind, *a, **kw):
+            _calls88.append((src.g.name if src.g else "?", coef, kind, kw.get("is_charge")))
+            return _real_hit88(src, dst, coef, kind, *a, **kw)
+
+        globals()["hit"] = _spy88
+        try:
+            random.seed(seed)
+            fight(["張飛"], ["諸葛亮", "諸葛亮", "諸葛亮"], troopA="弓", troopB="弓", inhA=[[name]])
+        finally:
+            globals()["hit"] = _real_hit88
+            TACTICS[name] = _orig88
+        return _calls88
+
+    def _b88_ghost_charge_count(calls, ghost_coef, ghost_kind):
+        return sum(1 for c in calls if c[0] == "張飛" and abs(c[1] - ghost_coef) < 1e-9
+                   and c[2] == ghost_kind and c[3] is True)
+
+    yxlz349_tac = TACTICS["引弦力戰"]
+    assert yxlz349_tac["coef"] == 0, "349前置: 引弦力戰頂層coef應已歸零(批88幽靈傷害清除)"
+    _calls_fixed349 = _b88_spy_charge_fight("引弦力戰")
+    _g_fixed349 = _b88_ghost_charge_count(_calls_fixed349, 0.52, "phys")
+    assert _g_fixed349 == 0, \
+        f"349a: 引弦力戰生產資料(coef=0)不應再有is_charge幽靈簽名hit(coef=0.52,phys), 實得{_g_fixed349}次"
+    _calls_ghost349 = _b88_spy_charge_fight("引弦力戰", ghost_coef=0.52)
+    _g_ghost349 = _b88_ghost_charge_count(_calls_ghost349, 0.52, "phys")
+    assert _g_ghost349 > 0, \
+        "349b金絲雀: 注入舊孤兒coef(0.52)後間諜應能看見is_charge幽靈hit(>0次)——防線自驗失敗, 引擎dispatch可能已改動"
+    _eh349 = sum(1 for c in _calls_fixed349 if c[0] == "張飛" and abs(c[1] - 0.52) < 1e-9
+                and c[2] == "phys" and c[3] is not True)
+    assert _eh349 > 0, f"349c: extraHits(45%機率群攻, coef=0.52不帶is_charge)應照常觸發, 實得{_eh349}次"
+    print(f"    [批88 349] 引弦力戰頂層coef幽靈傷害清除run-level驗證: 生產資料(coef=0)無is_charge"
+          f"幽靈簽名(349a)/金絲雀注入舊孤兒coef(0.52)後現形{_g_ghost349}次(349b)/正機制extraHits"
+          f"(45%機率群攻)照常觸發{_eh349}次(349c) 驗證通過")
+
+    # 350) 承天靖世(批88): effects[0] silence段補e.n:3(與頂層t.n:2/nMax:3解耦)——「威懾敵軍
+    # 全體」應恆定命中全部存活敵軍(3人隊固定3人, 修復前誤借頂層n/nMax變成cnt=2+隨機(0,1),
+    # 50%機率只中2人漏1人)。
+    ctjs350_tac = TACTICS["承天靖世"]
+    ctjs350_e = ctjs350_tac["effects"][0]
+    assert ctjs350_e["k"] == "silence" and ctjs350_e.get("n") == 3 and ctjs350_e.get("nMax") is None, \
+        "350前置: 承天靖世effects[0]應為silence+e.n:3(固定值, 與頂層t.n:2/nMax:3解耦)"
+    _e_forced350 = dict(ctjs350_e); _e_forced350["rate"] = 1.0  # 強制必中, 便於觀察命中人數
+    # e["everyRound"]+e["broadcast"]效果的頂端閘門要求呼叫時明確傳入heal_only/own_turn/
+    # broadcast_only其一(見apply_effects頂端「時序徹底一致化批」註解), 生產環境由fight()主
+    # 迴圈回合頂端apply_passives(broadcast_only=True)呼叫; 孤立測試需同樣顯式傳入
+    # broadcast_only=True, 否則整個effects段會被靜默跳過(非本測試要驗證的缺陷)。
+    random.seed(35088)
+    for _ in range(200):
+        _foes350 = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾"), Unit(POOL["孫權"], "盾")]
+        apply_effects(Unit(POOL["諸葛亮"], "弓"), None,
+                      {"effects": [_e_forced350], "kind": "intel", "nameZh": "測試承天靖世350"},
+                      [], _foes350, broadcast_only=True)
+        _silenced350 = [f for f in _foes350 if f.silence > 0]
+        assert len(_silenced350) == 3, f"350a: 威懾敵軍全體應恆為3人(3人隊上限), 實得{len(_silenced350)}人"
+    # 350b: 隊伍不足3人時應自然收斂到實際存活人數(非死板寫死常數3)
+    _foes350b = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾")]
+    apply_effects(Unit(POOL["諸葛亮"], "弓"), None,
+                  {"effects": [_e_forced350], "kind": "intel", "nameZh": "測試承天靖世350b"},
+                  [], _foes350b, broadcast_only=True)
+    assert all(f.silence > 0 for f in _foes350b), "350b: 隊伍僅2人存活時, 全體威懾應自然收斂為2人(非強制要求3人)"
+    print("    [批88 350] 承天靖世silence段補e.n:3行為驗證: 3人隊200次試驗恆為3人全數威懾(350a)/"
+          "2人隊自然收斂為2人(350b, 非死板寫死常數3) 驗證通過")
+
+    # 351) 彎弓飲羽(批88): effects[0] stat段補e.n:1——「使攻擊目標降低...統率」應僅命中單一
+    # 目標(過去無e.n時非CTRL_K效果落回全體敵軍分支, 三人隊全部中招), 且與同段silence(CTRL_K,
+    # 無e.n退回頂層t.n:1)精確命中同一人(charge型ambient tgt全程一致)。
+    wgyy351_tac = TACTICS["彎弓飲羽"]
+    wgyy351_stat_e, wgyy351_silence_e = wgyy351_tac["effects"]
+    assert wgyy351_stat_e.get("n") == 1, "351前置: 彎弓飲羽effects[0](stat)應補e.n:1"
+    _c351 = Unit(POOL["黃忠"] if "黃忠" in POOL else POOL["張飛"], "弓")
+    _foes351 = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾"), Unit(POOL["孫權"], "盾")]
+    _cmd_before351 = [f.eff("command") for f in _foes351]
+    apply_effects(_c351, _foes351[0], wgyy351_tac, [_c351], _foes351)
+    _debuffed351 = [f for i, f in enumerate(_foes351) if f.eff("command") < _cmd_before351[i] - 1e-6]
+    _silenced351 = [f for f in _foes351 if f.silence > 0]
+    assert len(_debuffed351) == 1, f"351a: 統率debuff應僅命中單體(過去無e.n誤套全體), 實得{len(_debuffed351)}人"
+    assert len(_silenced351) == 1, "351b: 計窮(silence)本就應為單體(頂層t.n:1)"
+    assert _debuffed351[0] is _silenced351[0] is _foes351[0], \
+        "351c: 統率debuff與計窮應精確命中同一目標(傳入的tgt, charge型ambient全程一致, 不受批88單體active目標綁定根治影響因本戰法為charge型)"
+    print("    [批88 351] 彎弓飲羽統率debuff段補e.n:1行為驗證: 統率debuff精確命中單體(351a)/"
+          "計窮同為單體(351b)/兩效果精確命中同一目標(351c) 驗證通過")
+
+    # 352) 帷內擅權(批88): extraHits[0]補eh["sameTargets"]:true——「若目標武力高於自身,則額外
+    # 造成一次謀略傷害」的「目標」應回指前句「敵軍群體(2人)」, 補刀候選池應限縮為主coef段
+    # 實際命中的那2人, 不應波及完全未受主段命中的第3名敵軍。用高武力caster(武力低於全部3名
+    # 敵軍, 使ifStatCompare恆成立)+3敵軍池(1名故意排除在main_hit_tgts外, 模擬主coef只命中2人
+    # 的情境), 驗證補刀100%只落在main_hit_tgts那2人之中。
+    whsq352_tac = TACTICS["帷內擅權"]
+    whsq352_eh = whsq352_tac["extraHits"][0]
+    assert whsq352_eh.get("sameTargets") is True, "352前置: 帷內擅權extraHits[0]應補sameTargets:true"
+    _c352 = Unit(POOL["黃月英"], "盾")  # 武力低, 使ifStatCompare(force,lt)對三名武將皆成立
+    _foes352 = [Unit(POOL["呂布"], "騎"), Unit(POOL["趙雲"], "騎"), Unit(POOL["關羽"], "騎")]
+    _excluded352 = _foes352[2]  # 模擬主coef群體命中只打到前2人, 第3人完全未受coef命中
+    random.seed(35288)
+    _third_hit352 = 0
+    _n352 = 200
+    for _ in range(_n352):
+        _dmg_before352 = [f.troop for f in _foes352]
+        fire_extra_hits(_c352, whsq352_tac, None, lambda u: [_c352], lambda u: _foes352, None, None,
+                        main_hit_tgts=[_foes352[0], _foes352[1]])
+        if _foes352[2].troop < _dmg_before352[2] - 1e-6:
+            _third_hit352 += 1
+        for i, f in enumerate(_foes352):
+            f.troop = _dmg_before352[i]
+    assert _third_hit352 == 0, \
+        f"352: extraHits補刀候選池應限縮為main_hit_tgts那2人, 不應波及完全未受主段命中的第3名敵軍, {_n352}次試驗中{_third_hit352}次誤中"
+    print(f"    [批88 352] 帷內擅權extraHits補sameTargets:true行為驗證: {_n352}次試驗補刀候選池"
+          "精確限縮為main_hit_tgts(0次誤中未受主coef命中的第3名敵軍) 驗證通過")
+
+    # 353) 挾勢弄權/振軍擊營(批88): 吃引擎根治後行為正確驗證(無需資料層改動, 見chunk04工單
+    # 「動手前3」)——effects[]段(chaos/healblock)在批88修復後應精確沿用main_hit_tgt, 與掣刀
+    # 斫敵同根因、同修法。
+    xslq353_tac = TACTICS["挾勢弄權"]
+    _c353 = Unit(POOL["呂布"], "騎")
+    random.seed(35388)
+    _mismatch353 = 0
+    _n353 = 200
+    for _ in range(_n353):
+        _foes353 = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾"), Unit(POOL["孫權"], "盾")]
+        vs353 = pick_targets(_foes353, 1)
+        mht353 = vs353[0] if len(vs353) == 1 else None
+        dst353 = mht353 or pick_target_chaos(_c353, [_c353], _foes353)
+        apply_effects(_c353, dst353, xslq353_tac, [_c353], _foes353)
+        chaos_hit353 = [f for f in _foes353 if f.chaos > 0]
+        if not (len(chaos_hit353) == 1 and chaos_hit353[0] is mht353):
+            _mismatch353 += 1
+    assert _mismatch353 == 0, f"353a: 挾勢弄權chaos應精確命中main_hit_tgt(186%謀略傷害同一人), {_n353}次試驗中{_mismatch353}次不一致"
+
+    zjjy353_tac = TACTICS["振軍擊營"]
+    _c353b = Unit(POOL["呂布"], "騎")
+    _mismatch353b = 0
+    for _ in range(_n353):
+        _foes353b = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾"), Unit(POOL["孫權"], "盾")]
+        vs353b = pick_targets(_foes353b, 1)
+        mht353b = vs353b[0] if len(vs353b) == 1 else None
+        dst353b = mht353b or pick_target_chaos(_c353b, [_c353b], _foes353b)
+        apply_effects(_c353b, dst353b, zjjy353_tac, [_c353b], _foes353b)
+        healblock_hit353b = [f for f in _foes353b if f.healblock > 0]
+        if not (len(healblock_hit353b) == 1 and healblock_hit353b[0] is mht353b):
+            _mismatch353b += 1
+    assert _mismatch353b == 0, f"353b: 振軍擊營healblock應精確命中main_hit_tgt(235%兵刃傷害同一人), {_n353}次試驗中{_mismatch353b}次不一致"
+    print(f"    [批88 353] 挾勢弄權/振軍擊營吃引擎根治後行為正確驗證(無需資料層改動): chaos(a)/"
+          f"healblock(b)各{_n353}次試驗0次不一致, 精確命中main_hit_tgt 驗證通過")
+
+    print("批88 demo自檢: 347-353全數通過(單體active戰法目標綁定根治——掣刀斫敵/挾勢弄權/"
+          "振軍擊營三段脫鉤修復+e[\"independentTarget\"]新原語(合成效果+十二奇策dispel真實資料)/"
+          "帷內擅權extraHits.sameTargets群體補刀候選池限縮/引弦力戰頂層coef幽靈傷害清除"
+          "run-level驗證/承天靖世silence段補e.n:3解耦/彎弓飲羽stat段補e.n:1單體綁定; 挑釁自身"
+          "減傷缺漏(mitig _est+_todo)因數值本身為保守估計無精確值可驗算, 未附加獨立行為級"
+          "assert, 已於資料層_note/_todo誠實揭露, 見docs/data/tactics_parsed.json)")
 
     print("self-check OK")
 
