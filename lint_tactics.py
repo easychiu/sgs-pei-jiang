@@ -563,6 +563,13 @@ KNOWN_EFFECT_FIELDS = {
     "undispellable", "_est", "_todo", "_note", "_note2", "_approx", "_src",
     "n", "nMax", "rate", "ifLeader",  # ifLeader: 批26 B1, 施放者須為隊伍主將(index 0)才套用該效果段
     "ifLeaderIs",  # 批44 A: 施放者須為隊伍主將(index 0)且武將名匹配指定值(字串或陣列OR)才套用該效果段, 對稱ifLeader, 跨所有k種類通用
+    "stackTopup",  # 批91: CRIT_KINDS(amp/mitig/critUp/critDmgUp)專用的dtSrc topup尾碼旗標,
+    # 對稱既有ifLeader/ifLeaderIs同族「base+topup共用dtSrc互相覆蓋」修法, 但topup來源是
+    # k=="stackCounter"的e["onMaxStacks"]子效果(血刃爭鋒「消耗酣斗額外提高普攻傷害」, 見
+    # engine.js/sgz.py CRIT_KINDS的dtSrc計算新增分支)。R9的check_r9()只掃描頂層effects[]
+    # (不遞迴進onMaxStacks/globalEffects等子效果陣列), 故此欄位實際只會出現在onMaxStacks[]
+    # 子效果物件上、R9從未真正檢查過這個位置——在此登記純粹是文件完整性(對稱其餘全域欄位
+    # 逐一登記慣例), 非修復真實孤兒判定(該位置本就不受R9管轄)。
     "ifLeaderAptIs",  # 批78: 隊伍主將(allies[0])對其當前兵種的適性字母(u.g.apt[u.ttype])須匹配
     # 指定值(單一字母或陣列OR, 對稱ifLeaderIs但比對「適性等級」而非「武將名」)才套用該效果段,
     # 跨所有k種類通用, 與who(套用對象)是不同軸。虛實奇謀「若我軍主將當前兵種適應性為A/S」首次
@@ -846,7 +853,13 @@ PER_KIND_FIELDS = {
     "dmgShare": {"val", "scale"},
     # 批K7: engine_wiring_gaps_misc族 —— 目標受傷後額外對其隊友分攤傷害, 消費於hit(), 連環計
     # 首次落地, 見上方別名「受傷回饋隊友」條目。
-    "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind", "maxPerRound", "normalOnly"},
+    "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind", "maxPerRound", "normalOnly", "lossScaleMax"},
+    # 批91(chunk09 finding-09-6): lossScaleMax —— guardFor:"leader"分支專屬(counter_target_
+    # binding族, 對稱debuffAttacker/selfStack同層級, 原樣透傳到counterGuards條目供hit()消費)。
+    # 「受各自損失兵力影響,最多提高X%」(虎衛軍「傷害率36%→72%,受各自損失兵力影響,最多提高
+    # 20%→40%」)——反擊者(guardFor執行者)自身當下已損失兵力比例(0~1, (START_TROOP-troop)/
+    # START_TROOP)線性縮放本次反擊coef, 上限為此欄位指定值(取滿級0.4)。全庫首例, 見engine.js/
+    # sgz.py hit()內counterGuards消費端新增分支。
     "selfDamage": {"coef", "kind"},
     # 批72新增: 「對自己造成傷害」代價子句原語(苦肉計「對自己造成兵刃傷害(傷害率40%)」首次
     # 落地)——施放時直接對caster自身走damage()結算(非hit(), 見engine.js/sgz.py applyEffects/
@@ -3361,6 +3374,13 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 工程實作細節, 沒有自然語言對照描述會被誤稱「引擎不支援」, 比照alwaysOn/dynamicKind/
     # rigorous等同類窄用架構性旗標慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
     "viaMainFire",
+    # 批91: stackTopup(血刃爭鋒onMaxStacks子效果專用, 見PER_KIND_FIELDS前KNOWN_EFFECT_FIELDS
+    # 已登記)/lossScaleMax(虎衛軍counter.guardFor分支專用, 見PER_KIND_FIELDS["counter"]已
+    # 登記)——皆為單一戰法目前唯一使用案例的窄機制, 是「base+topup共用dtSrc互相覆蓋」/「損兵
+    # 縮放傷害」這類工程實作細節的內部旗標, 沒有「戰法撰寫者可能誤稱引擎不支援」的通用自然
+    # 語言對照措辭(不像normalOnly/ifLeader那樣是常見措辭), 比照dmgFromStatus/maxStackIfLeaderIs
+    # 等同類窄用欄位慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
+    "stackTopup", "lossScaleMax",
 }
 
 
@@ -4399,6 +4419,15 @@ _ACPA_SHARED = {
     # 首例, 補上登記避免被R32誤判孤兒(對稱既有skipPrepDur族, 但本欄位是「自我條件式」而非「外部
     # 授予的資源池」, 不消耗、不需要另外的授予端戰法)。
     "skipPrepFirstRound",
+    # 批91: coefWhen(頂層, 新增) —— fight()主迴圈/fight()對應段_when_ok()/whenOk()既有讀取
+    # (engine.js「if (tt.coefWhen) return roundOk(...)」/sgz.py「if tt.get("coefWhen"): return
+    # round_ok(...)」, active/command/passive三形狀共用同一段fire判定式), 獨立於t.when的「僅
+    # 限制主coef段fire判定」回合窗——刻意不叫t.when, 使母戰法能同時「main coef段受回合窗限制」
+    # +「effects[]走e.when泛化逐回合重判(applyOwnTurnEffects/apply_own_turn_effects的clause(5)
+    # 通道, 只認t.when是否truthy)」, 取代舊有「掛頂層t.when導致effects[]被錯誤導向一次性
+    # clause(3)通道」的近似(見金城湯池「灼燒逐偶數回合重複發」bug修復, chunk10 finding-10)。
+    # 金城湯池為全庫頂層t0.coefWhen首例, 補上登記避免被R32誤判孤兒。
+    "coefWhen",
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到

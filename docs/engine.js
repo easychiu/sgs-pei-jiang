@@ -2025,7 +2025,12 @@
         if (rnd() < (g.prob ?? 1)) {
           gu.hitFlags.add(g);
           const gk = g.kind || "phys";
-          const gd = damage(gu, src, g.coef ?? 1, gk);
+          // 批91(chunk09 finding-09-6): g.lossScaleMax —— 「受各自損失兵力影響,最多提高X%」
+          // (虎衛軍), 依反擊者(gu)自身當下已損失兵力比例(0~1, 對稱既有hpPct/START_TROOP慣例)
+          // 線性縮放本次反擊coef, 上限為lossScaleMax(如0.4=最多+40%)。省略此欄位時 gCoef 就是
+          // 原本的 g.coef(向後相容, 零回歸)。
+          const gCoef = g.lossScaleMax ? (g.coef ?? 1) * (1 + Math.max(0, Math.min(1, (START_TROOP - gu.troop) / START_TROOP)) * g.lossScaleMax) : (g.coef ?? 1);
+          const gd = damage(gu, src, gCoef, gk);
           src.troop -= gd; src.wounded += gd * woundedRate(CUR_R);
           fireSelfReactive(src, "dmgThreshold", bumpDmgAccum(src, gd));  // 禁近似令-批L
           if (TRACE) lg(`　↩ ${gu.nm}(守護${dst.nm}) 反擊 ${src.nm} 損兵 ${Math.round(gd)}，剩餘 ${Math.max(0, Math.round(src.troop))}`);
@@ -4761,6 +4766,16 @@
       const chargeOnly = k === "amp" && !!e.chargeOnly;
       const ifLeaderTopup = CRIT_KINDS && !!e.ifLeader;  // 批41 B: 見下方dtSrc註解
       const ifLeaderIsTopup = CRIT_KINDS && !!e.ifLeaderIs;  // 批44 A: 同ifLeaderTopup, 見下方dtSrc註解
+      // 批91(chunk10 finding-10-1): stackTopup 尾碼 —— 對稱ifLeader/ifLeaderIs同族「base+
+      // top-up共用dtSrc互相覆蓋」問題, 但這裡的topup來源是k==="stackCounter"的e.onMaxStacks
+      // 子效果(見上方k==="stackCounter"分支呼叫applyEffects時 nameZh:t.nameZh 透傳, 使topup
+      // 子效果與同戰法頂層常駐amp算出相同src)。血刃爭鋒「額外提高自身普攻傷害(消耗3層酣斗觸發)」
+      // 與頂層常駐amp(75%普攻傷害)兩者皆normalOnly:true、皆無dmgType, dtSrc完全相同
+      // ("血刃爭鋒:normalOnly"), 滿3層觸發時topup amp(33%)會把base amp(75%)整個覆蓋(pushAdd
+      // 同kind+同src「刷新」語意), 淨效果從75%驟降為33%, 與原文「額外提高」(75%基礎上疊加)
+      // 相反。補e.stackTopup:true(僅資料端掛在onMaxStacks子效果上, 母段/其餘一般amp/mitig段
+      // 不受影響)區分dtSrc, 讓兩者並存疊加(0.75+0.33=1.08)。
+      const stackTopup = CRIT_KINDS && !!e.stackTopup;
       // 禁近似令-批L: e.dmgFromStatus(陣列, 僅k==="amp") —— 才辯機捷「自身施加的灼燒、水攻、
       // 中毒、潰逃、沙暴、叛逃狀態造成的傷害提升90%」跨戰法橫切限定範圍(這6種具名dot狀態由
       // 任何戰法施加時都算, 非本效果專屬某一段固定coef)。damage()結算dot傷害時(k==="dot"分支
@@ -4792,6 +4807,9 @@
       // 共用dtSrc被pushAdd同kind+同src去重互相覆蓋), 用於白毦兵等「若XX統領, 數值更高」家族的
       // base(無條件)+top-up(ifLeaderIs:"XX")拆法。
       if (ifLeaderIsTopup && src) dtSrc = (dtSrc || src) + ":ifLeaderIs";
+      // 批91: stackTopup 尾碼(見上方宣告處註解) —— 血刃爭鋒onMaxStacks子效果專用, 避免與
+      // 頂層常駐amp(同戰法名+同normalOnly, 無此尾碼)共用dtSrc互相覆蓋。
+      if (stackTopup && src) dtSrc = (dtSrc || src) + ":stackTopup";
       for (const u of dests) {
         // 批A(11筆高嚴重重建): k==="amp"+e.stackKey —— 對稱既有k==="stat"+e.stackKey(批42/43,
         // exploitLayers per-target疊層), 補上amp的per-target疊層變體。密計誅逆「使敵軍單體
@@ -5336,7 +5354,11 @@
             // 直接施加, 不經過 applyEffects 的 who/dests 派發(hit()無隊伍context, 見 hit()
             // 內consumeGuardExtra() 詳細註解)。
             // 英雄命世: counter 別名 coef←val, prob←rate
-            allies[0].counterGuards.push({ unit: u, coef: e.coef ?? e.val ?? 1, kind: e.kind || "phys", prob: e.prob ?? e.rate ?? 1, debuffAttacker: e.debuffAttacker || null, selfStack: e.selfStack || null });
+            // 批91(chunk09 finding-09-6): e.lossScaleMax(選填) —— 「受各自損失兵力影響,最多
+            // 提高X%」(虎衛軍「傷害率36%→72%,受各自損失兵力影響,最多提高20%→40%」)——反擊者
+            // 自身當下已損失兵力比例(0~1)線性縮放本次反擊的傷害輸出, 上限由此欄位指定(取滿級
+            // 值0.4)。原樣透傳到 counterGuards 條目, 供 hit() 內消費(見其對應段落)。
+            allies[0].counterGuards.push({ unit: u, coef: e.coef ?? e.val ?? 1, kind: e.kind || "phys", prob: e.prob ?? e.rate ?? 1, debuffAttacker: e.debuffAttacker || null, selfStack: e.selfStack || null, lossScaleMax: e.lossScaleMax ?? null });
           } else {
             // 批G: e.normalOnly —— 對稱既有redirect(guardNormalOnly)/amp/mitig已支援的
             // normalOnly慣例, 限定此反擊只在受到普通攻擊(isNormal=true)時觸發, 省略時向後
@@ -6375,6 +6397,16 @@
           // (不涉及, 零回歸)。
           const whenOk = (tt) => {
             if (tt.when && tt.when.on) return false;
+            // 批91(金城湯池precedent): coefWhen —— 獨立於t.when的「僅限制主coef段fire判定」
+            // 回合窗。母戰法故意不設t.when(讓effects[]走e.when泛化逐回合重判, 見
+            // applyOwnTurnEffects clause(5)/prep階段skipWhenEffects, 兩者皆只檢查t.when本身
+            // 是否truthy, 讀不到也不該讀到coefWhen), 但main coef段(本區塊每回合固定機率擲骰
+            // 派發, 見下方fire=rnd()<baseRate)仍需要一個獨立的回合窗限制(如金城湯池「每2回合
+            // 輪流執行」, 治療/灼燒兩效果已用e.when.parity精確表達交替, 但主coef攻擊段過去
+            // 只能靠頂層t.when:{every:2}表達同樣的「每2回合」, 卻因此連帶把dot/disarm效果錯誤
+            // 導向applyOwnTurnEffects的一次性clause(3)通道, 全場最多套用1次)。coefWhen優先權
+            // 最高, 只在此whenOk()內被讀取。
+            if (tt.coefWhen) return roundOk({ when: tt.coefWhen }, u.ownRound);
             if (roundOk(tt, u.ownRound)) return true;
             if (isLeader && tt.whenLeader && roundOk({ when: tt.whenLeader }, u.ownRound)) { firedViaLeaderWindow = true; return true; }
             if (!tt.when && !tt.whenLeader) return true;

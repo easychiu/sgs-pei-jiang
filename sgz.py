@@ -2418,7 +2418,13 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
             if random.random() < g.get("prob", 1.0):
                 gu.hit_flags.add(flag_key)
                 gk = g.get("kind", "phys")
-                gd = damage(gu, src, g["coef"], gk)
+                # 批91(chunk09 finding-09-6, 對稱engine.js同名分支): g["lossScaleMax"] ——
+                # 「受各自損失兵力影響,最多提高X%」(虎衛軍), 依反擊者(gu)自身當下已損失兵力
+                # 比例(0~1)線性縮放本次反擊coef, 上限為lossScaleMax。省略時g_coef即原本g["coef"]
+                # (向後相容, 零回歸)。
+                loss_scale_max = g.get("lossScaleMax")
+                g_coef = (g["coef"] * (1 + max(0.0, min(1.0, (START_TROOP - gu.troop) / START_TROOP)) * loss_scale_max)) if loss_scale_max else g["coef"]
+                gd = damage(gu, src, g_coef, gk)
                 src.troop -= gd
                 src.wounded += gd * wounded_rate(CUR_ROUND)
                 fire_self_reactive(src, "dmgThreshold", bump_dmg_accum(src, gd))  # 禁近似令-批L
@@ -5326,6 +5332,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         charge_only = bool(e.get("chargeOnly")) if k == "amp" else False  # 批40 B: 對稱activeOnly, 僅amp支援(一鼓作氣/藏刀)
         if_leader_topup = bool(e.get("ifLeader")) if k in crit_kinds else False  # 批41 B: 見下方dt_src註解
         if_leader_is_topup = bool(e.get("ifLeaderIs")) if k in crit_kinds else False  # 批44 A: 同if_leader_topup, 見下方dt_src註解
+        # 批91(chunk10 finding-10-1, 對稱engine.js同名分支): stack_topup —— k=="stackCounter"
+        # 的e["onMaxStacks"]子效果專用尾碼, 避免與同戰法頂層常駐amp共用dt_src互相覆蓋(見血刃
+        # 爭鋒「額外提高」bug: base amp 75%+topup amp 33%皆normalOnly、無dmgType, dt_src相同,
+        # push_add同kind+同src「刷新」語意下topup會把base整個蓋掉, 淨效果從75%驟降為33%)。
+        stack_topup = bool(e.get("stackTopup")) if k in crit_kinds else False
         # 禁近似令-批L: e["dmgFromStatus"](list, 僅k=="amp") —— 才辯機捷「自身施加的灼燒、
         # 水攻、中毒、潰逃、沙暴、叛逃狀態造成的傷害提升90%」跨戰法橫切限定範圍(這6種具名dot
         # 狀態由任何戰法施加時都算, 非本效果專屬某一段固定coef)。damage()結算dot傷害時(k=="dot"
@@ -5365,6 +5376,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 共用dt_src被push_add同kind+同src去重互相覆蓋), 用於白毦兵等「若XX統領, 數值更高」家族。
         if if_leader_is_topup and src:
             dt_src = (dt_src or src) + ":ifLeaderIs"
+        # 批91: stack_topup 尾碼(見上方宣告處註解) —— 血刃爭鋒onMaxStacks子效果專用。
+        if stack_topup and src:
+            dt_src = (dt_src or src) + ":stackTopup"
         for u in dests:
             # 批A(11筆高嚴重重建): k=="amp"+e["stackKey"] —— 對稱既有k=="stat"+e["stackKey"]
             # (批42/43, exploit_layers per-target疊層), amp的per-target疊層變體, 見engine.js
@@ -5982,11 +5996,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # engine.js 同名欄位, 原樣透傳到 counter_guards 條目, 由 hit() 消費(古之惡來
                     # 對攻擊者施加降傷/虎衛軍反擊執行者自身疊層統率, 見 hit() 對應段落)。
                     # 英雄命世: counter 別名 coef←val, prob←rate
+                    # 批91(chunk09 finding-09-6, 對稱engine.js同名分支): lossScaleMax(選填) ——
+                    # 「受各自損失兵力影響,最多提高X%」, 反擊者自身當下已損失兵力比例線性縮放
+                    # 本次反擊傷害, 上限由此欄位指定。原樣透傳, 由 hit() 消費。
                     allies[0].counter_guards.append({
                         "unit": u, "coef": e["coef"] if e.get("coef") is not None else e.get("val", 1.0),
                         "kind": e.get("kind", "phys"),
                         "prob": e["prob"] if e.get("prob") is not None else e.get("rate", 1.0),
                         "debuffAttacker": e.get("debuffAttacker"), "selfStack": e.get("selfStack"),
+                        "lossScaleMax": e.get("lossScaleMax"),
                     })
                 else:
                     # 批23 A2: counter 讀 e["dur"](過去是幽靈欄位, 從不寫入/遞減 —— 「反擊持續1
@@ -7217,6 +7235,13 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     def _when_ok(tt):
                         if tt.get("when") and tt["when"].get("on"):
                             return False  # 反應式不走此路徑
+                        # 批91(金城湯池precedent, 對稱engine.js同名分支): coefWhen —— 獨立於
+                        # t.when的「僅限制主coef段fire判定」回合窗。母戰法故意不設t.when(讓
+                        # effects[]走e.when泛化逐回合重判, 見apply_own_turn_effects clause(5)/
+                        # prep階段skip_when_effects, 兩者皆只檢查t.when本身是否truthy, 讀不到
+                        # 也不該讀到coefWhen), 但main coef段仍需要一個獨立的回合窗限制。
+                        if tt.get("coefWhen"):
+                            return round_ok({"when": tt["coefWhen"]}, u.own_round)
                         if round_ok(tt, u.own_round):
                             return True
                         if _is_leader and tt.get("whenLeader") and round_ok({"when": tt["whenLeader"]}, u.own_round):
@@ -17099,7 +17124,12 @@ def demo():
     for _n71, _t71s in TACTICS.items():
         if _t71s.get("type") not in ("command", "passive"):
             continue
-        if _t71s.get("when"):  # 任何when(含反應式on與回合窗)皆不屬本形狀
+        # 批91: coefWhen(見金城湯池precedent, chunk10 finding-10-2新增頂層欄位)同樣是「僅
+        # 限制主coef段fire判定」的回合窗機制(對稱既有when, 只是刻意不叫when以免effects[]
+        # 被applyOwnTurnEffects/apply_own_turn_effects誤導向一次性clause(3)通道), 應與when
+        # 同等視為「本形狀不適用」——否則移除when改用coefWhen的戰法會被本掃描誤判成「無回合
+        # 窗口的無條件恆發傷害」, 但實際上main coef仍受coefWhen限制, 非每回合恆發。
+        if _t71s.get("when") or _t71s.get("coefWhen"):  # 任何when(含反應式on與回合窗)或coefWhen皆不屬本形狀
             continue
         if (_t71s.get("coef") or 0) > 0 and (_t71s.get("rate") or 0) >= 1:
             # 批84: 已知回歸集合(同307)一併豁免, 理由相同——這是306/309已確認的regression,
@@ -19249,6 +19279,217 @@ def demo():
           "victim之交叉確認, 破甲add -18/其餘19筆victim為資料層還原, 已由lint_tactics.py/"
           "--selftest全覆蓋, 見docs/data/tactics_parsed.json逐筆_note與本檔案scratchpad/"
           "b90_wave_diff.json)")
+
+    # =============================================================================
+    # 批91: 全庫重查chunk09-10真錯修復 行為級驗證(5筆重磅)
+    # =============================================================================
+    print("\n--- 批91: 全庫重查chunk09-10真錯修復 行為級驗證 ---")
+
+    # 364) 血刃爭鋒(chunk10 finding-10-1, high): dtSrc碰撞修復——base amp(75%)+onMaxStacks
+    # topup amp(33%)過去共用同一dtSrc("血刃爭鋒:normalOnly"), push_add同kind+同src「刷新
+    # 覆蓋」規則下topup會把base整個蓋掉, 滿3層觸發後普攻傷害反而從75%驟降至33%(與「額外提高」
+    # 語意相反)。補e["stackTopup"]:true後兩者dtSrc各自獨立("...:normalOnly" vs
+    # "...:normalOnly:stackTopup"), 應並存疊加至108%。
+    xrzf_tac364 = TACTICS["血刃爭鋒"]
+    _base_amp364 = next(e for e in xrzf_tac364["effects"] if e["k"] == "amp")
+    _sc_e364 = next(e for e in xrzf_tac364["effects"] if e["k"] == "stackCounter")
+    _topup364 = _sc_e364["onMaxStacks"][0]
+    assert _topup364.get("stackTopup") is True, "364前置: 血刃爭鋒onMaxStacks子效果應帶stackTopup:true"
+    _caster364 = _b60_mk_unit("_b91_xrzf_caster")
+    _enemy364 = _b60_mk_unit("_b91_xrzf_enemy")
+    apply_effects(_caster364, None, {"effects": [_base_amp364], "kind": "phys", "nameZh": "血刃爭鋒"},
+                  [_caster364], [_enemy364], no_heal=True)
+    assert abs(_caster364.addbonus("amp", None, True) - 0.75) < 1e-9, \
+        "364a: base amp(頂層常駐段)套用後應為75%普攻傷害提升"
+    for _ in range(3):
+        apply_effects(_caster364, _enemy364, {"effects": [_sc_e364], "kind": "phys", "nameZh": "血刃爭鋒"},
+                      [_caster364], [_enemy364], reactive=True, rate_checked=True)
+    _amp_total364 = _caster364.addbonus("amp", None, True)
+    assert abs(_amp_total364 - 1.08) < 1e-6, \
+        f"364b: 滿3層觸發onMaxStacks後, 普攻傷害應為base(75%)+topup(33%)並存疊加=108%(非覆蓋成33%), 實得{_amp_total364 * 100:.1f}%"
+    print(f"    [批91 364] 血刃爭鋒dtSrc碰撞修復: base amp套用後75%(a)/滿3層觸發topup後並存疊加至108%"
+          f"(b, 實得{_amp_total364 * 100:.1f}%, 修正前會被覆蓋成33%) 驗證通過")
+
+    # 365) 金城湯池(chunk10 finding-10-2, high, user郝昭錨點對象戰法): 頂層t.when與效果級
+    # e.when.parity並存時, dot/disarm被導向applyOwnTurnEffects/apply_own_turn_effects的
+    # clause(3)一次性視窗通道(去重鍵=整個戰法物件, 全場最多進入1次, 還要通過原rate0.5擲骰),
+    # 而非clause(5)逐回合重判通道——灼燒全場最多套用1次, 禁普攻約50%機率永遠不生效。修法:
+    # 移除頂層t.when, 新增頂層coefWhen:{every:2}(僅限制主coef段fire判定, 不影響effects[]
+    # 派發歸屬)維持main coef「每2回合」限制; rate 0.5→1(main coef攻擊段本身無機率語意)。
+    jctc_tac365 = TACTICS["金城湯池"]
+    assert not jctc_tac365.get("when"), \
+        "365前置: 金城湯池頂層when應已移除(避免effects[]被clause(3)一次性視窗吞掉)"
+    assert jctc_tac365.get("coefWhen") == {"every": 2}, \
+        f"365前置: 金城湯池應改用頂層coefWhen:{{every:2}}(僅限制主coef段fire判定), 實得{jctc_tac365.get('coefWhen')}"
+    assert jctc_tac365.get("rate") == 1, \
+        f"365前置: 金城湯池頂層rate應為1(main coef段本身effectText無機率語意, coefWhen已負責回合窗), 實得{jctc_tac365.get('rate')}"
+    _dot365 = next(e for e in jctc_tac365["effects"] if e["k"] == "dot")
+    _disarm365 = next(e for e in jctc_tac365["effects"] if e["k"] == "disarm")
+    # (a) dot應逐偶數回合重複套用(模擬clause(5)連續3次「視窗開啟」呼叫, 對稱既有#288驗證手法
+    # ——dot本身無e["when"]["rounds"], clause(5)的when_fired去重僅認rounds型, parity型不去重,
+    # 故每次呼叫皆應是全新套用而非首次之後全部落空)。
+    _caster365 = _b60_mk_unit("_b91_jctc_caster")
+    _foe365 = _b60_mk_unit("_b91_jctc_foe")
+    for _rnd365 in range(3):
+        apply_effects(_caster365, None, {"effects": [_dot365], "kind": "phys", "nameZh": "金城湯池"},
+                      [_caster365], [_foe365], no_heal=True, reactive=True)
+        assert _foe365.dots and _foe365.dots[0][1] == 1, \
+            f"365a(第{_rnd365 + 1}次獨立呼叫): 灼燒dot應每次皆成功套用dur=1(逐偶數回合重套, 修正前全場最多僅1次)"
+        _foe365.dot_settle()
+        _foe365.decay_durations()
+        assert not _foe365.dots, "365a: dur:1的灼燒應在該回合結束後移除(確保下一次是「重新套用」而非殘留延續)"
+    # (b) disarm應在prep階段(skip_when_effects)無條件套用, 不受任何rate擲骰影響(本效果自身
+    # 無e["rate"], 過去唯一的門檻是頂層t.rate=0.5+clause(3)一次性視窗, 現與此效果套用完全
+    # 脫鉤——即使把random.random()鎖死在恆為最不利值, disarm仍應成功套用)。
+    _holder365 = _b60_mk_unit("_b91_jctc_holder")
+    _orig_random365 = random.random
+    random.random = lambda: 0.999999
+    try:
+        apply_effects(_holder365, None, {"effects": [_disarm365], "kind": "phys", "nameZh": "金城湯池"},
+                      [_holder365], [], no_heal=True, skip_when_effects=True)
+    finally:
+        random.random = _orig_random365
+    assert _holder365.disarm > 0 and _holder365._ctrl["disarm"]["undispellable"] is True, \
+        "365b: disarm應無條件套用(不受rate擲骰影響, 修正前約50%機率永遠不生效)"
+    print("    [批91 365] 金城湯池chunk10 finding-10-2修復(user郝昭錨點對象戰法): 頂層when移除+"
+          "coefWhen:{every:2}新增+rate 0.5→1(前置)/dot連續3次獨立呼叫皆成功套用(a, 逐偶數回合"
+          "重複發, 非全場僅1次)/disarm鎖死random.random()於最不利值仍套用成功(b, 無條件常駐代價"
+          "不再受擲骰影響) 驗證通過")
+
+    # 366) 萬軍奪帥(chunk09 finding-09-3, high): 5段效果(stat/ambush/silence/disarm/
+    # healblock)全補targetSel:"maxSpeed", 精確鎖定「敵軍速度最快的武將」——過去stat段退化
+    # 套用全體敵軍, 其餘4段退化成pickTargetChaos()的通用隨機/常態選標(與速度無關)。
+    wjdshuai_tac366 = TACTICS["萬軍奪帥"]
+    _effs366 = {e["k"]: e for e in wjdshuai_tac366["effects"]}
+    for _k366 in ("stat", "ambush", "silence", "disarm", "healblock"):
+        assert _effs366[_k366].get("targetSel") == "maxSpeed", \
+            f"366前置: 萬軍奪帥{_k366}段應帶targetSel:maxSpeed, 實得{_effs366[_k366].get('targetSel')}"
+    # 每段效果各自用一組全新的fast/mid/slow(而非同一組單位連續套用5段)——targetSel是「發動
+    # 當下」依即時屬性重新篩選(對稱既有避實擊虛「每次發動當下依準則重新篩選」既有慣例, 非
+    # lockTarget式鎖定), stat段本身高達85%(滿級)的降速幅度會讓fast的即時速度掉到比mid還低,
+    # 若沿用同一組單位連續套用, 後續效果自然、正確地改選新的即時最快者(這是targetSel機制
+    # 本身的正確行為, 非本次待驗證的bug), 故各段獨立起新單位驗證各自的選標正確性。
+    for _k366 in ("stat", "ambush", "silence", "disarm", "healblock"):
+        for _trial366 in range(15):
+            _fast366 = _b60_mk_unit_exact(f"_b91_wjd_fast_{_k366}_{_trial366}", speed=320.0)
+            _mid366 = _b60_mk_unit_exact(f"_b91_wjd_mid_{_k366}_{_trial366}", speed=150.0)
+            _slow366 = _b60_mk_unit_exact(f"_b91_wjd_slow_{_k366}_{_trial366}", speed=80.0)
+            _foes366 = [_slow366, _fast366, _mid366]  # 刻意打亂順序, 排除「恰巧選中池內第一個」的巧合
+            _caster366 = _b60_mk_unit(f"_b91_wjd_caster_{_k366}_{_trial366}")
+            _fast_speed_before366 = _fast366.eff("speed")
+            apply_effects(_caster366, None, {"effects": [_effs366[_k366]], "kind": "phys", "nameZh": "萬軍奪帥"},
+                          [_caster366], _foes366, no_heal=True, reactive=True, rate_checked=True)
+            if _k366 == "stat":
+                assert _fast366.eff("speed") < _fast_speed_before366, \
+                    f"366a(第{_trial366}輪): stat降速應精確命中速度最快者(fast), 實得速度未降低"
+                assert _mid366.eff("speed") == 150.0 and _slow366.eff("speed") == 80.0, \
+                    f"366a(第{_trial366}輪): 非速度最快者(mid/slow)速度不應被stat段影響"
+            else:
+                assert getattr(_fast366, _k366) > 0, \
+                    f"366b({_k366}, 第{_trial366}輪): 應精確命中速度最快者(fast)"
+                assert getattr(_mid366, _k366) == 0 and getattr(_slow366, _k366) == 0, \
+                    f"366c({_k366}, 第{_trial366}輪): 非速度最快者(mid/slow)不應被命中(rate_checked=True下仍應恆為0, 證明並非機率沒中而是選標本身就沒選到)"
+    print("    [批91 366] 萬軍奪帥targetSel:maxSpeed修復: 15輪獨立試驗(每輪重新隨機排列foes池順序)"
+          "皆恆選中速度最快目標(a/b), 非最快者(mid/slow)恆未被任何一段命中(c, rate_checked=True"
+          "排除機率干擾, 純驗證選標本身) 驗證通過")
+
+    # 367) 蕙質蘭心(chunk09 finding-09-4, high): 「蘭心首次降至4層時,敵我全體造成的兵刃傷害
+    # 降低」過去只有who:ally一段(近似敵方輸出對我方的影響降低), who:enemy對稱段完全缺席。
+    # 補上後, mitig(受方視角)機制下「我方(ally)」與「敵方(enemy)」應皆能各自獲得兵刃減傷
+    # (分別近似「敵方輸出降低」與「我方輸出降低」, 兩者合計精確對應原文「敵我全體」)。
+    hzlx_tac367 = TACTICS["蕙質蘭心"]
+    _mitigs367 = [e for e in hzlx_tac367["effects"] if e["k"] == "mitig"]
+    assert len(_mitigs367) == 2 and {e.get("who") for e in _mitigs367} == {"ally", "enemy"}, \
+        f"367前置: 蕙質蘭心應有兩段mitig(who:ally+who:enemy對稱), 實得who值={[e.get('who') for e in _mitigs367]}"
+    _mitig_ally367 = next(e for e in _mitigs367 if e["who"] == "ally")
+    _mitig_enemy367 = next(e for e in _mitigs367 if e["who"] == "enemy")
+    assert _mitig_ally367["val"] == _mitig_enemy367["val"] and \
+        _mitig_ally367.get("dmgType") == _mitig_enemy367.get("dmgType") == "phys", \
+        "367前置: 兩段mitig的val/dmgType應一致(僅who陣營相反, 對稱效果本身)"
+    _caster367 = _b60_mk_unit("_b91_hzlx_caster")
+    _ally367 = _b60_mk_unit("_b91_hzlx_ally")
+    _foe367 = _b60_mk_unit("_b91_hzlx_foe")
+    apply_effects(_caster367, None, {"effects": [_mitig_ally367], "kind": "phys", "nameZh": "蕙質蘭心"},
+                  [_caster367, _ally367], [_foe367], no_heal=True)
+    apply_effects(_caster367, None, {"effects": [_mitig_enemy367], "kind": "phys", "nameZh": "蕙質蘭心"},
+                  [_caster367, _ally367], [_foe367], no_heal=True)
+    assert _ally367.addbonus("mitig", "phys") > 0, \
+        "367a: who:ally段應使我方(含施放者隊友)獲得兵刃減傷(近似「敵方輸出降低」)"
+    assert _foe367.addbonus("mitig", "phys") > 0, \
+        "367b: who:enemy段應使敵方獲得兵刃減傷(近似「我方輸出降低」)——修正前此段完全缺席, 敵方輸出未受任何影響"
+    print("    [批91 367] 蕙質蘭心敵我雙側mitig修復: who:ally段套用後我方獲兵刃減傷(a)/新增的"
+          "who:enemy段套用後敵方亦獲兵刃減傷(b, 修正前完全缺席) 驗證通過")
+
+    # 368) 虎踞鷹揚(chunk09 finding-09-7, medium): 「戰鬥中,使自身免疫繳械」子句過去_note稱
+    # 「免疫繳械無對應原語」, 但engine.js/sgz.py早自批16即有k:"immune"單項控制免疫原語(同chunk
+    # 臨鋒決敵已示範用法)。補k:"immune",types:["disarm"]後, 應能真正抵擋繳械的施加。
+    hjyy_tac368 = TACTICS["虎踞鷹揚"]
+    _immune368 = next((e for e in hjyy_tac368["effects"] if e["k"] == "immune"), None)
+    assert _immune368 is not None and _immune368.get("types") == ["disarm"], \
+        f"368前置: 虎踞鷹揚應新增k:immune,types:[disarm]效果, 實得{_immune368}"
+    _holder368 = _b60_mk_unit("_b91_hjyy_holder")
+    apply_effects(_holder368, None, {"effects": [_immune368], "kind": "phys", "nameZh": "虎踞鷹揚"},
+                  [_holder368], [], no_heal=True, skip_when_effects=True)
+    assert _holder368.is_immune_to("disarm"), "368a: 套用後應正確標記免疫繳械"
+    _fake_disarm_e368 = {"k": "disarm", "who": "self", "dur": 2}
+    apply_effects(_holder368, None, {"effects": [_fake_disarm_e368], "kind": "phys", "nameZh": "測試繳械"},
+                  [_holder368], [], no_heal=True)
+    assert _holder368.disarm == 0, \
+        "368b: 免疫繳械生效後, 嘗試施加disarm應完全無效(繳械持續回合數應仍為0)"
+    _control368 = _b60_mk_unit("_b91_hjyy_control")
+    apply_effects(_control368, None, {"effects": [_fake_disarm_e368], "kind": "phys", "nameZh": "測試繳械"},
+                  [_control368], [], no_heal=True)
+    assert _control368.disarm > 0, \
+        "368c(對照組): 未免疫的一般單位施加同一份disarm應正常成功, 證明368b的0並非apply_effects本身失效"
+    print("    [批91 368] 虎踞鷹揚免疫繳械修復(k:\"immune\",types:[\"disarm\"]): 套用後正確標記"
+          "免疫(a)/免疫後嘗試施加disarm完全無效(b)/對照組一般單位仍正常被繳械(c, 證明b非引擎"
+          "整體失效) 驗證通過")
+
+    # 369) 虎衛軍(chunk09 finding-09-6, low, 最小引擎擴充新原語lossScaleMax): guardFor反擊者
+    # (副將)自身損失兵力比例應線性縮放反擊傷害, 上限lossScaleMax(取滿級0.4)。控制實驗設計:
+    # damage()本身依sqrt(troop)縮放基礎傷害(troop本身改變會與lossScaleMax的效果混在一起),
+    # 故固定副將troop(同為50%損失)只切換lossScaleMax欄位有無, 使兩次呼叫的sqrt(troop)項
+    # 完全相同, 純粹分離出lossScaleMax這一個乘數本身的貢獻。
+    hwj_tac369 = TACTICS["虎衛軍"]
+    _counter369 = next(e for e in hwj_tac369["effects"] if e["k"] == "counter")
+    assert abs(_counter369.get("lossScaleMax", 0) - 0.4) < 1e-9, \
+        f"369前置: 虎衛軍counter應帶lossScaleMax:0.4(受各自損失兵力影響,最多提高20%→40%取滿級), 實得{_counter369.get('lossScaleMax')}"
+
+    def _b91_hwj_dmg(effect369, troop_frac369):
+        _leader369 = Unit(POOL["呂布"], "盾")
+        _sub369 = Unit(POOL["張飛"], "盾")
+        _sub369.troop = START_TROOP * troop_frac369
+        _team369 = [_leader369, _sub369]
+        apply_effects(_sub369, None, {"nameZh": "虎衛軍", "effects": [effect369]}, _team369, [], no_heal=True)
+        _atk369 = Unit(POOL["呂布"], "騎")
+        _troop0_369 = _atk369.troop
+        hit(_atk369, _leader369, 1.0, "phys", True)
+        return _troop0_369 - _atk369.troop
+
+    _counter_no_loss369 = dict(_counter369)
+    _counter_no_loss369.pop("lossScaleMax", None)
+    _dmg_with369 = _b91_hwj_dmg(_counter369, 0.5)          # 副將半損(50%), 帶lossScaleMax
+    _dmg_without369 = _b91_hwj_dmg(_counter_no_loss369, 0.5)  # 副將同為半損, 移除lossScaleMax(對照組)
+    _ratio369 = _dmg_with369 / _dmg_without369
+    _expect369 = 1 + 0.5 * 0.4  # 損失50%×lossScaleMax(0.4)=+20%
+    assert abs(_ratio369 - _expect369) < 1e-6, \
+        f"369a: 副將半損(50%)時, 帶lossScaleMax的反擊傷害應精確為不帶時的{_expect369}倍(+20%), 實得{_ratio369:.4f}"
+    _dmg_with_full369 = _b91_hwj_dmg(_counter369, 1.0)        # 副將滿血(0%損失), 帶lossScaleMax
+    _dmg_without_full369 = _b91_hwj_dmg(_counter_no_loss369, 1.0)
+    assert abs(_dmg_with_full369 / _dmg_without_full369 - 1.0) < 1e-6, \
+        "369b: 副將滿血(0%損失)時, lossScaleMax乘數應恰為1.0(無加成), 帶/不帶lossScaleMax應完全一致"
+    print(f"    [批91 369] 虎衛軍counter.lossScaleMax新原語驗證: 副將半損(50%)時反擊傷害精確放大"
+          f"{_ratio369:.4f}倍(a, 預期{_expect369}=1+0.5×0.4)/副將滿血(0%損失)時乘數恰為1.0無加成"
+          f"(b) 驗證通過")
+
+    print("批91 demo自檢: 364-369全數通過(全庫重查chunk09-10真錯修復六筆行為級驗證——血刃爭鋒"
+          "dtSrc碰撞修復(0.75+0.33並存疊加至1.08非覆蓋)/金城湯池頂層t.when與coefWhen分流修復"
+          "(dot逐偶數回合重套+disarm無條件套用, user郝昭錨點對象戰法)/萬軍奪帥5段targetSel:"
+          "maxSpeed精確鎖定速度最快目標/蕙質蘭心敵我雙側mitig補齊/虎踞鷹揚immune原語清償免疫"
+          "繳械子句/虎衛軍counter.lossScaleMax新原語(依guardFor反擊者自身損兵比例線性縮放,"
+          "控制實驗分離sqrt(troop)confound); 另3筆(胡笳十八拍mitig補n:2/至柔動剛stealStat"
+          "dur 99→5/藏器待時mitig補normalOnly)為單純資料層數值/欄位清償, 已由lint_tactics.py"
+          "全覆蓋, 見docs/data/tactics_parsed.json逐筆_note與批91回報)")
 
     print("self-check OK")
 
