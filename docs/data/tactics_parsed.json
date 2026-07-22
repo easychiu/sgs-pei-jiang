@@ -11625,7 +11625,8 @@
    "BOW",
    "SPEAR",
    "SIEGE"
-  ]
+  ],
+  "_todo": "批96: 技名存疑——鄒氏自帶, 但user遊戲內搜「顧盼生姿」查無(2026-07-22): 鄒氏實存故技名/本文疑enrichment誤植, 現行實作(削智武+偷智+自身武力)無權威錨。待user鄒氏卡面截圖正名+重建。"
  },
  {
   "nameZh": "風助火勢",
@@ -12938,7 +12939,7 @@
  },
  {
   "nameZh": "暗潮洶湧",
-  "type": "active",
+  "type": "none",
   "kind": "phys",
   "coef": 0,
   "rate": 0.4,
@@ -12955,7 +12956,8 @@
     "n": 1,
     "who": "enemyLeader"
    }
-  ]
+  ],
+  "_note": "批96: 幽靈條目排除——user遊戲內查無(2026-07-22), 無源文無自帶引用, 空殼, 與暗潮湧動(有源文)近名疑誤植複本。"
  },
  {
   "nameZh": "暗潮湧動",
@@ -12973,8 +12975,8 @@
    {
     "coef": 2.72,
     "kind": "phys",
-    "n": 1,
-    "who": "enemyLeader"
+    "who": "enemyLeader",
+    "_note": "批96: 空殼清償——源文「準備1回合, 對敵軍主將造成一次兵刃攻擊(傷害率136%→272%)」從未實作(effects空+coef 0, A級傳承池廢招)。extraHits who:enemyLeader=百騎劫營/暗藏玄機precedent(固定打敵主將foes[0]); 滿級272%; prep:1既有; rate 0.35=權威activationRate。"
    }
   ],
   "troopLimit": [
@@ -12983,7 +12985,8 @@
    "BOW",
    "SPEAR",
    "SIEGE"
-  ]
+  ],
+  "_note": "批96: 空殼建置完成(見extraHits._note)"
  },
  {
   "nameZh": "暗藏玄機",
@@ -14869,7 +14872,7 @@
   "quality": "S",
   "cat": "BUILDING",
   "src": "BUILDING",
-  "_note": "批F: _todo『heal only通道只治療兵力最低的1人』的限制已於批F解除(heal現支援e.n), 本戰法補n:2對應原文『隨機2人』。",
+  "_note": "批F: _todo『heal only通道只治療兵力最低的1人』的限制已於批F解除(heal現支援e.n), 本戰法補n:2對應原文『隨機2人』。 | 批96: 身份澄清——cat BUILDING攻城建築技, 玩家戰法庫搜不到屬正常(user 2026-07-22查無≠幽靈), 無源文為BUILDING類系統性現象(齊射同款), 不排除。",
   "_todo": "heal only通道只治療兵力最低的1人, 非原文「群體2人」, 與engine_limitations.md第1節既有限制同源, 待該限制解除時本戰法自動受益(無需個別修正)。",
   "_resolved_batch36": "批36: 引擎已接上兵種營等級資料通路(見「破軍」條目同批說明), 本條目自本批起會實際影響模擬結果(隊伍配campLv=10且採盾兵時, 隨機1名隊員第5回合觸發守禦, 實際治療1人非2人, 見上方_todo)。"
  },
