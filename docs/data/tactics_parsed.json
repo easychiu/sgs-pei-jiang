@@ -1988,7 +1988,7 @@
  },
  {
   "nameZh": "國之楨榦",
-  "type": "command",
+  "type": "none",
   "kind": "phys",
   "coef": 0,
   "rate": 1,
@@ -2018,7 +2018,8 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_todo": "「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)兵刃減傷3%(受統率影響)」conditional-count clause has no DSL primitive (enemy-tactic-count gating); omitted."
+  "_todo": "「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)兵刃減傷3%(受統率影響)」conditional-count clause has no DSL primitive (enemy-tactic-count gating); omitted.",
+  "_note": "批95: 幽靈條目排除——user遊戲內搜尋查無此戰法(2026-07-22裁決), 且全庫無任何武將自帶引用、data/tactics.json自始無源文條目; 依type:none慣例(七步成詩等51筆)退出戰鬥庫與傳承池(matchmaker.js L571過濾)。若日後遊戲更新出現同名戰法, 依user截圖重建。"
  },
  {
   "nameZh": "國士將風",
@@ -12336,7 +12337,7 @@
  },
  {
   "nameZh": "千里饋糧",
-  "type": "active",
+  "type": "none",
   "kind": "phys",
   "coef": 0,
   "rate": 0.4,
@@ -12361,7 +12362,8 @@
   "quality": "A",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_est": true
+  "_est": true,
+  "_note": "批95: 幽靈條目排除——user遊戲內搜尋查無此戰法(2026-07-22裁決), 且全庫無任何武將自帶引用、data/tactics.json自始無源文條目; 依type:none慣例(七步成詩等51筆)退出戰鬥庫與傳承池(matchmaker.js L571過濾)。若日後遊戲更新出現同名戰法, 依user截圖重建。"
  },
  {
   "nameZh": "千里馳援",
