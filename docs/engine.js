@@ -6316,7 +6316,9 @@
     if (TRACE) {                                    // 準備階段標頭: 兵種 + 城建/陣營
       CUR_R = 0; CUR_PHASE = "broadcast"; CUR_ACTOR = null;  // 遊戲式戰報批: 準備階段全屬全局訊息, 無行動段概念
       lg(`〔採用兵種〕我方 ${troopA}兵　·　敵方 ${troopB}兵`);
-      lg(`〔城建滿〕全員 武智統速 各+${CITY}　〔陣營滿〕全屬性 +${Math.round((FACTION - 1) * 100)}%`);
+      // 批98: 陣營科技橫幅改實況顯示——批69後+10%須三同陣營, 舊橫幅無條件印「陣營滿」誤導混編隊戰報(數值層一直正確, 純顯示修正)
+      const facTag = us => (us.length === 3 && us.every(x => x.g.faction === us[0].g.faction)) ? `${us[0].g.faction}陣營滿 +${Math.round((FACTION - 1) * 100)}%` : "混編無陣營加成";
+      lg(`〔城建滿〕全員 武智統速 各+${CITY}　〔陣營科技〕我方 ${facTag(A)}　·　敵方 ${facTag(B)}`);
       // 批36: 兵種營等級標頭 —— 僅任一方 campLv>0 才印(0=舊行為, 不多噪音); Lv10額外標註附贈戰法名(若有)
       if (campLvA > 0 || campLvB > 0) {
         const campNote = (lv, tt) => {
