@@ -16,8 +16,12 @@
 //   A2) 建客串隊(批52新增) —— 對每位武將M, 從隊池取mmWin最高的N個「強力方陣」當候選主將隊,
 //      各自嘗試「M頂替一個副將位」, 用同一套決選比較(主將排列×兵種雙方案×傳承戰法)選出M的
 //      最佳客串隊, 取分數最高的一隊併入隊池(去重: 若巧合等於既有隊, 只補記sourceAnchors)。
-//   B) 聯賽 —— 隊池內(含新增客串隊)隨機配對(每隊 vs K 個隨機對手, 固定種子), 每對局 n=150
-//      模擬, 用 SGZ.simulate 真實對戰(非啟發式), 統計場次加權勝率。
+//   A3) 三幻神絕對基準注入(批101新增) —— 把 docs/app.js META_T0_TEAMS(遊戲公認T0強隊: 皇馬槍/
+//      富貴騎/法官盾, meta定稿三將+兵種+傳承)當「固定隊」塞進隊池, 標記 fixed:true+label,
+//      去重時meta配置優先覆寫(見 injectFixedTeams)。用途: 外部真實基準錨點, 供異常偵測——
+//      這三隊理論上應在全池聯賽勝率名列前茅, 若明顯偏低即管線systematic bias警訊。
+//   B) 聯賽 —— 隊池內(含新增客串隊+三幻神固定隊)隨機配對(每隊 vs K 個隨機對手, 固定種子),
+//      每對局 n=150 模擬, 用 SGZ.simulate 真實對戰(非啟發式), 統計場次加權勝率。
 //   C) 評分 —— 武將分 = combine(anchorWinRate, guestWinRate), 取兩者較高者(該將「最強表現」,
 //      無論是當隊長或當客串), 樣本量不足時退回可用的那個。詳見 aggregateGeneralScore。
 //
@@ -31,10 +35,13 @@
 // mulberry32 固定種子 PRNG(僅本離線 Node 進程內生效, 不影響瀏覽器端 app.js/engine.js 本體)。
 //
 // 用法: node docs/league.js [--gen=N] [--k=N] [--n=N] [--topPerGeneral=N] [--seed=N] [--quick]
-//   [--guestCand=N] [--guestComboN=N]
+//   [--guestCand=N] [--guestComboN=N] [--out=path]
 //   --quick: 大幅縮小規模的煙霧測試模式(供開發驗證管線正確性, 非正式評分產出)。
+//   --out: 輸出路徑覆寫(預設 docs/data/ratings.json 或 --quick 時 docs/data/ratings.quick.json)。
+//   批101新增, 供驗證/測試時導到 scratchpad/ 之類的路徑, 避免蓋掉正式產物。
 const fs = require("fs");
 const path = require("path");
+const { loadMetaT0Teams } = require(path.join(__dirname, "..", "scratchpad", "meta_t0_teams.js"));
 
 // ---- 參數(可由 CLI 覆寫) ----
 const ARGS = process.argv.slice(2).reduce((a, s) => {
@@ -56,6 +63,8 @@ const MM_OPTS = QUICK
 // 決選 mmWin 排序)當候選, 用 GUEST_COMBO_N 樣本數的組合比較(主將排列×兵種雙方案)選最佳客串隊。
 const GUEST_CAND_ANCHORS = ARGS.guestCand ? +ARGS.guestCand : (QUICK ? 3 : 6);
 const GUEST_COMBO_N = ARGS.guestComboN ? +ARGS.guestComboN : (QUICK ? 16 : 30);
+// 批101: 輸出路徑覆寫(供驗證/測試用, 不干擾正式跑的預設路徑 docs/data/ratings(.quick).json)。
+const OUT_OVERRIDE = ARGS.out ? path.resolve(String(ARGS.out)) : null;
 
 // ---- 可重現亂數: mulberry32(對稱 scratchpad/funnel_validate.js 批50既有做法) ----
 function mulberry32(seed) {
@@ -218,6 +227,61 @@ async function buildGuestTeams(teamMap, perGeneralTeams) {
   return { teamMap, perGeneralTeams };
 }
 
+// ---- A3. 三幻神絕對基準注入(批101 user裁決: 遊戲公認三大強隊當錨, 異常好抓) ----
+// 動機: 隊池全部由 matchmaker 決選/客串建構管線「算出來」, 缺一個外部真實錨點——若管線某處
+// 迴歸(如批52客串評分修正前的低估問題), 全池排名仍可能自洽但整體偏移而不自知。皇馬槍/富貴騎/
+// 法官盾是遊戲內玩家公認的當前環境 T0 強隊(docs/app.js META_T0_TEAMS, 三將+兵種+傳承皆為user
+// 校正過的meta定稿), 把這三隊也當「隊」塞進聯賽隊池、用同一套 SGZ.simulate 跟其餘所有隊互打,
+// 若這三隊的聯賽勝率明顯不在頂層(理論上應該是全池數一數二), 即是管線systematic bias的警訊,
+// 比單看武將排名分布更容易抓到異常(遊戲已驗證的強度基準 vs 管線算出的強度基準, 兩者對照)。
+//
+// 配置來源: meta定稿inh(user校正, 非pickInheritTactics算出來的)+defaultParamsFor的bs/eq/ad(與
+// 隊池其餘隊伍同一套「兵書依定位選學派+滿紅」預設, 保持公平比較基準一致)。標記 fixed:true +
+// label(如"三幻神·皇馬槍"), 供 aggregateGeneralScore 寫入 teamsOut 供報告頁識別(見該函式)。
+//
+// 去重規則: teamKey(=三將姓名排序後join)若與隊池既有隊(matchmaker巧合算出同一組三人)相同,
+// meta配置優先覆寫(troop/bs/inh/ad全部改用meta定稿)——但保留原本的 sourceAnchors(避免抹除
+// 「某將自己當隊長跑出這隊」的anchor歸屬, 影響該將的anchor/guest評分歸類)。
+function injectFixedTeams(ctx, teamMap, perGeneralTeams) {
+  const { POOL, Matchmaker } = ctx;
+  let metaTeams;
+  try {
+    metaTeams = loadMetaT0Teams();
+  } catch (e) {
+    log(`  [WARN] 三幻神權威配置讀取失敗(docs/app.js), 略過固定隊注入: ${e.message}`);
+    return [];
+  }
+  const injected = [];
+  for (const [key, cfg] of Object.entries(metaTeams)) {
+    const names = (cfg.members || []).map(m => m.name);
+    const missing = names.filter(n => !POOL[n]);
+    if (missing.length) {
+      log(`  [WARN] 三幻神固定隊「${key}」缺武將資料: ${missing.join("、")}, 略過此隊注入`);
+      continue;
+    }
+    const inh = cfg.members.map(m => (m.inh || []).slice());
+    const params = Matchmaker.defaultParamsFor(POOL, names);   // bs/eq/ad 沿用隊池同一套預設, inh改用meta定稿(下方覆寫)
+    const teamKey = names.slice().sort().join("|");
+    const prev = teamMap.get(teamKey);
+    const label = `三幻神・${cfg.title || key}`;
+    teamMap.set(teamKey, {
+      team: names, troop: cfg.troop, bs: params.bs, eq: names.map(() => []), inh, ad: params.ad,
+      mmWin: prev ? prev.mmWin : null,
+      sourceAnchors: prev ? prev.sourceAnchors.slice() : [],   // fixed優先覆寫配置, 但保留既有anchor歸屬(見上方註解)
+      isGuestBuilt: prev ? !!prev.isGuestBuilt : false,
+      fixed: true, label,
+    });
+    for (const member of names) {
+      perGeneralTeams[member] = perGeneralTeams[member] || [];
+      if (!perGeneralTeams[member].includes(teamKey)) perGeneralTeams[member].push(teamKey);
+    }
+    injected.push({ key, label, team: names, troop: cfg.troop, teamKey, merged: !!prev });
+  }
+  log(`A3. 三幻神固定隊注入完成 — ${injected.length}/${Object.keys(metaTeams).length} 隊成功注入` +
+    `(${injected.map(x => `${x.key}${x.merged ? "(併入既有隊)" : "(新增)"}`).join("、")})`);
+  return injected;
+}
+
 // ---- B. 聯賽: 隨機配對制 ----
 // 每隊 vs K 個隨機對手(從隊池抽樣, 允許重複抽到同一對手不同場次以外——這裡做「不重複對手」
 // 抽樣, 若隊池小於K+1則對手取「除自己外全部」)。用固定種子 rng 抽樣, 對局結果雙向記入雙方
@@ -305,10 +369,14 @@ function aggregateGeneralScore(teamMap, stats, perGeneralTeams) {
       const isAnchor = rec.sourceAnchors.includes(name);
       if (isAnchor) { aWin += s.wins; aMatch += s.matches; }
       else { gWin += s.wins; gMatch += s.matches; }
-      teamsOut.push({
+      const teamOutRec = {
         team: rec.team, troop: rec.troop, winRate: s.wins / s.matches, matches: s.matches, isAnchor,
         isGuestBuilt: !!rec.isGuestBuilt,
-      });
+      };
+      // 批101: 三幻神固定隊旗標/標籤保留到 teams 記錄(供報告頁識別——app.js buildLadderTeams/
+      // gen_ladder_report.js 的隊伍去重皆直接複製此物件, fixed/label 會隨之保留到顯示層)。
+      if (rec.fixed) { teamOutRec.fixed = true; teamOutRec.label = rec.label; }
+      teamsOut.push(teamOutRec);
     }
     teamsOut.sort((a, b) => b.winRate - a.winRate);
     const anchorTeams = teamsOut.filter(t => t.isAnchor);
@@ -365,9 +433,17 @@ async function main() {
   log(`批52 客串評分修正 開始 — seed=${SEED} quick=${QUICK} topPerGeneral=${TOP_PER_GENERAL} K=${K_OPPONENTS} n=${LEAGUE_N} guestCand=${GUEST_CAND_ANCHORS} guestComboN=${GUEST_COMBO_N}`);
   const { teamMap, perGeneralTeams } = await buildTeamPool();
   await buildGuestTeams(teamMap, perGeneralTeams);
+  const fixedTeamsInjected = injectFixedTeams(ctx, teamMap, perGeneralTeams);
   const stats = runLeague(teamMap);
   const ratings = aggregateGeneralScore(teamMap, stats, perGeneralTeams);
   const tierStats = assignTiers(ratings);
+  const fixedTeamsSummary = fixedTeamsInjected.map(f => {
+    const s = stats.get(f.teamKey);
+    return {
+      key: f.key, label: f.label, team: f.team, troop: f.troop, teamKey: f.teamKey,
+      matches: s ? s.matches : 0, winRate: s && s.matches ? s.wins / s.matches : null,
+    };
+  });
 
   const totalMs = Date.now() - t0;
   const winRates = Object.values(ratings).filter(r => r && r.winRate != null).map(r => r.winRate);
@@ -404,6 +480,10 @@ async function main() {
       tierSplit: tierStats,
       winRateDistribution: { min: winRates[0], p25: pctile(0.25), median: pctile(0.5), p75: pctile(0.75), max: winRates[winRates.length - 1] },
       scoreSourceCounts,                                // 主分取自anchor/guest/樣本不足的人數分布, 供驗收核對
+      // 批101: 三幻神固定隊注入結果總覽(供驗證: 入池/參賽/勝率是否合理——理論上應在全池數一數二,
+      // 若明顯偏低, 是管線systematic bias的警訊)。完整每隊配置仍在 generals[各成員].teams[] 內
+      // (帶 fixed:true/label, 見 aggregateGeneralScore), 這裡只放摘要方便快速核對。
+      fixedTeams: fixedTeamsSummary,
       scoringMethod:
         "武將分 = max(anchorWinRate, guestWinRate)(兩者樣本量皆>=minSampleMatches時); 若僅一方有效樣本則退回該方; " +
         "皆無則null。anchorWinRate=該將自己當隊長跑出的隊伍(matchmaker決選top-2, 見buildTeamPool)之場次加權勝率; " +
@@ -422,7 +502,8 @@ async function main() {
     generals: ratings,
   };
 
-  const outPath = path.join(__dirname, "data", QUICK ? "ratings.quick.json" : "ratings.json");
+  const outPath = OUT_OVERRIDE || path.join(__dirname, "data", QUICK ? "ratings.quick.json" : "ratings.json");
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(out, null, QUICK ? 2 : 0));
   log(`完成 — 寫入 ${outPath}, 總耗時 ${fmtMs(totalMs)}`);
   log(`隊池 ${teamMap.size} 隊 / 覆蓋 ${out.metadata.generalsCovered}/${out.metadata.generalsTotal} 將 / 總對局 ${out.metadata.totalMatchups} 場 / 總模擬局數 ${out.metadata.totalSimRounds}`);
