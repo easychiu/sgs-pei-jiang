@@ -10191,7 +10191,7 @@
   "type": "passive",
   "kind": "phys",
   "coef": 0.6,
-  "rate": 0.5,
+  "rate": 1,
   "n": 3,
   "prep": 0,
   "effects": [
@@ -10206,7 +10206,7 @@
       1
      ]
     },
-    "_note": "行為稽核修復(批M): 原文「每回合使我軍男性武將獲得2%→4%倒戈...及10點武力，可疊加，持續到戰鬥結束」——舊版stat/lifesteal皆為prep一次套用的固定值(force恆定+10,lifesteal恆定4%), 全程不隨回合增長, 與『每回合...可疊加』的逐回合累加語意不符(第8回合應累計+80武力/32%倒戈, 後期回合強度被低估最多4~8倍)。本次比照矢志不移(rest2_02.json)已示範的正確做法, 用8個各自e.when:{rounds:[N]}(N=1..8)的獨立stat/lifesteal效果, 分別設定第N回合累計總值(force: 10/20/.../80; lifesteal:0.04/0.08/.../0.32)——同src同kind的效果經pushAdd/pushStatAdd去重規則, 後一回合觸發的條目會取代前一回合的條目(見engine.js/sgz.py pushAdd: 同kind+src過濾掉舊值再push新值), 達成「逐回合遞增」的視覺/數值效果, 不需要額外疊層(stackKey)原語。",
+    "_note": "行為稽核修復(批M): 原文「每回合使我軍男性武將獲得2%→4%倒戈...及10點武力，可疊加，持續到戰鬥結束」——舊版stat/lifesteal皆為prep一次套用的固定值(force恆定+10,lifesteal恆定4%), 全程不隨回合增長, 與『每回合...可疊加』的逐回合累加語意不符(第8回合應累計+80武力/32%倒戈, 後期回合強度被低估最多4~8倍)。本次比照矢志不移(rest2_02.json)已示範的正確做法, 用8個各自e.when:{rounds:[N]}(N=1..8)的獨立stat/lifesteal效果, 分別設定第N回合累計總值(force: 10/20/.../80; lifesteal:0.04/0.08/.../0.32)——同src同kind的效果經pushAdd/pushStatAdd去重規則, 後一回合觸發的條目會取代前一回合的條目(見engine.js/sgz.py pushAdd: 同kind+src過濾掉舊值再push新值), 達成「逐回合遞增」的視覺/數值效果, 不需要額外疊層(stackKey)原語。 || 批100(user裁決2026-07-22, 戰報「倒戈4%→24%一直疊」實測裁定「同個戰法的倒戈不會疊加」): 上述「同src同kind效果經pushAdd/pushStatAdd去重, 後一回合取代前一回合」的假設只對本效果(stat/force, 走pushStatAdd, 去重鍵src=t.nameZh)成立, force 8段ramp維持不動; 對lifesteal不成立——engine.js/sgz.py k===\"lifesteal\"分支實際走pushLifesteal()/upsertNamedStatus, 去重鍵是[\"攻心倒戈\", e](效果物件本身參考/id(e)), 不是src戰法名, 原批M建的8個獨立lifesteal effect物件互不去重, 全部並存加總(hit()逐筆結算), R8總倒戈達144%(0.04+0.08+...+0.32等差級數和), 與本文「4%(滿級)」恆定語意矛盾, 正是user戰報實測疊加bug的根源。lifesteal段已收斂為單一effect, 見其_note。",
     "ifGender": "男"
    },
    {
@@ -10310,90 +10310,7 @@
       1
      ]
     },
-    "ifGender": "男"
-   },
-   {
-    "k": "lifesteal",
-    "who": "ally",
-    "val": 0.08,
-    "dur": 99,
-    "when": {
-     "rounds": [
-      2
-     ]
-    },
-    "ifGender": "男"
-   },
-   {
-    "k": "lifesteal",
-    "who": "ally",
-    "val": 0.12,
-    "dur": 99,
-    "when": {
-     "rounds": [
-      3
-     ]
-    },
-    "ifGender": "男"
-   },
-   {
-    "k": "lifesteal",
-    "who": "ally",
-    "val": 0.16,
-    "dur": 99,
-    "when": {
-     "rounds": [
-      4
-     ]
-    },
-    "ifGender": "男"
-   },
-   {
-    "k": "lifesteal",
-    "who": "ally",
-    "val": 0.2,
-    "dur": 99,
-    "when": {
-     "rounds": [
-      5
-     ]
-    },
-    "ifGender": "男"
-   },
-   {
-    "k": "lifesteal",
-    "who": "ally",
-    "val": 0.24,
-    "dur": 99,
-    "when": {
-     "rounds": [
-      6
-     ]
-    },
-    "ifGender": "男"
-   },
-   {
-    "k": "lifesteal",
-    "who": "ally",
-    "val": 0.28,
-    "dur": 99,
-    "when": {
-     "rounds": [
-      7
-     ]
-    },
-    "ifGender": "男"
-   },
-   {
-    "k": "lifesteal",
-    "who": "ally",
-    "val": 0.32,
-    "dur": 99,
-    "when": {
-     "rounds": [
-      8
-     ]
-    },
+    "_note": "批100(user裁決2026-07-22, 戰報「倒戈4%→24%一直疊」實測裁定「同個戰法的倒戈不會疊加」): 本文「每回合使我軍男性武將獲得...4%倒戈...及10點武力,可疊加,持續到戰鬥結束」中「可疊加」只修飾武力(force, 見effects[0]~[7]的8段ramp, 走pushStatAdd同src去重取代, 正確不動), 倒戈本身是固定滿級值(4%), 不隨回合疊加。原批M誤把倒戈也比照武力做成8段獨立effect物件(R1..R8, val 0.04..0.32各自持有when.rounds), 意圖靠「同src同kind去重取代」複製force ramp的遞增效果, 但lifesteal的實際去重鍵是[\"攻心倒戈\", e](效果物件本身參考, 見engine.js/sgz.py k===\"lifesteal\"分支pushLifesteal()/upsertNamedStatus), 不是src戰法名——8個不同effect物件天然被引擎視為8個不同來源, 全部並存加總(hit()逐筆結算), 導致R8總倒戈144%, 與本文「4%恆定」語意矛盾, 也正是user戰報觀察「倒戈4%→24%一直疊」的bug根源。修法: 收斂為單一effect, R1授予4%倒戈到戰鬥結束(dur:99)全程恆定, 不隨回合增長。狀態疊加六類定則補充: 倒戈跨戰法多實例共存(既有multi語意不變, 不同戰法各自的倒戈仍會並存加總), 但同一戰法內部若誤建多個effect物件, 引擎仍會視為多個獨立來源全部疊加——本例即該陷阱的實例, 修法在資料層收斂為單一物件, 非引擎機制變更。錨點: docs/data/calibration_anchors.json status_stacking_lifesteal_same_tactic_20260722。",
     "ifGender": "男"
    },
    {
@@ -10412,7 +10329,10 @@
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INNATE",
-  "_note": "批79(本文vs實作稽核修復): 主將80%用 amp val=1/3+ifLeader+when.from:5 精確對齊；rate:0.5 仍為 from:5 EV 折算。",
+  "_note": "批79(本文vs實作稽核修復): 主將80%用 amp val=1/3+ifLeader+when.from:5 精確對齊；rate:0.5 仍為 from:5 EV 折算。 || 批100(user裁決2026-07-22): (1)倒戈8段ramp收斂為單一effect(見effects[8] lifesteal段_note), 武力ramp不動; (2)頂層新增coefWhen:{from:5}(對稱金城湯池precedent, 見engine.js/sgz.py whenOk()/_when_ok()新增分支), 修正main coef(AoE兵刃傷害段, 30%→60%/主將34%→80%)過去無任何回合窗限制、R1起就在打的缺口(本文「戰鬥第5回合起...造成兵刃傷害」僅修飾main coef傷害段, 不修飾倒戈/武力段——後者是「每回合...可疊加」R1起每回合都授予, 兩段回合窗不同; 用coefWhen只鎖main coef, 不用頂層t.when, 避免把effects[]的e.when泛化通道(applyOwnTurnEffects clause(5))一併鎖住, 誤傷R1-R4本應正常授予的倒戈/武力段); (3)rate 0.5→1(本文main coef段「每回合...造成兵刃傷害」無機率語, 舊0.5是「R1起就打」時代用EV折算高估2倍的殘留近似, coefWhen補上真實回合窗後, main coef改回1, 不再需要額外折算)。",
+  "coefWhen": {
+   "from": 5
+  },
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

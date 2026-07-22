@@ -127,7 +127,13 @@ NAMED_STATUS = {
     "倒戈": {
         "mode": "multi",
         "engine": "同攻心, lifesteal(u.lifesteals list, 見上)",
-        "note": "同上",
+        "note": "同上。批100補充(user裁決2026-07-22, 見calibration_anchors.json "
+                "status_stacking_lifesteal_same_tactic_20260722): multi(可共存)描述的是"
+                "『跨戰法』多實例並存, 同一戰法內部的倒戈不會疊加——去重鍵(\"攻心倒戈\", id(e))是"
+                "效果物件本身參考, 若同一戰法的資料層誤建多個各自不同val的lifesteal effect物件"
+                "(如酒池肉林批M曾建R1..R8共8段), 引擎會將它們視為8個互不相干的來源全部並存加總, "
+                "這不是引擎bug而是資料層必須遵守『同戰法只建一個lifesteal物件』的紀律, 見酒池肉林"
+                "批100修法(收斂為單一effect)。",
     },
     # ---- 已確認 accumulate(累積, 新施加次數加總到現有) ----
     "警戒": {
@@ -20050,6 +20056,63 @@ def demo():
           "taunt兩筆CTRL_K族補n+sameTargets精確綁定主coef段命中目標, 苦肉計覆核確認既有ambient"
           "tgt單體機制已正確, 不修; 全庫掃描type:active+n>1+coef>0+CTRL_K無綁定共7筆候選, "
           "詳見批99工作報告掃描表)")
+
+    # 382) 酒池肉林(user裁決2026-07-22, 戰報「倒戈4%→24%一直疊」實測裁定「同個戰法的倒戈不會
+    # 疊加」)三病修復: (1)倒戈8段獨立effect物件(各自不同物件參考, 引擎去重鍵是效果物件本身,
+    # 不互相去重)收斂為單一effect, 消滅「同戰法內建8個lifesteal effect各自算獨立來源, 全部
+    # 並存加總」的疊加bug; (2)頂層新增coefWhen:{from:5}(對稱金城湯池precedent, 批91), 修正
+    # main coef(AoE兵刃傷害段)過去無回合窗、R1起就在打的缺口, 且不影響effects[]的e.when泛化
+    # 通道(倒戈/武力段仍是R1起每回合按各自e.when正常運作, 不會被coefWhen連帶鎖住); (3)rate
+    # 0.5→1(本文main coef段無機率語, 舊0.5是EV折算殘留)。
+    jclr_tac382 = TACTICS["酒池肉林"]
+    assert not jclr_tac382.get("when"), \
+        "382前置: 酒池肉林頂層不應有when(effects[]須走clause(5)泛化通道, 不可被鎖進clause(3)一次性視窗)"
+    assert jclr_tac382.get("coefWhen") == {"from": 5}, \
+        f"382前置: 酒池肉林應有頂層coefWhen:{{from:5}}(僅限制main coef段fire判定), 實得{jclr_tac382.get('coefWhen')}"
+    assert jclr_tac382.get("rate") == 1, \
+        f"382前置: 酒池肉林頂層rate應為1(main coef無機率語意), 實得{jclr_tac382.get('rate')}"
+    _ls_effs382 = [e for e in jclr_tac382["effects"] if e["k"] == "lifesteal"]
+    assert len(_ls_effs382) == 1 and abs(_ls_effs382[0]["val"] - 0.04) < 1e-9, \
+        f"382前置: 酒池肉林lifesteal應收斂為單一effect(val=0.04), 實得{len(_ls_effs382)}段(vals={[e['val'] for e in _ls_effs382]})"
+
+    # (a)+(c) 男性隊友R1~R6逐回合套用整個戰法(比照矢志不移325既有手法: 直接呼叫apply_effects
+    # 傳整個戰法, 靠效果級e["when"]各自的round_ok閘門(見apply_effects「elif e.get("when")...」
+    # 分支)過濾), 倒戈應恆定4%(非累加), 武力ramp應不受影響(R6=+60)。counterfactual: 若對照
+    # 修正前的舊形態(8個獨立lifesteal effect物件各自帶val 0.04/0.08/.../0.24, R1~R6全部並存
+    # 加總), 總和應是0.04+0.08+0.12+0.16+0.20+0.24=0.84, 也不等於R6單段自身殘留值0.24——本批
+    # 修復後兩者皆不成立, 精確等於本文「4%(滿級)恆定」的0.04。
+    _u382 = _b60_mk_unit("_b100_jclr_u382")
+    _base_force382 = _u382.eff("force")
+    for _r382 in range(1, 7):
+        _u382.own_round = _r382
+        apply_effects(_u382, None, jclr_tac382, [_u382], [], no_heal=True)
+    assert len(_u382.lifesteals) == 1, \
+        f"382a: 男性隊友倒戈應只有1筆多實例(單一lifesteal effect物件, 不應像修正前8段互不去重各自並存), 實得{len(_u382.lifesteals)}筆"
+    _ls_val382 = _u382.lifesteals[0]["val"]
+    _counterfactual_old_sum382 = 0.04 + 0.08 + 0.12 + 0.16 + 0.20 + 0.24  # 舊形態R1~R6全部並存加總(=0.84)
+    assert abs(_ls_val382 - 0.04) < 1e-9 and abs(_ls_val382 - _counterfactual_old_sum382) > 1e-6 and abs(_ls_val382 - 0.24) > 1e-6, \
+        f"382a: R6倒戈應恆定4%(非舊形態累加和{_counterfactual_old_sum382:.2f}/非R6單段殘留值0.24), 實得{_ls_val382}"
+    assert abs(_u382.eff("force") - (_base_force382 + 60)) < 1e-6, \
+        f"382c: 武力ramp第6回合應恰好+60(pushStatAdd同src逐回合取代機制不受本批lifesteal修復影響), 實得+{_u382.eff('force') - _base_force382:.1f}"
+
+    # (b) main coef(main fire round-window)應精確R1-R4零窗/R5-R8開窗——直接驗證round_ok()對
+    # 酒池肉林coefWhen的判斷(酒池肉林頂層無when/whenLeader, 只有coefWhen, fight()主迴圈內
+    # _when_ok()第二分支`if tt.get("coefWhen"): return round_ok({"when": tt["coefWhen"]}, ...)`
+    # 對此戰法必定在第一個truthy分支就回傳, 故直接呼叫round_ok對同一輸入等價於呼叫_when_ok本身
+    # 對此戰法的實際判斷路徑)。
+    for _r382b in range(1, 5):
+        assert round_ok({"when": jclr_tac382["coefWhen"]}, _r382b) is False, \
+            f"382b: 酒池肉林main coef第{_r382b}回合不應開放發動窗(第5回合起才發動), round_ok回傳True"
+    for _r382b in range(5, 9):
+        assert round_ok({"when": jclr_tac382["coefWhen"]}, _r382b) is True, \
+            f"382b: 酒池肉林main coef第{_r382b}回合應開放發動窗(第5回合起), round_ok回傳False"
+
+    print(f"    [批100 382] 酒池肉林三病修復驗證: 倒戈收斂單一effect後R1~R6逐回合套用仍恆定"
+          f"4%(a, {len(_u382.lifesteals)}筆多實例, val={_ls_val382}, counterfactual舊形態8段"
+          f"各自不去重會疊加到R6={_counterfactual_old_sum382:.2f}/單段殘留值R6本身是0.24, 皆與"
+          f"本文『4%恆定』矛盾)/main coef頂層coefWhen:{{from:5}}回合窗精確R1-4關閉R5-8開放(b, "
+          f"round_ok()直接核對_when_ok實際判斷路徑)/武力ramp不受影響R6仍恰好+60(c, pushStatAdd"
+          f"同src去重機制照舊) 驗證通過")
 
     print("self-check OK")
 

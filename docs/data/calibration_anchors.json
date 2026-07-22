@@ -593,5 +593,13 @@
   },
   "conclusion_rule": "「受X屬性影響」語意的唯一載體是k===\"dot\"效果的kind(或fallback t.kind)——決定damage()的atk/def要讀施放者/目標的哪一項屬性(kind===\"intel\"→atk=智力/def=智力, 否則→atk=武力/def=統率), atk−def的差值本身就是「受X屬性影響」的完整數學表達。不應再疊加任何額外的scale/scaleOf(同屬性)倍率——那是對同一件事reduce兩次。此定則不只適用金城湯池, 同時適用未來所有DoT類效果(灼燒/中毒/水攻/沙暴/潰逃/叛逃等全部具名持續傷害狀態)。批68已據此撤銷批60在engine.js/sgz.py k===\"dot\"分支新增的e.scale/scaleOf()接線, 並清空docs/data/tactics_parsed.json全庫37筆(35筆有scale欄位+2筆本就無scale的對照組)dot段的scale/scaleDiv欄位, 順帶核對每一筆的kind是否真對應本文屬性(5筆不符已一併修正, 見各段_note)。",
   "linked": "engine.js/sgz.py k===\"dot\"分支批68註解(撤銷批60 e.scale接線); docs/data/tactics_parsed.json 金城湯池 effects[1]._note(kind:phys→intel修正); sgz.py demo() #270a(單跳差公式驗證)/#301+(本錨點五點迴歸重建)"
+ },
+ "status_stacking_lifesteal_same_tactic_20260722": {
+  "_src": "user裁決(2026-07-22), 酒池肉林戰報觀察「倒戈4%→24%一直疊」後裁定",
+  "tactic": "酒池肉林",
+  "user_quote": "同個戰法的倒戈不會疊加",
+  "rule": "補充status_stacking_detail_20260712/NAMED_STATUS「倒戈」multi(可共存)定則: multi語意描述的是『跨戰法』多實例共存(不同戰法/兵書/裝備各自的lifesteal效果各自獨立並存, 這條不變), 但『同一個戰法內部』的倒戈本身不會因為回合推進而疊加——本文「每回合使我軍男性武將獲得...4%倒戈...可疊加...」中的『可疊加』只修飾同段落的武力(force, 隨回合遞增), 不修飾倒戈; 倒戈是每回合都重新授予的固定滿級值(4%), 非逐回合累加。",
+  "engine_status": "engine.js/sgz.py k===\"lifesteal\"分支的去重鍵是[\"攻心倒戈\", e](效果物件本身參考/id(e)), 不是src戰法名——若同一戰法的資料層誤建多個各自帶不同val的lifesteal effect物件(如酒池肉林批M曾建的R1..R8共8段, val 0.04..0.32), 引擎會將這8個物件視為8個互不相干的獨立來源, 全部並存加總(hit()逐筆結算), 導致同一戰法內部倒戈疊加到144%——這不是引擎bug, 而是『同一戰法不應該產生多個lifesteal效果物件』這件事本身需要在資料層(tactics_parsed.json)遵守, 引擎的multi(可共存)語意設計初衷是給『跨戰法』場景用的。批100修法: 酒池肉林lifesteal收斂為單一effect物件(val:0.04, when:{rounds:[1]}, dur:99), 天然不存在『多物件互不去重』的疊加空間。",
+  "linked": "docs/data/tactics_parsed.json 酒池肉林 effects lifesteal段_note(批100); engine.js/sgz.py NAMED_STATUS[\"倒戈\"]/[\"攻心\"]表項(status_stacking_detail_20260712原始定則, 本錨點為其資料層落地補充, 非取代); sgz.py demo() #382(批100驗證)"
  }
 }

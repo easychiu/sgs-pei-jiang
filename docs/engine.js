@@ -304,7 +304,13 @@
     "倒戈": {
       mode: "multi",
       engine: "同攻心, lifesteal(this.lifesteals list, 見上)",
-      note: "同上",
+      note: "同上。批100補充(user裁決2026-07-22, 見calibration_anchors.json "
+           + "status_stacking_lifesteal_same_tactic_20260722): multi(可共存)描述的是"
+           + "『跨戰法』多實例並存, 同一戰法內部的倒戈不會疊加——去重鍵[\"攻心倒戈\", e]是"
+           + "效果物件本身參考, 若同一戰法的資料層誤建多個各自不同val的lifesteal effect物件"
+           + "(如酒池肉林批M曾建R1..R8共8段), 引擎會將它們視為8個互不相干的來源全部並存加總, "
+           + "這不是引擎bug而是資料層必須遵守『同戰法只建一個lifesteal物件』的紀律, 見酒池肉林"
+           + "批100修法(收斂為單一effect)。",
     },
     // ---- 已確認 accumulate(累積, 新施加次數加總到現有) ----
     "警戒": {
