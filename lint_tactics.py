@@ -4146,10 +4146,22 @@ def check_r28(p, txt):
 # - 效果須已有 e["n"](>1, 通常對齊 t["n"])且無 e["sameTargets"], 且 who=="enemy"(coef恆定
 #   命中foes, 只有enemy方向的效果段才有「與coef是否同組」的問題; who=="ally"的己方群體
 #   buff與coef命中的敵方目標本就是不同陣營, 不適用)。
-# - CTRL_K(stun/silence/disarm/taunt/chaos)效果不掛此規則——它們沿用 t.n/t.nMax 的既有
-#   fallback邏輯已是「與coef段人數一致」的口徑(雖然仍是獨立pick_targets, 但這是舊有更大範圍
-#   的既有已知近似, 非本次新增原語處理範圍, 且CTRL_K有自己的獨立選標語意慣例, 不宜與
-#   sameTargets混用改動既有大量戰法的行為)。
+# - CTRL_K(stun/silence/disarm/taunt/chaos)效果不掛此規則(掃描器預設仍跳過, continue)——
+#   它們沿用 t.n/t.nMax 的既有fallback邏輯, 過去多數案例「t.n == 整隊規模」(對敵軍全體)時
+#   pick_targets(pool, n)在pool.length<=n必定return全部live pool, 與coef段數學上必然同組,
+#   本就無divergence風險, 大量既有戰法不需要也不該被自動要求補sameTargets(避免規則對CTRL_K
+#   大範圍改動既有行為)。
+#
+# 批99例外(user遊戲截圖2026-07-22裁決, 個案人工核實, 非規則邏輯變更): 查證確認 applyEffects/
+# apply_effects 的 dests 解析中 `else if (e.sameTargets)`/`elif e.get("sameTargets")` 判斷式
+# 順序皆先於 `who==="enemy"`(CTRL_K巢狀其內)——sameTargets:true 時完全繞過 CTRL_K 的獨立
+# pick_targets, 對CTRL_K族其實已可直接生效(批45 A原語本身無需擴充)。當 t.n 是「部分子集」
+# (如 t.n==2 但隊伍規模3, 非「全體」)且原文明確有回指語意時, CTRL_K的獨立選標才會真正出現
+# 與coef段不同組的風險——臥薪嘗膽(stun)/江東猛虎(taunt)兩筆經人工核實原文回指語意屬實,
+# 已手動補 e["n"]+e["sameTargets"]=True(見兩戰法effects[]._note詳細機制/全庫掃描比對說明,
+# sgz.py demo()斷言#379/#380)。本規則(check_r29)刻意*不*擴大自動偵測範圍納入CTRL_K——「t.n是否
+# 等於整隊規模」需要跑時的隊伍人數資訊(靜態lint掃不到), 誤報風險高於人工逐筆核實, 故CTRL_K
+# 仍維持排除, 未來如有類似個案, 循批99模式人工核對原文回指語意+t.n是否為全隊子集後手動補值。
 # - 揭露豁免: 主題關鍵字(sameTargets/同一批/同批目標/同組/精確命中)或提及「並降低其/並使其/
 #   對其」等回指語意本身的說明, 任一命中即豁免(比照R13/R20主題綁定慣例)。
 # ---------------------------------------------------------------------------

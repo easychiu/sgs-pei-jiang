@@ -18505,10 +18505,17 @@ def demo():
     # 339) 臥薪嘗膽(批78): stun效果補rateBonusPerBuffType({per:0.1,types:五種功能性增益}),
     # engine.js countActiveBuffTypes()docstring明載此函式即為臥薪嘗膽而建, 但資料entry從未
     # 真正接上——現補上, 持有者每多一種連擊/洞察/先攻/必中/破陣狀態, 震懾機率+10%(封頂1.0)。
+    # 批99: stun效果補n:2+sameTargets:true後, dests改讀main_hit_tgts(見apply_effects
+    # sameTargets分支)——本測試合成{"effects":[stun339]}單效果裸呼叫, 須顯式傳入
+    # main_hit_tgts=[_enemy339]才能讓sameTargets正確沿用這個單一敵人(對稱既有st125/127
+    # 呼叫慣例), 否則main_hit_tgts=None會使dests落空、stun恆不觸發(向後相容設計本身正確,
+    # 只是本測試呼叫端須同步更新)。
     wxcd339 = TACTICS["臥薪嘗膽"]
     stun339 = next(e for e in wxcd339["effects"] if e["k"] == "stun")
     assert stun339.get("rateBonusPerBuffType") == {"per": 0.1, "types": ["extra", "insight", "first", "surehit", "pierce"]}, \
         "339前置: 臥薪嘗膽stun應帶rateBonusPerBuffType:{per:0.1,types:[連擊/洞察/先攻/必中/破陣五鍵]}"
+    assert stun339.get("sameTargets") is True and stun339.get("n") == 2, \
+        "339前置(批99): 臥薪嘗膽stun應帶n:2+sameTargets:true(綁定主coef段命中的同一批2人)"
     random.seed(20260720)
     _N339 = 4000
     _enemy339 = Unit(POOL["劉備"], "盾")
@@ -18516,7 +18523,7 @@ def demo():
     _hits0_339 = 0
     for _ in range(_N339):
         _enemy339.stun = 0
-        apply_effects(_u0_339, None, {"effects": [stun339]}, [_u0_339], [_enemy339])
+        apply_effects(_u0_339, None, {"effects": [stun339]}, [_u0_339], [_enemy339], main_hit_tgts=[_enemy339])
         if _enemy339.stun > 0:
             _hits0_339 += 1
     _rate0_339 = _hits0_339 / _N339
@@ -18531,7 +18538,7 @@ def demo():
     _hits5_339 = 0
     for _ in range(_N339):
         _enemy339.stun = 0
-        apply_effects(_u5_339, None, {"effects": [stun339]}, [_u5_339], [_enemy339])
+        apply_effects(_u5_339, None, {"effects": [stun339]}, [_u5_339], [_enemy339], main_hit_tgts=[_enemy339])
         if _enemy339.stun > 0:
             _hits5_339 += 1
     _rate5_339 = _hits5_339 / _N339
@@ -19949,6 +19956,100 @@ def demo():
           "TARGETSEL_KEY全庫charm讀取點皆繞過eff(), 若使其可偷取需架構級改造, 非本戰法最小"
           "擴充範圍可安全完成)——與靈機一動批92/批D同款finding, 三處待未來一併處理, 見"
           "docs/data/tactics_parsed.json顧盼生姿_todo)")
+
+    # --- 批99: 群體CTRL效果綁定主命中目標(臥薪嘗膽user遊戲截圖2026-07-22裁決+苦肉計/全庫
+    # 掃描同類清償) —— 查證確認 apply_effects 的 dests 解析中 `elif e.get("sameTargets")`
+    # 判斷式順序先於 `elif who == "enemy"`(ctrl_k巢狀其內), sameTargets:true 時完全繞過
+    # ctrl_k 的獨立 pick_targets, 直接沿用 main_hit_tgts —— 對CTRL_K族(stun/silence/disarm/
+    # taunt/chaos/fear)批45 A原語本身無需擴充, 純資料層補齊(見tactics_parsed.json兩戰法
+    # effects[]._note詳細機制/全庫掃描比對說明)。---
+
+    # 379) 臥薪嘗膽(user遊戲截圖2026-07-22裁決): stun段補n:2+sameTargets:true——「對敵軍
+    # 群體(2人)發動一次兵刃攻擊…並有25%機率…造成震懾狀態」的「造成震懾」回指兵刃攻擊命中
+    # 的同一批2人, 非獨立重抽。300次試驗: 3人敵隊, 逐次模擬主coef段(pick_targets(foes,2))
+    # +stun效果段(main_hit_tgts=本次coef段命中的2人), 檢查凡本次震懾生效的目標必屬於
+    # coef段命中的2人, 未命中的第3人全程零震懾(rate=0.25基礎機率, 只要求「觸發時必精確
+    # 同組」, 不要求每次都觸發)。
+    wxcd379_tac = TACTICS["臥薪嘗膽"]
+    random.seed(99379)
+    wxcd379_third_party = 0
+    wxcd379_fired = 0
+    for _ in range(300):
+        u379 = Unit(POOL["張飛"], "槍")
+        a379 = Unit(POOL["關羽"], "槍")
+        b379 = Unit(POOL["趙雲"], "槍")
+        c379 = Unit(POOL["馬超"], "槍")
+        foes379 = [a379, b379, c379]
+        vs379 = pick_targets(foes379, 2)
+        for v in vs379:
+            hit(u379, v, wxcd379_tac["coef"], "phys", False, None, None)
+        apply_effects(u379, None, wxcd379_tac, [u379], foes379, no_heal=True, main_hit_tgts=vs379)
+        stunned379 = [f for f in foes379 if f.stun > 0]
+        if stunned379:
+            wxcd379_fired += 1
+        vs379_ids = {id(x) for x in vs379}
+        if any(id(f) not in vs379_ids for f in stunned379):
+            wxcd379_third_party += 1
+    assert wxcd379_third_party == 0, \
+        f"臥薪嘗膽sameTargets: 300次試驗中不應有任何第三者(非coef段命中2人)被震懾, 實際{wxcd379_third_party}次違規"
+    assert wxcd379_fired > 0, "臥薪嘗膽sameTargets: 300次試驗至少應有部分觸發震懾(rate=0.25), 驗證測試本身非全零假陽性"
+    print(f"    [批99 379] 臥薪嘗膽stun綁定主命中目標(n:2+sameTargets:true): 300次試驗零第三者誤傷"
+          f"(震懾觸發{wxcd379_fired}/300次, 全數精確落在主coef段命中的同一批2人上) 驗證通過")
+
+    # 380) 江東猛虎(全庫掃描n=2部分子集同類候選): taunt段補n:2+sameTargets:true——「對敵軍
+    # 群體(2人)造成兵刃傷害, 並嘲諷目標」的「目標」回指同一批2人。taunt無rate欄位(通用e.rate
+    # 閘門e.get("rate") is None時不擲骰, 恆定套用), 300次試驗應全數精確嘲諷同一批2人、零第
+    # 三者、零漏一。
+    jdmh380_tac = TACTICS["江東猛虎"]
+    random.seed(99380)
+    jdmh380_bad = 0
+    for _ in range(300):
+        u380 = Unit(POOL["孫策"], "槍")
+        a380 = Unit(POOL["關羽"], "槍")
+        b380 = Unit(POOL["趙雲"], "槍")
+        c380 = Unit(POOL["馬超"], "槍")
+        foes380 = [a380, b380, c380]
+        vs380 = pick_targets(foes380, 2)
+        for v in vs380:
+            hit(u380, v, jdmh380_tac["coef"], "phys", False, None, None)
+        apply_effects(u380, None, jdmh380_tac, [u380], foes380, no_heal=True, main_hit_tgts=vs380)
+        taunted380 = [f for f in foes380 if getattr(f, "taunt_by", None) is not None]
+        vs380_ids = {id(x) for x in vs380}
+        if set(id(x) for x in taunted380) != vs380_ids:
+            jdmh380_bad += 1
+    assert jdmh380_bad == 0, f"江東猛虎sameTargets: 300次試驗中嘲諷目標集應精確等於coef段命中2人, 實際{jdmh380_bad}次不符"
+    print(f"    [批99 380] 江東猛虎taunt綁定主命中目標(n:2+sameTargets:true): 300次試驗嘲諷"
+          f"目標集精確等於主coef段命中的同一批2人, 零第三者/零漏一 驗證通過")
+
+    # 381) 苦肉計(chunk09點名同類, 覆核結論: 不修) —— 本文「使敵軍單體進入灼燒…及混亂…狀態」
+    # 全程單體(t.n=1, dot段e.n=1, chaos段無e.n但ctrl_k分支fallback讀t.n=1同為1), coef=0(無
+    # 主coef段攻擊), dot與chaos皆透過cnt<=1分支沿用同一個ambient tgt(fight()主迴圈
+    # ` _main_hit_tgt or pick_target_chaos(...)`算出的單一目標, 批88單體active戰法目標
+    # 綁定既有機制)——非「群體N人各自獨立pick_targets」的divergence risk場景, 不需要
+    # sameTargets(該原語本為「群體」設計)。50次試驗直接驗證dot與chaos精確命中同一敵人。
+    kry381_tac = TACTICS["苦肉計"]
+    random.seed(99381)
+    kry381_bad = 0
+    for _ in range(50):
+        u381 = Unit(POOL["黃蓋"], "槍")
+        a381 = Unit(POOL["關羽"], "槍")
+        b381 = Unit(POOL["趙雲"], "槍")
+        c381 = Unit(POOL["馬超"], "槍")
+        foes381 = [a381, b381, c381]
+        tgt381 = pick_target_chaos(u381, [u381], foes381)
+        apply_effects(u381, tgt381, kry381_tac, [u381], foes381, no_heal=True)
+        dotted381 = [f for f in foes381 if f.dots]
+        chaosed381 = [f for f in foes381 if f.chaos > 0]
+        if not (len(dotted381) == 1 and len(chaosed381) == 1 and dotted381[0] is chaosed381[0]):
+            kry381_bad += 1
+    assert kry381_bad == 0, f"苦肉計覆核: 50次試驗中dot與chaos應精確命中同一名敵人(既有ambient tgt機制), 實際{kry381_bad}次不符"
+    print(f"    [批99 381] 苦肉計覆核(不修, 全程單體n=1, 既有ambient tgt機制已精確綁定同一"
+          f"目標, 非sameTargets適用場景): 50次試驗dot/chaos恆命中同一人 驗證通過")
+
+    print("批99 demo自檢: 379-381全數通過(user遊戲截圖2026-07-22裁決——臥薪嘗膽stun/江東猛虎"
+          "taunt兩筆CTRL_K族補n+sameTargets精確綁定主coef段命中目標, 苦肉計覆核確認既有ambient"
+          "tgt單體機制已正確, 不修; 全庫掃描type:active+n>1+coef>0+CTRL_K無綁定共7筆候選, "
+          "詳見批99工作報告掃描表)")
 
     print("self-check OK")
 

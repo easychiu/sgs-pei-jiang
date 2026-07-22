@@ -5748,7 +5748,10 @@
    {
     "k": "taunt",
     "who": "enemy",
-    "dur": 2
+    "n": 2,
+    "sameTargets": true,
+    "dur": 2,
+    "_note": "批99(chunk09同類清償, 全庫掃描n=2部分目標CTRL_K候選): 本文「對敵軍群體(2人)造成63%→126%兵刃傷害, 並嘲諷目標(強迫目標普通攻擊自己)」——「並嘲諷目標」的「目標」明確回指前段「敵軍群體(2人)」已命中的同一批, 過去taunt段(who:enemy無n, CTRL_K分支fallback讀t.n=2)獨立pickTargets/pick_targets, 3人隊僅1/3機率與主coef段命中的2人同組(對稱臥薪嘗膽stun同批修復, 見該戰法effects[0]._note詳細機制說明)。補n:2(對齊t.n=2)+sameTargets:true(沿用主coef段opt.mainHitTgts/main_hit_tgts精確綁定), 取代獨立隨機選標。與全庫掃描同批比對: 威震華夏/橫掃千軍/唇槍舌戰的CTRL_K效果雖也在此次type:active+n>1+coef>0清單內, 但其t.n=3=整隊規模(「對敵軍全體」語意), pickTargets(pool,3)在pool.length<=3時恆定return全部live pool, 主coef段與CTRL段數學上必然選中同一批(全體), 無需sameTargets即已無divergence風險, 故不修(全庫掃描表詳見sgz.py本批assert注解與批99工作報告); 五雷轟頂(t.n=5, hitsRepeat+effectsPerHit+stun段e.n=1)為「5次獨立單體命中各自判定」語意, 每次命中已透過effectsPerHit逐擊呼叫apply_effects(ambient tgt=該次命中目標)精確綁定, 非本規則涵蓋的「群體N人同批」語意, 亦不修。sgz.py demo()斷言#380驗證taunt必精確命中主coef段2人。"
    },
    {
     "k": "mitig",
@@ -8580,6 +8583,8 @@
    {
     "k": "stun",
     "who": "enemy",
+    "n": 2,
+    "sameTargets": true,
     "dur": 1,
     "rate": 0.25,
     "rateBonusPerBuffType": {
@@ -8592,7 +8597,7 @@
       "pierce"
      ]
     },
-    "_note": "批80(補批78落地): 稽核/引擎/demo 早已就緒，本次寫入 corrections→reparse。 本文「25%機率（依連擊/洞察/先攻/必中/破陣狀態數，每多一種+5%→10%）」——rateBonusPerBuffType.per:0.1 + 五態 types（engine countActiveBuffTypes 即為本戰法而建）。"
+    "_note": "批80(補批78落地): 稽核/引擎/demo 早已就緒，本次寫入 corrections→reparse。 本文「25%機率（依連擊/洞察/先攻/必中/破陣狀態數，每多一種+5%→10%）」——rateBonusPerBuffType.per:0.1 + 五態 types（engine countActiveBuffTypes 即為本戰法而建）。 || 批99(user遊戲截圖2026-07-22裁決): 本文完整重讀「對敵軍群體(2人)發動一次兵刃攻擊…並有25%機率…造成震懾狀態」——「造成震懾」回指「發動兵刃攻擊」命中的同一批2人(非獨立重抽), 過去stun段(who:enemy無n無綁定, CTRL_K分支fallback讀t.n=2)獨立pick_targets/pickTargets, 3人隊僅1/3機率與主coef段命中的2人同組(chunk09稽核記錄「CTRL_K族全庫零sameTargets前例」)。查證確認：applyEffects/apply_effects的dests解析中, `else if (e.sameTargets)`(engine.js)/`elif e.get(\"sameTargets\")`(sgz.py)兩處判斷式的順序皆先於`who===\"enemy\"`/`who==\"enemy\"`(CTRL_K巢狀於其內), 故e.sameTargets:true時直接沿用opt.mainHitTgts/main_hit_tgts, 完全繞過CTRL_K的獨立pickTargets, 對CTRL_K族(stun/silence/disarm/taunt/chaos/fear)已可直接生效——批45 A原語本身無需擴充, 純資料層補齊(n:2對齊t.n=2, 沿用批45十面埋伏dot/healblock雙效果precedent的登記慣例; sameTargets:true啟用綁定)。sgz.py demo()斷言#379(300次試驗)驗證: 震懾觸發時必精確落在主coef段命中的同一批2人, 零第三者誤傷/漏傷。lint_tactics.py R29對CTRL_K族仍維持預設排除(其餘CTRL_K戰法不因此批而被要求補sameTargets, 見該規則本批新增註記), 本戰法屬user截圖權威裁決的個案精確修復, 非通例。"
    }
   ],
   "quality": "S",
