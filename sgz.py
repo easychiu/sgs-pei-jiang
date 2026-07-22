@@ -3742,6 +3742,18 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                         new_effects = [dict(e, rate=(1.0 if transformed else 0.0)) if e is rm_eff else e
                                        for e in _t["effects"]]
                         eff_obj = dict(_t, effects=new_effects)
+                    # 批102(user裁決2026-07-22當鋒摧決fakeReport從未實際命中的追加發現) ——
+                    # 單體charge(cnt<=1, 見下方分支)結算完主coef段後, 尾端apply_effects()呼叫
+                    # (見本函式最後`if not _t.get("effectsPerHit"): apply_effects(...)`)過去
+                    # 從未傳main_hit_tgts, 導致效果陣列裡帶e["sameTargets"]=True的條目(dests讀
+                    # main_hit_tgts, 未傳則恆為[])精確資源全部落空——當鋒摧決fakeReport效果本身
+                    # 正帶n=1+sameTargets=True(批82新增, 意在「偽報對攻擊目標」精確綁定), 使其
+                    # 在真實對局中對此charge型戰法完全不曾套用成功。修法: cnt<=1分支hit()後記錄
+                    # _charge_single_tgt102=[tgt], 尾端apply_effects()呼叫傳入
+                    # main_hit_tgts=_charge_single_tgt102, 對稱既有hitsRepeat+effectsPerHit
+                    # 分支(批85)逐hit傳main_hit_tgts=[v]的既有手法。group(cnt>1無hitsRepeat)
+                    # 分支維持不動(全庫目前無此組合+sameTargets的實例, 不擴大本次修復範圍)。
+                    _charge_single_tgt102 = None
                     if _t["coef"] and transformed is not True:
                         # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
                         # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
@@ -3757,6 +3769,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                         _fp = bool(_t.get("forcePierce"))
                         if cnt <= 1:
                             hit(u, tgt, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp)
+                            _charge_single_tgt102 = [tgt]  # 批102: 供尾端apply_effects()的e["sameTargets"]精確沿用這一下命中的單一目標(見上方docstring)
                         elif _t.get("hitsRepeat"):
                             # 批67: _t.get("effectsPerHit") —— 對稱批52g「active型hitsRepeat逐hit
                             # 套effects」慣例, 首次擴充到 charge 型。過去 charge 分支不論
@@ -3789,9 +3802,11 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                         fire_extra_hits(u, _t, tgt, allies_of if callable(allies_of) else (lambda x: al),
                                         foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
                     # 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
-                    # (對稱批52g active型的同款 not effectsPerHit 後衛guard)。
+                    # (對稱批52g active型的同款 not effectsPerHit 後衛guard)。批102: 補傳
+                    # main_hit_tgts(_charge_single_tgt102, cnt<=1時為[tgt]、其餘分支為None,
+                    # 維持這些分支原有零回歸行為), 見上方docstring。
                     if not _t.get("effectsPerHit"):
-                        apply_effects(u, tgt, eff_obj, al, fo)
+                        apply_effects(u, tgt, eff_obj, al, fo, main_hit_tgts=_charge_single_tgt102)
                 _fire_charge_once()
                 # 英雄命世: recast 亦掃描突擊成功後(只再跑一次, 不遞迴)
                 for rt in u.tactics:
@@ -6457,9 +6472,35 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
     #       武鋒陣等team-wide buff與士別三日/用武通神/竊幸乘寵等自參照戰法): 統一改用u.own_round
     #       (user最終裁決: 除相一廣播外一律own_round, 不再區分settle/coefFromStack與其餘team-wide
     #       buff——過去「其餘when-gated效果待user確認」的B類清單已裁決完畢)。
+    # 批102: fakeReport(偽報)——user裁決「被偽報者的『指揮』與『被動』戰法失效一回合」(先前
+    # 批16-24只做到「已生效adds/mods讀取端過濾(suppressed())」+「主迴圈main coef段擲骰跳過」
+    # +「on_hit反應式觸發跳過」三處, 唯獨本函式apply_own_turn_effects——command/passive戰法
+    # 「自己回合」的4條派發通路(everyRound重套用/heal_only/t["when"]一次性視窗/e["when"]泛化)
+    # 完全沒檢查fake_report_dur, 是實際運作中最大的缺口: 長驅直入(徐晃, command)的
+    # mitig(everyRound=True)、金城湯池(郝昭, command)的heal/dot(e["when"]["parity"])、酒池肉林
+    # (董卓, passive)的stat/lifesteal(e["when"]["rounds"])皆經由此函式逐回合授予/重套用, 偽報
+    # 命中後這些「指揮/被動戰法」理應整段失效, 但過去無論fake_report_dur是否>0, 本函式對
+    # command/passive戰法的4條通路皆無條件照常派發, 使team-wide指揮增益完全不受偽報影響——
+    # 這正是董卓隊(董卓/徐晃/郝昭)vs皇馬槍(當鋒摧決持有者)模擬勝率虛高的根源(邊際拆解實錘
+    # 徐晃/郝昭指揮引擎是主力)。修法: fr=u.fake_report_dur>0時, 本函式對u自己的command/passive
+    # 戰法(4條通路, 不含u.bs/u.eq——偽報只禁被動/指揮戰法, 不禁兵書/裝備, 見當鋒摧決effectText
+    # 「偽報(禁用被動戰法及指揮戰法)」)全數跳過派發, 對稱fight()主迴圈「批16: fakeReport」
+    # main coef段既有抑制。
+    # (d)取捨(誠實記錄, 不做更深的架構變更): 本修法只擋「本回合(caster視角)重新派發/續命」——
+    # team-wide buff若在caster尚未偽報的前一回合已授予且dur>1(如長驅直入mitig everyRound
+    # dur=2), 該筆已存在於「受益隊友」身上的mod/add在caster本回合偽報期間不會被追溯清空(現行
+    # suppressed()讀取端過濾是以「持有效果的單位自己的cmd_passive_srcs」為判準——即只認「自己
+    # 對自己」的指揮/被動來源, 不認「caster是否偽報」, 是跨單位歸因的架構性限制; 若要完整堵死
+    # 需替team-wide adds/mods額外掛「來源caster參考」並在suppressed()內檢查caster.fake_report_dur,
+    # 屬資料結構層級變更, 本批不做)。實際暴露: 至多1輪(dur=2其中已過1輪)的殘留mitig量, 且只要
+    # 偽報仍在下一輪就不會被續命, 窗口小。
     def apply_own_turn_effects(u):
+        # sgz.py無TRACE/日誌機制(見Unit.__init__同款既有註解), 對稱engine.js「〔偽報〕XX的
+        # 指揮/被動失效」TRACE行, 此處純結算不列印(fr102旗標本身即是行為斷言可核對的依據,
+        # 見demo() 383號起assert)。
+        fr102 = u.fake_report_dur > 0
         for t in u.tactics:
-            if t["type"] in ("passive", "command"):
+            if t["type"] in ("passive", "command") and not fr102:
                 apply_effects(u, None, t, allies_of(u), foes_of(u), own_turn=True)
         for eff in (u.bs, u.eq):
             if eff:
@@ -6468,7 +6509,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # (2) heal_only: 逐回合治療(含兵書/裝備), 改於u自己行動輪(行動前)呼叫, 取代舊「回合
         # 迴圈頂端apply_passives(heal_only=True)全體批次」通道。
         for t in u.tactics:
-            if t["type"] in ("passive", "command"):
+            if t["type"] in ("passive", "command") and not fr102:
                 apply_effects(u, None, t, allies_of(u), foes_of(u), heal_only=True)
         for eff in (u.bs, u.eq):
             if eff:
@@ -6476,9 +6517,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
 
         # (3) 頂層t.when窗口(passive/command, 非on): 窗口首次開啟時套用一次非傷害效果。改用
         # u.own_round(取代舊全局rnd), 於u自己行動輪(行動前)檢查。原「回合迴圈頂端全體單位批次
-        # 檢查」通道已移除。
+        # 檢查」通道已移除。批102: 加上not fr102——偽報期間跳過(不標記when_fired, 若窗口是
+        # parity/every等會重開的類型, 偽報退去後仍可在下次窗口正常觸發; 若是rounds:[N]單一
+        # 特定回合的一次性窗口, 恰好撞上偽報則該回合永久錯過, 符合「失效一回合」的真實代價)。
         for t in u.tactics:
-            if t["type"] in ("passive", "command") and t.get("when") and not t["when"].get("on") \
+            if t["type"] in ("passive", "command") and not fr102 and t.get("when") and not t["when"].get("on") \
                     and round_ok(t, u.own_round) and id(t) not in u.when_fired:
                 w = t["when"]
                 # 批16: hpPct —— when.hpBelow(一次性, 首次跨越即觸發)/when.hpAbove(持續窗, 不去重)
@@ -6520,8 +6563,8 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # 帶e["when"]的效果, 視窗開啟時一次性套用(from/until範圍視窗不去重, 讓窗內每回合都能
         # 重新套用, 同heal慣例)。改用u.own_round(取代舊全局rnd)。
         for t in u.tactics:
-            if t["type"] not in ("passive", "command") or t.get("when"):
-                continue  # 母戰法有 t["when"] 的走上面(3)t["when"]掃描
+            if t["type"] not in ("passive", "command") or t.get("when") or fr102:
+                continue  # 母戰法有 t["when"] 的走上面(3)t["when"]掃描; 批102: fr102(偽報)期間整段跳過
             for e in t["effects"]:
                 if e["k"] == "heal" or e.get("everyRound") or e.get("broadcast") or not e.get("when"):
                     continue  # heal(上面(2)已處理)/everyRound(own_turn=True已處理)/broadcast(相一, round-start通道處理)不進這裡
@@ -20113,6 +20156,111 @@ def demo():
           f"本文『4%恆定』矛盾)/main coef頂層coefWhen:{{from:5}}回合窗精確R1-4關閉R5-8開放(b, "
           f"round_ok()直接核對_when_ok實際判斷路徑)/武力ramp不受影響R6仍恰好+60(c, pushStatAdd"
           f"同src去重機制照舊) 驗證通過")
+
+    # 383) fakeReport(偽報, 批102 user裁決2026-07-22: 「被偽報者的『指揮』與『被動』戰法失效
+    # 一回合」——先前批16-24僅做到已生效adds/mods讀取端過濾(suppressed())/main coef段擲骰
+    # 抑制/on_hit反應式抑制三處, 唯獨apply_own_turn_effects()(command/passive戰法「自己回合」
+    # 4條派發通路: everyRound重套用/heal_only/t["when"]一次性視窗/e["when"]泛化)完全沒檢查
+    # fake_report_dur, 是實際運作中最大缺口——長驅直入(徐晃, command)/金城湯池(郝昭, command)/
+    # 酒池肉林(董卓, passive)皆經此函式逐回合授予, 過去偽報命中對這些team-wide指揮增益完全
+    # 無效, 正是董卓隊vs皇馬槍模擬勝率虛高的根源)本批修復端到端驗證: 需fight()主迴圈(
+    # apply_own_turn_effects為其內部閉包函式, 無法在demo()直接呼叫), 比照237/268/365等既有
+    # 手法用expose鉤子取得battle後單位狀態; ROUNDS monkeypatch為2(確保round1/round2各自獨立
+    # 可觀測, 不受多回合後自然到期/後續round覆蓋干擾)。
+    #
+    # 佈局: 攻擊方(速度999, 恆先手)持有測試用active戰法, when:{rounds:[1]}+rate=1.0+effects=
+    # [{"k":"fakeReport","who":"enemy","dur":1}]——僅第1回合對唯一敵人(施法方)施加1回合偽報,
+    # 第2回合不再重複施放(驗證「偽報過期後恢復正常」(c)的關鍵設計: dur=1使偽報在round1
+    # tick()後歸零, round2不受影響)。施法方(速度1, 恆後手)持有4個標記戰法, 各自僅在單一
+    # 回合開一次性視窗(when:{rounds:[N]}), 分屬passive/command兩type、round1/round2兩時機
+    # 交叉覆蓋: r1_passive(酒池肉林對照, 見(a))/r1_command(長驅直入對照, 見(b))應在round1
+    # 因偽報被apply_own_turn_effects跳過派發而完全不出現; r2_passive/r2_command應在round2
+    # (偽報已過期)正常派發(見(c))。
+    TACTICS["_test_fr_atk_383"] = {"nameZh": "_test_fr_atk_383", "type": "active", "kind": "phys",
+                                    "coef": 0, "rate": 1.0, "n": 1, "prep": 0, "when": {"rounds": [1]},
+                                    "effects": [{"k": "fakeReport", "who": "enemy", "dur": 1}]}
+    TACTICS["_test_fr_r1_passive_383"] = {"nameZh": "_test_fr_r1_passive_383", "type": "passive", "kind": "phys",
+                                           "coef": 0, "rate": 1.0, "n": 1, "prep": 0, "when": {"rounds": [1]},
+                                           "effects": [{"k": "stat", "who": "self", "stat": "charm", "add": 111, "dur": 99}]}
+    TACTICS["_test_fr_r1_command_383"] = {"nameZh": "_test_fr_r1_command_383", "type": "command", "kind": "phys",
+                                           "coef": 0, "rate": 1.0, "n": 1, "prep": 0, "when": {"rounds": [1]},
+                                           "effects": [{"k": "stat", "who": "self", "stat": "intel", "add": 222, "dur": 99}]}
+    TACTICS["_test_fr_r2_passive_383"] = {"nameZh": "_test_fr_r2_passive_383", "type": "passive", "kind": "phys",
+                                           "coef": 0, "rate": 1.0, "n": 1, "prep": 0, "when": {"rounds": [2]},
+                                           "effects": [{"k": "stat", "who": "self", "stat": "force", "add": 333, "dur": 99}]}
+    TACTICS["_test_fr_r2_command_383"] = {"nameZh": "_test_fr_r2_command_383", "type": "command", "kind": "phys",
+                                           "coef": 0, "rate": 1.0, "n": 1, "prep": 0, "when": {"rounds": [2]},
+                                           "effects": [{"k": "stat", "who": "self", "stat": "speed", "add": 444, "dur": 99}]}
+    _apt383 = {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"}
+    POOL["_test_fr_caster_383"] = General({"name": "_test_fr_caster_383", "faction": "test", "gender": "Male",
+                                            "affinity": _apt383,
+                                            "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 1, "魅力": 60}})
+    POOL["_test_fr_atk_gen_383"] = General({"name": "_test_fr_atk_gen_383", "faction": "test", "gender": "Male",
+                                             "affinity": _apt383,
+                                             "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 999, "魅力": 60}})
+
+    _rounds383_backup = ROUNDS
+    globals()["ROUNDS"] = 2
+    try:
+        def _run383(fake_report_on):
+            _exp = []
+            fight(["_test_fr_caster_383"], ["_test_fr_atk_gen_383"], troopA="槍", troopB="槍",
+                  inhA=[["_test_fr_r1_passive_383", "_test_fr_r1_command_383",
+                         "_test_fr_r2_passive_383", "_test_fr_r2_command_383"]],
+                  inhB=[["_test_fr_atk_383"]] if fake_report_on else [None],
+                  expose=_exp)
+            u = _exp[0][0]
+            has = lambda stat: any(a[0] == stat for a in u.stat_adds)
+            return has("charm"), has("intel"), has("force"), has("speed"), u.fake_report_dur
+
+        random.seed(20260722383)
+        _n383 = 30
+        _test383 = [_run383(True) for _ in range(_n383)]
+        _ctrl383 = [_run383(False) for _ in range(_n383)]
+
+        _test_r1p = sum(1 for r in _test383 if r[0])
+        _test_r1c = sum(1 for r in _test383 if r[1])
+        _test_r2p = sum(1 for r in _test383 if r[2])
+        _test_r2c = sum(1 for r in _test383 if r[3])
+        _test_frleft = sum(1 for r in _test383 if r[4] > 0)
+
+        _ctrl_r1p = sum(1 for r in _ctrl383 if r[0])
+        _ctrl_r1c = sum(1 for r in _ctrl383 if r[1])
+        _ctrl_r2p = sum(1 for r in _ctrl383 if r[2])
+        _ctrl_r2c = sum(1 for r in _ctrl383 if r[3])
+
+        # (a) 被偽報單位當回合被動戰法不fire(酒池肉林對照): round1 passive marker應恆缺席
+        assert _test_r1p == 0, f"383a: 偽報命中回合, passive戰法(酒池肉林對照)不應派發(round1 marker), 實測{_test_r1p}/{_n383}次出現"
+        assert _ctrl_r1p == _n383, f"383a對照組: 未受偽報時round1 passive marker應每次皆出現(自我檢查fixture有效性), 實測{_ctrl_r1p}/{_n383}"
+
+        # (b) 指揮效果段不派發(長驅直入疊層停): round1 command marker應恆缺席
+        assert _test_r1c == 0, f"383b: 偽報命中回合, command戰法(長驅直入對照)不應派發(round1 marker), 實測{_test_r1c}/{_n383}次出現"
+        assert _ctrl_r1c == _n383, f"383b對照組: 未受偽報時round1 command marker應每次皆出現(自我檢查fixture有效性), 實測{_ctrl_r1c}/{_n383}"
+
+        # (c) 偽報過期後恢復正常: round2(偽報dur=1已於round1結束tick歸零)passive/command marker應恢復正常派發
+        assert _test_r2p == _n383, f"383c: 偽報(dur=1)過期後round2 passive marker應恢復正常派發, 實測{_test_r2p}/{_n383}"
+        assert _test_r2c == _n383, f"383c: 偽報(dur=1)過期後round2 command marker應恢復正常派發, 實測{_test_r2c}/{_n383}"
+        assert _test_frleft == 0, f"383c: round2結束時fake_report_dur應已歸零(dur=1的偽報僅蓋round1), 實測{_test_frleft}/{_n383}場仍殘留"
+        assert _ctrl_r2p == _n383 and _ctrl_r2c == _n383, "383c對照組: 未受偽報時round2 marker本就應恆出現"
+
+        print(f"    [批102 383] fakeReport(偽報)指揮/被動戰法失效端到端統計對照(N={_n383}場×2組):"
+              f" 偽報命中組round1 passive/command marker恆缺席({_test_r1p}/{_test_r1c}/{_n383}, 對稱a/b"
+              f"酒池肉林/長驅直入)、round2(偽報已過期)恢復恆出現({_test_r2p}/{_test_r2c}/{_n383}, 對稱c);"
+              f" 對照組(無偽報)round1/round2皆恆出現({_ctrl_r1p}/{_ctrl_r1c}/{_ctrl_r2p}/{_ctrl_r2c}/{_n383}"
+              f", 確認fixture本身有效非巧合零觸發) 驗證通過")
+    finally:
+        globals()["ROUNDS"] = _rounds383_backup
+        for _k in ("_test_fr_atk_383", "_test_fr_r1_passive_383", "_test_fr_r1_command_383",
+                   "_test_fr_r2_passive_383", "_test_fr_r2_command_383"):
+            TACTICS.pop(_k, None)
+        for _k in ("_test_fr_caster_383", "_test_fr_atk_gen_383"):
+            POOL.pop(_k, None)
+
+    print("\n批102 demo自檢: 383全數通過(fakeReport偽報指揮/被動戰法失效——apply_own_turn_effects()"
+          "新增fr102閘門, 補齊批16-24遺漏的「自己回合」4條派發通路(everyRound重套用/heal_only/"
+          "t[\"when\"]一次性視窗/e[\"when\"]泛化), 端到端統計驗證command/passive戰法在偽報當回合"
+          "確實不派發、過期後恢復正常; 雙引擎(engine.js/sgz.py)對稱實作, engine.js對應新增"
+          "TRACE行〔偽報〕XX的指揮/被動失效)")
 
     print("self-check OK")
 

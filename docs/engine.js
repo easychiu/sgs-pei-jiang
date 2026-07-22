@@ -2834,6 +2834,21 @@
               effObj = Object.assign({}, t, { effects: t.effects.map(e => e === rmEff ? Object.assign({}, e, { rate: transformed ? 1 : 0 }) : e) });
               if (TRACE) lg(`　▸ ${u.nm}〔${t.nameZh}〕轉化骰(${Math.round(p * 100)}%)：${transformed ? "轉化為治療效果" : "維持兵刃攻擊"}`);
             }
+            // 批102(user裁決2026-07-22當鋒摧決fakeReport從未實際命中的追加發現) —— 單體charge
+            // (cnt<=1, 見下方分支)結算完主coef段後, 尾端applyEffects()呼叫(見本函式最後
+            // `if (!t.effectsPerHit) applyEffects(...)`)過去從未傳opt.mainHitTgts, 導致效果
+            // 陣列裡帶e.sameTargets:true的條目(見上方sameTargets分支docstring: dests讀
+            // opt.mainHitTgts, 未傳則恆為[])精確資源全部落空——當鋒摧決fakeReport效果本身正
+            // 帶n:1+sameTargets:true(批82新增, 意在「偽報對攻擊目標」精確綁定), 使其在真實
+            // 對局中對此charge型戰法完全不曾套用成功(TRACE只會看到「發動突擊」與損兵行, 卻
+            // 從未出現「陷入偽報」行), 是本批(102)診斷對照跑出「修前後勝率逐位元不變」時
+            // 額外揪出的獨立缺口(與applyOwnTurnEffects()本身的fr102閘門修復彼此獨立, 但唯有
+            // 一併修好, 批102主線修復才有機會在真實對局中被觀測到)。修法: cnt<=1分支hit()後
+            // 記錄_chargeSingleTgt102=[tgt](這一下命中的單一目標), 尾端applyEffects()呼叫傳入
+            // {mainHitTgts:_chargeSingleTgt102}, 對稱既有hitsRepeat+effectsPerHit分支(批85)
+            // 逐hit傳mainHitTgts:[v]的既有手法。group(cnt>1無hitsRepeat)分支維持不動(全庫目前
+            // 無此組合+sameTargets的實例, 不擴大本次修復範圍)。
+            let _chargeSingleTgt102 = null;
             if (t.coef && transformed !== true) {
               // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
               // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
@@ -2843,6 +2858,7 @@
               if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
               if (cnt <= 1) {
                 hit(u, tgt, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce);
+                _chargeSingleTgt102 = [tgt];  // 批102: 供尾端applyEffects()的e.sameTargets精確沿用這一下命中的單一目標(見上方docstring)
               } else if (t.hitsRepeat) {
                 // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
                 // (見上方 !u.noBasicAttack 區塊/fight()主迴圈同名旗標), 首次擴充到 charge 型。
@@ -2873,8 +2889,10 @@
             // `transformed !== true`恆真, 零回歸。
             if (t.extraHits && transformed !== true) fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal);
             // 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
-            // (對稱批52g active型的同款 !t.effectsPerHit 後衛guard)。
-            if (!t.effectsPerHit) applyEffects(u, tgt, effObj, al, fo);
+            // (對稱批52g active型的同款 !t.effectsPerHit 後衛guard)。批102: 補傳
+            // opt.mainHitTgts(_chargeSingleTgt102, cnt<=1時為[tgt]、其餘分支為null→不傳,
+            // 維持這些分支原有零回歸行為), 見上方docstring。
+            if (!t.effectsPerHit) applyEffects(u, tgt, effObj, al, fo, _chargeSingleTgt102 ? { mainHitTgts: _chargeSingleTgt102 } : undefined);
           };
           fireChargeOnce();
           // 英雄命世: recast 亦掃描突擊成功後(與主動 fireTacticExec 後同機率語意, 只再跑一次)
@@ -5784,9 +5802,33 @@
     //       武鋒陣等team-wide buff與士別三日/用武通神/竊幸乘寵等自參照戰法): 統一改用u.ownRound
     //       (user最終裁決: 除相一廣播外一律own_round, 不再區分settle/coefFromStack與其餘
     //       team-wide buff——過去「其餘when-gated效果待user確認」的B類清單已裁決完畢)。
+    // 批102: fakeReport(偽報)——user裁決「被偽報者的『指揮』與『被動』戰法失效一回合」
+    // (先前批16-24只做到「已生效adds/mods讀取端過濾(suppressed())」+「主迴圈main coef段
+    // 擲骰跳過」+「onHit反應式觸發跳過」三處, 唯獨本函式applyOwnTurnEffects——command/passive
+    // 戰法「自己回合」的4條派發通路(everyRound重套用/healOnly/t.when一次性視窗/e.when泛化)
+    // 完全沒檢查fakeReportDur, 是實際運作中最大的缺口: 長驅直入(徐晃, command)的
+    // mitig(everyRound:true)、金城湯池(郝昭, command)的heal/dot(e.when.parity)、酒池肉林
+    // (董卓, passive)的stat/lifesteal(e.when.rounds)皆經由此函式逐回合授予/重套用, 偽報
+    // 命中後這些「指揮/被動戰法」理應整段失效, 但過去無論fakeReportDur是否>0, 本函式對
+    // command/passive戰法的4條通路皆無條件照常派發, 使team-wide指揮增益完全不受偽報影響
+    // ——這正是董卓隊(董卓/徐晃/郝昭)vs皇馬槍(當鋒摧決持有者)模擬勝率虛高的根源(邊際拆解
+    // 實錘徐晃/郝昭指揮引擎是主力)。修法: fr=u.fakeReportDur>0時, 本函式對u自己的
+    // command/passive戰法(4條通路, 不含u.bs/u.eq——偽報只禁被動/指揮戰法, 不禁兵書/裝備,
+    // 見當鋒摧決effectText「偽報(禁用被動戰法及指揮戰法)」)全數跳過派發, 對稱fight()
+    // 主迴圈「批16: fakeReport」main coef段既有抑制(見下方t0.type/u.fakeReportDur分支)。
+    // (d)取捨(誠實記錄, 不做更深的架構變更): 本修法只擋「本回合(caster視角)重新派發/續命」
+    // ——team-wide buff若在caster尚未偽報的前一回合已授予且dur>1(如長驅直入mitig everyRound
+    // dur:2), 該筆已存在於「受益隊友」身上的mod/add在caster本回合偽報期間不會被追溯清空
+    // (現行suppressed()讀取端過濾是以「持有效果的單位自己的cmdPassiceSrcs」為判準——即只
+    // 認「自己對自己」的指揮/被動來源, 不認「caster是否偽報」, 是跨單位歸因的架構性限制;
+    // 若要完整堵死需替team-wide adds/mods額外掛「來源caster參考」並在suppressed()內檢查
+    // caster.fakeReportDur, 屬資料結構層級變更, 本批不做)。實際暴露: 至多1輪(dur:2其中
+    // 已過1輪)的殘留mitig量, 且只要偽報仍在下一輪就不會被續命, 窗口小。
     const applyOwnTurnEffects = (u) => {
+      const fr102 = u.fakeReportDur > 0;
+      if (fr102 && TRACE && u.tactics.some(t => t.type === "passive" || t.type === "command")) lg(`〔偽報〕${u.nm}的指揮/被動失效`);
       for (const t of u.tactics) {
-        if (t.type === "passive" || t.type === "command") applyEffects(u, null, t, alliesOf(u), foesOf(u), { ownTurn: true });
+        if ((t.type === "passive" || t.type === "command") && !fr102) applyEffects(u, null, t, alliesOf(u), foesOf(u), { ownTurn: true });
       }
       if (u.bs.length) applyEffects(u, null, pt(u.bs), alliesOf(u), foesOf(u), { ownTurn: true });
       if (u.eq.length) applyEffects(u, null, pt(u.eq), alliesOf(u), foesOf(u), { ownTurn: true });
@@ -5794,16 +5836,18 @@
       // (2) healOnly: 逐回合治療(含兵書/裝備), 改於u自己行動輪(行動前)呼叫, 取代舊「回合
       // 迴圈頂端applyPassives({healOnly:true})全體批次」通道。
       for (const t of u.tactics) {
-        if (t.type === "passive" || t.type === "command") applyEffects(u, null, t, alliesOf(u), foesOf(u), { healOnly: true });
+        if ((t.type === "passive" || t.type === "command") && !fr102) applyEffects(u, null, t, alliesOf(u), foesOf(u), { healOnly: true });
       }
       if (u.bs.length) applyEffects(u, null, pt(u.bs), alliesOf(u), foesOf(u), { healOnly: true });
       if (u.eq.length) applyEffects(u, null, pt(u.eq), alliesOf(u), foesOf(u), { healOnly: true });
 
       // (3) 頂層t.when窗口(passive/command, 非on): 窗口首次開啟時套用一次非傷害效果。改用
       // u.ownRound(取代舊全局rnd), 於u自己行動輪(行動前)檢查。原「回合迴圈頂端全體單位批次
-      // 檢查」通道已移除。
+      // 檢查」通道已移除。批102: 加上!fr102——偽報期間跳過(不標記whenFired, 若窗口是
+      // parity/every等會重開的類型, 偽報退去後仍可在下次窗口正常觸發; 若是rounds:[N]單一
+      // 特定回合的一次性窗口, 恰好撞上偽報則該回合永久錯過, 符合「失效一回合」的真實代價)。
       for (const t of u.tactics) {
-        if ((t.type === "passive" || t.type === "command") && t.when && !t.when.on
+        if ((t.type === "passive" || t.type === "command") && !fr102 && t.when && !t.when.on
             && roundOk(t, u.ownRound) && !u.whenFired.has(t)) {
           const w = t.when;
           // 批16: hpPct —— when.hpBelow(一次性, 首次跨越即觸發)/when.hpAbove(持續窗, 不去重)
@@ -5842,7 +5886,7 @@
       // 帶e.when的效果, 視窗開啟時一次性套用(from/until範圍視窗不去重, 讓窗內每回合都能重新
       // 套用, 同heal慣例)。改用u.ownRound(取代舊全局rnd)。
       for (const t of u.tactics) {
-        if (!(t.type === "passive" || t.type === "command") || t.when) continue;  // 母戰法有 t.when 的走上面(3)t.when掃描
+        if (!(t.type === "passive" || t.type === "command") || t.when || fr102) continue;  // 母戰法有 t.when 的走上面(3)t.when掃描; 批102: fr102(偽報)期間整段跳過
         for (const e of t.effects) {
           if (e.k === "heal" || e.everyRound || e.broadcast || !e.when) continue;  // heal(上面(2)已處理)/everyRound(ownTurn:true已處理)/broadcast(相一, round-start通道處理)不進這裡
           if (u.whenFired.has(e)) continue;
