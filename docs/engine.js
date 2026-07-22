@@ -4248,10 +4248,33 @@
         // 禁近似令-批K: e.statOptions(陣列) —— 「任一屬性(隨機)」語意(至柔動剛「偷取來源智/
         // 統/速任一屬性」), 每次觸發隨機從陣列選一個屬性欄位, 取代固定只認e.stat單一屬性的
         // 既有近似(過去只能挑一個代表屬性, 現精確表達三選一隨機)。
-        const statField = e.statOptions ? e.statOptions[Math.floor(rnd() * e.statOptions.length)] : e.stat;
+        // 批97(顧盼生姿重建): e.stats(陣列) —— 「同時偷取多項屬性, 但victim/recipient的隨機
+        // 選標只共用同一次」語意, 與e.statOptions(三選一, 每次只挑「一個」)不同: e.stats是
+        // 「全部都偷」。若把武力/智力/統率拆成3個各自獨立的stealStat效果條目, 3次各自的
+        // victimPool/recipient隨機選標可能各自挑到不同敵軍/不同友軍受益者, 與原文「偷取敵軍
+        // [一名]男性武將...給自身和友軍[單體]」單一locked victim+單一locked受益者組合、三維
+        // 同時共用同一次選標的語意不符。故victimPool/recipients的選標移到statFields迴圈之外
+        // 只跑一次(見下方), 各statField在同一次選標結果上各自跑扣/收。未帶e.stats的既有資料
+        // (雁行陣/先登死士/至柔動剛)行為完全不變(仍是單一e.stat或e.statOptions三選一, 包成
+        // 單元素陣列後迴圈跑1次, 與舊行為逐位元等價)。
+        const statFields = e.stats ? e.stats
+          : (e.statOptions ? [e.statOptions[Math.floor(rnd() * e.statOptions.length)]] : [e.stat]);
         const wantEach = (e.amount ?? 0) * (e.scale ? scaleOf(caster, e.scale, e.scaleDiv) : 1);
-        const recipient = e.recipientSel ? pickByCriterion(allies, e.recipientSel) : caster;
-        if (recipient && recipient.alive && wantEach > 0) {
+        // 批97: e.recipientSel === "selfAndAlly" —— 受益者=施放者本人(必定)+隨機一名其他
+        // 存活友軍(擇一), 對稱全庫既有「自身及友軍單體」近似慣例(who:"ally"+e.n=2, 批23 R13)
+        // 但那條路徑是「N人皆隨機從整個ally池挑」(自身未必入選, 3人隊約1/3機率漏掉自身)。
+        // 顧盼生姿原文「自身」是definite(必為caster本人), 只有「友軍單體」那位才是indefinite,
+        // 此特例值精確表達兩者定語不同(不是兩者都不定), 比套用既有n:2近似更貼合本文。
+        let recipients;
+        if (e.recipientSel === "selfAndAlly") {
+          const others = allies.filter(a => a.alive && a !== caster);
+          const pick = others.length ? others[Math.floor(rnd() * others.length)] : null;
+          recipients = [caster, pick].filter(u => u && u.alive);
+        } else {
+          const single = e.recipientSel ? pickByCriterion(allies, e.recipientSel) : caster;
+          recipients = (single && single.alive) ? [single] : [];
+        }
+        if (recipients.length && wantEach > 0) {
           // 禁近似令-批L: e.victimIsTgt —— 受害者精確鎖定「本次反應式事件的另一方」(tgt, 本函式
           // 第2參數, 於onHit()反應式呼叫時=攻擊者src), 對稱既有who==="eventTarget"精確選標
           // 精神但走stealStat自己的early-return targeting(在general dests/who解析區塊之前
@@ -4264,31 +4287,53 @@
           // 故在此局部重新套用同一個statCompareOk()比較, 語意與通用路徑完全一致(ref=caster,
           // target=victim逐一比對)。先登死士「若兵力百分比低於攻擊者」= stat:"hpPct",op:"lt"。
           if (e.ifStatCompare) victimPool = victimPool.filter(v => statCompareOk(caster, v, allies, e.ifStatCompare));
+          // 批97: e.victimGender —— 受害者性別過濾(顧盼生姿「敵軍一名[男性]武將」), 對稱既有
+          // e.ifGender(施放者自身性別的binary開關, 整段效果是否生效)但這是victim側池過濾:
+          // victimPool先篩出符合性別者, 若該性別敵軍當下不存在, victimPool變空陣列, 本次
+          // 偷取對每個statField都會total=0(不觸發任何扣/收), 精確對應「無目標不觸發」語意
+          // (而非退化為對任意性別都生效的寬鬆近似)。
+          if (e.victimGender) {
+            const gmap = { "男": "Male", "女": "Female", male: "Male", female: "Female", Male: "Male", Female: "Female" };
+            const want = gmap[e.victimGender] || e.victimGender;
+            victimPool = victimPool.filter(v => (gmap[(v.g && v.g.gender) || ""] || ((v.g && v.g.gender) || "")) === want);
+          }
+          // 批97: e.victimN —— 「敵軍[一名]武將」單體語意: 從(可能已被victimGender篩過的)
+          // victimPool隨機挑e.victimN名, 取代既有「victimPool內全員都各自貢獻」的全體語意
+          // (雁行陣「敵軍全體」)。未帶e.victimN的既有資料維持原行為(零回歸)。
+          if (e.victimN != null) victimPool = pickTargets(victimPool, e.victimN);
           // 禁近似令-批L: resolveMaxStack —— 「可疊加4次;若麴義統領則可疊加5次」, 見其定義註解。
           const ms = resolveMaxStack(caster, e, allies);
-          // 禁近似令-批L: maxStack封頂時「雙方都不記帳」——先檢查受益者這一側是否已達上限,
-          // 若已封頂則整次偷取視為no-op(僅刷新雙方既有同src疊層的dur, 不再產生新的扣/收記錄),
-          // 避免「受害者被扣但受益者因push_stat_add內部封頂靜默no-op收不到」的無中生有bug
-          // (pushStatAdd達max_stack時只refresh dur、不新增條目, 若這裡不預先檢查, victim那側
-          // 仍會被扣掉stat卻沒有對應的recipient收益, 違反stealStat「一方扣多少另一方就恰好收
-          // 多少」的核心設計約束)。
-          if (ms != null) {
-            const already = recipient.statAdds.filter(a => a[0] === statField && a[3] === src).length;
-            if (already >= ms) {
-              for (const a of recipient.statAdds) if (a[0] === statField && a[3] === src) a[2] = Math.max(a[2], e.dur ?? 1);
-              for (const v of victimPool) for (const a of v.statAdds) if (a[0] === statField && a[3] === src) a[2] = Math.max(a[2], e.dur ?? 1);
-              continue;
+          for (const statField of statFields) {
+            // 禁近似令-批L: maxStack封頂時「雙方都不記帳」——先檢查受益者這一側是否已達上限,
+            // 若已封頂則整次偷取視為no-op(僅刷新雙方既有同src疊層的dur, 不再產生新的扣/收記錄),
+            // 避免「受害者被扣但受益者因pushStatAdd內部封頂靜默no-op收不到」的無中生有bug。
+            // 批97: 推廣至recipients(可能多名)——逐一檢查各recipient是否已達上限, 篩出仍可
+            // 收益的子集(creditable); 只有全員(自身+友軍)都已封頂時才整次no-op(自身/友軍疊層
+            // 進度可能不同步, 一方封頂不應阻擋另一方繼續收益)。
+            let creditable = recipients;
+            if (ms != null) {
+              creditable = recipients.filter(r => r.statAdds.filter(a => a[0] === statField && a[3] === src).length < ms);
+              if (!creditable.length) {
+                for (const r of recipients) for (const a of r.statAdds) if (a[0] === statField && a[3] === src) a[2] = Math.max(a[2], e.dur ?? 1);
+                for (const v of victimPool) for (const a of v.statAdds) if (a[0] === statField && a[3] === src) a[2] = Math.max(a[2], e.dur ?? 1);
+                continue;
+              }
             }
-          }
-          let total = 0;
-          for (const v of victimPool) {
-            const avail = Math.max(0, v.eff(statField));
-            const actual = Math.min(wantEach, avail);
-            if (actual > 0) { v.pushStatAdd(statField, -actual, e.dur ?? 1, src, undefined, ms); total += actual; }
-          }
-          if (total > 0) {
-            recipient.pushStatAdd(statField, total, e.dur ?? 1, src, undefined, ms);
-            if (TRACE) lg(`　▸ ${recipient.nm} 偷取${STAT_ZH[statField] || statField} +${total.toFixed(1)}(來源實際扣除量之和, 不無中生有)`);
+            let total = 0;
+            for (const v of victimPool) {
+              const avail = Math.max(0, v.eff(statField));
+              const actual = Math.min(wantEach, avail);
+              if (actual > 0) { v.pushStatAdd(statField, -actual, e.dur ?? 1, src, undefined, ms); total += actual; }
+            }
+            if (total > 0) {
+              // 批97: total(單一victimPool扣除量之和)「複製」授予creditable內每一位recipient
+              // (而非均分)——對應顧盼生姿「給自身和友軍單體」語意(兩者各自拿到完整偷取量,
+              // 非"作為共享池由兩人分食")。
+              for (const r of creditable) {
+                r.pushStatAdd(statField, total, e.dur ?? 1, src, undefined, ms);
+                if (TRACE) lg(`　▸ ${r.nm} 偷取${STAT_ZH[statField] || statField} +${total.toFixed(1)}(來源實際扣除量之和, 不無中生有; 同批複製授予多名受益者)`);
+              }
+            }
           }
         }
         continue;

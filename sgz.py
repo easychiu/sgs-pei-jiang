@@ -4818,10 +4818,33 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         if k == "stealStat":
             # 禁近似令-批K: e["statOptions"](陣列) —— 對稱 engine.js 同名分支(至柔動剛「偷取
             # 來源智/統/速任一屬性」三選一隨機), 對稱既有e["stat"]單一固定屬性。
-            stat_field = random.choice(e["statOptions"]) if e.get("statOptions") else e["stat"]
+            # 批97(顧盼生姿重建): e["stats"](陣列) —— 「同時偷取多項屬性, 但victim/recipient的
+            # 隨機選標只共用同一次」語意, 與e["statOptions"]（三選一, 每次只挑「一個」）不同:
+            # e["stats"]是「全部都偷」。若把武力/智力/統率拆成3個各自獨立的stealStat效果條目,
+            # 3次各自的victim_pool/recipient隨機選標可能各自挑到不同敵軍/不同友軍受益者, 與
+            # 原文「偷取敵軍[一名]男性武將...給自身和友軍[單體]」單一locked victim+單一locked
+            # 受益者組合、三維同時共用同一次選標的語意不符。故victim_pool/recipients的選標
+            # 移到stat_fields迴圈之外只跑一次(見下方), 各stat_field在同一次選標結果上各自
+            # 跑扣/收。未帶e["stats"]的既有資料(雁行陣/先登死士/至柔動剛)行為完全不變(仍是
+            # 單一e["stat"]或e["statOptions"]三選一, 包成單元素list後迴圈跑1次, 與舊行為
+            # 逐位元等價)。
+            stat_fields = e["stats"] if e.get("stats") else \
+                ([random.choice(e["statOptions"])] if e.get("statOptions") else [e["stat"]])
             want_each = e.get("amount", 0) * (scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else 1.0)
-            recipient = pick_by_criterion(allies, e["recipientSel"]) if e.get("recipientSel") else caster
-            if recipient and recipient.alive and want_each > 0:
+            # 批97: e["recipientSel"] == "selfAndAlly" —— 受益者=施放者本人(必定)+隨機一名
+            # 其他存活友軍(擇一), 對稱全庫既有「自身及友軍單體」近似慣例(who=="ally"+e["n"]=2,
+            # 批23 R13)但那條路徑是「N人皆隨機從整個ally池挑」(自身未必入選, 3人隊約1/3機率
+            # 漏掉自身)。顧盼生姿原文「自身」是definite(必為caster本人), 只有「友軍單體」那位
+            # 才是indefinite, 此特例值精確表達兩者定語不同(不是兩者都不定), 比套用既有n:2近似
+            # 更貼合本文。
+            if e.get("recipientSel") == "selfAndAlly":
+                others = [a for a in allies if a.alive and a is not caster]
+                pick = random.choice(others) if others else None
+                recipients = [u for u in (caster, pick) if u and u.alive]
+            else:
+                single = pick_by_criterion(allies, e["recipientSel"]) if e.get("recipientSel") else caster
+                recipients = [single] if (single and single.alive) else []
+            if recipients and want_each > 0:
                 # 禁近似令-批L: e["victimIsTgt"] —— 受害者精確鎖定「本次反應式事件的另一方」
                 # (tgt, 本函式第2參數, 於on_hit()反應式呼叫時=攻擊者src), 對稱既有
                 # who=="eventTarget"精確選標精神但走stealStat自己的early-return targeting
@@ -4836,32 +4859,60 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 百分比低於攻擊者」= stat:"hpPct",op:"lt"。
                 if e.get("ifStatCompare"):
                     victim_pool = [v for v in victim_pool if stat_compare_ok(caster, v, allies, e["ifStatCompare"])]
+                # 批97: e["victimGender"] —— 受害者性別過濾(顧盼生姿「敵軍一名[男性]武將」),
+                # 對稱既有e["ifGender"](施放者自身性別的binary開關, 整段效果是否生效)但這是
+                # victim側池過濾: victim_pool先篩出符合性別者, 若該性別敵軍當下不存在,
+                # victim_pool變空陣列, 本次偷取對每個stat_field都會total=0(不觸發任何扣/收),
+                # 精確對應「無目標不觸發」語意(而非退化為對任意性別都生效的寬鬆近似)。
+                if e.get("victimGender"):
+                    gmap = {"男": "Male", "女": "Female", "male": "Male", "female": "Female",
+                            "Male": "Male", "Female": "Female"}
+                    want_g = gmap.get(e["victimGender"], e["victimGender"])
+                    victim_pool = [v for v in victim_pool
+                                   if gmap.get((v.g.gender if v.g else "") or "", v.g.gender if v.g else "") == want_g]
+                # 批97: e["victimN"] —— 「敵軍[一名]武將」單體語意: 從(可能已被victimGender
+                # 篩過的)victim_pool隨機挑e["victimN"]名, 取代既有「victim_pool內全員都各自
+                # 貢獻」的全體語意(雁行陣「敵軍全體」)。未帶e["victimN"]的既有資料維持原行為
+                # (零回歸)。
+                if e.get("victimN") is not None:
+                    victim_pool = pick_targets(victim_pool, e["victimN"])
                 # 禁近似令-批L: resolve_max_stack —— 「可疊加4次;若麴義統領則可疊加5次」。
                 ms = resolve_max_stack(caster, e, allies)
-                # 禁近似令-批L: maxStack封頂時「雙方都不記帳」——先檢查受益者這一側是否已達
-                # 上限, 若已封頂則整次偷取視為no-op(僅刷新雙方既有同src疊層的dur, 不再產生新
-                # 的扣/收記錄), 避免「受害者被扣但受益者因push_stat_add內部封頂靜默no-op收
-                # 不到」的無中生有bug(對稱engine.js同名段落)。
-                if ms is not None:
-                    already = sum(1 for a in recipient.stat_adds if a[0] == stat_field and a[3] == src)
-                    if already >= ms:
-                        for a in recipient.stat_adds:
-                            if a[0] == stat_field and a[3] == src:
-                                a[2] = max(a[2], e.get("dur", 1))
-                        for v in victim_pool:
-                            for a in v.stat_adds:
-                                if a[0] == stat_field and a[3] == src:
-                                    a[2] = max(a[2], e.get("dur", 1))
-                        continue
-                total = 0.0
-                for v in victim_pool:
-                    avail = max(0.0, v.eff(stat_field))
-                    actual = min(want_each, avail)
-                    if actual > 0:
-                        v.push_stat_add(stat_field, -actual, e.get("dur", 1), src, max_stack=ms)
-                        total += actual
-                if total > 0:
-                    recipient.push_stat_add(stat_field, total, e.get("dur", 1), src, max_stack=ms)
+                for stat_field in stat_fields:
+                    # 禁近似令-批L: maxStack封頂時「雙方都不記帳」——先檢查受益者這一側是否
+                    # 已達上限, 若已封頂則整次偷取視為no-op(僅刷新雙方既有同src疊層的dur,
+                    # 不再產生新的扣/收記錄), 避免「受害者被扣但受益者因push_stat_add內部
+                    # 封頂靜默no-op收不到」的無中生有bug。批97: 推廣至recipients(可能多名)——
+                    # 逐一檢查各recipient是否已達上限, 篩出仍可收益的子集(creditable); 只有
+                    # 全員(自身+友軍)都已封頂時才整次no-op(自身/友軍疊層進度可能不同步, 一方
+                    # 封頂不應阻擋另一方繼續收益)。
+                    creditable = recipients
+                    if ms is not None:
+                        creditable = [r for r in recipients
+                                      if sum(1 for a in r.stat_adds if a[0] == stat_field and a[3] == src) < ms]
+                        if not creditable:
+                            for r in recipients:
+                                for a in r.stat_adds:
+                                    if a[0] == stat_field and a[3] == src:
+                                        a[2] = max(a[2], e.get("dur", 1))
+                            for v in victim_pool:
+                                for a in v.stat_adds:
+                                    if a[0] == stat_field and a[3] == src:
+                                        a[2] = max(a[2], e.get("dur", 1))
+                            continue
+                    total = 0.0
+                    for v in victim_pool:
+                        avail = max(0.0, v.eff(stat_field))
+                        actual = min(want_each, avail)
+                        if actual > 0:
+                            v.push_stat_add(stat_field, -actual, e.get("dur", 1), src, max_stack=ms)
+                            total += actual
+                    if total > 0:
+                        # 批97: total(單一victim_pool扣除量之和)「複製」授予creditable內每一位
+                        # recipient(而非均分)——對應顧盼生姿「給自身和友軍單體」語意(兩者各自
+                        # 拿到完整偷取量, 非"作為共享池由兩人分食")。
+                        for r in creditable:
+                            r.push_stat_add(stat_field, total, e.get("dur", 1), src, max_stack=ms)
             continue
         # 批J: transferMitig —— 把「敵方(或指定來源側)當下實際持有的正向mitig(傷害降低)buff
         # 實例」整個搬到我方(或指定去向側)隨機一人身上(雁行陣「轉移傷害降低: 將敵軍隨機武將的
@@ -19716,6 +19767,188 @@ def demo():
           "新增replacesMain原語(engine.js fireChargeOnce()/sgz.py _fire_charge_once()), 取代"
           "批91記錄的雙獨立擲骰結構; heal.scale同步由過時的近似force改maxForceIntel(批74既有"
           "列舉值); 詳見docs/data/tactics_parsed.json解煩衛effects[1]._note)")
+
+    # ==========================================================================
+    # 批97: 顧盼生姿(鄒氏自帶)依user 2026-07-22官方調整公告截圖權威本文重建 ——「偷取敵軍一名
+    # 男性武將17.5→35點武力、智力、統率、魅力給自身和友軍單體（受魅力影響），持續2回合，
+    # 可疊加2次」。批96標記的舊模板文誤植實作(削智武debuff+偷智力+自身武力單維)全數移除,
+    # 改用單一stats陣列stealStat效果, 新增3個stealStat擴充欄位(stats/victimGender/victimN)
+    # +recipientSel新特例值"selfAndAlly", 見docs/data/tactics_parsed.json顧盼生姿effects[0]
+    # ._note全文判讀。374-378為本批新增斷言。
+    # ==========================================================================
+    _gsz97 = TACTICS["顧盼生姿"]
+    _gsz_e97 = _gsz97["effects"][0]
+    assert _gsz_e97["k"] == "stealStat" and _gsz_e97.get("stats") == ["force", "intel", "command"], \
+        "374前置: 顧盼生姿應為單一stealStat效果, stats=[force,intel,command]三維(魅力維見_todo評估)"
+    assert _gsz_e97.get("victimGender") == "Male" and _gsz_e97.get("victimN") == 1, \
+        "374前置: 顧盼生姿應帶victimGender:Male+victimN:1(敵軍一名男性武將)"
+    assert _gsz_e97.get("recipientSel") == "selfAndAlly", \
+        "374前置: 顧盼生姿recipientSel應為selfAndAlly(自身+友軍單體)"
+    assert _gsz_e97.get("amount") == 35 and _gsz_e97.get("scale") == "charm", \
+        "374前置: 顧盼生姿amount應為35(箭頭後滿級值)+scale:charm(受魅力影響)"
+    assert _gsz_e97.get("dur") == 2 and _gsz_e97.get("maxStack") == 2, \
+        "374前置: 顧盼生姿應dur:2(持續2回合)+maxStack:2(可疊加2次)"
+
+    def _mk_gen97(name, gender, force=300.0, intel=300.0, command=300.0, charm=100.0):
+        raw97 = {"name": name, "faction": "test", "gender": gender,
+                  "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                  "stats": {"武力": force, "智力": intel, "統率": command, "速度": 80, "魅力": charm}}
+        POOL[name] = General(raw97)
+        return POOL[name]
+
+    # 374) 全女敵隊 —— victimGender:"Male"過濾後victim_pool為空, 本次偷取total應為0(不觸發
+    # 任何扣/收, 對應「無男性目標不觸發」語意, 不得退化為對任意性別都生效的寬鬆近似)。
+    _mk_gen97("_test_gsz_c374", "Female")
+    _mk_gen97("_test_gsz_a374", "Male")
+    _mk_gen97("_test_gsz_f1_374", "Female")
+    _mk_gen97("_test_gsz_f2_374", "Female")
+    _c374 = Unit(POOL["_test_gsz_c374"], "騎")
+    _a374 = Unit(POOL["_test_gsz_a374"], "騎")
+    _f1_374 = Unit(POOL["_test_gsz_f1_374"], "槍")
+    _f2_374 = Unit(POOL["_test_gsz_f2_374"], "槍")
+    random.seed(97374)
+    for _ in range(20):
+        apply_effects(_c374, None, _gsz97, [_c374, _a374], [_f1_374, _f2_374])
+    assert not any(a[3] == "顧盼生姿" for a in _c374.stat_adds), \
+        "374a: 全女敵隊時, 施放者(自身受益者)不應獲得任何顧盼生姿stat_adds(無男性目標不觸發)"
+    assert not any(a[3] == "顧盼生姿" for a in _a374.stat_adds), \
+        "374b: 全女敵隊時, 友軍受益者不應獲得任何顧盼生姿stat_adds(無男性目標不觸發)"
+    assert not any(a[3] == "顧盼生姿" for a in _f1_374.stat_adds) and \
+        not any(a[3] == "顧盼生姿" for a in _f2_374.stat_adds), \
+        "374c: 全女敵隊時, 兩名女性敵軍皆不應被扣減任何屬性(victim_pool為空, 不無中生有)"
+    print("    [批97 374] 全女敵隊零觸發驗證: 20次呼叫皆無任何顧盼生姿stat_adds產生"
+          "(自身/友軍/敵軍三方皆零記錄) 通過")
+
+    # 375) 混合敵隊(1男+2女) —— victimGender過濾後victim_pool只剩1名男性, victim_n:1確定
+    # 挑中該男性(池大小=1時pick_targets回傳全池), 兩名女性敵軍在任何一次試驗中都不應被
+    # 扣減(male-only精確過濾, 非「隨機挑, 挑到才生效」的寬鬆近似)。同時驗證三維(force/intel/
+    # command)皆確實同步扣在同一個victim身上(同一次選標共用, 非3次獨立選標), 且charm維
+    # 不在victim的stat_adds中(批97評估未建魅力偷取)。
+    _mk_gen97("_test_gsz_c375", "Female")
+    _mk_gen97("_test_gsz_m375", "Male")
+    _mk_gen97("_test_gsz_ff1_375", "Female")
+    _mk_gen97("_test_gsz_ff2_375", "Female")
+    _c375 = Unit(POOL["_test_gsz_c375"], "騎")
+    _m375 = Unit(POOL["_test_gsz_m375"], "槍")
+    _ff1_375 = Unit(POOL["_test_gsz_ff1_375"], "槍")
+    _ff2_375 = Unit(POOL["_test_gsz_ff2_375"], "槍")
+    random.seed(97375)
+    apply_effects(_c375, None, _gsz97, [_c375], [_m375, _ff1_375, _ff2_375])
+    assert not any(a[3] == "顧盼生姿" for a in _ff1_375.stat_adds), \
+        "375a: 混合敵隊時女性敵軍1不應被顧盼生姿扣減(male-only過濾)"
+    assert not any(a[3] == "顧盼生姿" for a in _ff2_375.stat_adds), \
+        "375b: 混合敵隊時女性敵軍2不應被顧盼生姿扣減(male-only過濾)"
+    _m375_stats = {a[0] for a in _m375.stat_adds if a[3] == "顧盼生姿"}
+    assert _m375_stats == {"force", "intel", "command"}, \
+        f"375c: 唯一男性敵軍應同時被扣force/intel/command三維(同一次victim選標共用於三維), 實得{_m375_stats}"
+    assert not any(a[0] == "charm" and a[3] == "顧盼生姿" for a in _m375.stat_adds), \
+        "375d: 魅力(charm)維不應出現在victim的stat_adds(批97評估未建魅力偷取, 見_todo)"
+    print("    [批97 375] 混合敵隊(1男2女)male-only精確過濾+三維同步扣在同一victim身上"
+          "驗證通過")
+
+    # 376) 自身+友軍單體雙受益(各拿完整偷取量, 非均分) —— 3人隊(caster+ally1+ally2), 60次
+    # 各自獨立試驗驗證: (a)caster(自身)每次都應獲得完整偷取量; (b)ally1/ally2兩人中恰有一人
+    # 獲得同等完整偷取量(非均分); (c)兩名友軍長期皆應曾被隨機選中(非恆定固定同一人)。
+    _mk_gen97("_test_gsz_c376", "Female")
+    _mk_gen97("_test_gsz_a1_376", "Male")
+    _mk_gen97("_test_gsz_a2_376", "Male")
+    _mk_gen97("_test_gsz_foe376", "Male", force=999.0, intel=999.0, command=999.0)
+    _ally1_picked376 = _ally2_picked376 = 0
+    random.seed(97376)
+    for _i in range(60):
+        _c376 = Unit(POOL["_test_gsz_c376"], "騎")
+        _a1_376 = Unit(POOL["_test_gsz_a1_376"], "騎")
+        _a2_376 = Unit(POOL["_test_gsz_a2_376"], "騎")
+        _foe376 = Unit(POOL["_test_gsz_foe376"], "槍")
+        apply_effects(_c376, None, _gsz97, [_c376, _a1_376, _a2_376], [_foe376])
+        _c_add376 = next((a[1] for a in _c376.stat_adds if a[0] == "force" and a[3] == "顧盼生姿"), None)
+        _a1_add376 = next((a[1] for a in _a1_376.stat_adds if a[0] == "force" and a[3] == "顧盼生姿"), None)
+        _a2_add376 = next((a[1] for a in _a2_376.stat_adds if a[0] == "force" and a[3] == "顧盼生姿"), None)
+        assert _c_add376 is not None and _c_add376 > 0, \
+            f"376a(第{_i}次): 施放者自身每次都應獲得顧盼生姿force加成, 實得{_c_add376}"
+        _ally_adds376 = [x for x in (_a1_add376, _a2_add376) if x is not None]
+        assert len(_ally_adds376) == 1, \
+            f"376b(第{_i}次): 兩名友軍應恰有其一獲得加成(非0非2), 實得{[_a1_add376, _a2_add376]}"
+        assert abs(_ally_adds376[0] - _c_add376) < 1e-6, \
+            f"376c(第{_i}次): 獲選友軍應與自身拿到完全相同的偷取量(各自完整, 非均分), 自身={_c_add376} 友軍={_ally_adds376[0]}"
+        if _a1_add376 is not None:
+            _ally1_picked376 += 1
+        if _a2_add376 is not None:
+            _ally2_picked376 += 1
+    assert _ally1_picked376 > 0 and _ally2_picked376 > 0, \
+        f"376d: 60次試驗中兩名友軍都應曾被隨機選中過(非恆定固定同一人), ally1={_ally1_picked376}次/ally2={_ally2_picked376}次"
+    print(f"    [批97 376] 自身+友軍單體雙受益驗證(60次): 自身必得(a)/友軍恰1人獲選(b)/獲選友軍與"
+          f"自身量完全相同即各自完整非均分(c)/兩名友軍皆曾被選中ally1={_ally1_picked376}次,"
+          f"ally2={_ally2_picked376}次(d) 驗證通過")
+
+    # 377) 魅力縮放(受魅力影響)生效 —— 直接呼叫真實scale_of()驗證高charm施放者的偷取量應
+    # 大於低charm施放者(同一量級victim, avail遠高於want_each避免victim側封頂干擾比較)。
+    _mk_gen97("_test_gsz_lowcharm377", "Female", charm=100.0)   # SCALE_G(100)=1.0基準
+    _mk_gen97("_test_gsz_highcharm377", "Female", charm=450.0)  # SCALE_G(450)=1+(450-100)/350=2.0倍
+    _mk_gen97("_test_gsz_a377", "Male")
+    _mk_gen97("_test_gsz_foe_low377", "Male", force=999.0, intel=999.0, command=999.0)
+    _mk_gen97("_test_gsz_foe_high377", "Male", force=999.0, intel=999.0, command=999.0)
+    _c_low377 = Unit(POOL["_test_gsz_lowcharm377"], "騎")
+    _a_low377 = Unit(POOL["_test_gsz_a377"], "騎")
+    _foe_low377 = Unit(POOL["_test_gsz_foe_low377"], "槍")
+    _c_high377 = Unit(POOL["_test_gsz_highcharm377"], "騎")
+    _a_high377 = Unit(POOL["_test_gsz_a377"], "騎")
+    _foe_high377 = Unit(POOL["_test_gsz_foe_high377"], "槍")
+    random.seed(97377)
+    apply_effects(_c_low377, None, _gsz97, [_c_low377, _a_low377], [_foe_low377])
+    apply_effects(_c_high377, None, _gsz97, [_c_high377, _a_high377], [_foe_high377])
+    _low_gain377 = next(a[1] for a in _c_low377.stat_adds if a[0] == "force" and a[3] == "顧盼生姿")
+    _high_gain377 = next(a[1] for a in _c_high377.stat_adds if a[0] == "force" and a[3] == "顧盼生姿")
+    assert abs(_low_gain377 - 35 * scale_of(_c_low377, "charm")) < 1e-6, \
+        f"377a: 低魅力施放者偷取量應精確等於35×scale_of(caster,charm), 實得{_low_gain377}"
+    assert abs(_high_gain377 - 35 * scale_of(_c_high377, "charm")) < 1e-6, \
+        f"377b: 高魅力施放者偷取量應精確等於35×scale_of(caster,charm), 實得{_high_gain377}"
+    assert _high_gain377 > _low_gain377, \
+        f"377c: 高魅力(450, 2.0倍)施放者偷取量應大於低魅力(100, 1.0倍基準)施放者, 低={_low_gain377:.2f} 高={_high_gain377:.2f}"
+    print(f"    [批97 377] 魅力縮放(受魅力影響)生效驗證: 低魅力(100)偷取量{_low_gain377:.2f}≈35基準/"
+          f"高魅力(450,2.0倍)偷取量{_high_gain377:.2f}≈70, 高>低且與真實scale_of()代入值精確吻合"
+          f" 驗證通過")
+
+    # 378) dur:2持續回合+maxStack:2疊加上限 —— 連續3次觸發(同一caster/ally/victim固定, 2人隊
+    # 排除ally隨機性干擾), 前2次應各自新增1筆stat_adds條目(累積至2層), 第3次應觸發「雙方都
+    # 不記帳」no-op(不再新增第3筆條目, 僅刷新既有2筆條目的dur, victim側同步no-op不重複扣除)。
+    _mk_gen97("_test_gsz_c378", "Female")
+    _mk_gen97("_test_gsz_a378", "Male")
+    _mk_gen97("_test_gsz_foe378", "Male", force=999.0, intel=999.0, command=999.0)
+    _c378 = Unit(POOL["_test_gsz_c378"], "騎")
+    _a378 = Unit(POOL["_test_gsz_a378"], "騎")
+    _foe378 = Unit(POOL["_test_gsz_foe378"], "槍")
+    random.seed(97378)
+    for _i in range(3):
+        apply_effects(_c378, None, _gsz97, [_c378, _a378], [_foe378])
+    _c_force_entries378 = [a for a in _c378.stat_adds if a[0] == "force" and a[3] == "顧盼生姿"]
+    _foe_force_entries378 = [a for a in _foe378.stat_adds if a[0] == "force" and a[3] == "顧盼生姿"]
+    assert len(_c_force_entries378) == 2, \
+        f"378a: 連續3次觸發後, 自身force的顧盼生姿stat_adds條目數應封頂於maxStack:2, 實得{len(_c_force_entries378)}筆"
+    assert len(_foe_force_entries378) == 2, \
+        f"378b: victim側force debuff條目數也應同步封頂於2筆(第3次no-op不重複扣除, 不無中生有), 實得{len(_foe_force_entries378)}筆"
+    assert all(a[2] == 2 for a in _c_force_entries378), \
+        f"378c: 第3次no-op應刷新既有條目dur至e['dur'](2), 實得{[a[2] for a in _c_force_entries378]}"
+    print(f"    [批97 378] dur/maxStack驗證: 連續3次觸發後自身/victim的force條目數皆封頂於2筆"
+          f"(maxStack:2生效, 第3次no-op不重複扣收)/既有條目dur刷新至2(a/b/c) 驗證通過")
+
+    for _k97 in ("_test_gsz_c374", "_test_gsz_a374", "_test_gsz_f1_374", "_test_gsz_f2_374",
+                 "_test_gsz_c375", "_test_gsz_m375", "_test_gsz_ff1_375", "_test_gsz_ff2_375",
+                 "_test_gsz_c376", "_test_gsz_a1_376", "_test_gsz_a2_376", "_test_gsz_foe376",
+                 "_test_gsz_lowcharm377", "_test_gsz_highcharm377", "_test_gsz_a377",
+                 "_test_gsz_foe_low377", "_test_gsz_foe_high377",
+                 "_test_gsz_c378", "_test_gsz_a378", "_test_gsz_foe378"):
+        POOL.pop(_k97, None)
+
+    print("批97 demo自檢: 374-378全數通過(user 2026-07-22官方調整公告截圖權威本文重建——顧盼"
+          "生姿舊模板文誤植實作全數捨棄, 改用單一stats陣列stealStat效果, 新增3個原語擴充"
+          "(stats/victimGender/victimN)+recipientSel特例值selfAndAlly: 全女敵隊零觸發(374)/"
+          "混合敵隊male-only精確過濾+三維同步鎖定同一victim(375)/自身必得+友軍單體恰1人獲選"
+          "各自完整非均分(376)/魅力縮放真實scale_of()代入驗證(377)/dur+maxStack封頂no-op"
+          "(378)。魅力第4維評估結論: 引擎架構限制(scaleOf/rateScaleOf/ifStatCompare/"
+          "TARGETSEL_KEY全庫charm讀取點皆繞過eff(), 若使其可偷取需架構級改造, 非本戰法最小"
+          "擴充範圍可安全完成)——與靈機一動批92/批D同款finding, 三處待未來一併處理, 見"
+          "docs/data/tactics_parsed.json顧盼生姿_todo)")
 
     print("self-check OK")
 

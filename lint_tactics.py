@@ -1009,12 +1009,19 @@ PER_KIND_FIELDS = {
     # scaleDiv/everyRound/rate皆屬KNOWN_EFFECT_FIELDS全域欄位, 不重複於此列出。見
     # engine.js/sgz.py k==="stealStat"分支, 雁行陣「使我軍統率最低單體偷取敵軍全體10點統率」
     # 首次落地, engine_limitations.md本批新節。
-    "stealStat": {"stat", "amount", "recipientSel", "statOptions", "victimIsTgt"},
+    "stealStat": {"stat", "amount", "recipientSel", "statOptions", "victimIsTgt",
+                  "stats", "victimGender", "victimN"},
     # 批K: statOptions(陣列) —— 每次觸發隨機從陣列選一個屬性欄位偷取(至柔動剛「任一屬性」),
     # 見上方別名「任一屬性隨機三選一」條目。
     # 禁近似令-批L: victimIsTgt(bool) —— 受害者精確鎖定「本次反應式事件的另一方」(apply_effects
     # 第2參數tgt, 於on_hit反應式呼叫時=攻擊者), 對稱who=="eventTarget"精確選標精神但stealStat
     # 有自己的targeting早退路徑不經過通用dests/who pipeline, 故另立此欄位。先登死士首次落地。
+    # 批97: stats(陣列) —— 「同時偷取多項屬性, 但victim/recipient選標只共用同一次」(對稱
+    # statOptions三選一但語意是「全部都偷」, 見k==="stealStat"分支註解), recipientSel也新增
+    # 特例值"selfAndAlly"(受益者=施放者本人必定+隨機一名其他友軍, 兩者各拿完整偷取量);
+    # victimGender("Male"/"Female"或中文男/女, victim池性別過濾, 對稱ifGender但是victim側
+    # 而非caster側binary開關); victimN(從victim池隨機挑N名, 取代既有victimPool全員都各自
+    # 貢獻的全體語意)。顧盼生姿(user 2026-07-22官方調整公告本文)首次落地三者。
     # 批J: transferMitig(把來源側當下實際持有的正向mitig buff實例整個搬到去向側隨機一人身上)
     # ——from/to(各為"enemy"/"ally", 指定來源/去向側)。dur屬KNOWN_EFFECT_FIELDS全域欄位。見
     # engine.js/sgz.py k==="transferMitig"分支, 雁行陣「轉移傷害降低」首次落地。
@@ -2638,6 +2645,14 @@ ENGINE_CAPABILITY_ALIASES = {
     "任一屬性隨機三選一": "e.statOptions(批K新增, k:\"stealStat\"擴充)——每次觸發隨機從陣列"
                 "選一個屬性欄位偷取(至柔動剛偷取來源智/統/速任一屬性), 見k===\"stealStat\""
                 "分支。",
+    "偷取對象限定性別": "e.victimGender(批97新增, k:\"stealStat\"擴充)——受害者側池過濾"
+                "(僅限指定性別'Male'/'Female'或中文男/女, 顧盼生姿「偷取敵軍一名男性武將」),"
+                "若該性別當下不存在則victimPool為空、本次偷取不觸發, 對稱既有e.ifGender"
+                "(施放者自身性別的binary開關)但這是victim側池過濾而非caster側整段開關, 見"
+                "k===\"stealStat\"分支。",
+    "偷取對象限定人數": "e.victimN(批97新增, k:\"stealStat\"擴充)——從victimPool隨機挑指定"
+                "人數(顧盼生姿「敵軍一名」男性武將單體語意), 取代既有victimPool內全員都各自"
+                "貢獻的全體語意(雁行陣「敵軍全體」), 見k===\"stealStat\"分支。",
     "subs池targetSel": "who===\"subs\"+e.targetSel組合(批K新增)——targetSel的pool限縮到"
                 "副將二人(三勢陣損失兵力較多的副將/另一名副將只在兩名副將間比較), 見"
                 "applyEffects/apply_effects的targetSel pool判斷。",

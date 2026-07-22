@@ -11579,46 +11579,23 @@
   "prep": 0,
   "effects": [
    {
-    "k": "stat",
-    "who": "enemy",
-    "stat": "intel",
-    "add": -36,
-    "dur": 2,
-    "scale": "intel",
-    "n": 1,
-    "_note": "批13 ModeA慣例: 偷取18→36「點」為flat平加(原mult 0.82隱含基準200)。批23 R13: 補e.n=1(原文「敵軍單體」, 過去無e.n套用到全體敵軍, 高估覆蓋人數)。"
-   },
-   {
-    "k": "stat",
-    "who": "enemy",
-    "stat": "force",
-    "add": -36,
-    "dur": 2,
-    "scale": "intel",
-    "n": 1,
-    "_note": "批23 R13: 補e.n=1(原文「敵軍單體」)。"
-   },
-   {
     "k": "stealStat",
-    "stat": "intel",
-    "amount": 18,
-    "scale": "intel",
-    "dur": 1
-   },
-   {
-    "k": "stat",
-    "who": "self",
-    "stat": "force",
-    "add": 18,
+    "stats": ["force", "intel", "command"],
+    "amount": 35,
+    "scale": "charm",
+    "victimGender": "Male",
+    "victimN": 1,
+    "recipientSel": "selfAndAlly",
     "dur": 2,
-    "scale": "intel"
+    "maxStack": 2,
+    "_note": "批97全面重建(user 2026-07-22官方調整公告截圖權威本文「偷取敵軍一名男性武將17.5→35點武力、智力、統率、魅力給自身和友軍單體（受魅力影響），持續2回合，可疊加2次」, 取代批96標記的舊模板文誤植實作): amount取箭頭後滿級值35(同批13 ModeA全庫flat平加慣例); stats:[\"force\",\"intel\",\"command\"](批97新原語, 對稱既有statOptions但語意是「全部都偷,只共用同一次victim/recipient選標」而非三選一, 見k===\"stealStat\"分支註解)——精確表達「同時偷取武力/智力/統率三維, 且三維皆來自同一個locked victim、同一組locked受益者」, 不是3個各自獨立選標的近似(那樣3維可能各自偷到不同敵軍/各自發給不同友軍)。victimGender:\"Male\"(批97新原語)——victimPool先篩出男性敵軍, 全女敵隊時victimPool為空, 本次偷取total=0(不觸發任何扣/收), 精確對應「無男性目標不觸發」語意。victimN:1(批97新原語)——從篩過的victimPool隨機挑1名(「敵軍一名」單體語意, 對稱既有victimIsTgt/who=ally全體語意之外的第三種選標粒度)。recipientSel:\"selfAndAlly\"(批97新特例值)——受益者=施放者自身(必定)+隨機一名其他存活友軍(擇一), 兩者各自拿到完整偷取量(非均分), 比套用全庫既有「自身及友軍單體→who:ally+n:2隨機2人」近似(自身未必入選)更精確表達本文「自身」definite+「友軍單體」indefinite的定語差異。scale:\"charm\"(受魅力影響, 既有scale枚舉值, 全庫既有精度慣例——scaleOf()對scale===\"charm\"讀caster裸值charm, 非caster.eff(\"charm\"), 詳見_todo)。maxStack:2/dur:2直接對應本文「持續2回合,可疊加2次」。"
    }
   ],
-  "_src": " +他AI補全effectText/重解",
+  "_src": " +他AI補全effectText/重解 || 批97: user 2026-07-22官方調整公告截圖全面重建",
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_note": "批23 R13: 敵方debuff兩段補e.n=1對齊原文「敵軍單體」(過去無e.n套用到全體敵軍, 高估覆蓋人數)。self段不受R13管轄(self本就是單體語意)。 || 批K(A): stat(平加,無中生有)改stealStat(批J轉移族既有精確原語, 從敵軍實際扣除量之和轉移給自己, 不再無中生有生出智力)。友軍半份(另18點)仍未建(engine who:ally=全體會3倍高估, 需「隨機挑1名友軍」的stealStat受益者選標, 本批未擴充recipientSel支援隨機, 維持既有揭露)。",
+  "_note": "批96曾標記「技名存疑, 現行實作(削智武+偷智+自身武力)無權威錨」, 待user鄒氏卡面截圖正名; 批97取得user官方調整公告截圖(2026-07-22)確認技名/本文皆屬實(鄒氏自帶「顧盼生姿」確實存在, docs/data/generals.json鄒氏.tactic===\"顧盼生姿\"), 舊有「削智武+偷智+自身武力」四段實作全數移除, 依官方調整後四維本文(武力/智力/統率/魅力, 皆17.5→35點)重建為單一stats陣列stealStat效果(見effects[0]._note)。舊實作歷史: 批13 ModeA(誤判為固定-36點debuff+偷18點智力模板)→批K(A)改用stealStat原語但仍沿用錯誤模板文(削智武debuff+偷智力+自身武力單維), 本批徹底捨棄, 不再沿用任何舊段落。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -11626,7 +11603,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_todo": "批96: 技名存疑——鄒氏自帶, 但user遊戲內搜「顧盼生姿」查無(2026-07-22): 鄒氏實存故技名/本文疑enrichment誤植, 現行實作(削智武+偷智+自身武力)無權威錨。待user鄒氏卡面截圖正名+重建。"
+  "_todo": "批97評估(魅力/第4維是否可偷取): 引擎架構限制——scaleOf()對scale===\"charm\"直接讀caster.charm裸值繞過eff()/mods(docs/engine.js/sgz.py Unit建構式「魅力: 只供scale=\"charm\"查表, 不進戰鬥四維eff()」明確標註), 若對stat:\"charm\"套用stealStat(push_stat_add寫入statAdds)會是100%孤兒欄位(無任何讀取路徑消費, 因所有charm讀取點——scaleOf/rateScaleOf/ifStatCompare/TARGETSEL_KEY——皆讀caster.charm裸值而非caster.eff(\"charm\"))。此為全庫已兩度獨立發現的同款架構限制, 非本戰法專屬近似: (1)靈機一動_todo(批92)「智力、統率、魅力三維提升, 魅力維缺席未建——引擎架構限制: charm僅供scale查表, eff()不讀」; (2)批D(docs/data/tactics_parsed.json另一筆48定稿複核, 「提升魅力」句)「若對stat:\"charm\"套用k==\"stat\"效果不會被任何讀取路徑消費(100%孤兒欄位),...待未來若真要支援需先擴充scale_of()改讀eff(\"charm\")或另建魅力專屬mods通道(engine擴充範圍,非本批data-only修正可解)」。本批評估結論: 讓charm可被偷取需要把scaleOf/rateScaleOf/ifStatCompare/TARGETSEL_KEY等全庫所有charm讀取點統一改讀eff(\"charm\")(或另建平行mods通道), 這是牽動全庫所有「受魅力影響」戰法(玉肌花貌/聚石成金/淵然難測等)計算基準的架構級變更, 非本戰法「最小擴充」範圍可安全完成, 風險/範圍不對稱, 予以保留——現僅偷武力/智力/統率三維(stats陣列), 魅力維誠實維持未建模, 待未來若有專案批次要做charm-as-buffable-stat的架構升級時, 三處finding(本批+靈機一動批92+批D)一併處理。"
  },
  {
   "nameZh": "風助火勢",

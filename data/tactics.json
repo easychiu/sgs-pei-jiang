@@ -7333,7 +7333,7 @@
   "source": "INNATE",
   "kind": "ACTIVE",
   "quality": "S",
-  "effectText": "戰鬥中使自身或友軍施加控制時機率額外造成傷害，或提升隊友防禦(SP大喬特色戰法)。",
+  "effectText": "偷取敵軍一名男性武將17.5→35點武力、智力、統率、魅力給自身和友軍單體（受魅力影響），持續2回合，可疊加2次",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
