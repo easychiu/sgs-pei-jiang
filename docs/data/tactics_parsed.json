@@ -1988,7 +1988,7 @@
  },
  {
   "nameZh": "國之楨榦",
-  "type": "none",
+  "type": "command",
   "kind": "phys",
   "coef": 0,
   "rate": 1,
@@ -2018,8 +2018,8 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_todo": "「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)兵刃減傷3%(受統率影響)」conditional-count clause has no DSL primitive (enemy-tactic-count gating); omitted.",
-  "_note": "批95: 幽靈條目排除——user遊戲內搜尋查無此戰法(2026-07-22裁決), 且全庫無任何武將自帶引用、data/tactics.json自始無源文條目; 依type:none慣例(七步成詩等51筆)退出戰鬥庫與傳承池(matchmaker.js L571過濾)。若日後遊戲更新出現同名戰法, 依user截圖重建。"
+  "_todo": "「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)兵刃減傷3%(受統率影響)」conditional-count clause has no DSL primitive (enemy-tactic-count gating); omitted. | 批109: 待user國之楨榦卡面截圖(本文+數值)核實現行effects。",
+  "_note": "批95: 幽靈條目排除——user遊戲內搜尋查無此戰法(2026-07-22裁決), 且全庫無任何武將自帶引用、data/tactics.json自始無源文條目; 依type:none慣例(七步成詩等51筆)退出戰鬥庫與傳承池(matchmaker.js L571過濾)。若日後遊戲更新出現同名戰法, 依user截圖重建。 | 批109: 幽靈判決更正(user截圖2026-07-23)——非幽靈, 是SP盧植自帶(賽季新幻神拒馬弓主將), 批95查無持有者的根因=SP盧植.tactic欄斷鏈(null), 已修鏈+復活type:command。現行effects(統率×1.2+全隊倒戈10%)無源文錨, 待user卡面截圖核實正名。"
  },
  {
   "nameZh": "國士將風",
