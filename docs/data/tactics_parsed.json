@@ -7323,10 +7323,11 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_note": " || 批76誠實揭露: 現行data/tactics.json本文完全無機率數字(「戰鬥中每回合判定」), 但scratchpad/r10_no_disc.txt歷史快照顯示RAW曾為「每回合36%→72%機率」, 舊parsed當時rate曾=0.72; 現版本文疑似被劣化覆蓋(用語風格與全庫慣例不符), 批76過去rate=1(100%必觸發)全程無_note說明來源, 疑為劣化覆蓋; 當批data/tactics.json禁止修改且無權威來源數字(禁近似令), 誠實記錄此資料完整性缺口待人工核對(建議比對官方戰報或該歷史快照的原始出處)——此缺口已由批77 user遊戲截圖權威裁決解決, rate已修正為0.36(見下方批77段), 此段僅保留作為歷史稽核紀錄。 || 批77(user遊戲截圖權威裁決落地): 截圖全文「戰鬥中, 自身每回合有18%->36%機率(受我軍全體智力之和影響)治療我軍兵力最低武將(治療率48%->96%, 受智力影響), 並對敵軍隨機單體造成一次謀略傷害(傷害率48%->96%, 受智力影響)」確認: 頂層rate由誤植的1(100%必觸發)修正為0.36(Lv10滿級值, 對應36%), 且發動率明確「受我軍全體智力之和影響」——新增rateScale:\"teamIntelSum\"縮放通道(rateScaleOf/rate_scale_of新增scale分支, 見engine.js/sgz.py同批註解), rateScaleBase:300(3人隊伍×100基準的合理錨定, 使隊伍3人皆恰為基準值100時倍率=1.0, 對應本文36%即為此基準點下的滿級值)——div沿用預設RATE_SCALE_DEFAULT_DIV(384.6154, 未獨立實測team版本曲線, 假設與個體同斜率線性疊加: 3人各自太平道法曲線1+(v_i-100)/384.6相加恰等於1+(Σv_i-300)/384.6, 純代數推導非隨意套用)——base/div常數皆屬_est, 曲線族常數豁免禁近似令, 待user提供實測樣本校準。effects[0](heal)詳見其自身_note(targetSel/dur/viaMainFire三處修正)。頂層coef:0.96/kind:\"intel\"/n:1(隨機單體謀略傷害48%->96%)/prep:0維持不動, 已核對fireTacticExec()/_fire_tactic_exec()的無targetSel/無lockTarget/無hitsRepeat後備分支(pickTargets(foesOf(u),1))確實對應「對敵軍隨機單體」語意, 非幽靈欄位。",
+  "_note": "批76誠實揭露: 現行data/tactics.json本文完全無機率數字(「戰鬥中每回合判定」), 但scratchpad/r10_no_disc.txt歷史快照顯示RAW曾為「每回合36%→72%機率」, 舊parsed當時rate曾=0.72; 現版本文疑似被劣化覆蓋(用語風格與全庫慣例不符), 批76過去rate=1(100%必觸發)全程無_note說明來源, 疑為劣化覆蓋; 當批data/tactics.json禁止修改且無權威來源數字(禁近似令), 誠實記錄此資料完整性缺口待人工核對(建議比對官方戰報或該歷史快照的原始出處)——此缺口已由批77 user遊戲截圖權威裁決解決, rate已修正為0.36(見下方批77段), 此段僅保留作為歷史稽核紀錄。 || 批77(user遊戲截圖權威裁決落地): 截圖全文「戰鬥中, 自身每回合有18%->36%機率(受我軍全體智力之和影響)治療我軍兵力最低武將(治療率48%->96%, 受智力影響), 並對敵軍隨機單體造成一次謀略傷害(傷害率48%->96%, 受智力影響)」確認: 頂層rate由誤植的1(100%必觸發)修正為0.36(Lv10滿級值, 對應36%), 且發動率明確「受我軍全體智力之和影響」——新增rateScale:\"teamIntelSum\"縮放通道(rateScaleOf/rate_scale_of新增scale分支, 見engine.js/sgz.py同批註解), rateScaleBase:300(3人隊伍×100基準的合理錨定, 使隊伍3人皆恰為基準值100時倍率=1.0, 對應本文36%即為此基準點下的滿級值)——div沿用預設RATE_SCALE_DEFAULT_DIV(384.6154, 未獨立實測team版本曲線, 假設與個體同斜率線性疊加: 3人各自太平道法曲線1+(v_i-100)/384.6相加恰等於1+(Σv_i-300)/384.6, 純代數推導非隨意套用)——base/div常數皆屬_est, 曲線族常數豁免禁近似令, 待user提供實測樣本校準。effects[0](heal)詳見其自身_note(targetSel/dur/viaMainFire三處修正)。頂層coef:0.96/kind:\"intel\"/n:1(隨機單體謀略傷害48%->96%)/prep:0維持不動, 已核對fireTacticExec()/_fire_tactic_exec()的無targetSel/無lockTarget/無hitsRepeat後備分支(pickTargets(foesOf(u),1))確實對應「對敵軍隨機單體」語意, 非幽靈欄位。 | 批104: teamIntelSum曲線user實測錨定——「三位滿紅智力角色頂多80%發動」(2026-07-23): 庫內三智力頂配sum≈1209(諸葛亮440+賈詡416+司馬懿353)+同陣營/適性餘量取錨sum=1250→0.36×(1+(1250-300)/D)=0.80解得D≈777, 取代_est預設384.6(該值使sum≈1200即衝破100%, 眾志8/8全發=魯肅弓虛胖主因之一)。錨點半實測: 80%為user遊戲觀察, sum=1250為庫內推算。",
   "rateScale": "teamIntelSum",
   "rateScaleBase": 300,
-  "_todo": "批77: rateScale:\"teamIntelSum\"的曲線常數(rateScaleBase:300/div沿用預設384.6154)為_est合理錨定(3人隊伍×100基準的代數推導, 見_note), 非user實測樣本反解——待user提供本戰法「不同我軍全體智力之和下, 實際發動次數/機率」的戰報或客戶端逆向樣本後校準常數(曲線族常數豁免禁近似令, 接線本身已精確落地, 僅數值錨點待驗證)。"
+  "_todo": "批77: rateScale:\"teamIntelSum\"的曲線常數(rateScaleBase:300/div沿用預設384.6154)為_est合理錨定(3人隊伍×100基準的代數推導, 見_note), 非user實測樣本反解——待user提供本戰法「不同我軍全體智力之和下, 實際發動次數/機率」的戰報或客戶端逆向樣本後校準常數(曲線族常數豁免禁近似令, 接線本身已精確落地, 僅數值錨點待驗證)。",
+  "scaleDiv": 777
  },
  {
   "nameZh": "眾望所歸",
@@ -11505,7 +11506,11 @@
   "effects": [
    {
     "k": "stealStat",
-    "stats": ["force", "intel", "command"],
+    "stats": [
+     "force",
+     "intel",
+     "command"
+    ],
     "amount": 35,
     "scale": "charm",
     "victimGender": "Male",

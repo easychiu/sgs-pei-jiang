@@ -20406,6 +20406,25 @@ def demo():
           "皇馬槍聯賽#9排#382因當鋒摧決偽報未能熄滅董卓隊team-wide指揮/被動存量buff而被"
           "嚴重低估, 見批103報告; 雙引擎(engine.js/sgz.py)對稱實作)")
 
+    # 385) 眾志成城 teamIntelSum 曲線 user 實測錨定(批104, user 2026-07-23:「眾志不可能100%,
+    #      實測三位滿紅智力角色頂多80%發動機率」)。庫內三智力頂配 sum≈1209(諸葛亮440+賈詡416+
+    #      司馬懿353, 快照面板實測), 加同陣營/適性餘量取錨 sum=1250 → 0.36×(1+(1250-300)/D)=0.80
+    #      解得 D≈777, 寫入眾志成城頂層 scaleDiv(頂層派發 L~7405 讀 t0["scaleDiv"] 透傳
+    #      rate_scale_of 第3參數)。驗證: (a)資料層 scaleDiv=777; (b)錨點 sum=1250 → 實效發動率
+    #      ≈0.80(±0.01); (c)基準 sum=300 → 0.36 不變(曲線僅斜率變, 錨定點不動); (d)舊預設
+    #      384.6 在 sum=1250 會得 ≥1.0(counterfactual, 證明本批修正確實壓下 8/8 全發)。
+    zzcc385 = TACTICS["眾志成城"]
+    assert zzcc385.get("scaleDiv") == 777, f"385a: 眾志成城頂層scaleDiv應為777(批104 user錨), 實得{zzcc385.get('scaleDiv')}"
+    zzcc_probe385 = _b60_mk_unit("_zzcc_probe385")
+    _r385_anchor = min(1.0, 0.36 * rate_scale_of(zzcc_probe385, "teamIntelSum", 777, 300, 1250.0))
+    assert abs(_r385_anchor - 0.80) < 0.01, f"385b: sum=1250錨點實效發動率應≈0.80, 實得{_r385_anchor:.4f}"
+    _r385_base = min(1.0, 0.36 * rate_scale_of(zzcc_probe385, "teamIntelSum", 777, 300, 300.0))
+    assert abs(_r385_base - 0.36) < 1e-9, f"385c: sum=300基準仍應=0.36, 實得{_r385_base:.4f}"
+    _r385_old = 0.36 * rate_scale_of(zzcc_probe385, "teamIntelSum", None, 300, 1250.0)
+    assert _r385_old >= 1.0, f"385d: 舊預設384.6在sum=1250應≥1.0(counterfactual), 實得{_r385_old:.4f}"
+    print(f"    [批104 385] 眾志成城teamIntelSum曲線user錨定: scaleDiv=777, sum=1250→{_r385_anchor:.3f}≈0.80(user實測上限), "
+          f"sum=300→0.36不變, 舊預設384.6同sum得{_r385_old:.3f}(截斷100%=8/8全發病因) 驗證通過")
+
     print("self-check OK")
 
 
