@@ -1250,12 +1250,25 @@
     // 比對前先去除尾碼(取第一個':'之前的部分)還原成純戰法名, 避免帶尾碼的 src 永遠比對不到
     // cmdPassiveSrcs、讓偽報(fakeReport)抑制對這類條目完全失效(修正批16 rateup/chargeup
     // 尾碼慣例引入時就存在的潛在比對錯位, 批24新增的 dmgType 尾碼沿用同一約定一併受益)。
-    suppressed(src) { if (!src || this.fakeReportDur <= 0) return false; const base = src.includes(":") ? src.slice(0, src.indexOf(":")) : src; return this.cmdPassiveSrcs.has(base); }
+    // 批103: flags(可選, 第2參數, 向後相容既有全部呼叫點) —— 施放者歸因升級: suppressed()
+    // 現為「持有效果的單位自己偽報」(舊路徑, 名稱比對) 與「施放者(可能是另一個單位)偽報」
+    // (新路徑, 物件參照比對) 的統一查核點。新路徑優先判定(cross-unit, 不論持有者是誰,
+    // flags.srcTacType 為 "command"/"passive" 且 flags.srcCaster 當下偽報中即暫停——明確
+    // 排除"active"/"charge"來源, 對稱user裁決「偽報只禁指揮/被動」, 不能只查srcTacType
+    // truthy否則主動/突擊來源也會被誤擋); 條目未帶新歸因欄位(flags缺或無srcTacType, 如
+    // 虎嗔/counterGuard等未經applyEffects t.type閘門的直接pushAdd呼叫, 見批103_note)時退回
+    // 舊路徑(僅認「持有者自己」的cmdPassiveSrcs比對), 不使既有行為回歸。
+    suppressed(src, flags) {
+      if (flags && (flags.srcTacType === "command" || flags.srcTacType === "passive") && flags.srcCaster && flags.srcCaster.fakeReportDur > 0) return true;
+      if (!src || this.fakeReportDur <= 0) return false;
+      const base = src.includes(":") ? src.slice(0, src.indexOf(":")) : src;
+      return this.cmdPassiveSrcs.has(base);
+    }
     eff(stat) {
       if (this.swap && (stat === "force" || stat === "intel")) stat = stat === "force" ? "intel" : "force";
       let v = this[stat];
-      for (const [s, add, , src] of this.statAdds) if ((s === stat || s === "all") && !this.suppressed(src)) v += add;  // 裝備平加(獨立階段, 在陣營/兵種營後、戰法乘算前)
-      for (const [s, m, , src] of this.mods) if ((s === stat || s === "all") && !this.suppressed(src)) v *= m;
+      for (const [s, add, , src, flags] of this.statAdds) if ((s === stat || s === "all") && !this.suppressed(src, flags)) v += add;  // 裝備平加(獨立階段, 在陣營/兵種營後、戰法乘算前)
+      for (const [s, m, , src, flags] of this.mods) if ((s === stat || s === "all") && !this.suppressed(src, flags)) v *= m;
       // 禁近似令-批K: this.stack.statField/statPerVal(dynamic_coef_from_counter族) —— 對稱
       // amp() 讀 this.stack.per×this.stack.n 的既有寫法, 供 k:"stat"+e.fromStack 註記的
       // 「stat屬性隨同一枚stack計數器動態成長」(弓腰姬, 見其註冊端註解), 即時讀取當下層數,
@@ -1282,8 +1295,9 @@
     addbonus(kind, dmgType, isNormal, isActive, isCharge, dotStatus) {
       let s = 0;
       for (const a of this.adds) {
-        if (a[0] !== kind || this.suppressed(a[3])) continue;
+        if (a[0] !== kind) continue;
         const f = a[4];
+        if (this.suppressed(a[3], f)) continue;
         if (dmgType && f && f.dmgType && f.dmgType !== dmgType) continue;
         if (f && f.normalOnly && isNormal !== true) continue;
         if (f && f.activeOnly && isActive !== true) continue;
@@ -1304,8 +1318,9 @@
     addbonusFor(kind, t) {
       let s = 0;
       for (const a of this.adds) {
-        if (a[0] !== kind || this.suppressed(a[3])) continue;
+        if (a[0] !== kind) continue;
         const f = a[4];
+        if (this.suppressed(a[3], f)) continue;
         if (f && f.prepOnly && !t.prep) continue;
         if (f && f.nativeOnly && !t.native) continue;
         if (f && f.inheritedOnly && t.native) continue;
@@ -1396,9 +1411,13 @@
     // 方法, 對稱 pushBlock/pushAdd —— 供 applyEffects k==="lifesteal" 分支與測試harness
     // 直接呼叫, 內部走 upsertNamedStatus(以 ["攻心倒戈", src] 為鍵: 同一來源重複施加只刷新
     // 自己那一筆, 不同來源各自並存)。
-    pushLifesteal(val, dur, src, statusName) {
+    // 批103: srcCaster/srcTacType(可選, 尾端新增, 向後相容既有全部呼叫點) —— 施放者歸因,
+    // 對稱 applyEffects k==="lifesteal" 分支實際寫入的欄位形狀, 供測試harness/未來呼叫端
+    // 建構「已在場的跨單位倒戈」情境時一併掛上(見 hit() 消費端讀取)。
+    pushLifesteal(val, dur, src, statusName, srcCaster, srcTacType) {
       upsertNamedStatus(this.lifesteals, ["攻心倒戈", src ?? null], {
         val, dur: dur ?? 99, statusName: statusName || "攻心/倒戈", srcName: src ?? null,
+        srcCaster, srcTacType,
       });
     }
     // 消耗一次格擋(若有, 且該格擋層未限定類型或類型與本次傷害相符): 從陣列中第一筆符合條件者
@@ -1960,6 +1979,10 @@
     if (src.lifesteals.length && src.alive) {
       const givenMult = Math.max(0, 1 + src.addbonus("lifestealGiven"));
       for (const _ls of src.lifesteals.slice()) {
+        // 批103: 施放者歸因(user裁決「倒戈都會失效」)——本筆倒戈來自command/passive戰法且其
+        // 施放者(可能是隊友, 非src本人)當下偽報中時, 本回合暫停生效(暫停非移除, 條目仍在
+        // src.lifesteals裡, decayDurations()到期照舊處理, 偽報過期後自動恢復生效)。
+        if ((_ls.srcTacType === "command" || _ls.srcTacType === "passive") && _ls.srcCaster && _ls.srcCaster.fakeReportDur > 0) continue;
         const before = src.troop;
         src.troop = Math.min(START_TROOP, src.troop + dmg * _ls.val * givenMult);
         if (TRACE && src.troop - before >= 1) lg(`　▸ ${src.nm} 倒戈回復 +${Math.round(src.troop - before)}（來源:${_ls.srcName || "?"}）`);
@@ -3655,6 +3678,19 @@
   function applyEffects(caster, tgt, t, allies, enemies, opt) {
     opt = opt || {};
     const src = t.nameZh || null;                     // 效果來源標籤: 戰法名(兵書/裝備/緣分無 nameZh → null, 不去重)
+    // 批103: 施放者歸因(user裁決: 董卓被偽報後「他帶的指揮技能跟被動技能施加額外武力或倒戈
+    // 等都會失效」)——批102(d)節誠實記錄的跨單位歸因缺口全建: command/passive戰法造成的
+    // 存量buff(amp/mitig/stat/rateup/lifesteal等)掛載「施放者(caster)參照+來源型別
+    // (tacType)」, 供讀取端 suppressed() 在施放者本人(不論持有者是自己或隊友)當下偽報中時
+    // 暫停套用(暫停非移除, 偽報過期自動恢復)。active(主動)/charge(突擊)來源不受影響(user
+    // 裁決明文限定只禁指揮/被動, 見批102當鋒摧決本文「偽報(禁用被動戰法及指揮戰法)」)。
+    // opt.tacType(可選) —— 供內部遞迴呼叫(onMaxStacks/globalEffects子效果、以及
+    // applyOwnTurnEffects channel-5 的e.when泛化通道)顯式透傳「原始母戰法的type」: 這些
+    // 呼叫端合成匿名 t wrapper({effects:[...]}) 不帶 .type 欄位, 若不透傳會在遞迴layer遺失
+    // 歸因(見各呼叫點新增的 tacType 參數)。未傳(絕大多數呼叫, 直接以真實戰法物件呼叫)時
+    // 直接讀 t.type。
+    const tacType = opt.tacType !== undefined ? opt.tacType : t.type;
+    const attrFlags = (tacType === "command" || tacType === "passive") ? { srcCaster: caster, srcTacType: tacType } : null;
     // 批H: opt.onlyKinds(可選, 陣列) —— 限定本次只處理 k 在此清單內的效果段, 其餘一律跳過。
     // 唯一用途: active型戰法在主coef攻擊之前, 先套用施放者自身的 critUp/critDmgUp 會心buff
     // (只傳 onlyKinds:["critUp","critDmgUp"]), 讓「提高自身X%會心機率...隨後造成攻擊」這類
@@ -4887,7 +4923,12 @@
       // 時等同falsy, 帶dmgFromStatus的條目會被跳過——但一般傷害路徑本就不該吃到這個限定範圍的
       // 加成, 故此為正確行為而非副作用)。
       const dmgFromStatus = (k === "amp" && e.dmgFromStatus) ? e.dmgFromStatus : null;
-      const udFlags = (e.undispellable || e.dmgType || normalOnly || activeOnly || chargeOnly || dmgFromStatus) ? { undispellable: !!e.undispellable, dmgType: e.dmgType, normalOnly, activeOnly, chargeOnly, dmgFromStatus } : undefined;
+      // 批103: udFlags 是本函式內 amp/mitig/critUp/critDmgUp(CRIT_KINDS)與 stat(add/mult)
+      // 共用的唯一flags建構點(下方多個k分支皆共用同一個udFlags變數, 見各自pushAdd/pushMod/
+      // pushStatAdd呼叫), 在此單點注入attrFlags(施放者歸因)即可讓上述全部kind自動繼承歸因,
+      // 不需逐一call site修改。
+      const udBase = (e.undispellable || e.dmgType || normalOnly || activeOnly || chargeOnly || dmgFromStatus) ? { undispellable: !!e.undispellable, dmgType: e.dmgType, normalOnly, activeOnly, chargeOnly, dmgFromStatus } : null;
+      const udFlags = (udBase || attrFlags) ? Object.assign({}, udBase, attrFlags) : undefined;
       // dmgType 存在時, src 附加類型尾碼區分 dedup key(同一戰法內若有兩條不同 dmgType 的
       // amp/mitig, 如暫避其鋒「智力最高者減兵刃傷害」+「武力最高者減謀略傷害」, 兩者若共用
       // 同一個 src(戰法名)會被 pushAdd 的「同kind+同src刷新」去重機制互相蓋掉, 見 rateup 的
@@ -5149,7 +5190,7 @@
             if (!u.exploitCapped.has(e)) {
               u.exploitCapped.add(e);
               if (TRACE) lg(`　▸ ${u.nm} 破綻全觸發（本地池耗盡）`);
-              for (const sub of e.onMaxStacks) applyEffects(caster, null, { effects: [sub], kind: t.kind || "phys" }, allies, enemies, { reactive: true, evtTarget: u });
+              for (const sub of e.onMaxStacks) applyEffects(caster, null, { effects: [sub], kind: t.kind || "phys" }, allies, enemies, { reactive: true, evtTarget: u, tacType });  // 批103: tacType透傳(合成t無.type, 見applyEffects頂端attrFlags註解)
             }
           }
           // 批42: e.globalMax/e.globalEffects(選填) —— 持有者視角跨目標累計觸發次數(不論落在
@@ -5164,7 +5205,7 @@
               if (g.n >= e.globalMax) {
                 g.fired = true;
                 if (TRACE) lg(`　▸ ${caster.nm} 破綻全場觸發（累計${g.n}/${e.globalMax}）`);
-                for (const sub of e.globalEffects) applyEffects(caster, null, { effects: [sub], kind: t.kind || "phys" }, allies, enemies, { reactive: true });
+                for (const sub of e.globalEffects) applyEffects(caster, null, { effects: [sub], kind: t.kind || "phys" }, allies, enemies, { reactive: true, tacType });  // 批103: tacType透傳
               }
             }
             caster.exploitGlobal.set(e, g);
@@ -5200,7 +5241,7 @@
           if (layers >= maxN) {
             if (TRACE) lg(`　▸ ${u.nm} 疊層已滿(${layers}/${maxN})，觸發消耗效果`);
             if (e.onMaxStacks) {
-              for (const sub of e.onMaxStacks) applyEffects(caster, null, { effects: [sub], kind: t.kind || "phys", nameZh: t.nameZh }, allies, enemies, { reactive: true, evtTarget: u });
+              for (const sub of e.onMaxStacks) applyEffects(caster, null, { effects: [sub], kind: t.kind || "phys", nameZh: t.nameZh }, allies, enemies, { reactive: true, evtTarget: u, tacType });  // 批103: tacType透傳
             }
             if (e.resetOnMax) u.exploitLayers.set(e, 0);
             else { if (!u.exploitCapped) u.exploitCapped = new Set(); u.exploitCapped.add(e); }
@@ -5614,8 +5655,11 @@
           // 提高至10%→20%」首次落地(舊資料寫valLeader但本分支從未讀取, 是R9登記缺口兼真
           // 缺口——欄位寫了但引擎不讀, 批84對賬時發現並補上消費端, 而非僅補白名單)。
           const lsVal = (e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val;
+          // 批103: 施放者歸因(user點名「倒戈」在範圍內) —— srcCaster/srcTacType掛在攻心/倒戈
+          // 實例上, 供 hit() 結算處(this.lifesteals消費點)查核施放者當下是否偽報中。
           const lsEnt = upsertNamedStatus(u.lifesteals, ["攻心倒戈", e], {
             val: lsVal, dur: e.dur ?? 99, statusName: "攻心/倒戈", srcName: effectSrcName(t, e),
+            srcCaster: attrFlags ? caster : undefined, srcTacType: attrFlags ? tacType : undefined,
           });
           buffedFor(u, allies, enemies, "攻心/倒戈", by => { lsEnt.dur += by; }, opt);
         }
@@ -5643,7 +5687,9 @@
           // 除數384.6, 供不同曲線族的rateup戰法各自標記(見十二奇策 scaleDiv:335, calibration_
           // anchors.json → shierqice_20260707)。
           const rv = e.scale ? rvBase * rateScaleOf(caster, e.scale, e.scaleDiv) : rvBase;
-          const flags = (e.prepOnly || e.nativeOnly || e.inheritedOnly) ? { prepOnly: !!e.prepOnly, nativeOnly: !!e.nativeOnly, inheritedOnly: !!e.inheritedOnly } : undefined;
+          const rBase = (e.prepOnly || e.nativeOnly || e.inheritedOnly) ? { prepOnly: !!e.prepOnly, nativeOnly: !!e.nativeOnly, inheritedOnly: !!e.inheritedOnly } : null;
+          // 批103: 施放者歸因併入rateup自己的flags(user點名adds「rateup」在範圍內)。
+          const flags = (rBase || attrFlags) ? Object.assign({}, rBase, attrFlags) : undefined;
           // 同一戰法(如太平道法)可能有多條 rateup(一般 + prepOnly 額外), src 相同的話 pushAdd
           // 的「同kind+同src刷新」去重會把前一條蓋掉; 用 flags 組出不同的 dedup key 尾碼區分,
           // 讓語意不同的兩條並存, 但同語意(同flags組合)的仍正常刷新不疊加。
@@ -5893,7 +5939,11 @@
           if (!roundOk({ when: e.when }, u.ownRound)) continue;
           if (e.when.rounds) u.whenFired.add(e);  // rounds(明確列出的特定回合): 一次性去重(同 delayedEq/heal 慣例)
           if (TRACE) lg(`【${u.side}】${u.nm}（自身第${u.ownRound}行動輪）〔${t.nameZh}〕效果段生效`);
-          applyEffects(u, null, { effects: [e], kind: t.kind || "phys", n: t.n || 1, nMax: t.nMax || 0, nameZh: t.nameZh }, alliesOf(u), foesOf(u), { noHeal: true });
+          // 批103: tacType:t.type透傳 —— 本通道合成匿名t wrapper不帶.type, 若不傳applyEffects
+          // 頂端會讀到undefined而遺漏施放者歸因(酒池肉林stat/lifesteal等e.when.rounds效果
+          // 正是經此通道派發, 見上方(5)channel docstring)。此處t為外層真實戰法物件(已由上一行
+          // if判斷式確保t.type∈{"passive","command"}), 直接透傳即可。
+          applyEffects(u, null, { effects: [e], kind: t.kind || "phys", n: t.n || 1, nMax: t.nMax || 0, nameZh: t.nameZh }, alliesOf(u), foesOf(u), { noHeal: true, tacType: t.type });
         }
       }
     };

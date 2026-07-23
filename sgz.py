@@ -1648,7 +1648,7 @@ class Unit:
     def hp_pct(self):                                   # 批16: hpPct —— 自身兵力百分比(troop/START_TROOP), 供 when.hpBelow/hpAbove 檢查
         return self.troop / START_TROOP
 
-    def suppressed(self, src):
+    def suppressed(self, src, flags=None):
         """批18: fakeReport(偽報) 期間, 來源為「自己的指揮/被動戰法」(src in cmd_passive_srcs) 的
         條目暫停參與計算(到期自動恢復, 不刪除條目本身 —— 條目仍在 adds/mods/stat_adds 陣列裡,
         tick() 到期照舊遞減/移除, 只是這裡讀取時跳過)。src 為 None(兵書/裝備/緣分/其他來源)或
@@ -1656,7 +1656,17 @@ class Unit:
         批24: src 可能帶「:尾碼」區分同源多條目(rateup 的 :prepOnly/nativeOnly、dmgType 的
         :phys/:intel, 見 push_add 呼叫端), 但 cmd_passive_srcs 只存純戰法名(nameZh, 不含
         尾碼)。比對前先去除尾碼還原成純戰法名, 避免帶尾碼的 src 永遠比對不到 cmd_passive_srcs
-        (修正批16 rateup/chargeup 尾碼慣例引入時就存在的潛在比對錯位)。"""
+        (修正批16 rateup/chargeup 尾碼慣例引入時就存在的潛在比對錯位)。
+        批103: flags(可選, 第2參數, 向後相容既有全部呼叫點) —— 施放者歸因升級: suppressed()
+        現為「持有效果的單位自己偽報」(舊路徑, 名稱比對) 與「施放者(可能是另一個單位)偽報」
+        (新路徑, 物件參照比對) 的統一查核點。新路徑優先判定(cross-unit, 不論持有者是誰,
+        flags["srcTacType"]為"command"/"passive"且flags["srcCaster"]當下偽報中即暫停——明確
+        排除"active"/"charge"來源, 對稱user裁決「偽報只禁指揮/被動」, 不能只查srcTacType
+        truthy否則主動/突擊來源也會被誤擋); 條目未帶新歸因欄位(flags缺或無srcTacType, 如
+        虎嗔/counter_guard等未經apply_effects t["type"]閘門的直接push_add呼叫)時退回舊路徑
+        (僅認「持有者自己」的cmd_passive_srcs比對), 不使既有行為回歸(對稱engine.js同批)。"""
+        if flags and flags.get("srcTacType") in ("command", "passive") and flags.get("srcCaster") and flags["srcCaster"].fake_report_dur > 0:
+            return True
         if not src or self.fake_report_dur <= 0:
             return False
         base = src.split(":", 1)[0]
@@ -1666,11 +1676,11 @@ class Unit:
         if self.swap and stat in ("force", "intel"):  # 武智互換
             stat = "intel" if stat == "force" else "force"
         v = getattr(self, stat)
-        for s, add, _dur, src, *_ in self.stat_adds:  # 裝備平加(獨立階段, 在陣營/兵種營後、戰法乘算前)
-            if (s == stat or s == "all") and not self.suppressed(src):
+        for s, add, _dur, src, *rest in self.stat_adds:  # 裝備平加(獨立階段, 在陣營/兵種營後、戰法乘算前)
+            if (s == stat or s == "all") and not self.suppressed(src, rest[0] if rest else None):
                 v += add
-        for s, m, _dur, src, *_ in self.mods:
-            if (s == stat or s == "all") and not self.suppressed(src):  # stat="all" 套全屬性
+        for s, m, _dur, src, *rest in self.mods:
+            if (s == stat or s == "all") and not self.suppressed(src, rest[0] if rest else None):  # stat="all" 套全屬性
                 v *= m
         # 禁近似令-批K: self.stack["statField"]/["statPerVal"](dynamic_coef_from_counter族) ——
         # 對稱 amp() 讀 self.stack["per"]*self.stack["n"] 的既有寫法, 供 k=="stat"+e["fromStack"]
@@ -1704,9 +1714,9 @@ class Unit:
         for a in self.adds:
             k, v = a[0], a[1]
             src = a[3] if len(a) > 3 else None
-            if k != kind or self.suppressed(src):
-                continue
             flags = a[4] if len(a) > 4 else None
+            if k != kind or self.suppressed(src, flags):
+                continue
             if dmg_type and flags and flags.get("dmgType") and flags["dmgType"] != dmg_type:
                 continue
             if flags and flags.get("normalOnly") and is_normal is not True:
@@ -1731,9 +1741,9 @@ class Unit:
         主動戰法發動率+100%」; not t.get("native") 即傳承(Unit 建構時自帶戰法才標 native=True)。"""
         s = 0.0
         for a in self.adds:
-            if a[0] != kind or self.suppressed(a[3] if len(a) > 3 else None):
-                continue
             flags = a[4] if len(a) > 4 else None
+            if a[0] != kind or self.suppressed(a[3] if len(a) > 3 else None, flags):
+                continue
             if flags:
                 if flags.get("prepOnly") and not t.get("prep"):
                     continue
@@ -1869,15 +1879,19 @@ class Unit:
             return val
         return 0
 
-    def push_lifesteal(self, val, dur=99, src=None, status_name="攻心/倒戈"):
+    def push_lifesteal(self, val, dur=99, src=None, status_name="攻心/倒戈", src_caster=None, src_tac_type=None):
         """狀態疊加精修批(user追加規則, coordinator訊息): 攻心/倒戈(multi可共存具名狀態)
         便利方法, 對稱 push_block/push_add —— 供 apply_effects k=="lifesteal" 分支與測試
         harness 直接呼叫, 內部走 upsert_named_status(以 (\"攻心倒戈\", src) 為鍵: 同一來源
         重複施加只刷新自己那一筆, 不同來源各自並存)。src=None(測試/一次性呼叫慣例)時每次
         呼叫視為新來源(鍵含 src 本身, None 對 None 仍相等會合併——如需多筆獨立測試用不同
-        src 區分, 見demo()測試用法)。"""
+        src 區分, 見demo()測試用法)。
+        批103: src_caster/src_tac_type(可選, 尾端新增, 向後相容既有全部呼叫點) —— 施放者
+        歸因, 對稱 apply_effects k=="lifesteal" 分支實際寫入的欄位形狀(srcCaster/srcTacType),
+        供測試harness建構「已在場的跨單位倒戈」情境時一併掛上(見 hit() 消費端讀取)。"""
         upsert_named_status(self.lifesteals, ("攻心倒戈", src), {
             "val": val, "dur": dur, "status_name": status_name, "src_name": src,
+            "srcCaster": src_caster, "srcTacType": src_tac_type,
         })
 
     def dot_settle(self):
@@ -2339,6 +2353,12 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
     if src.lifesteals and src.alive:
         given_mult = max(0.0, 1 + src.addbonus("lifestealGiven"))
         for _ls in list(src.lifesteals):
+            # 批103: 施放者歸因(user裁決「倒戈都會失效」)——本筆倒戈來自command/passive戰法
+            # 且其施放者(可能是隊友, 非src本人)當下偽報中時, 本回合暫停生效(暫停非移除, 條目
+            # 仍在src.lifesteals裡, decay_durations()到期照舊處理, 偽報過期後自動恢復生效)。
+            _ls_caster = _ls.get("srcCaster")
+            if _ls.get("srcTacType") in ("command", "passive") and _ls_caster is not None and _ls_caster.fake_report_dur > 0:
+                continue
             src.troop = min(START_TROOP, src.troop + dmg * _ls["val"] * given_mult)
     # 批33: on_event/on_deal 補傳 dmg(本次結算後的實際傷害量, 已經過block/shield/代承折算,
     # 與寫入 wounded 池的量一致) —— 供 e["ofDamage"](傷害比例治療) 反應式heal使用, 見
@@ -4164,10 +4184,18 @@ def resolve_dur(e, caster, allies):
     return base_dur
 
 
+# 批103: tac_type 的「未傳」哨兵值 —— apply_effects() 需要區分「呼叫端沒傳 tac_type」(此時
+# 應讀 t.get("type"))與「呼叫端明確傳入 tac_type=None」(合成匿名t wrapper但呼叫端刻意不
+# 透傳歸因, 理論上不會發生, 但語意上與“沒傳”不同)兩種情形, None 本身是 t.get("type") 的
+# 合法回傳值(兵書/裝備等無type欄位的合成t), 不能拿來當「未傳」的預設值, 故用獨立物件哨兵。
+_TAC_TYPE_UNSET = object()
+
+
 def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=False, skip_when_effects=False,
                    rate_checked=False, reactive=False, dmg=None, evt_target=None, heal_amt=None, main_hit_tgts=None,
                    no_ctrl_reflect=False, only_kinds=None, own_turn=False, broadcast_only=False,
-                   only_always_on=False, no_buffed_event=False, only_via_main_fire=False):
+                   only_always_on=False, no_buffed_event=False, only_via_main_fire=False,
+                   tac_type=_TAC_TYPE_UNSET):
     # 批64: no_buffed_event(可選) —— 對稱engine.js opt.noBuffedEvent遞迴斷路旗標: buffed_for()
     # 套用e["onEveryN"]追加效果(奉令平虜每3次觸發的攻心/倒戈授予)時傳True, 使該次呼叫內部
     # 所有具名增益k分支的buffed_for()廣播直接早退, 鏈長恆為1無遞迴(見buffed_for()docstring)。
@@ -4202,6 +4230,18 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
     # 主 coef 段命中的群體目標陣列(僅群體結算, len(vs)>1 時才有值), 供 e["sameTargets"] 沿用
     # 同一批目標, 見下方 who 分派。
     # 批52h: no_ctrl_reflect —— 反彈施加控制時不再二次廣播, 防無限鏈。
+    # 批103: 施放者歸因(user裁決: 董卓被偽報後「他帶的指揮技能跟被動技能施加額外武力或倒戈
+    # 等都會失效」)——批102(d)節誠實記錄的跨單位歸因缺口全建, 對稱engine.js同批: command/
+    # passive戰法造成的存量buff(amp/mitig/stat/rateup/lifesteal等)掛載「施放者(caster)參照+
+    # 來源型別(tac_type)」, 供讀取端 suppressed() 在施放者本人(不論持有者是自己或隊友)當下
+    # 偽報中時暫停套用(暫停非移除, 偽報過期自動恢復)。active(主動)/charge(突擊)來源不受
+    # 影響(user裁決明文限定只禁指揮/被動)。tac_type 參數(可選, 見 _TAC_TYPE_UNSET 註解)——
+    # 供內部遞迴呼叫(onMaxStacks/globalEffects子效果、apply_own_turn_effects channel-5 的
+    # e["when"]泛化通道)顯式透傳「原始母戰法的type」: 這些呼叫端合成匿名t wrapper不帶"type"
+    # 鍵, 若不透傳會在遞迴layer遺失歸因(見各呼叫點新增的tac_type參數)。未傳(絕大多數呼叫,
+    # 直接以真實戰法dict呼叫)時直接讀 t.get("type")。
+    tac_type = t.get("type") if tac_type is _TAC_TYPE_UNSET else tac_type
+    attr_flags = {"srcCaster": caster, "srcTacType": tac_type} if tac_type in ("command", "passive") else None
     src = t.get("nameZh")                              # 效果來源標籤: 戰法名(兵書/裝備/緣分無 nameZh → None, 不去重)
     for e in t["effects"]:
         # 禁近似令-批K: e["eitherK"](dynamic_coef_from_counter族鄰居) —— 陣列, 本次觸發隨機
@@ -5449,8 +5489,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # u.dots[3]同一份值), addbonus("amp",...)新增dot_status參數比對: 帶dmg_from_status的
         # amp條目只在dot_status命中清單內才計入, 未帶此欄位的既有全部amp條目不受影響。
         dmg_from_status = e.get("dmgFromStatus") if k == "amp" else None
-        ud_flags = {"undispellable": bool(e.get("undispellable")), "dmgType": dmg_type, "normalOnly": normal_only, "activeOnly": active_only, "chargeOnly": charge_only, "dmgFromStatus": dmg_from_status} \
+        # 批103: ud_flags 是本函式內 amp/mitig/critUp/critDmgUp(crit_kinds)與 stat(add/mult)
+        # 共用的唯一flags建構點(下方多個k分支皆共用同一個ud_flags變數, 見各自push_add/
+        # push_mod/push_stat_add呼叫), 在此單點注入attr_flags(施放者歸因)即可讓上述全部kind
+        # 自動繼承歸因, 不需逐一call site修改(對稱engine.js同批udFlags單點注入)。
+        ud_base = {"undispellable": bool(e.get("undispellable")), "dmgType": dmg_type, "normalOnly": normal_only, "activeOnly": active_only, "chargeOnly": charge_only, "dmgFromStatus": dmg_from_status} \
             if (e.get("undispellable") or dmg_type or normal_only or active_only or charge_only or dmg_from_status) else None
+        ud_flags = {**(ud_base or {}), **(attr_flags or {})} if (ud_base or attr_flags) else None
         # dmgType 存在時, src 附加類型尾碼區分 dedup key(同一戰法內若有兩條不同 dmgType 的
         # amp/mitig, 如暫避其鋒「智力最高者減兵刃傷害」+「武力最高者減謀略傷害」, 兩者若共用
         # 同一個 src 會被 push_add 的「同kind+同src刷新」去重機制互相蓋掉, 見 rateup 既有
@@ -5784,7 +5829,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     if ekey not in u.exploit_capped:
                         u.exploit_capped.add(ekey)
                         for sub in e["onMaxStacks"]:
-                            apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys")}, allies, enemies, reactive=True, evt_target=u)
+                            apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys")}, allies, enemies, reactive=True, evt_target=u, tac_type=tac_type)  # 批103: tac_type透傳(合成t無"type"鍵)
                 # e["globalMax"]/e["globalEffects"](選填) —— 持有者視角跨目標累計觸發次數,
                 # 達到 globalMax(原文「場上所有破綻」15個)且尚未觸發過時套用 globalEffects
                 # (如「敵軍群體2人降20%」)。capped目標的重複刷新不計入(該目標本地池已耗盡,
@@ -5798,7 +5843,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         if g["n"] >= e["globalMax"]:
                             g["fired"] = True
                             for sub in e["globalEffects"]:
-                                apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys")}, allies, enemies, reactive=True)
+                                apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys")}, allies, enemies, reactive=True, tac_type=tac_type)  # 批103: tac_type透傳
                     caster.exploit_global[ekey] = g
             elif k == "stackCounter":
                 # 批62新原語: stackCounter —— 對稱engine.js同名分支(見其詳細docstring)。
@@ -5833,7 +5878,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 if layers >= max_n:
                     if e.get("onMaxStacks"):
                         for sub in e["onMaxStacks"]:
-                            apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")}, allies, enemies, reactive=True, evt_target=u)
+                            apply_effects(caster, None, {"effects": [sub], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")}, allies, enemies, reactive=True, evt_target=u, tac_type=tac_type)  # 批103: tac_type透傳
                     if e.get("resetOnMax"):
                         u.exploit_layers[ekey] = 0
                     else:
@@ -6282,9 +6327,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 讀取, 是R9登記缺口兼真缺口——欄位寫了但引擎不讀, 批84對賬時發現並補上消費
                 # 端, 而非僅補白名單)。
                 _ls_val = e["valLeader"] if (e.get("valLeader") is not None and allies and allies[0] is caster) else e["val"]
+                # 批103: 施放者歸因(user點名「倒戈」在範圍內) —— srcCaster/srcTacType掛在
+                # 攻心/倒戈實例上, 供 hit() 結算處(this.lifesteals消費點)查核施放者當下是否
+                # 偽報中。
                 _ls_ent = upsert_named_status(u.lifesteals, ("攻心倒戈", id(e)), {
                     "val": _ls_val, "dur": e.get("dur", 99),
                     "status_name": "攻心/倒戈", "src_name": effect_src_name(t, e),
+                    "srcCaster": caster if attr_flags else None, "srcTacType": tac_type if attr_flags else None,
                 })
                 buffed_for(u, allies, enemies, "攻心/倒戈",
                            lambda by, _en=_ls_ent: _en.__setitem__("dur", _en["dur"] + by), no_buffed_event)
@@ -6308,9 +6357,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # prepOnly/nativeOnly/inheritedOnly(批8, nativeOnly反向) 修飾旗標存進 adds[4], 由
                 # addbonus_for() 在主動擲骰處依戰法屬性篩選加總。
                 rv = _rv_base * rate_scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else _rv_base
-                rflags = {"prepOnly": bool(e.get("prepOnly")), "nativeOnly": bool(e.get("nativeOnly")),
-                          "inheritedOnly": bool(e.get("inheritedOnly"))} \
+                _r_base = {"prepOnly": bool(e.get("prepOnly")), "nativeOnly": bool(e.get("nativeOnly")),
+                           "inheritedOnly": bool(e.get("inheritedOnly"))} \
                     if (e.get("prepOnly") or e.get("nativeOnly") or e.get("inheritedOnly")) else None
+                # 批103: 施放者歸因併入rateup自己的flags(user點名adds「rateup」在範圍內)。
+                rflags = {**(_r_base or {}), **(attr_flags or {})} if (_r_base or attr_flags) else None
                 # 同一戰法(如太平道法)可能有多條 rateup(一般 + prepOnly 額外), src 相同的話
                 # push_add 的「同kind+同src刷新」去重會把前一條蓋掉; 用 flags 組出不同的 dedup
                 # key 尾碼區分, 讓語意不同的兩條並存, 但同語意(同flags組合)的仍正常刷新不疊加。
@@ -6574,9 +6625,14 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 if e["when"].get("rounds"):
                     u.when_fired.add(id(e))  # rounds(明確列出的特定回合): 一次性去重(同 delayed_eq/heal 慣例)
+                # 批103: tac_type=t["type"]透傳 —— 本通道合成匿名t wrapper不帶"type"鍵, 若不傳
+                # apply_effects頂端會讀到None而遺漏施放者歸因(酒池肉林stat/lifesteal等
+                # e["when"]["rounds"]效果正是經此通道派發, 見上方(5)channel docstring)。t為
+                # 外層真實戰法dict(已由上一行if判斷式確保t["type"]屬於{"passive","command"}),
+                # 直接透傳即可。
                 apply_effects(u, None, {"effects": [e], "kind": t.get("kind", "phys"),
                                         "n": t.get("n", 1), "nMax": t.get("nMax", 0),
-                                        "nameZh": t.get("nameZh")}, allies_of(u), foes_of(u), no_heal=True)
+                                        "nameZh": t.get("nameZh")}, allies_of(u), foes_of(u), no_heal=True, tac_type=t["type"])
 
     # 批38 A: 跨單位事件廣播 —— e["when"]["who"]/t["when"]["who"](選填, 預設None=向後相容
     # "self"零變化)。過去 on_hit/dealt_damage/active_fired 只掃描「事件發生的那個單位自己」
@@ -20261,6 +20317,94 @@ def demo():
           "t[\"when\"]一次性視窗/e[\"when\"]泛化), 端到端統計驗證command/passive戰法在偽報當回合"
           "確實不派發、過期後恢復正常; 雙引擎(engine.js/sgz.py)對稱實作, engine.js對應新增"
           "TRACE行〔偽報〕XX的指揮/被動失效)")
+
+    # 384) 施放者歸因架構全建(批103, user裁決2026-07-23: 「當鋒造成的偽報失效導致皇馬太弱。
+    # 董卓被偽報後, 他帶的指揮技能跟被動技能施加額外武力或倒戈等都會失效」)——批102(d)節
+    # 誠實記錄的跨單位歸因缺口本批全建: adds/mods/stat_adds/lifesteals條目掛載施放者
+    # (caster)參照+來源型別(src_tac_type), 讀取端suppressed()/hit()的lifesteal消費一併查核
+    # 「施放者當下是否偽報中」, 不再只認「持有者自己」的cmd_passive_srcs名稱比對(舊suppressed()
+    # 只認持有者自身)。用直接push_stat_add/push_add/push_lifesteal建構「已在場的standing
+    # buff」情境(對稱apply_effects k=="stat"/"lifesteal"分支實際寫入的欄位形狀), 聚焦驗證
+    # 讀取端gating邏輯本身, 不透過完整戰法dispatch(那條路徑已由383號end-to-end覆蓋)。
+    _g384 = General({"name": "_test384", "faction": "test", "gender": "Male", "affinity": {"槍": "S"},
+                     "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 80, "魅力": 60}})
+    _dz384 = Unit(_g384, "槍")     # 施放者甲(passive, 酒池肉林對照)
+    _xh384 = Unit(_g384, "槍")     # 施放者乙(command, 長驅直入對照, 跨單位mitig情境)
+    _ally384 = Unit(_g384, "槍")   # 受益隊友(同時吃兩位施放者的standing buff)
+    _foe384 = Unit(_g384, "槍")    # 傷害目標(供hit()倒戈結算用)
+
+    # (a) 酒池肉林式standing buff: 已在場的武力+60(stat_add)+倒戈4%(lifesteal), 皆掛
+    # src_caster=_dz384/src_tac_type="passive"。對照: 突擊/主動來源的intel+50 buff(user裁決
+    # 明文限定只禁指揮/被動, 見批102當鋒摧決本文, 不應受_dz384偽報影響)。長驅直入式跨單位
+    # standing buff: 已在場的mitig+30%, 掛src_caster=_xh384/src_tac_type="command"(不同施放者)。
+    _ally384.push_stat_add("force", 60, 99, "_test_dz_stat_384", flags={"srcCaster": _dz384, "srcTacType": "passive"})
+    _ally384.push_lifesteal(0.04, 99, "_test_dz_ls_384", src_caster=_dz384, src_tac_type="passive")
+    _ally384.push_stat_add("intel", 50, 99, "_test_active_stat_384", flags={"srcCaster": _dz384, "srcTacType": "active"})
+    _ally384.push_add("mitig", 0.30, 99, "_test_xh_mitig_384", flags={"srcCaster": _xh384, "srcTacType": "command"})
+
+    _base_force384 = _ally384.eff("force")
+    _base_intel384 = _ally384.eff("intel")
+    _base_mitig384 = _ally384.addbonus("mitig")
+
+    # (b) 董卓/徐晃尚未偽報: 隊友應正常吃到全部buff, 造成傷害時倒戈4%應正常回血。
+    _ally384.troop = 5000.0
+    hit(_ally384, _foe384, 1.0, "phys")
+    _gain_before384 = _ally384.troop - 5000.0
+    assert _gain_before384 > 1e-6, f"384b: 偽報施加前, 董卓酒池肉林倒戈4%應正常回血, 實測增量{_gain_before384}"
+
+    # (c) 董卓被偽報: 隊友讀值——武力回落(酒池肉林stat_add暫停)/倒戈不觸發(暫停非移除);
+    # 主動來源intel buff不受影響(對照, user裁決明文限定只禁指揮/被動); 徐晃(另一施放者)給
+    # 的mitig不受波及(對照, 證明歸因精確到施放者本人, 非「隊友身上所有buff一鍋端」)。
+    _dz384.fake_report_dur = 2
+    _force_during384 = _ally384.eff("force")
+    _intel_during384 = _ally384.eff("intel")
+    _mitig_during_dz384 = _ally384.addbonus("mitig")
+    assert abs((_base_force384 - _force_during384) - 60) < 1e-6, \
+        f"384c: 董卓偽報中, 隊友的武力buff(酒池肉林stat_add)應暫停(少60), 實測少{_base_force384 - _force_during384}"
+    assert abs(_intel_during384 - _base_intel384) < 1e-6, "384c: 主動來源buff不受偽報影響(對照), intel應維持不變"
+    assert abs(_mitig_during_dz384 - _base_mitig384) < 1e-6, \
+        "384c: 董卓偽報不應波及徐晃(另一施放者)給的mitig, 應維持不變(歸因精確到施放者本人非隊友全體)"
+    _ally384.troop = 5000.0
+    hit(_ally384, _foe384, 1.0, "phys")
+    _gain_during_dz384 = _ally384.troop - 5000.0
+    assert abs(_gain_during_dz384) < 1e-6, \
+        f"384c: 董卓偽報中, 隊友的倒戈(來自董卓酒池肉林)應暫停(0回血), 實測增量{_gain_during_dz384}"
+
+    # (d) 董卓偽報過期: 應恢復正常(武力/倒戈皆回復原量)。
+    _dz384.fake_report_dur = 0
+    _force_after384 = _ally384.eff("force")
+    assert abs(_force_after384 - _base_force384) < 1e-6, "384d: 董卓偽報過期後, 武力buff應恢復"
+    _ally384.troop = 5000.0
+    hit(_ally384, _foe384, 1.0, "phys")
+    _gain_after384 = _ally384.troop - 5000.0
+    assert abs(_gain_after384 - _gain_before384) < 1e-6, \
+        f"384d: 董卓偽報過期後, 倒戈應恢復原量, 實測{_gain_after384} vs 原量{_gain_before384}"
+
+    # (e) 跨單位: 徐晃(長驅直入, command)被偽報——隊友身上「徐晃給的」mitig應暫停, 但此時
+    # 董卓(未偽報)給的武力buff應維持正常(對稱(c)反向對照, 雙向證明歸因非持有者自身
+    # cmd_passive_srcs比對, 而是精確追蹤各自施放者)。
+    _xh384.fake_report_dur = 2
+    _mitig_during_xh384 = _ally384.addbonus("mitig")
+    _force_during_xh384 = _ally384.eff("force")
+    assert abs(_mitig_during_xh384) < 1e-6, \
+        f"384e: 跨單位(徐晃長驅直入mitig)——徐晃偽報時隊友身上他給的mitig應暫停(0), 實測{_mitig_during_xh384}"
+    assert abs(_force_during_xh384 - _base_force384) < 1e-6, "384e: 徐晃偽報不應波及董卓(另一施放者)給的武力buff, 應維持正常"
+    _xh384.fake_report_dur = 0
+    _mitig_after_xh384 = _ally384.addbonus("mitig")
+    assert abs(_mitig_after_xh384 - _base_mitig384) < 1e-6, "384e: 徐晃偽報過期後, mitig應恢復"
+
+    print(f"    [批103 384] 施放者歸因架構(跨單位偽報暫停)驗證: 董卓酒池肉林式standing buff"
+          f"(武力+60/倒戈4%)偽報前正常(倒戈回血{_gain_before384:.1f})→偽報中暫停(武力回落60/"
+          f"倒戈0回血)→過期後恢復(倒戈回血{_gain_after384:.1f}≈原量); 主動來源buff不受影響"
+          f"(對照); 跨單位(徐晃長驅直入mitig)徐晃偽報時隊友mitig暫停(0)、董卓的buff不受波及"
+          f"(雙向驗證歸因精確到施放者本人非持有者自身cmd_passive_srcs比對) 驗證通過")
+
+    print("\n批103 demo自檢: 384全數通過(施放者歸因架構——apply_effects()全部push類"
+          "(push_add/push_mod/push_stat_add/lifesteal)於command/passive來源時掛載"
+          "srcCaster+srcTacType, suppressed()升級為統一施放者歸因查核點(舊持有者自身路徑"
+          "保留不變, 未帶新歸因欄位的既有呼叫零回歸), hit()倒戈結算新增同款查核; user診斷:"
+          "皇馬槍聯賽#9排#382因當鋒摧決偽報未能熄滅董卓隊team-wide指揮/被動存量buff而被"
+          "嚴重低估, 見批103報告; 雙引擎(engine.js/sgz.py)對稱實作)")
 
     print("self-check OK")
 
