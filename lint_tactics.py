@@ -1138,13 +1138,17 @@ PER_KIND_FIELDS = {
     # 封頂語意(對稱傲睨王侯k=="stat"+stackKey既有行為)。見engine.js/sgz.py k=="stackCounter"
     # 分支, 對稱既有k=="stat"+e.stackKey(exploitLayers, 批42)但拿掉「每層立即套用漸增數值
     # debuff」的部分。who/n/when/everyRound等皆全域欄位, 不重複列出。
-    "dotBurstNow": {"statusName"},
+    "dotBurstNow": {"statusName", "stageName"},
     # 水淹七軍「第三次及之後施放時,40%機率(受武力影響)立即結算敵軍全體的水攻傷害(不清除
     # 狀態)」——把目標u.dots中(dots[0]×dots[1], 即每回合傷害×剩餘回合數)提前當下一次性
     # 扣血, dots陣列本身(含dur)完全不動, 與既有k=="settle"(結算後清除/歸零)語意相反。
     # statusName(選填)——只結算u.dots中具名狀態符合此名稱者(dots[3]), 省略時結算該目標
     # 身上全部dot。who/rate/rateScale/ifCasterStackAtLeast皆全域欄位, 不重複列出。見
     # engine.js/sgz.py k=="dotBurstNow"分支。
+    # 批105: stageName(選填, 通用戰報階段名原語, 非k=="dotBurstNow"專屬語意, 但現況全庫僅
+    # 本k實際消費此欄位, 故先登記於此; extraHits段的同名欄位eh.stageName因R9只掃effects[]
+    # 不掃extraHits[], 不需額外登記)——「同一戰法依施放次數/階段顯示不同名稱」用途(水淹七軍
+    # 第三次+施放顯示「水淹七軍-軍神」), 見engine.js/sgz.py k=="dotBurstNow"分支TRACE行。
     "enemyLeaderStrike": {"coef", "kind", "judgeCount", "rateCompare",
                            "selfSpeedIfLeader", "selfSpeedVal", "selfSpeedDur"},
     # 威武並昭「敵軍主將每回合行動前，自身有33%概率（受雙方速度差影響）對敵軍速度低於自身的
@@ -3279,6 +3283,16 @@ ENGINE_CAPABILITY_ALIASES = {
                 "攻擊100%觸發、額外機率疊加治療, 而非文字暗示的互斥擇一)。「機率發動X或轉化為"
                 "Y」這類措辭若聲稱「引擎只能雙獨立擲骰疊加, 無法表達互斥擇一」屬replacesMain"
                 "落地前的舊近似說明, 落地後應改寫並補上e.replacesMain。",
+    # 批105新原語登記(R20維護規約: 新原語落地必須登記別名) --------------------------------
+    "剛毅": "k:\"gangyi\"(批105新增狀態, 對稱既有insight/first/rigorous「剩餘回合數buff」慣例,"
+                "見Unit建構子this.gangyi/self.gangyi欄位)——虛實奇謀effects[2]過去誤用insight"
+                "(全免控制)近似「剛毅」, user戰報實錘(2026-07-23, 8張真實對戰截圖)「[賈詡]由於"
+                "『剛毅』的效果, 『受到兵刃傷害增加』對其無效」證實剛毅≠控制免疫, 而是「持有"
+                "期間, 敵方來源的『受到傷害提高』類效果施加到持有者時被擋」(施加瞬間擋掉, 非"
+                "機率規避)。實際擋下邏輯見engine.js/sgz.py k==\"amp\"(who:\"enemy\"&&v>0轉譯負"
+                "mitig通道)/k==\"mitig\"(who:\"enemy\"&&v<0直接負mitig通道)兩個施加點的gangyi"
+                "查核。「剛毅無對應狀態/只能用insight近似」這類措辭是本原語落地前的舊近似說明,"
+                "落地後應改寫。",
 }
 
 # =============================================================================
@@ -3426,6 +3440,14 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 語言對照措辭(不像normalOnly/ifLeader那樣是常見措辭), 比照dmgFromStatus/maxStackIfLeaderIs
     # 等同類窄用欄位慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
     "stackTopup", "lossScaleMax",
+    # 批105: stageName(effects[]/extraHits[]皆可選填的通用戰報階段名欄位, 見PER_KIND_FIELDS
+    # ["dotBurstNow"]/engine.js/sgz.py k=="dotBurstNow"分支+extraHits TRACE行) —— 純粹是
+    # 「同一戰法依施放次數/階段在戰報顯示不同名稱」的TRACE/顯示用bookkeeping欄位(水淹七軍
+    # 第三次+施放顯示「水淹七軍-軍神」/第四次施放顯示「水淹七軍-決戰」), 不是「本文常見措辭
+    # 對應的機制」——原文從未直接措辭「戰報應顯示XX階段名」這種UI呈現細節, 沒有自然語言對照
+    # 描述會被誤稱「引擎不支援」, 比照actor/etype/stats等既有TRACE顯示用bookkeeping欄位慣例
+    # 列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
+    "stageName",
 }
 
 

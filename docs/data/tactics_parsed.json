@@ -5591,7 +5591,8 @@
     "dur": 1,
     "scale": "force",
     "dmgType": "phys",
-    "_note": "批25 R19: 原文「使敵軍群體受到兵刃傷害提升10%→20%」為單一傷害類型措辭, 補dmgType:\"phys\"(批24新增原語, 精確限定只對兵刃傷害生效, 不再誤及謀略傷害)。批26 B2: 此效果對應「第二次及之後施放前」條件仍未精確表達(此amp現為每次dot套用都無條件生效, 高估第一次施放的情形)——已改由新增的stack段承載「每次發動遞增」語意, 本amp維持既有近似(每次觸發皆生效, 略高估首次), 兩者疊加解讀: stack讓caster自身輸出隨施放次數遞增, amp則是既有的固定值近似, 並非重複計算(amp影響目標受到的傷害顯示, stack影響caster.amp()自身輸出, 兩者疊乘於同一次hit()結算, 語意上略有重疊但非bug——若要完全去重應移除本amp改成stack全權承載, 本批保守保留兩者並存, 已知會比單獨stack略高估, 記錄供未來精煉)。 批81: 原文敵軍群體(2人)；補 n:2。",
+    "ifCasterStackAtLeast": 1,
+    "_note": "批25 R19: 原文「使敵軍群體受到兵刃傷害提升10%→20%」為單一傷害類型措辭, 補dmgType:\"phys\"(批24新增原語, 精確限定只對兵刃傷害生效, 不再誤及謀略傷害)。批26 B2: 此效果對應「第二次及之後施放前」條件仍未精確表達(此amp現為每次dot套用都無條件生效, 高估第一次施放的情形)——已改由新增的stack段承載「每次發動遞增」語意, 本amp維持既有近似(每次觸發皆生效, 略高估首次), 兩者疊加解讀: stack讓caster自身輸出隨施放次數遞增, amp則是既有的固定值近似, 並非重複計算(amp影響目標受到的傷害顯示, stack影響caster.amp()自身輸出, 兩者疊乘於同一次hit()結算, 語意上略有重疊但非bug——若要完全去重應移除本amp改成stack全權承載, 本批保守保留兩者並存, 已知會比單獨stack略高估, 記錄供未來精煉)。 批81: 原文敵軍群體(2人)；補 n:2。 || 批105: 補ifCasterStackAtLeast:1, 補上「第二次及之後施放前」條件閘門, 清償批26 B2遺留的「此amp現為每次dot套用都無條件生效, 高估第一次施放的情形」缺口。時序驗證(見engine.js/sgz.py u.applyStackCast()呼叫點, 早於本戰法fireTacticExec()/effects[]處理, 見fight()主迴圈fire分支)——第1次施放: caster.stack尚未存在(effects[2]stack段本次才初始化), applyStackCast()對undefined stack是no-op, 本amp評估時caster.stack仍為undefined, 門檻(caster.stack && n>=1)天然不成立, 正確擋下; 第2次施放起: applyStackCast()在本次effects[]處理**之前**已將上次遺留的stack.n(第1次結束時=0)遞增為1, 本amp評估時caster.stack.n=1已成立, 門檻通過, 正確生效——時序恰好吻合「第二次及之後」語意, 無需調整條件數值(不是2, 是1), sgz.py斷言#386驗證此行為(第1次施放無易傷/第2次起有)。",
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
     "n": 2
    },
@@ -5611,7 +5612,8 @@
     "rate": 0.4,
     "rateScale": "force",
     "ifCasterStackAtLeast": 2,
-    "_note": "批62建: 「第三次及之後施放時，有40%機率（受武力影響）立即結算敵軍全體的水攻傷害（不清除狀態）」。新建k:\"dotBurstNow\"(批62, 見engine.js/sgz.py同名分支docstring)——把敵軍身上「水攻」dot(dots[3]==\"水攻\", 由DOT_NAME_BY_TACTIC[\"水淹七軍\"]解析, 見effects[0]/[1]兩段dot)的剩餘總傷害(每回合傷害×剩餘回合數)提前當下一次性打出, dots陣列本身(含dur)完全不動——之後該water-attack dot仍照常按原排程繼續逐回合掉血, 精確對應原文「不清除狀態」的明文要求(與既有k:\"settle\"結算後清零的語意相反, 故不沿用settle)。ifCasterStackAtLeast:2復用批K既有原語(讀取caster.stack.n, 本戰法stack.n序列已由effects[3]stackPer:'cast'驅動: 第1次施放n=0/第2次n=1/第3次n=2/第4次n=3, 與amp效果注解的『第二次及之後』n>=1判讀相呼應但門檻不同——n>=2對應『第三次及之後』, 見_todo原始記載的判讀依據)。who:\"enemy\"無e.n即「敵軍全體」(default fallback分支), 精確對應「敵軍全體的水攻傷害」。rate:0.4/rateScale:\"force\"對應「40%機率(受武力影響)」, 復用既有e.rate+e.rateScale通用機率縮放前置區塊(批59六通道之一, applyEffects()eRate計算段)。"
+    "stageName": "水淹七軍-軍神",
+    "_note": "批62建: 「第三次及之後施放時，有40%機率（受武力影響）立即結算敵軍全體的水攻傷害（不清除狀態）」。新建k:\"dotBurstNow\"(批62, 見engine.js/sgz.py同名分支docstring)——把敵軍身上「水攻」dot(dots[3]==\"水攻\", 由DOT_NAME_BY_TACTIC[\"水淹七軍\"]解析, 見effects[0]/[1]兩段dot)的剩餘總傷害(每回合傷害×剩餘回合數)提前當下一次性打出, dots陣列本身(含dur)完全不動——之後該water-attack dot仍照常按原排程繼續逐回合掉血, 精確對應原文「不清除狀態」的明文要求(與既有k:\"settle\"結算後清零的語意相反, 故不沿用settle)。ifCasterStackAtLeast:2復用批K既有原語(讀取caster.stack.n, 本戰法stack.n序列已由effects[3]stackPer:'cast'驅動: 第1次施放n=0/第2次n=1/第3次n=2/第4次n=3, 與amp效果注解的『第二次及之後』n>=1判讀相呼應但門檻不同——n>=2對應『第三次及之後』, 見_todo原始記載的判讀依據)。who:\"enemy\"無e.n即「敵軍全體」(default fallback分支), 精確對應「敵軍全體的水攻傷害」。rate:0.4/rateScale:\"force\"對應「40%機率(受武力影響)」, 復用既有e.rate+e.rateScale通用機率縮放前置區塊(批59六通道之一, applyEffects()eRate計算段)。 || 批105(user戰報實錘2026-07-23): 補stageName:\"水淹七軍-軍神\"——user戰報顯示本結算階段戰報顯示名為「水淹七軍-軍神」(僅戰報顯示層級措辭, 機制我們既有實作已對, 不動任何行為數值)。stageName是通用原語(effect可選欄位, 見engine.js/sgz.py k==\"dotBurstNow\"分支TRACE行, 引擎不硬編任何戰法名, 只認欄位是否存在), 已登記於lint_tactics.py PER_KIND_FIELDS[\"dotBurstNow\"]。"
    }
   ],
   "extraHits": [
@@ -5622,7 +5624,8 @@
     "n": 3,
     "ifTargetHas": "水攻",
     "ifCasterStackAtLeast": 3,
-    "_note": "批62建: 「第四次施放後，對有水攻狀態的敵軍造成兵刃攻擊104%→208%」。改用extraHits段(取代原_todo設想的effects[]陣列方案, 因effects[]陣列無現成的「群體一次性直接傷害(非dot)」k類型, 而extraHits既有ifTargetHas(group目標池過濾, 見gatePool)+n(命中人數上限)組合恰可精確表達「對有水攻狀態的敵軍(至多3人)造成一次性兵刃攻擊」, 見fireExtraHits()/fire_extra_hits()既有group選標path)。ifCasterStackAtLeast:3(批62新增, extraHits段級, 對稱effects[]陣列既有同名原語, 見engine.js/sgz.py fireExtraHits()新增判斷式)——第4次施放時caster.stack.n=3, 精確對應「第四次施放後」。coef:2.08取「104%→208%」滿級值, n:3(隊伍上限, 搭配ifTargetHas過濾天然只命中『當下實際持有水攻狀態』的敵軍, 不足3人時extraHits既有pickTargets邏輯天然只打實際符合的數量)。"
+    "stageName": "水淹七軍-決戰",
+    "_note": "批62建: 「第四次施放後，對有水攻狀態的敵軍造成兵刃攻擊104%→208%」。改用extraHits段(取代原_todo設想的effects[]陣列方案, 因effects[]陣列無現成的「群體一次性直接傷害(非dot)」k類型, 而extraHits既有ifTargetHas(group目標池過濾, 見gatePool)+n(命中人數上限)組合恰可精確表達「對有水攻狀態的敵軍(至多3人)造成一次性兵刃攻擊」, 見fireExtraHits()/fire_extra_hits()既有group選標path)。ifCasterStackAtLeast:3(批62新增, extraHits段級, 對稱effects[]陣列既有同名原語, 見engine.js/sgz.py fireExtraHits()新增判斷式)——第4次施放時caster.stack.n=3, 精確對應「第四次施放後」。coef:2.08取「104%→208%」滿級值, n:3(隊伍上限, 搭配ifTargetHas過濾天然只命中『當下實際持有水攻狀態』的敵軍, 不足3人時extraHits既有pickTargets邏輯天然只打實際符合的數量)。 || 批105(user戰報實錘2026-07-23): 補stageName:\"水淹七軍-決戰\"——user戰報顯示本傷害段戰報顯示名為「水淹七軍-決戰」(僅戰報顯示層級措辭, 機制我們既有實作已對, 不動任何行為數值)。extraHits[].stageName為通用原語(對稱effects[]同名欄位), 因lint_tactics.py R9只掃effects[]陣列不掃extraHits[], 不需額外登記PER_KIND_FIELDS。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -9681,7 +9684,7 @@
     "_note": "批80(user抓錯): 批78引擎 ifLeaderAptIs+sgz demo337 已就緒, 但 corrections/parsed 仍停在批30並列近似——本次落地資料。 本文「若為S則使其自帶主動戰法發動率提升4%→8%」——who:leader + ifLeaderAptIs:S + nativeOnly(僅自帶主動)。A適性主將(如SP法正弓A)不觸發本段。"
    },
    {
-    "k": "insight",
+    "k": "gangyi",
     "who": "ally",
     "dur": 1,
     "everyRound": true,
@@ -9689,7 +9692,8 @@
     "rateScale": "intel",
     "n": 2,
     "nMax": 3,
-    "_note": "剛毅：每回合25%→50%機率(受智力影響)群體2-3人，1回合。補 rateScale:intel。"
+    "ratePerTarget": true,
+    "_note": "剛毅：每回合25%→50%機率(受智力影響)群體2-3人，1回合。補 rateScale:intel。 || 批105(user戰報實錘2026-07-23, 8張真實對戰截圖): 兩處重建。(1)k改insight→gangyi——舊版借用insight(免疫控制)近似「剛毅」, 但戰報明示「[賈詡]執行來自[法正][虛實奇謀]的『剛毅』效果／[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其無效」——剛毅≠控制免疫, 而是「持有期間, 敵方來源的『受到傷害提高』類效果施加到持有者時被擋」, 新建k:\"gangyi\"狀態精確表達(見engine.js/sgz.py this.gangyi欄位+k==\"amp\"/k==\"mitig\"施加點查核)。(2)補ratePerTarget:true——舊版everyRound全域單擲gate群體2-3人「全發或全不發」, 但戰報「[賈詡]…因機率沒有生效」「[荀攸]…沒有生效」為per-unit獨立行(各自獨立擲骰, 互不連動), 改用ratePerTarget(既有原語, 神機莫測precedent)使每名候選各自獨立判定, 引擎並同步修復everyRound通道與perTgtRate的組合(過去只有神機莫測/五雷轟頂用過perTgtRate, 皆非everyRound型, 首次組合需引擎補skip全域單擲gate+per-target filter改用完整縮放後eRate, 見engine.js/sgz.py同批註解)。範圍取捨: 剛毅擋「受到傷害提高」措辭通用(兵刃/謀略皆擋), 戰報只示兵刃例, 見k==\"amp\"/k==\"mitig\"分支_note。"
    },
    {
     "k": "insight",
@@ -9698,7 +9702,7 @@
     "everyRound": true,
     "rate": 0.35,
     "rateScale": "intel",
-    "_note": "持有者每回合17.5%→35%機率(受智力影響)不受負面狀態影響1回合。補 rateScale:intel。"
+    "_note": "持有者每回合17.5%→35%機率(受智力影響)不受負面狀態影響1回合。補 rateScale:intel。 || 批105(user戰報實錘2026-07-23覆核): 本文原字「17.5%→35%機率（受智力影響）不受敵軍負面狀態影響」是廣譜措辭(『負面狀態』, 非限定控制類), 語意上可能涵蓋DoT(灼燒/中毒/水攻等)/debuff(amp/mitig負值易傷/降傷)/虛弱等, 範圍理論上比insight(現行engine僅免疫stun/silence/disarm/chaos四種硬控)更寬。但user本次戰報8張截圖僅實錘「剛毅」(effects[1]的独立per-unit群體buff)一項的精確語意, 未提供本段(self, 35%)的任何對戰實據可供裁決「不受負面狀態影響」在engine應精確擴張到哪些k類型(DoT免疫?debuff免疫?兩者皆免?)——貿然擴大insight涵蓋範圍屬憑空猜測, 不確定就不改, 誠實記錄此語意落差供未來若有對應戰報再精確化(維持insight近似: 免疫控制but不免疫DoT/debuff, 較本文窄)。"
    }
   ],
   "_src": "https://news.17173.com/content/01162025/013902358.shtml",

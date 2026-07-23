@@ -651,6 +651,16 @@
       // 例外改累積(見其定義); 『特殊護盾』本身若還有額外機制則仍未編碼, 該部分揭露維持原狀
       // 不變, 本欄位只承接user規則明確要求的「偵測嚴密決定抵禦刷新或累積」這一件事。
       this.rigorous = 0;
+      // 批105(user戰報實錘2026-07-23: 「[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其
+      // 無效」): 剛毅(gangyi) —— 虛實奇謀effects[2]過去誤用insight(全免控制)近似, 但戰報明示
+      // 剛毅≠控制免疫, 而是「持有期間, 敵方來源的『受到傷害提高』類效果施加到持有者時被擋」
+      // (施加瞬間擋掉, 非機率規避)。剩餘回合數欄位, 對稱insight/first/rigorous既有簡單buff慣例
+      // (取max, 非疊加; 逐回合遞減; 廣播on:"buffed")——刻意不掛進_ctrl/applyControlDur那套
+      // unique_strongest控制族(stun/silence/disarm/chaos/ambush/first/insight/tauntDur共8個
+      // NAMED_STATUS), 因為剛毅語意上不是「控制/免控制」, 是純粹的「施加點查核擋一種debuff」,
+      // 借用該套件反而過度複雜(無same-or-stronger覆蓋語意需求)。實際擋下邏輯見k==="amp"/
+      // k==="mitig"分支施加點的gangyi查核(受到傷害提高的兩條實作通道, 見其各自註解)。
+      this.gangyi = 0;
       this.wounded = 0;                             // 批18: 傷兵池 —— 累積「可救援」量(受到的傷害按當時回合轉化率折算, 見 WOUNDED_RATES); 治療結算上限=min(治療量, wounded, START_TROOP-troop)
       // 自帶 + 傳承; 自帶戰法(g.tactic)淺拷貝附加 native:true 旗標(供 rateup/chargeup 的 nativeOnly
       // 修飾判斷「這是不是自帶戰法」, 如太平道法只加成張角自帶的五雷轟頂)。淺拷貝而非直接改
@@ -1625,6 +1635,7 @@
         if (_ctrlBefore.fearDur > 0 && this.fearDur <= 0) lg(`　▸ ${this.nm}【恐懼】狀態解除`, { etype: "expire", status: "恐懼" });
       }
       this.rigorous = Math.max(0, this.rigorous - 1); // 狀態疊加精修批: 嚴密 逐回合遞減(同insight/first慣例)
+      this.gangyi = Math.max(0, this.gangyi - 1);     // 批105: 剛毅 逐回合遞減(同insight/first/rigorous慣例)
       this.healblock = Math.max(0, this.healblock - 1);  // 批8: 禁療 逐回合遞減
       this.captured = Math.max(0, this.captured - 1);    // 批52j: 捕獲自然到期
       this.swap = Math.max(0, this.swap - 1);
@@ -3095,7 +3106,9 @@
         for (const v of dests) applyEffects(atk, v, { effects: [Object.assign({}, eh, { who: "enemy", n: 1 })], kind: ehKind, nameZh: t.nameZh }, alliesOf(atk), foesOf(atk), { rateChecked: true });
         continue;
       }
-      if (TRACE && dests.length) lg(`　▸ ${t.nameZh || "?"}〔額外段${eh.srcSel ? "·出手" + eh.srcSel : ""}${eh.targetSel ? "·" + eh.targetSel : ""}${mainTargetAllyAtk ? "·mainTargetAlly(" + atk.nm + "被迫出手)" : ""}〕${ehKind === "intel" ? "謀略" : "兵刃"}傷害(${Math.round(coef * 100)}%) by ${atk.nm} → ${dests.map(v => v.nm).join("、")}` + (eh._note ? `（${eh._note}）` : ""));
+      // 批105: eh.stageName(選填, 通用原語, 對稱上方k==="dotBurstNow"分支同名欄位) —— 水淹
+      // 七軍第四次施放後的extraHits段顯示「水淹七軍-決戰」, 引擎不硬編戰法名, 只認欄位是否存在。
+      if (TRACE && dests.length) lg(`　▸ ${eh.stageName ? `執行【${eh.stageName}】的傷害效果，` : ""}${t.nameZh || "?"}〔額外段${eh.srcSel ? "·出手" + eh.srcSel : ""}${eh.targetSel ? "·" + eh.targetSel : ""}${mainTargetAllyAtk ? "·mainTargetAlly(" + atk.nm + "被迫出手)" : ""}〕${ehKind === "intel" ? "謀略" : "兵刃"}傷害(${Math.round(coef * 100)}%) by ${atk.nm} → ${dests.map(v => v.nm).join("、")}` + (eh._note ? `（${eh._note}）` : ""));
       // 禁近似令-批K: eh.lifesteal(engine_wiring_gaps_misc族) —— 「僅限本extraHits段自身傷害
       // 的回復欄位」, 對稱既有 lifesteal(持有者身上的standing addbonus, 對該單位往後所有
       // 傷害都生效)但顆粒度縮小到只讀這一段的dmg(不透過addbonus通道, 避免誤及本戰法主coef段
@@ -3139,6 +3152,7 @@
       case "chaos": return `混亂(敵我不分)${d || "(1回合)"}`;
       case "fear": return `恐懼·傷/控失敗${p(e.failProb ?? 0.2)}${d || "(1回合)"}`;
       case "insight": return `洞察·免疫控制${d || "(1回合)"}`;
+      case "gangyi": return `剛毅·免疫受到傷害提高施加${d || "(1回合)"}`;
       case "first": return "先攻·優先行動";
       case "ambush": return `遇襲(遲緩)${d || "(1回合)"}`;
       case "stat": return e.add != null ? `${STAT_ZH[e.stat] || e.stat} +${(e.scale && caster ? e.add * scaleOf(caster, e.scale) : e.add)}${d}${sfx}` : `${STAT_ZH[e.stat] || e.stat} ×${(mult ?? 1).toFixed(2)}${d}${sfx}`;
@@ -3967,8 +3981,15 @@
         // 調整後的值)。eRate 為 null(效果本身無 rate/rateLeader/rateSub, 且無
         // rateFactionBonus/rateBonusPerBuffType 可疊加)時 fallback 到 t.rate ?? 1, 與舊行為
         // e.rate ?? t.rate ?? 1 在「效果無 rate」情形下完全等價(零回歸)。
-        const evRate = eRate != null ? eRate : (t.rate ?? 1);
-        if (rnd() >= evRate) { if (TRACE) lg(`　▸ ${caster.nm} 〔${t.nameZh || "?"}〕每回合判定〔${Math.round(evRate * 100)}%機率〕未觸發`); continue; }
+        // 批105: perTgtRate(ratePerTarget)效果——群體機率判定應交給下方逐目標filter各自獨立
+        // 擲骰(神機莫測precedent既有per-target擲骰通道), 這裡若不跳過, 會在per-target filter
+        // 之前多一層「全體共用一次骰」的閘門, 使群體buff退化成「全發或全不發」而非各自獨立
+        // (虛實奇謀剛毅user戰報實錘2026-07-23: 賈詡/荀攸各自獨立擲骰結果, 互不連動——「[賈詡]
+        // …因機率沒有生效」「[荀攸]…沒有生效」為per-unit獨立行, 非同一次骰共用結果)。
+        if (!perTgtRate) {
+          const evRate = eRate != null ? eRate : (t.rate ?? 1);
+          if (rnd() >= evRate) { if (TRACE) lg(`　▸ ${caster.nm} 〔${t.nameZh || "?"}〕每回合判定〔${Math.round(evRate * 100)}%機率〕未觸發`); continue; }
+        }
         // 通過閘門後不 continue —— 落到下方通用 who/dests 派發邏輯(amp/mitig/block/...),
         // 走與 prep 套用相同的效果分派, 只是改成每回合重新判定/套用一次。
       } else if (e.when && k !== "heal" && !e.everyRound) {
@@ -4851,7 +4872,13 @@
       // 批52g: 逐目標 rate + rateStatusBonus(水攻/沙暴各+20%)
       if (perTgtRate && dests.length) {
         dests = dests.filter(d => {
-          let r = e.rate ?? 1;
+          // 批105: 改用 eRate(函式頂端已算好, 含 rateLeader/rateSub/rateFactionBonus/
+          // rateBonusPerBuffType/rateScale 調整後的最終值)取代重讀原始 e.rate —— 過去僅
+          // 五雷轟頂/神機莫測用過 perTgtRate, 兩者皆無 rateScale, e.rate===eRate 零回歸;
+          // 虛實奇謀剛毅段(rateScale:"intel")是首次「perTgtRate+rateScale」組合, 若沿用原始
+          // e.rate 會漏掉智力縮放, 使 25%→50%(受智力影響)的高階值退化成一律用基礎rate, 精確度
+          // 倒退。
+          let r = eRate != null ? eRate : (e.rate ?? 1);
           const b = e.rateStatusBonus;
           if (b) {
             const needL = !!b.ifLeader;
@@ -4860,7 +4887,13 @@
               r = r + Math.min(b.maxBonus ?? 99, nst * (b.per ?? 0));
             }
           }
-          return rnd() < r;
+          const passed = rnd() < r;
+          // 批105: per-unit「因機率沒有生效」TRACE行(user戰報實錘: 賈詡/荀攸各自獨立一行,
+          // 非群體共用一行)。刻意只對k==="gangyi"觸發(範圍收斂於本批新建狀態, 不擴及既有
+          // 五雷轟頂/神機莫測等其餘perTgtRate消費戰法的既有TRACE慣例, 避免無關戰法的戰報格式
+          // 意外變動)。
+          if (!passed && TRACE && k === "gangyi") lg(`　▸ ${d.nm} 來自【${caster.nm}】【${effectSrcName(t, e) || t.nameZh || "?"}】的「剛毅」效果因機率沒有生效`);
+          return passed;
         });
       }
       if (TRACE && dests.length) lg(`　▸ ${effDesc(k, e, caster)} → ${dests.map(u => u.nm).join("、")}`);
@@ -4985,7 +5018,17 @@
           // 已達maxStacks: 語意上「這個目標已無法再疊」, 不做任何pushAdd(既有累計值維持不變,
           // 對稱stat stackKey的continue慣例, 差別是這裡沒有其餘k要處理無需continue跳出迴圈)。
         }
-        else if (k === "amp") { const v = svVal(e.val); const ms = e.maxStack; who === "enemy" && v > 0 ? u.pushAdd("mitig", -v, e.dur, dtSrc, udFlags, ms) : u.pushAdd("amp", v, e.dur, dtSrc, udFlags, ms); }
+        else if (k === "amp") {
+          const v = svVal(e.val); const ms = e.maxStack;
+          // 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之一。who==="enemy"&&v>0時,
+          // 本效果會轉譯成負mitig套用到目標u身上(=u的『受到傷害』被提高), 這正是剛毅要擋的
+          // 語意(敵方來源, 對持有者施加「受到傷害提高」)。持有剛毅者在此施加瞬間直接擋下(不
+          // pushAdd), 對稱user戰報實錘「[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其
+          // 無效」。dmgType措辭沿用e.dmgType(phys/intel), 未帶則用通用「傷害」(本文「受到傷害
+          // 增加」措辭通用, 見tactics_parsed.json虛實奇謀_note取捨記錄)。
+          if (who === "enemy" && v > 0 && u.gangyi > 0) { if (TRACE) lg(`　▸ ${u.nm} 由於【剛毅】的效果，「受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加」對其無效`); }
+          else who === "enemy" && v > 0 ? u.pushAdd("mitig", -v, e.dur, dtSrc, udFlags, ms) : u.pushAdd("amp", v, e.dur, dtSrc, udFlags, ms);
+        }
         // 禁近似令-批K: k==="dmgShare"(engine_wiring_gaps_misc族) —— 「使其任一目標受到傷害時
         // 會回饋X%傷害給其他敵軍」的傷害轉嫁給隊友機制(連環計), 消費端見 hit() 內 dst.dmgShare
         // 判斷式。取代舊有「用amp(敵全體固定+15%受傷)作EV代理近似, 方向類似但觸發條件/轉移
@@ -5006,7 +5049,16 @@
             if (e.stackId) { u.ampLayersById = u.ampLayersById || {}; u.ampLayersById[e.stackId] = layers; }
           }
         }
-        else if (k === "mitig") u.pushAdd("mitig", svVal(e.val), e.dur, dtSrc, udFlags, e.maxStack);
+        else if (k === "mitig") {
+          const mv = svVal(e.val);
+          // 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二。k==="mitig"本身
+          // who==="enemy"&&val<0時是直接負mitig(不經上方k==="amp"分支轉譯, 見掣刀斫敵等真實
+          // 資料precedent「使敵軍單體受到的兵刃傷害提高X%」直接用k:"mitig"+who:"enemy"+
+          // val:負值表達), 與上方amp分支是同一組「受到傷害提高」語意的兩條獨立實作通道, 剛毅
+          // 查核比照辦理。
+          if (who === "enemy" && mv < 0 && u.gangyi > 0) { if (TRACE) lg(`　▸ ${u.nm} 由於【剛毅】的效果，「受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加」對其無效`); }
+          else u.pushAdd("mitig", mv, e.dur, dtSrc, udFlags, e.maxStack);
+        }
         // 批H: critUp(會心/奇謀機率, val加法累積) / critDmgUp(會心/奇謀傷害幅度, 疊在基礎
         // +100%之上) —— 走與amp/mitig相同的pushAdd加法疊加通道, 由 damage() 於傷害結算時
         // 讀 addbonus("critUp"/"critDmgUp", dmgType, ...) 消費(見該函式對稱段落), dmgType
@@ -5073,6 +5125,11 @@
         // 批64: 洞察為具名功能性增益, 成功套用(applyControlDur回傳true)後廣播on:"buffed"事件
         // (奉令平虜); 延長閉包經_ctrl setter(+=1保留undispellable/src, 見_setCtrlDur()註解)。
         else if (k === "insight") { if (applyControlDur(u, "insight", e.dur ?? 1, "insight", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e))) { u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.ambush = 0; buffedFor(u, allies, enemies, "洞察", by => { u.insight = u.insight + by; }, opt); } }
+        // 批105: 剛毅(gangyi) —— 新建狀態, 取代虛實奇謀effects[2]過去誤用的insight(全免控制)。
+        // 簡單duration buff, 對稱insight/first/rigorous既有寫法(取max, 非疊加; 廣播
+        // on:"buffed"), 不掛_ctrl控制族(理由見Unit建構子this.gangyi欄位註解)。實際「擋下受到
+        // 傷害提高施加」的效果見k==="amp"/k==="mitig"分支的gangyi查核。
+        else if (k === "gangyi") { u.gangyi = Math.max(u.gangyi, e.dur ?? 1); buffedFor(u, allies, enemies, "剛毅", by => { u.gangyi += by; }, opt); }
         else if (k === "immune") { u.pushImmune(e.types, e.dur); if (TRACE) lg(`　▸ ${u.nm} 獲得控制免疫〔${(e.types || []).join("、")}〕`); }  // 批16: immuneTo
         // 狀態疊加精修批(追加規則): 先攻比照unique_strongest
         // 批63: 先攻同insight, 是buff, 刻意不傳caster(見上方insight分支註解同理)
@@ -5374,7 +5431,13 @@
             u.troop -= amt; u.wounded += amt * woundedRate(CUR_R); fireSelfReactive(u, "dmgThreshold", bumpDmgAccum(u, amt));
             burst += amt;
           }
-          if (TRACE && burst > 0) lg(`　▸ ${u.nm}【${e.statusName || "持續傷害"}】狀態提前結算(剩餘回合傷害一次打出,狀態不清除) -${Math.round(burst)}`, { etype: "dot", status: e.statusName || null });
+          // 批105: e.stageName(選填, 通用原語, 非戰法專屬) —— 「同一戰法依施放次數/階段顯示
+          // 不同名稱」的戰報階段名(水淹七軍第三次+施放顯示「水淹七軍-軍神」, 見tactics_parsed.
+          // json effects[]資料層填值, 引擎本身不硬編任何戰法名, 只認這個通用欄位是否存在)。
+          if (TRACE && burst > 0) {
+            const stagePfx = e.stageName ? `執行【${e.stageName}】的結算效果，` : "";
+            lg(`　▸ ${stagePfx}${u.nm}【${e.statusName || "持續傷害"}】狀態提前結算(剩餘回合傷害一次打出,狀態不清除) -${Math.round(burst)}`, { etype: "dot", status: e.statusName || null });
+          }
         }
         // 批64: 連擊(extra)為具名功能性增益, 廣播on:"buffed"(奉令平虜); 延長閉包對pushAdd
         // 回傳的adds條目entry[2]+=1(僅在dur為有限數字時, 防undefined dur的NaN污染)。

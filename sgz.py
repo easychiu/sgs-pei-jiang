@@ -986,6 +986,15 @@ class Unit:
         # 本身若還有額外機制(如額外吸收池)則仍未編碼, 該部分揭露維持原狀不變, 本欄位只承接
         # user規則明確要求的「偵測嚴密決定抵禦刷新或累積」這一件事。
         self.rigorous = 0
+        # 批105(對稱engine.js this.gangyi, user戰報實錘2026-07-23: 「[賈詡]由於『剛毅』的效果,
+        # 『受到兵刃傷害增加』對其無效」): 剛毅(gangyi) —— 虛實奇謀effects[2]過去誤用insight
+        # (全免控制)近似, 但戰報明示剛毅≠控制免疫, 而是「持有期間, 敵方來源的『受到傷害提高』
+        # 類效果施加到持有者時被擋」(施加瞬間擋掉, 非機率規避)。剩餘回合數欄位, 對稱insight/
+        # first/rigorous既有簡單buff慣例(取max, 非疊加; 逐回合遞減; 廣播on:"buffed")——刻意不
+        # 掛進控制族NAMED_STATUS(理由同engine.js this.gangyi註解: 語意上不是「控制/免控制」,
+        # 是純粹的「施加點查核擋一種debuff」)。實際擋下邏輯見k=="amp"/k=="mitig"分支施加點的
+        # gangyi查核。
+        self.gangyi = 0
         self.wounded = 0.0                             # 批18: 傷兵池 —— 累積「可救援」量(受到的傷害按當時回合轉化率折算); 治療結算上限=min(治療量, wounded, START_TROOP-troop)
         # 批52j: 捕獲(capture) —— 暗箭難防獨立狀態; 不可淨化; 無法行動/造成傷害/禁用指揮被動/
         # 禁療/友軍不可選中; 同時全場最多一名(見 k=="capture")
@@ -1978,6 +1987,7 @@ class Unit:
         self.first = max(0, self.first - 1)            # 先攻: 逐回合遞減(dur=N 覆蓋前 N 回合, 如「戰鬥前3回合」)
         self.ambush = max(0, self.ambush - 1)          # 批18: 遇襲 逐回合遞減(先攻的反面, 遲緩)
         self.rigorous = max(0, self.rigorous - 1)      # 狀態疊加精修批: 嚴密 逐回合遞減(同insight/first慣例)
+        self.gangyi = max(0, self.gangyi - 1)          # 批105: 剛毅 逐回合遞減(同insight/first/rigorous慣例)
         self.healblock = max(0, self.healblock - 1)    # 批8: 禁療 逐回合遞減
         self.captured = max(0, self.captured - 1)      # 批52j: 捕獲 逐回合遞減(不可淨化, 自然到期)
         self.swap = max(0, self.swap - 1)
@@ -4521,9 +4531,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # rateSub, 且無rateFactionBonus/rateBonusPerBuffType可疊加)時 fallback 到
             # t.get("rate", 1), 與舊行為 e.get("rate", t.get("rate", 1)) 在「效果無rate」
             # 情形下完全等價(零回歸)。
-            ev_rate = _e_rate if _e_rate is not None else t.get("rate", 1)
-            if random.random() >= ev_rate:
-                continue
+            # 批105: perTgtRate(ratePerTarget)效果——群體機率判定應交給下方逐目標filter各自
+            # 獨立擲骰(對稱engine.js同名分支, 神機莫測precedent既有per-target擲骰通道), 這裡
+            # 若不跳過, 會在per-target filter之前多一層「全體共用一次骰」的閘門, 使群體buff
+            # 退化成「全發或全不發」而非各自獨立(虛實奇謀剛毅user戰報實錘2026-07-23: 賈詡/
+            # 荀攸各自獨立擲骰結果, 互不連動)。
+            if not _per_tgt_rate:
+                ev_rate = _e_rate if _e_rate is not None else t.get("rate", 1)
+                if random.random() >= ev_rate:
+                    continue
             # 通過閘門後不 continue —— 落到下方通用 who/dests 派發邏輯(amp/mitig/block/...),
             # 走與 prep 套用相同的效果分派, 只是改成每回合重新判定/套用一次。
         # 批32 R23: e.when(非heal/非everyRound效果) 的回合窗口檢查 —— 過去只有「母戰法無
@@ -5415,7 +5431,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 批52g: 逐目標 rate(含 rateStatusBonus 依水攻/沙暴種類加機率)
         if _per_tgt_rate and dests:
             def _tgt_rate(dst):
-                r = e.get("rate", 1.0)
+                # 批105: 改用 _e_rate(函式頂端已算好, 含 rateLeader/rateSub/rateFactionBonus/
+                # rateBonusPerBuffType/rateScale 調整後的最終值)取代重讀原始 e["rate"](對稱
+                # engine.js同名分支) —— 過去僅五雷轟頂/神機莫測用過_per_tgt_rate, 兩者皆無
+                # rateScale, e["rate"]===_e_rate零回歸; 虛實奇謀剛毅段(rateScale:"intel")是
+                # 首次「perTgtRate+rateScale」組合, 若沿用原始e["rate"]會漏掉智力縮放。
+                r = _e_rate if _e_rate is not None else e.get("rate", 1.0)
                 b = e.get("rateStatusBonus") or {}
                 if b:
                     need_leader = b.get("ifLeader", False)
@@ -5566,7 +5587,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "amp":
                 v = sv_val(e["val"])
                 ms = e.get("maxStack")
-                if who == "enemy" and v > 0:          # 修正: 敵方正amp(誤幫敵增傷)→ 視為敵方易傷
+                # 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之一(對稱engine.js同名分支
+                # 註解)。who=="enemy" and v>0時本效果轉譯成負mitig套用到目標u身上(=u的「受到
+                # 傷害」被提高), 持有剛毅者在施加瞬間直接擋下(不push_add)。
+                if who == "enemy" and v > 0 and u.gangyi > 0:
+                    pass
+                elif who == "enemy" and v > 0:          # 修正: 敵方正amp(誤幫敵增傷)→ 視為敵方易傷
                     u.push_add("mitig", -v, e["dur"], dt_src, ud_flags, max_stack=ms)
                 else:
                     u.push_add("amp", v, e["dur"], dt_src, ud_flags, max_stack=ms)
@@ -5602,7 +5628,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                             u.amp_layers_by_id = {}
                         u.amp_layers_by_id[e["stackId"]] = layers
             elif k == "mitig":
-                u.push_add("mitig", sv_val(e["val"]), e["dur"], dt_src, ud_flags, max_stack=e.get("maxStack"))
+                _mv = sv_val(e["val"])
+                # 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二(對稱engine.js同名
+                # 分支註解)。k=="mitig"本身who=="enemy" and val<0時是直接負mitig(不經上方
+                # k=="amp"分支轉譯, 見掣刀斫敵等真實資料precedent), 與上方amp分支是同一組
+                # 「受到傷害提高」語意的兩條獨立實作通道, 剛毅查核比照辦理。
+                if who == "enemy" and _mv < 0 and u.gangyi > 0:
+                    pass
+                else:
+                    u.push_add("mitig", _mv, e["dur"], dt_src, ud_flags, max_stack=e.get("maxStack"))
             # 批H: critUp(會心/奇謀機率, val加法累積) / critDmgUp(會心/奇謀傷害幅度, 疊在基礎
             # +100%之上) —— 走與amp/mitig相同的push_add加法疊加通道, 由 damage() 於傷害結算
             # 時讀 addbonus("critUp"/"critDmgUp", dmg_type, ...) 消費(見該函式對稱段落),
@@ -5749,6 +5783,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # 各分支同款寫法; engine.js const塊級作用域天然無此問題)。
                     buffed_for(u, allies, enemies, "洞察",
                                lambda by, _u=u: setattr(_u, "insight", _u.insight + by), no_buffed_event)
+            elif k == "gangyi":                        # 批105: 剛毅(gangyi) —— 新建狀態, 取代
+                # 虛實奇謀effects[2]過去誤用的insight(全免控制)。純duration buff, 對稱rigorous
+                # 既有寫法(取max, 非疊加; 廣播on:"buffed"), 不掛控制族(理由見Unit.__init__
+                # self.gangyi欄位註解)。實際「擋下受到傷害提高施加」的效果見k=="amp"/k=="mitig"
+                # 分支的gangyi查核。
+                u.gangyi = max(u.gangyi, e.get("dur", 1))
+                buffed_for(u, allies, enemies, "剛毅",
+                           lambda by, _u=u: setattr(_u, "gangyi", _u.gangyi + by), no_buffed_event)
             elif k == "immune":                       # 批16: immuneTo —— 單項控制免疫
                 u.push_immune(e.get("types"), e.get("dur"))
             elif k == "first":                        # 先攻: 本回合旗標, 優先於速度排序
@@ -20424,6 +20466,159 @@ def demo():
     assert _r385_old >= 1.0, f"385d: 舊預設384.6在sum=1250應≥1.0(counterfactual), 實得{_r385_old:.4f}"
     print(f"    [批104 385] 眾志成城teamIntelSum曲線user錨定: scaleDiv=777, sum=1250→{_r385_anchor:.3f}≈0.80(user實測上限), "
           f"sum=300→0.36不變, 舊預設384.6同sum得{_r385_old:.3f}(截斷100%=8/8全發病因) 驗證通過")
+
+    # =========================================================================
+    # 批105: 虛實奇謀「剛毅」狀態重建 + 水淹七軍細節修(user戰報實錘2026-07-23, 8張真實對戰
+    # 截圖)。剛毅≠洞察——本文戰報「[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其無效」
+    # 證實剛毅是「持有期間擋下敵方來源『受到傷害提高』施加」, 非insight(免疫控制)近似; 新建
+    # k=="gangyi"狀態(見Unit.__init__ self.gangyi/apply_effects k=="gangyi"分支)。逐人獨立
+    # 擲骰——everyRound+ratePerTarget組合首次落地(過去perTgtRate只有神機莫測/五雷轟頂用過,
+    # 皆非everyRound型)。水淹七軍amp補ifCasterStackAtLeast:1(第二次及之後施放才易傷)。戰報
+    # 階段名stageName通用原語(引擎不硬編任何戰法名, 純資料層填值)——sgz.py無TRACE機制(見
+    # Unit.__init__同款既有註解), 此節不驗證, 已於engine.js側以SGZ.trace()完整battle grep驗證
+    # (見scratchpad/b105_trace_check.js, 兩個stageName皆已觀測到: 「執行【水淹七軍-軍神】的
+    # 結算效果」/「執行【水淹七軍-決戰】的傷害效果」, 及「由於【剛毅】的效果...對其無效」/
+    # 「...的『剛毅』效果因機率沒有生效」兩則TRACE文字皆已在完整fight()內實測觀測到)。
+    # =========================================================================
+    print("\n--- 批105: 虛實奇謀剛毅狀態重建 + 水淹七軍細節修 ---")
+
+    # 386) 剛毅(gangyi) —— 基礎機制(施加/遞減) + 擋下「受到傷害提高」施加(amp/mitig兩通道,
+    # 各自有/無剛毅對照組) + 逐人獨立擲骰(對稱神機莫測ratePerTarget precedent)。
+    xsqm_tac386 = TACTICS["虛實奇謀"]
+    _gy_eff386 = next(e for e in xsqm_tac386["effects"] if e["k"] == "gangyi")
+    assert _gy_eff386.get("ratePerTarget") is True, "386前置: 虛實奇謀剛毅段應補ratePerTarget:true"
+    assert _gy_eff386.get("who") == "ally" and _gy_eff386.get("n") == 2 and _gy_eff386.get("nMax") == 3, \
+        "386前置: 剛毅段目標設定(who/n/nMax)應維持原樣"
+    _insight_eff386 = next(e for e in xsqm_tac386["effects"] if e["k"] == "insight")
+    assert _insight_eff386.get("who") == "self", "386前置: effects[3](自身35%不受敵軍負面狀態影響)應維持insight近似不動(user未提供對應戰報實據, 不確定就不改)"
+
+    # (a) 基礎機制: k=="gangyi"施加後u.gangyi應為dur, decay_durations()逐回合遞減。
+    _gy_u386 = _b60_mk_unit("_gy_u386")
+    apply_effects(_gy_u386, None, {"effects": [{"k": "gangyi", "who": "self", "dur": 2}],
+                                    "kind": "phys", "nameZh": "測試剛毅386"}, [_gy_u386], [], no_heal=True)
+    assert _gy_u386.gangyi == 2, f"386a: k==gangyi施加後u.gangyi應為2, 實得{_gy_u386.gangyi}"
+    _gy_u386.decay_durations()
+    assert _gy_u386.gangyi == 1, f"386a: decay_durations()後應遞減為1, 實得{_gy_u386.gangyi}"
+
+    # (b) 擋下「受到傷害提高」施加通道之一: k=="amp", who="enemy", val>0(轉譯負mitig, 見
+    # apply_effects k=="amp"分支)。對照組(無剛毅)應正常被施加, 實驗組(持有剛毅)應完全擋下。
+    _amp_caster386 = _b60_mk_unit("_amp_caster386")
+    _amp_tgt_ctrl386 = _b60_mk_unit("_amp_tgt_ctrl386")
+    _amp_tgt_gy386 = _b60_mk_unit("_amp_tgt_gy386")
+    _amp_tgt_gy386.gangyi = 2
+    _amp_eff386 = {"k": "amp", "who": "enemy", "val": 0.2, "dur": 1, "dmgType": "phys"}
+    apply_effects(_amp_caster386, None, {"effects": [_amp_eff386], "kind": "phys", "nameZh": "測試易傷386"},
+                  [_amp_caster386], [_amp_tgt_ctrl386], no_heal=True)
+    apply_effects(_amp_caster386, None, {"effects": [_amp_eff386], "kind": "phys", "nameZh": "測試易傷386"},
+                  [_amp_caster386], [_amp_tgt_gy386], no_heal=True)
+    assert any(a[0] == "mitig" and a[1] < 0 for a in _amp_tgt_ctrl386.adds), \
+        "386b: 對照組(無剛毅)應正常被施加易傷(負mitig)"
+    assert not any(a[0] == "mitig" and a[1] < 0 for a in _amp_tgt_gy386.adds), \
+        "386b: 實驗組(持有剛毅)應完全擋下易傷施加(k==amp通道)"
+
+    # (c) 擋下「受到傷害提高」施加通道之二: k=="mitig", who="enemy", val<0(直接負mitig, 不經
+    # amp轉譯, 對稱掣刀斫敵等真實資料precedent)。
+    _mitig_tgt_ctrl386 = _b60_mk_unit("_mitig_tgt_ctrl386")
+    _mitig_tgt_gy386 = _b60_mk_unit("_mitig_tgt_gy386")
+    _mitig_tgt_gy386.gangyi = 2
+    _mitig_eff386 = {"k": "mitig", "who": "enemy", "val": -0.15, "dur": 1, "dmgType": "phys"}
+    apply_effects(_amp_caster386, None, {"effects": [_mitig_eff386], "kind": "phys", "nameZh": "測試易傷386b"},
+                  [_amp_caster386], [_mitig_tgt_ctrl386], no_heal=True)
+    apply_effects(_amp_caster386, None, {"effects": [_mitig_eff386], "kind": "phys", "nameZh": "測試易傷386b"},
+                  [_amp_caster386], [_mitig_tgt_gy386], no_heal=True)
+    assert any(a[0] == "mitig" and a[1] < 0 for a in _mitig_tgt_ctrl386.adds), \
+        "386c: 對照組(無剛毅)應正常被施加易傷(k==mitig通道)"
+    assert not any(a[0] == "mitig" and a[1] < 0 for a in _mitig_tgt_gy386.adds), \
+        "386c: 實驗組(持有剛毅)應完全擋下易傷施加(k==mitig通道)"
+
+    # (d) 逐人獨立擲骰: 2人隊(cast者本身+1名友軍, who="ally"+n:2剛好等於隊伍人數, pick_targets
+    # 必選中兩者, 排除「隨機2人選中誰」這層額外隨機性, 純粹隔離驗證「選中後各自獨立擲骰」本身)
+    # N=2000次試驗統計: 全發/全不發/恰一人三種結果皆應出現(對比舊版全域單擲gate全體, 「恰一人」
+    # 出現次數恆為0, 這正是本批要修正的行為, 亦是user戰報「[賈詡]…因機率沒有生效／[荀攸]…
+    # 沒有生效」為per-unit獨立行的實據)。
+    random.seed(20260723386)
+    _n386d = 2000
+    _both386, _none386, _mixed386 = 0, 0, 0
+    _u1_pass386, _u2_pass386 = 0, 0
+    _gy_eff_fixed386 = {"k": "gangyi", "who": "ally", "dur": 1, "everyRound": True, "rate": 0.5,
+                        "n": 2, "ratePerTarget": True}
+    for _ in range(_n386d):
+        _u1_386 = _b60_mk_unit("_u1_386")
+        _u2_386 = _b60_mk_unit("_u2_386")
+        apply_effects(_u1_386, None, {"effects": [_gy_eff_fixed386], "kind": "phys", "nameZh": "測試逐人386"},
+                      [_u1_386, _u2_386], [], own_turn=True)
+        p1, p2 = _u1_386.gangyi > 0, _u2_386.gangyi > 0
+        if p1:
+            _u1_pass386 += 1
+        if p2:
+            _u2_pass386 += 1
+        if p1 and p2:
+            _both386 += 1
+        elif not p1 and not p2:
+            _none386 += 1
+        else:
+            _mixed386 += 1
+    assert _both386 > 0 and _none386 > 0 and _mixed386 > 0, \
+        (f"386d: 逐人獨立擲骰應同時出現全發({_both386})/全不發({_none386})/恰一人({_mixed386})三種結果"
+         f"(對比舊版全域單擲只有全發或全不發兩種, 恰一人恆為0)")
+    _rate1_386, _rate2_386 = _u1_pass386 / _n386d, _u2_pass386 / _n386d
+    assert abs(_rate1_386 - 0.5) < 0.05 and abs(_rate2_386 - 0.5) < 0.05, \
+        f"386d: 兩名候選人各自命中率應各自獨立≈50%(±5%), 實得{_rate1_386:.3f}/{_rate2_386:.3f}"
+    print(f"    [批105 386] 剛毅(gangyi): 基礎施加/遞減(a)/擋下「受到傷害提高」amp通道(b)/mitig通道(c, "
+          f"皆各自對照組正常生效+實驗組完全擋下)/逐人獨立擲骰{_n386d}次(全發{_both386}/全不發{_none386}/"
+          f"恰一人{_mixed386}, 各自命中率{_rate1_386:.3f}/{_rate2_386:.3f}≈0.5)(d) 驗證通過")
+
+    # 387) 水淹七軍 —— amp易傷段補ifCasterStackAtLeast:1(對稱原文「第二次及之後施放前」),
+    # 清償批26 B2遺留的「此amp現為每次dot套用都無條件生效, 高估第一次施放的情形」缺口。時序
+    # 驗證: apply_stack_cast()呼叫點早於本戰法effects[]處理(對稱fight()主迴圈fire分支, 見
+    # engine.js/sgz.py同批註解)——第1次施放時caster.stack尚未存在(effects[2]"stack"段本次
+    # 才初始化), 門檻天然不成立; 第2次施放起, apply_stack_cast()已把上次(第1次)遺留的
+    # stack.n(=0)遞增為1, 門檻通過, 恰好吻合「第二次及之後」語意, 門檻值為1(非2)。
+    syqj_tac387 = TACTICS["水淹七軍"]
+    _amp_e387 = next(e for e in syqj_tac387["effects"] if e["k"] == "amp")
+    assert _amp_e387.get("ifCasterStackAtLeast") == 1, \
+        "387前置: 水淹七軍amp易傷段應補ifCasterStackAtLeast:1(第二次及之後施放前)"
+
+    _wsr_caster387 = _b60_mk_unit("_wsr_caster387")
+    _wsr_enemy1_387 = _b60_mk_unit("_wsr_enemy1_387")
+    assert _wsr_caster387.stack is None, "387前置: 全新單位caster.stack應為None(從未施放過)"
+    _wsr_caster387.apply_stack_cast()  # 對應fireTacticExec()之前的呼叫(cast1時stack仍None, no-op)
+    apply_effects(_wsr_caster387, None, {"effects": [_amp_e387], "kind": "phys", "nameZh": "水淹七軍"},
+                  [_wsr_caster387], [_wsr_enemy1_387], no_heal=True)
+    assert not any(a[0] == "mitig" and a[1] < 0 for a in _wsr_enemy1_387.adds), \
+        "387a: 水淹七軍第1次施放不應施加易傷(caster.stack仍為None, ifCasterStackAtLeast:1門檻不成立)"
+
+    # 模擬effects[]內stack段本次(第1次施放)才初始化(對應TACTICS["水淹七軍"]effects[2]
+    # k=="stack"分支行為: 首次施放n初始為0)
+    _wsr_caster387.stack = {"n": 0, "max": 3, "per": 0.1, "stackPer": "cast"}
+    _wsr_caster387.apply_stack_cast()  # 第2次施放前的遞增: n 0→1
+    assert _wsr_caster387.stack["n"] == 1, "387前置: apply_stack_cast()應把上次遺留的n=0遞增為1"
+    _wsr_enemy2_387 = _b60_mk_unit("_wsr_enemy2_387")
+    apply_effects(_wsr_caster387, None, {"effects": [_amp_e387], "kind": "phys", "nameZh": "水淹七軍"},
+                  [_wsr_caster387], [_wsr_enemy2_387], no_heal=True)
+    assert any(a[0] == "mitig" and a[1] < 0 for a in _wsr_enemy2_387.adds), \
+        "387b: 水淹七軍第2次施放起應施加易傷(caster.stack.n=1達門檻)"
+
+    print("    [批105 387] 水淹七軍amp易傷段ifCasterStackAtLeast:1: 第1次施放無易傷(caster.stack仍"
+          "為None)(a)/第2次施放起有易傷(apply_stack_cast()已遞增n=1達門檻)(b) 驗證通過, 時序恰好"
+          "吻合「第二次及之後」語意, 門檻值1(非2)")
+
+    # 388) stageName(戰報階段名通用原語)資料層登記確認——sgz.py無TRACE機制無法驗證文字本身
+    # (見上方本批總述), 但確認資料已正確登記兩處欄位, 供engine.js側TRACE消費。
+    _burst_e388 = next(e for e in syqj_tac387["effects"] if e["k"] == "dotBurstNow")
+    assert _burst_e388.get("stageName") == "水淹七軍-軍神", \
+        f"388: dotBurstNow應補stageName:水淹七軍-軍神, 實得{_burst_e388.get('stageName')}"
+    _eh388 = syqj_tac387["extraHits"][0]
+    assert _eh388.get("stageName") == "水淹七軍-決戰", \
+        f"388: extraHits[0]應補stageName:水淹七軍-決戰, 實得{_eh388.get('stageName')}"
+    print("    [批105 388] stageName戰報階段名資料層登記: dotBurstNow=水淹七軍-軍神/extraHits[0]="
+          "水淹七軍-決戰(文字本身已於engine.js側SGZ.trace()完整battle grep實測觀測到, 見"
+          "scratchpad/b105_trace_check.js) 驗證通過")
+
+    print("批105 demo自檢: 386-388全數通過(剛毅gangyi新狀態——擋下敵方來源『受到傷害提高』"
+          "施加(amp/mitig兩通道)/everyRound+ratePerTarget組合首次落地使逐人獨立擲骰/水淹七軍"
+          "amp易傷ifCasterStackAtLeast:1時序精確對應『第二次及之後』/stageName戰報階段名通用"
+          "原語資料層登記, user戰報實錘2026-07-23 8張真實對戰截圖裁決)")
 
     print("self-check OK")
 
