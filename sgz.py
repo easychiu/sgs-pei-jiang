@@ -21158,6 +21158,23 @@ def demo():
           "ground truth兵力損失總和(b)/dot逐tick傷害正確歸因回施放者(caster)而非受害單位(c)"
           " 驗證通過")
 
+    # 392) 自帶戰法不入傳承池守門(批108, user抓錯: 對戰列表樣例出現離月/十二奇策當傳承——
+    #      樣例腳本誤傳空NONEQUIP(顯示層)+鷹視狼顧src誤標INHERITANCE(真污染, 司馬懿自帶)。
+    #      不變式: generals.json每位武將的自帶戰法名, 在TACTICS中(若存在且type!=none)必須
+    #      src=="INNATE"——配將器pickInheritTactics靠src==INNATE建NONEQUIP排除集, 標錯=
+    #      該自帶漏進全聯賽傳承池。
+    import json as _json392
+    _gl392 = _json392.load(open(os.path.join(DATA, "generals.json"), encoding="utf-8"))
+    _bad392 = []
+    for _g392 in _gl392:
+        if not isinstance(_g392, dict): continue
+        _tn392 = _g392.get("tactic")
+        _t392 = TACTICS.get(_tn392) if _tn392 else None
+        if _t392 and _t392.get("type") != "none" and _t392.get("src") not in ("INNATE",):
+            _bad392.append((_g392.get("name"), _tn392, _t392.get("src")))
+    assert not _bad392, f"392: 自帶戰法src非INNATE(會漏進傳承池): {_bad392}"
+    print(f"    [批108 392] 自帶戰法不入傳承池守門: {len(_gl392)}將自帶逐一核驗src==INNATE, 零違規(鷹視狼顧案已修) 驗證通過")
+
     print("self-check OK")
 
 

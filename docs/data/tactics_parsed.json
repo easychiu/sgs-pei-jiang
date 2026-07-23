@@ -12036,11 +12036,11 @@
   "_src": " +他AI補全effectText/重解",
   "quality": "S",
   "cat": "COMMAND",
-  "src": "INHERITANCE",
+  "src": "INNATE",
   "when": {
    "from": 5
   },
-  "_note": "批79(本文vs實作稽核修復): 攻心7%數量級修正。 | 批82: 前4回攻心/奇謀窗 + 第5回起 rate0.8 謀傷(set.when.from:5)；主將奇謀保留。",
+  "_note": "批79(本文vs實作稽核修復): 攻心7%數量級修正。 | 批82: 前4回攻心/奇謀窗 + 第5回起 rate0.8 謀傷(set.when.from:5)；主將奇謀保留。 | 批108: src INHERITANCE→INNATE(user抓錯: 自帶戰法漏進傳承池——司馬懿自帶, 配將器靠src=INNATE排除, 標錯致全聯賽池可亂配)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
