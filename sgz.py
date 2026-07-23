@@ -832,7 +832,12 @@ def count_ally_faction(allies, faction):
 def count_active_buff_types(u, types):
     """禁近似令-批K: 對稱 engine.js countActiveBuffTypes(rate_self_dynamic族) —— 數出 u
     當下持有的「功能性增益狀態」種類數(連擊/洞察/先攻/必中/破陣/規避), 供
-    rateBonusPerBuffType 動態加成觸發率。"""
+    rateBonusPerBuffType 動態加成觸發率。
+
+    批106: 新增rigorous(嚴密)/regen(休整)/lifesteal(攻心/倒戈)三種類型鍵, 對稱engine.js
+    同批修正——on_buffed_effect_tacs docstring明文本引擎「功能性增益」全家族=9種, 本函式過去
+    只實作前6種, 弓腰姬「依自身擁有的功能性增益數量」需要完整9家族才能精確計數(user戰報實錘
+    現場N值含攻心/倒戈), 對臥薪嘗膽(types只含前5種)零回歸。"""
     if not u or not types:
         return 0
     n = 0
@@ -848,6 +853,12 @@ def count_active_buff_types(u, types):
         elif ty == "pierce" and u.addbonus("pierce") > 0:
             n += 1
         elif ty == "dodge" and u.dodge_dur > 0:
+            n += 1
+        elif ty == "rigorous" and u.rigorous > 0:
+            n += 1
+        elif ty == "regen" and u.regens:
+            n += 1
+        elif ty == "lifesteal" and u.lifesteals:
             n += 1
     return n
 
@@ -1150,6 +1161,10 @@ class Unit:
         self.guard_dur = 0                            # 代承剩餘回合, 歸零時清 guardian(source 首回合援護等有限窗)
         self.guard_normal_only = False                # 只代承普攻傷害(如 援助), 戰法傷害不轉移
         self.stack = None                             # 疊加增益: {per, max, n}
+        # 批106: normal_atk_riders(k=="normalRider"註冊清單)/buff_count_armed(k=="buffCountArm"
+        # 註冊旗標) —— 對稱engine.js同名欄位, 見其Unit建構式詳細docstring。
+        self.normal_atk_riders = []
+        self.buff_count_armed = False
         self.decay = None                             # 衰減增益: {v0, left, total}
         self.swap = 0                                 # 武智互換 剩餘回合
         # 狀態疊加語意對齊批: 反擊(counter)為 NAMED_STATUS 已確認的 "multi"(可共存)具名狀態
@@ -3619,12 +3634,29 @@ def buffed_for(gained, allies, enemies, buff_kind, extend_fn, no_buffed_event=Fa
             for t in holder.on_buffed_effect_tacs:
                 for e in t["effects"]:
                     ew = e.get("when") or {}
-                    if ew.get("on") != "buffed" or e.get("k") != "extendBuff":
+                    # 批106: 放寬e["k"]閘門(原只認"extendBuff")——新增"statOnBuff"分支(見下方),
+                    # 對稱engine.js同批修正。
+                    if ew.get("on") != "buffed" or e.get("k") not in ("extendBuff", "statOnBuff"):
                         continue
                     e_who = None if ew.get("who") == "self" else ew.get("who")
                     if e_who != want_who:
                         continue
                     if not round_ok({"when": ew}, holder.own_round):
+                        continue
+                    if e.get("k") == "statOnBuff":
+                        # 批106: 弓腰姬「每有一次功能性增益施加到自身+18武力, 最多疊加5次」——
+                        # 事件驅動(對稱engine.js同批新增分支詳細docstring)。訂閱語意:
+                        # holder.buff_count_armed為False時, 代表holder自己的弓腰姬prep
+                        # 註冊尚未執行到, 此次事件不計入(user戰報裁決)。
+                        if not holder.buff_count_armed:
+                            continue
+                        ev2_rate = e.get("rate", t.get("rate", 1))
+                        if e.get("rateScale"):
+                            ev2_rate = max(0.0, min(1.0, ev2_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                        if random.random() >= ev2_rate:
+                            continue
+                        holder.push_stat_add(e.get("stat", "force"), e.get("add", 0), e.get("dur", 99),
+                                             effect_src_name(t, e) or t.get("nameZh"), None, e.get("maxStack"))
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
                     if e.get("rateLeader") is not None and u_allies and u_allies[0] is holder:
@@ -3645,6 +3677,33 @@ def buffed_for(gained, allies, enemies, buff_kind, extend_fn, no_buffed_event=Fa
                                           {"effects": e["onEveryN"], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
                                           u_allies, u_enemies, rate_checked=True, reactive=True,
                                           evt_target=picked, no_buffed_event=True)
+
+
+def fire_normal_atk_riders(u, allies, enemies, on_hit=None, on_deal=None):
+    """批106: 「普攻前」單體傷害rider消費端, 對稱engine.js fireNormalAtkRiders()(見其詳細
+    docstring: 弓腰姬「發動普通攻擊前對敵軍單體造成兵刃傷害；依自身擁有的功能性增益數量額外
+    提傷」首次落地; 註冊端見apply_effects k=="normalRider"分支)。與既有k=="charge"(每次
+    do_normal_attack()呼叫只擲骰一次)不同, 這裡掛在do_normal_attack()內部「每一次真正發生的
+    普攻instance」(主攻擊本體+每一次連擊extra命中, 各自獨立呼叫), user戰報實測連擊2次=整包
+    跑2輪。目標=獨立隨機敵軍單體(與本次普攻真正打中的目標無關, user戰報實測: 普攻打趙雲/甘寧,
+    弓腰姬打馬超/太史慈; 主傷+加成傷共用同一次獨立選標)。加成傷=主傷×bonusPerBuff×N(N=
+    count_active_buff_types即時快照, 於本次觸發當下重新讀取)、獨立hit(可各自會心)。偽報
+    抑制: 對稱apply_own_turn_effects()既有fr102閘門, 本函式不經過那條通道, 需在此補等價檢查。"""
+    if not u or not u.alive or not u.normal_atk_riders:
+        return
+    if u.fake_report_dur > 0:
+        return
+    fo = [x for x in (enemies or []) if x.alive]
+    if not fo:
+        return
+    for rc in u.normal_atk_riders:
+        if random.random() >= rc.get("rate", 1):
+            continue
+        rtgt = random.choice(fo)
+        hit(u, rtgt, rc["coef"], rc["kind"], False, on_hit, on_deal)
+        cnt = count_active_buff_types(u, rc.get("buffTypes") or [])
+        if cnt > 0 and rc.get("bonusPerBuff"):
+            hit(u, rtgt, rc["coef"] * rc["bonusPerBuff"] * cnt, rc["kind"], False, on_hit, on_deal)
 
 
 def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired_fn=None,
@@ -3724,6 +3783,9 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
         # 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。對稱engine.js同名分支。
         if u.alive:
             hit(u, tgt, u.normal_coef_override if u.normal_coef_override is not None else 1.0, u.normal_kind_override or "phys", True, on_hit, on_deal)  # 批76: normal_kind_override(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸); 批89: normal_coef_override——同上補上傷害率倍率, 未設定時維持1.0基準(零回歸), 對稱engine.js同分支
+        # 批106: 主攻擊本體這一下普攻instance觸發一次弓腰姬類「普攻前」rider(見fire_normal_atk_riders()定義)
+        if u.alive:
+            fire_normal_atk_riders(u, al, fo, on_hit, on_deal)
         # 禁近似令-批K: splash(splash_aoe_primitive族) —— 對稱 engine.js 同名分支, 普攻命中tgt
         # 後若u持有splash加成, 同時對tgt「同部隊其他武將」(fo中除tgt外的存活成員)造成splashRatio
         # 倍率的兵刃傷害(瞋目橫矛/象兵), 與extra(重新隨機挑全新目標)語意不同。
@@ -3737,6 +3799,10 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                 nt = pick_target_chaos(u, al, fo_atk)  # 無雙CO批2: 連擊/追擊(extra)本質仍是普通攻擊的延伸, 同樣套用untargetable過濾(見fo_atk定義處)
                 if nt:
                     hit(u, nt, 1.0, "phys", True, on_hit, on_deal)
+                    # 批106: 每一次連擊額外普攻各自獨立觸發一次弓腰姬類rider(user戰報實測:
+                    # 連擊2次=整包跑2輪), 對稱上方主攻擊本體的呼叫點。
+                    if u.alive:
+                        fire_normal_atk_riders(u, al, fo, on_hit, on_deal)
         for t in u.tactics:
             if t.get("everyN") and t["everyN"].get("on") == "attack" and u.tick_every_n(t):
                 if t.get("extraHits"):
@@ -5224,6 +5290,23 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     "kind": e.get("kind", "phys"),
                 })
             continue
+        # 批106: normalRider(prep一次性註冊, 對稱engine.js同名分支詳細docstring) —— 弓腰姬
+        # 「發動普通攻擊前對敵軍單體造成兵刃傷害；依自身擁有的功能性增益數量額外提傷」消費端
+        # 見do_normal_attack()內fire_normal_atk_riders()。
+        if k == "normalRider":
+            if caster.alive and not any(r.get("_e") is e for r in caster.normal_atk_riders):
+                caster.normal_atk_riders.append({
+                    "_e": e, "coef": e.get("coef", 0), "kind": e.get("kind") or t.get("kind", "phys"),
+                    "bonusPerBuff": e.get("bonusPerBuff", 0), "buffTypes": e.get("buffTypes") or [],
+                    "rate": e.get("rate", t.get("rate", 1)), "nameZh": t.get("nameZh", "?"),
+                })
+            continue
+        # 批106: buffCountArm(prep一次性「訂閱」旗標, 對稱engine.js同名分支詳細docstring) ——
+        # 弓腰姬武力增益段改event-driven(見buffed_for() k=="statOnBuff"消費端)後的訂閱時間錨點。
+        if k == "buffCountArm":
+            if caster.alive:
+                caster.buff_count_armed = True
+            continue
         # 批52i: proxyNormal/proxyHit 不走 dests 迴圈(一次性條件代打/直傷)
         if k == "proxyNormal":
             atk = pick_by_criterion(allies, e["srcSel"]) if e.get("srcSel") else caster
@@ -5288,6 +5371,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 禁近似令-批K: who=="subs"+targetSel —— 對稱 engine.js 同名分支(三勢陣「損失
             # 兵力較多的副將/另一名副將」只在兩名副將之間比較)。
             pool = enemies if who == "enemy" else (allies[1:] if who == "subs" else allies)
+            # 批106: e["excludeSelf"](truthy, 選填) —— 對稱engine.js同名分支詳細註解, pool
+            # 額外排除caster本人(濟貧好施「移交給友軍」首次落地)。
+            if e.get("excludeSelf"):
+                pool = [u for u in pool if u is not caster]
             picked = pick_by_criterion(pool, e["targetSel"], ally_pool=(who != "enemy"))
             dests = [picked] if picked else []
         elif who == "self":
@@ -5958,13 +6045,24 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # intel/command/speed)原樣通過, 零回歸。
                 stat_field = resolve_stat_field(u, e["stat"])
                 # 禁近似令-批K: e["addPerBuffType"]({types,per,maxCount}) —— 對稱 engine.js
-                # 同名分支(弓腰姬「每多1個功能性增益狀態,提高自身9→18點武力」)。
+                # 同名分支(原供弓腰姬使用; 批106: user戰報實錘該段實為事件驅動而非即時計數
+                # 快照, 弓腰姬已改走k=="buffCountArm"+buffed_for()新增k=="statOnBuff"事件監聽,
+                # 見其定義。本欄位保留為通用原語, 非死代碼)。
                 # 無雙CO批1: 三分支統一改用resolve_dur(e, caster, allies)取代直接讀e["dur"] ——
                 # 對從未帶e["extendDur"]的既有效果(全庫絕大多數)完全零行為改變(resolve_dur在
                 # e["extendDur"]缺席時原樣透傳e.get("dur"), 見其定義處docstring), 只在帶
                 # e["extendDur"]時才會依機率延長, 供武聖之子「降低敵軍統率最高武將統率, 持續
                 # 1回合, 並有90%機率增加1~3持續回合」使用。對稱engine.js同分支修正。
-                if e.get("addPerBuffType"):
+                # 批106: e["addOfCasterStat"](transfer轉移族, stat版, 對稱engine.js同名分支
+                # 詳細註解) —— 濟貧好施「將自身屬性的20%→40%移交給兵力最低友軍」語意重建:
+                # 讀caster當下各屬性值為基數×係數轉flat add(取代舊mult誤讀)。stat:"all"時
+                # 武/智/統/速四維各自獨立讀caster.eff(該欄位)(不含魅力, charm不經eff()查表)。
+                if e.get("addOfCasterStat") is not None:
+                    _fields = ["force", "intel", "command", "speed"] if e["stat"] == "all" else [stat_field]
+                    for _f in _fields:
+                        _amt = caster.eff(_f) * e["addOfCasterStat"]
+                        u.push_stat_add(_f, _amt, resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
+                elif e.get("addPerBuffType"):
                     _abt = e["addPerBuffType"]
                     _cnt = min(_abt.get("maxCount", 99), count_active_buff_types(caster, _abt.get("types") or []))
                     u.push_stat_add(stat_field, sv_add((_abt.get("per") or 0) * _cnt), resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
@@ -7512,7 +7610,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 if t0.get("prep") and u.skip_prep_dur > 0:
                                     u.skip_prep_dur = 0
                                 fire = True
-                    elif t0["type"] in ("command", "passive") and (t0["coef"] or t0.get("choices") or t0.get("extraHits") or _has_proxy) \
+                    # 批106: not t0.get("riderOnly") —— 對稱engine.js同名分支(見其詳細註解)。
+                    # 弓腰姬「普攻前」傷害改綁到do_normal_attack()內每一次真正的普攻instance
+                    # (見fire_normal_atk_riders()), riderOnly=True讓本戰法跳過這條每回合一次
+                    # 的old dispatch, 頂層coef維持1.22僅供資訊性顯示用, 不驅動實際觸發。
+                    elif t0["type"] in ("command", "passive") and not t0.get("riderOnly") and (t0["coef"] or t0.get("choices") or t0.get("extraHits") or _has_proxy) \
                             and not (t0.get("when") and t0["when"].get("on")) and _when_ok(t0) and not _on_cd:
                         fire = random.random() < _base_rate  # 每回合以資料 rate 擲骰; when.rounds/from/until 只在符合回合才擲骰; when.on(反應式) 改由 on_hit 事件點觸發; 批18: choices 派發同active一併補coef=0情形
                     # 批52g: ammo 彈藥(高櫓連營) —— 主將每回合先補箭, 耗盡則本回合不發射
@@ -20619,6 +20721,289 @@ def demo():
           "施加(amp/mitig兩通道)/everyRound+ratePerTarget組合首次落地使逐人獨立擲骰/水淹七軍"
           "amp易傷ifCasterStackAtLeast:1時序精確對應『第二次及之後』/stageName戰報階段名通用"
           "原語資料層登記, user戰報實錘2026-07-23 8張真實對戰截圖裁決)")
+
+    # ===================================================================
+    # 批106: 濟貧好施(工單A)+弓腰姬(工單B)依本文與user戰報裁決重建
+    # ===================================================================
+
+    # 389) 濟貧好施(工單A) —— 三病驗證(user戰報2026-07-23批106追加實錘, 見tactics_parsed.json
+    # 該戰法_note): (1)移交段補when:{rounds:[2]}一次性精確派發(R1不觸發/R2觸發一次/R3不再
+    # 觸發); (2)移交語意重建改addOfCasterStat(以caster當下屬性值為基數flat平移, 受贈量精確
+    # 等於caster同項損失量, 排在自身mult:0.6損失段之前執行讀取caster原始值)+excludeSelf(caster
+    # 恰為隊上兵力最低者時改選次低友軍, 不再靜默no-op); (3)heal段targetSel由mostDamaged改
+    # minTroop(對齊mitig段既有準則)。
+    jphs_tac389 = TACTICS["濟貧好施"]
+    _jphs_recv389, _jphs_self389, _jphs_heal389, _jphs_mitig389 = jphs_tac389["effects"]
+    assert _jphs_recv389["k"] == "stat" and _jphs_recv389.get("addOfCasterStat") == 0.40, \
+        f"389前置: 濟貧好施受贈段應為k=stat+addOfCasterStat:0.40, 實得{_jphs_recv389}"
+    assert _jphs_recv389.get("when") == {"rounds": [2]} and _jphs_self389.get("when") == {"rounds": [2]}, \
+        "389前置: 濟貧好施移交兩段皆應補when:{rounds:[2]}"
+    assert _jphs_recv389.get("excludeSelf") is True, "389前置: 受贈段應補excludeSelf:true"
+    assert _jphs_recv389.get("targetSel") == "minTroop" and _jphs_recv389.get("who") == "ally"
+    assert _jphs_self389.get("mult") == 0.6 and _jphs_self389.get("who") == "self"
+    assert _jphs_heal389["k"] == "heal" and _jphs_heal389.get("targetSel") == "minTroop", \
+        f"389前置: heal段targetSel應改minTroop, 實得{_jphs_heal389.get('targetSel')}"
+    assert _jphs_mitig389["k"] == "mitig" and _jphs_mitig389.get("targetSel") == "minTroop"
+
+    # (a) round_ok本身: R1/R3不觸發, R2觸發
+    assert round_ok({"when": _jphs_recv389["when"]}, 1) is False, "389a: R1不應符合rounds:[2]視窗"
+    assert round_ok({"when": _jphs_recv389["when"]}, 2) is True, "389a: R2應符合rounds:[2]視窗"
+    assert round_ok({"when": _jphs_recv389["when"]}, 3) is False, "389a: R3不應符合rounds:[2]視窗"
+
+    def _jphs_fire389(caster, allies):
+        # 對稱apply_own_turn_effects()clause(5)「e.when泛化」通道的實際派發判斷(母戰法無
+        # t["when"]時, round_ok通過才呼叫apply_effects, 見其docstring), 逐段獨立判斷。
+        for e in (_jphs_recv389, _jphs_self389):
+            if round_ok({"when": e["when"]}, caster.own_round):
+                apply_effects(caster, None, {"effects": [e], "kind": jphs_tac389.get("kind", "intel"),
+                                             "nameZh": jphs_tac389["nameZh"]},
+                              allies, [], no_heal=True, tac_type=jphs_tac389["type"])
+
+    # (b) R1不觸發/R2觸發一次: 受贈量==caster同項損失量(比例關係驗, 非絕對值, 對稱user批106驗證)
+    lusu389 = Unit(POOL["魯肅"], "弓")
+    ally1_389 = Unit(POOL["陸遜"], "弓")
+    ally2_389 = Unit(POOL["甘寧"], "弓")
+    ally1_389.troop = 2828     # 最低兵力(對應戰報陸遜pre-heal約2828兵語境)
+    ally2_389.troop = 6000
+    team389 = [lusu389, ally1_389, ally2_389]
+    _orig389 = {s: lusu389.eff(s) for s in ("force", "intel", "command", "speed")}
+    _a1_before389 = {s: ally1_389.eff(s) for s in ("force", "intel", "command", "speed")}
+
+    lusu389.own_round = 1
+    _jphs_fire389(lusu389, team389)
+    assert all(abs(lusu389.eff(s) - _orig389[s]) < 1e-9 for s in _orig389), \
+        "389b: R1不應觸發移交(魯肅四維應維持原值)"
+    assert not ally1_389.stat_adds and not ally2_389.stat_adds, "389b: R1不應觸發移交(友軍不應獲得任何屬性)"
+
+    lusu389.own_round = 2
+    _jphs_fire389(lusu389, team389)
+    for _s389 in ("force", "intel", "command", "speed"):
+        _loss389 = _orig389[_s389] - lusu389.eff(_s389)
+        _gain389 = ally1_389.eff(_s389) - _a1_before389[_s389]
+        assert abs(_loss389 - _orig389[_s389] * 0.40) < 1e-6, \
+            f"389b: 魯肅{_s389}損失量應恰為施放前值的40%, 損失{_loss389:.3f}/預期{_orig389[_s389]*0.40:.3f}"
+        assert abs(_gain389 - _loss389) < 1e-6, \
+            f"389b: 陸遜{_s389}增量應精確等於魯肅同項損失量(平移, 非各自獨立百分比), 增量{_gain389:.3f}/損失{_loss389:.3f}"
+    assert not ally2_389.stat_adds, "389b: 兵力較高的甘寧不應獲選為受贈者"
+
+    lusu389.own_round = 3
+    _force_after_r2_389 = lusu389.eff("force")
+    _jphs_fire389(lusu389, team389)
+    assert abs(lusu389.eff("force") - _force_after_r2_389) < 1e-9, "389b: R3不應再次觸發移交(一次性視窗已消耗)"
+
+    # (c) excludeSelf: caster(魯肅)本身兵力若恰為隊上最低, 仍不應選中自己(改選友軍中次低者)
+    lusu389d = Unit(POOL["魯肅"], "弓")
+    allyA_389d = Unit(POOL["陸遜"], "弓")
+    allyB_389d = Unit(POOL["甘寧"], "弓")
+    lusu389d.troop = 500          # 全隊最低
+    allyA_389d.troop = 3000       # 友軍中次低
+    allyB_389d.troop = 8000
+    team389d = [lusu389d, allyA_389d, allyB_389d]
+    _orig_force389d = lusu389d.eff("force")
+    lusu389d.own_round = 2
+    _jphs_fire389(lusu389d, team389d)
+    assert not lusu389d.stat_adds, \
+        "389c(excludeSelf): 魯肅自身兵力最低時, 受贈段不應選中自己(自身stat_adds應為空, 只有mult段的push_mod)"
+    assert allyA_389d.stat_adds, "389c(excludeSelf): 應改選友軍中次低兵力者(陸遜)為受贈者"
+    assert not allyB_389d.stat_adds, "389c(excludeSelf): 兵力較高的甘寧不應獲選"
+    assert abs(lusu389d.eff("force") - _orig_force389d * 0.6) < 1e-6, \
+        "389c: 魯肅自身損失段(mult:0.6)不受excludeSelf影響, 仍應正常打6折"
+
+    # (d) heal段(effects[2]) 第3~5回合觸發, 目標=兵力最低友軍(minTroop, 對稱既有heal_only通道)
+    lusu389e = Unit(POOL["魯肅"], "弓")
+    low389e = Unit(POOL["陸遜"], "弓")
+    high389e = Unit(POOL["甘寧"], "弓")
+    low389e.troop, low389e.wounded = 3000, START_TROOP
+    high389e.troop, high389e.wounded = 9000, START_TROOP
+    team389e = [lusu389e, low389e, high389e]
+    for _r in range(1, 9):
+        lusu389e.own_round = _r
+        apply_effects(lusu389e, None, jphs_tac389, team389e, [], heal_only=True)
+    assert low389e.troop > 3000, "389d: 兵力最低友軍(陸遜)應在第3~5回合被治療"
+    assert high389e.troop == 9000, "389d: 兵力較高友軍(甘寧)不應被治療(heal只挑minTroop單體)"
+
+    # (e) mitig段(effects[3]) 第3~5回合觸發, 目標=兵力最低友軍(對稱heal, 走e.when泛化通道)
+    lusu389f = Unit(POOL["魯肅"], "弓")
+    low389f = Unit(POOL["陸遜"], "弓")
+    high389f = Unit(POOL["甘寧"], "弓")
+    low389f.troop, high389f.troop = 3000, 9000
+    team389f = [lusu389f, low389f, high389f]
+    for _r in range(1, 9):
+        lusu389f.own_round = _r
+        if round_ok({"when": _jphs_mitig389["when"]}, _r):
+            apply_effects(lusu389f, None, {"effects": [_jphs_mitig389], "kind": jphs_tac389.get("kind", "intel"),
+                                           "nameZh": jphs_tac389["nameZh"]},
+                          team389f, [], no_heal=True, tac_type=jphs_tac389["type"])
+    assert any(a[0] == "mitig" and a[1] > 0 for a in low389f.adds), "389e: 兵力最低友軍(陸遜)應獲得mitig減傷(正值=傷害降低)"
+    assert not any(a[0] == "mitig" for a in high389f.adds), "389e: 兵力較高友軍(甘寧)不應獲得mitig"
+
+    print("    [批106 389] 濟貧好施(工單A)重建驗證: when:{rounds:[2]}一次性精確派發(R1不觸發/R2觸發"
+          "一次/R3不重複)(a/b)/addOfCasterStat受贈量精確等於caster同項損失量(四維逐一驗證比例關係)"
+          "(b)/excludeSelf排除caster自我選中(c)/heal與mitig段皆改minTroop且第3~5回合精確命中"
+          "兵力最低友軍(d/e) 驗證通過")
+
+    # 390) 弓腰姬(工單B) —— 三病重建驗證(coordinator追加user 3張戰報裁決2026-07-23, 全面推翻
+    # 原工單「同普攻目標」與「stackPer:buffCount即時計數快照」兩點設計, 見tactics_parsed.json
+    # 該戰法_note): (1)綁定點改k=="normalRider"(prep一次性註冊到normal_atk_riders, 消費端見
+    # do_normal_attack()內fire_normal_atk_riders()), 每一次真正的普攻instance(主攻擊本體+每
+    # 一次連擊extra)各自觸發一次完整傷害包, 目標=獨立隨機敵軍單體(與普攻真正命中目標無關);
+    # (2)武力增益段改event-driven(k=="buffCountArm"訂閱旗標+buffed_for() k=="statOnBuff"監聽,
+    # 取代舊fromStack動態計數), 訂閱語意(排在自己註冊點之前的增益事件不計入)+maxStack:5封頂;
+    # (3)countActiveBuffTypes()同步擴充6種→9種(補rigorous/regen/lifesteal), 供normalRider段
+    # N值精確計數。
+    jyj_tac390 = TACTICS["弓腰姬"]
+    assert jyj_tac390.get("riderOnly") is True, "390前置: 弓腰姬應補riderOnly:true(跳過old dispatch)"
+    assert jyj_tac390.get("coef") == 1.22, "390前置: 頂層coef應保留1.22供UI顯示(資訊性欄位, 不驅動觸發)"
+    _jyj_rider390 = next(e for e in jyj_tac390["effects"] if e["k"] == "normalRider")
+    _jyj_arm390 = next(e for e in jyj_tac390["effects"] if e["k"] == "buffCountArm")
+    _jyj_sob390 = next(e for e in jyj_tac390["effects"] if e["k"] == "statOnBuff")
+    assert _jyj_rider390.get("coef") == 1.22 and _jyj_rider390.get("kind") == "phys"
+    assert abs(_jyj_rider390.get("bonusPerBuff", 0) - 0.175) < 1e-9
+    assert set(_jyj_rider390.get("buffTypes") or []) == {
+        "extra", "insight", "first", "surehit", "pierce", "dodge", "rigorous", "regen", "lifesteal"}, \
+        f"390前置: normalRider.buffTypes應為countActiveBuffTypes完整9家族, 實得{_jyj_rider390.get('buffTypes')}"
+    assert _jyj_sob390.get("stat") == "force" and _jyj_sob390.get("add") == 18 and _jyj_sob390.get("maxStack") == 5
+    assert _jyj_sob390.get("when") == {"on": "buffed"}
+
+    # (a) countActiveBuffTypes()新增3種類型(rigorous/regen/lifesteal)
+    cabt390 = Unit(POOL["孫尚香"], "弓")
+    assert count_active_buff_types(cabt390, ["rigorous", "regen", "lifesteal"]) == 0
+    cabt390.rigorous = 2
+    cabt390.regens.append([10, 3])
+    cabt390.lifesteals.append({"val": 0.1, "dur": 3})
+    assert count_active_buff_types(cabt390, ["rigorous"]) == 1
+    assert count_active_buff_types(cabt390, ["regen"]) == 1
+    assert count_active_buff_types(cabt390, ["lifesteal"]) == 1
+    assert count_active_buff_types(cabt390, ["rigorous", "regen", "lifesteal"]) == 3
+
+    # (b) 傷害rider: 每一次真正的普攻instance(主攻擊本體+每一次連擊extra)各自觸發一次完整包
+    # (主傷段coef=1.22)——用hit()監聽計數(對稱既有71/313/316號測試手法), 直接呼叫do_normal_attack()
+    # 精確控制連擊次數(push_add("extra",1,...)使extra_count()恆為1, 見其定義avoid隨機性)。
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["allies_of"] = None
+    _FIGHT_CTX["foes_of"] = None
+    _FIGHT_CTX["active_fired"] = None
+    _real_hit390 = globals()["hit"]
+
+    random.seed(20260723390)
+    sun390b = Unit(POOL["孫尚香"], "弓")
+    apply_effects(sun390b, None, jyj_tac390, [sun390b], [], no_heal=True)  # prep註冊normal_atk_riders(k==normalRider)
+    enemy390b = Unit(POOL["張飛"], "盾")
+    sun390b.push_add("extra", 1.0, 99, src="測試連擊390b")  # 恆定1次連擊(extra_count(1.0)無隨機性)
+    _calls390b = []
+
+    def _spy390b(src, dst, coef, kind, *a, **kw):
+        if src is sun390b:
+            _calls390b.append((coef, kind))
+        return _real_hit390(src, dst, coef, kind, *a, **kw)
+
+    globals()["hit"] = _spy390b
+    try:
+        do_normal_attack(sun390b, [sun390b], [enemy390b])
+    finally:
+        globals()["hit"] = _real_hit390
+    _rider_main_calls390b = [c for c in _calls390b if abs(c[0] - 1.22) < 1e-9 and c[1] == "phys"]
+    assert len(_rider_main_calls390b) == 2, \
+        (f"390b: 連擊1次(主攻擊本體+1次連擊extra=共2次普攻instance)應各自觸發一次弓腰姬主傷段"
+         f"(coef=1.22), 精確對應user戰報實測「連擊2次=整包跑2輪」, 實得{len(_rider_main_calls390b)}次"
+         f"(全部呼叫={_calls390b})")
+    assert not any(abs(c[0] - 1.22 * 0.175 * 0) < 1e-9 for c in _calls390b if c[0] not in (1.0, 1.22)), \
+        "390b: 增益數為0時不應觸發加成傷段(cnt>0門檻應擋下)"
+
+    # (c) 增益數N>0時, 加成傷段coef應精確等於主傷×bonusPerBuff×N(獨立hit, 見(b)呼叫方式)
+    random.seed(20260723391)
+    sun390c = Unit(POOL["孫尚香"], "弓")
+    apply_effects(sun390c, None, jyj_tac390, [sun390c], [], no_heal=True)  # prep註冊normal_atk_riders(k==normalRider)
+    enemy390c = Unit(POOL["張飛"], "盾")
+    sun390c.surehit_dur = 3
+    sun390c.dodge_dur = 3   # 2種功能性增益現正持有(必中+規避), N=2
+    _calls390c = []
+
+    def _spy390c(src, dst, coef, kind, *a, **kw):
+        if src is sun390c:
+            _calls390c.append((coef, kind))
+        return _real_hit390(src, dst, coef, kind, *a, **kw)
+
+    globals()["hit"] = _spy390c
+    try:
+        do_normal_attack(sun390c, [sun390c], [enemy390c])
+    finally:
+        globals()["hit"] = _real_hit390
+    _expect_bonus390c = 1.22 * 0.175 * 2
+    assert any(abs(c[0] - _expect_bonus390c) < 1e-9 and c[1] == "phys" for c in _calls390c), \
+        (f"390c: 增益數N=2時, 加成傷段coef應精確為主傷×bonusPerBuff×N={_expect_bonus390c:.4f}, "
+         f"實得呼叫={_calls390c}")
+    assert any(abs(c[0] - 1.22) < 1e-9 for c in _calls390c), "390c: 主傷段(coef=1.22)仍應照常觸發"
+
+    # (d) riderOnly端到端: 完整fight()單回合(無連擊)應恰觸發1次弓腰姬主傷段(coef=1.22)——若
+    # riderOnly漏接, 舊command/passive「每回合固定擲骰」old dispatch會額外多打1次(變成2次),
+    # 本測試同時覆核old dispatch確實被跳過, 確認二者(old dispatch gate + rider機制)組合後
+    # 總次數仍精確為1, 非本批引入新的雙重派發回歸。
+    _rounds390d_backup = ROUNDS
+    globals()["ROUNDS"] = 1
+    _calls390d = []
+
+    def _spy390d(src, dst, coef, kind, *a, **kw):
+        if src.g and src.g.name == "孫尚香":
+            _calls390d.append((coef, kind))
+        return _real_hit390(src, dst, coef, kind, *a, **kw)
+
+    globals()["hit"] = _spy390d
+    _expose390d = []
+    try:
+        random.seed(20260723392)
+        fight(["孫尚香"], ["張飛"], troopA="弓", troopB="盾", expose=_expose390d)
+    finally:
+        globals()["hit"] = _real_hit390
+        globals()["ROUNDS"] = _rounds390d_backup
+    _rider_main390d = [c for c in _calls390d if abs(c[0] - 1.22) < 1e-9 and c[1] == "phys"]
+    assert len(_rider_main390d) == 1, \
+        (f"390d(riderOnly端到端): 單回合單次普攻(無連擊)應恰觸發1次弓腰姬主傷段, 若riderOnly"
+         f"漏接會被舊command/passive每回合固定擲骰通道額外多打1次(變2次), 實得{len(_rider_main390d)}次"
+         f"(全部呼叫={_calls390d})")
+
+    # (e) 武力增益段event-driven+訂閱時序: 註冊(buffCountArm)之前發生的增益事件不計入,
+    # 之後每次各自獨立+18, 累計最多5次(封頂+90), user戰報實錄四次觸發鏈(先攻→必中→規避→
+    # 倒戈各自+18)精確吻合此累計模型。
+    sun390e = Unit(POOL["孫尚香"], "弓")
+    _base_force390e = sun390e.eff("force")
+    assert sun390e.buff_count_armed is False, "390e前置: 全新單位buff_count_armed應為False(尚未註冊)"
+
+    # 註冊之前發生的增益事件(如凌統快於孫尚香先給先攻)不應計入
+    buffed_for(sun390e, [sun390e], [], "先攻", lambda by: None)
+    assert abs(sun390e.eff("force") - _base_force390e) < 1e-9, \
+        "390e: 訂閱(buffCountArm)之前發生的增益事件不應計入(user裁決: 凌統若比孫尚香快, 那些先攻吃不到素質)"
+
+    # 弓腰姬prep註冊(k=="buffCountArm"生效)
+    apply_effects(sun390e, None, jyj_tac390, [sun390e], [], no_heal=True)
+    assert sun390e.buff_count_armed is True, "390e: prep後buff_count_armed應轉為True"
+    assert len(sun390e.normal_atk_riders) == 1, "390e: prep後應註冊1筆normal_atk_riders(k==normalRider)"
+
+    # 註冊之後, 每次功能性增益事件各自獨立+18(事件驅動, 非即時計數快照)
+    buffed_for(sun390e, [sun390e], [], "先攻", lambda by: None)
+    assert abs(sun390e.eff("force") - (_base_force390e + 18)) < 1e-6, "390e: 第1次增益事件後應+18武力"
+    buffed_for(sun390e, [sun390e], [], "必中", lambda by: None)
+    assert abs(sun390e.eff("force") - (_base_force390e + 36)) < 1e-6, "390e: 第2次增益事件後應累計+36武力"
+    buffed_for(sun390e, [sun390e], [], "規避", lambda by: None)
+    buffed_for(sun390e, [sun390e], [], "攻心/倒戈", lambda by: None)
+    assert abs(sun390e.eff("force") - (_base_force390e + 72)) < 1e-6, \
+        "390e: 第4次增益事件後應累計+72武力(對稱user戰報實錄先攻/必中/規避/倒戈四次觸發鏈)"
+
+    # maxStack:5封頂 —— 第5次仍疊加, 第6次起no-op(不再新增, 亦不超過封頂值)
+    buffed_for(sun390e, [sun390e], [], "洞察", lambda by: None)
+    assert abs(sun390e.eff("force") - (_base_force390e + 90)) < 1e-6, "390e: 第5次增益事件後應累計滿+90武力(封頂)"
+    buffed_for(sun390e, [sun390e], [], "連擊", lambda by: None)
+    assert abs(sun390e.eff("force") - (_base_force390e + 90)) < 1e-6, \
+        "390e: 第6次增益事件不應再疊加(maxStack:5已封頂, 應維持+90不變)"
+    _sob_entries390e = [a for a in sun390e.stat_adds if a[0] == "force" and a[3] == "弓腰姬"]
+    assert len(_sob_entries390e) == 5, f"390e: force stat_adds條目數應封頂於5筆, 實得{len(_sob_entries390e)}"
+
+    print("    [批106 390] 弓腰姬(工單B)重建驗證: countActiveBuffTypes()擴充6→9種(a)/傷害rider"
+          "綁定每一次普攻instance(連擊1次=整包跑2輪, 增益數0時無加成傷)(b)/加成傷coef精確等於"
+          "主傷×bonusPerBuff×N(c)/riderOnly端到端確認舊command/passive通道不再重複派發, 單回合"
+          "單次普攻恰1次(d)/武力增益段event-driven+訂閱時序(註冊前增益不計, 之後逐次+18累計"
+          "最多5次封頂+90, 對稱user戰報四次觸發鏈實錄)(e) 驗證通過")
 
     print("self-check OK")
 

@@ -3561,21 +3561,40 @@
   "prep": 0,
   "effects": [
    {
-    "k": "stack",
-    "who": "self",
-    "per": 0.2,
-    "max": 5,
-    "dmgType": "phys",
-    "_note": "每層+20%最多5層(上限100%); v5盲測抓到舊資料同時存flat amp+0.2造成120%重複計算,已移除僅留stack。批86(長驅直入stack族同類掃描發現同病): _real「依自身擁有的功能性增益狀態時，額外對目標造成兵刃傷害（20%×增益狀態數）」明定為兵刃傷害——補dmgType:\"phys\", 避免此stack加成波及施放者其他謀略類戰法的傷害。stackPer(遞增時機)本身另有更深的機制不吻合缺口未修: 本效果的n真實語意應為「當下持有的功能性增益狀態種類數」(即時快照, 可隨buff到期而減少), 但round/cast/attack/dealtDamage四種既有stackPer模式皆為「單調遞增計數器」, 沒有一種對應「即時讀取當前buff種類數」的語意(需要類似e.addPerBuffType/countActiveBuffTypes()的即時計數機制接上k==\"stack\", 目前無此路由)——現況維持批76前既有stackPer預設\"round\"近似(逐回合遞增, 與「當下擁有幾種功能性增益」實際上不同步, 已知落差), 不屬於本批「round/cast/attack三選一選錯」或「dmgType缺漏」這兩類已知病灶的同類修復範圍, 需要新增第五種stackPer模式(如\"buffCount\")才能精確表達, 記錄供未來評估, 本批僅修dmgType。"
+    "k": "normalRider",
+    "coef": 1.22,
+    "kind": "phys",
+    "bonusPerBuff": 0.175,
+    "buffTypes": [
+     "extra",
+     "insight",
+     "first",
+     "surehit",
+     "pierce",
+     "dodge",
+     "rigorous",
+     "regen",
+     "lifesteal"
+    ],
+    "rate": 1,
+    "_note": "批106重建(coordinator追加user 3張戰報裁決2026-07-23, 推翻批106初版工單「同普攻目標」指示): 舊實作type:\"passive\"+頂層coef每回合固定擲骰一次, 與本文「普攻前」(=每一次真正的普攻instance都觸發, 含連擊/追擊額外普攻)矛盾——查證type:\"charge\"(每次doNormalAttack()呼叫只擲骰一次, 不隨連擊次數增加, 查證後判定不適用)與preAttackHook(語意是「自身即將受到普通攻擊時」防禦方視角,非本戰法「發動」攻擊方視角, 方向相反不適用)兩個既有候選皆不吻合, 改用新原語k==\"normalRider\"(prep一次性註冊到caster.normalAtkRiders, 消費端見doNormalAttack()內fireNormalAtkRiders(), 雙引擎+lint登記)——掛在doNormalAttack()內部「每一次真正發生的普攻instance」(主攻擊本體+每一次連擊extra命中), 精確對應user戰報實測(裸衣血戰連擊實錄): 連擊2次=弓腰姬整包跑2輪。傷害包結構: (a)本段coef=主傷(滿級傷害率122%, 沿用不變); (b)遊戲印「[孫尚香]擁有【N】個增益」行後追加一段加成傷=主傷×bonusPerBuff×N(N=countActiveBuffTypes即時快照, 觸發當下重新讀取, buffTypes沿用countActiveBuffTypes現行9家族清單[連擊/洞察/先攻/必中/破陣/規避/嚴密/休整/攻心倒戈], 本批同步擴充該函式從6種補齊到9種, 見engine.js/sgz.py countActiveBuffTypes()_note), 兩段各自獨立hit(可各自觸發會心, user戰報實錄: 加成傷「觸發會心兵刃傷害提升100%」與主傷各自判定, 非同一次判定共享)。bonusPerBuff=0.175為_est(user戰報兩組觀測: 429/1210=35.5%@N=2解得per-buff≈17.75%; 548/(2844會心/2)=38.5%@N=2解得≈19.25%, 兩組落在17.5%~19.25%區間, 暫取中段0.175, 待user更多戰報樣本校正,非最終值)。目標=獨立隨機敵軍單體(與本次普攻真正命中的目標無關——推翻批106初版工單「同普攻目標」指示, user戰報實測: 普攻打趙雲/甘寧, 弓腰姬打馬超/太史慈,不同目標; 主傷+加成傷共用同一次獨立選標, 非各自獨立重新選標)。100%發動(rate:1, 遊戲面板標「發動機率100%」, 與user裁決「100%發動沒問題」一致)。"
    },
    {
-    "k": "stat",
+    "k": "buffCountArm",
+    "who": "self",
+    "_note": "批106: 「訂閱」語意錨點(coordinator追加user裁決)——武力增益段(下一效果)改event-driven(監聽on:\"buffed\"事件, 非即時計數快照)後, 需要一個「從此刻起開始監聽」的時間點: prep掃描順序中, 排在弓腰姬自己這一步「之前」發生的增益事件不計入(user原話: 凌統若比孫尚香快, 那些先攻就吃不到弓腰姬的武力素質)。本效果只是設caster.buffCountArmed=true的旗標(見applyEffects/apply_effects k==\"buffCountArm\"分支), 不造成任何屬性/傷害變化。"
+   },
+   {
+    "k": "statOnBuff",
     "who": "self",
     "stat": "force",
-    "fromStack": true,
-    "perStackVal": 18,
+    "add": 18,
     "dur": 99,
-    "_note": "批K(A): 改用e.fromStack(dynamic_coef_from_counter族, 對稱effects[0]同一枚stack計數器), 即時讀取this.stack.n×perStackVal(18), 天然隨傷害段(effects[0])的疊層數同步成長(0~5層, 0~90點), 取代「取單層滿級值18點靜態近似, 與傷害段動態疊層不同步」的既有缺口, 兩段現在完全同步。"
+    "maxStack": 5,
+    "when": {
+     "on": "buffed"
+    },
+    "_note": "批106重建(coordinator追加user 3張戰報裁決2026-07-23, 推翻批106初版工單「stackPer:buffCount即時計數快照」設計): 舊實作(批K)用k==\"stat\"+e.fromStack讀同一枚stack計數器(effects[0]的per×n), 該計數器逐回合遞增(round模式)與「當下持有幾種功能性增益」實際不同步, 已知落差(見舊_note)。user戰報實錄逐一比對後判定: 本段真實語意是「事件驅動」——弓腰姬自己註冊後(見buffCountArm), 之後每有一次「功能性增益」被施加到自身這件事本身(不論當下同時持有幾種、也不論該增益後續是否到期), 就各自獨立+18武力一次, 累計最多5次(+90武力上限, 沿用原文封頂), 非「當下持有種類數」的即時快照(那是傷害段N的語意, 見k==\"normalRider\".buffTypes, 兩者是獨立概念不共用同一份計數)。戰報實錄鏈(凌統國士將風prep給孫尚香先攻→+18(471.20); 必中→+18(489.20); R1回合開始規避施加→+18(495.78); 倒戈施加→+18(513.78))四次各自觸發, 逐一累加, 精確吻合此event-driven模型(而非某個瞬間讀「同時持有4種」一次到位)。改走引擎既有on:\"buffed\"事件(批64 buffedFor, 奉令平虜extendBuff先例)監聽通道, 新增k==\"statOnBuff\"消費分支(buffedFor()/buffed_for()內, 非通用applyEffects() k-switch——刻意仿照extendBuff既有寫法只在buffedFor()內部處理, 避免被applyOwnTurnEffects()「e.when泛化」clause(5)逐回合掃描通道誤重複套用, 見engine.js buffedFor()新增分支註解詳述此設計理由)。「功能性增益」計入範圍=on:\"buffed\"事件本就只由9種具名增益(連擊/洞察/先攻/必中/破陣/規避/嚴密/休整/攻心倒戈)的施加分支呼叫,不特別過濾buffKinds(結構上「速度增加」等純數值stat效果本就不會呼叫buffedFor(), 天然不觸發, 符合user戰報實測「速度增加不觸發」; 減益同理不觸發)——真實觀測4種(先攻/必中/規避/攻心倒戈)皆在此9家族內, 其餘5種(連擊/洞察/破陣/嚴密/休整)尚無戰報樣本佐證但結構上理應同等生效, 待user更多戰報校正縮小或確認範圍。maxStack:5(_est, 沿用原文「最多疊加5次」上限,戰報實錄至少4次, 未觀測到第5次)。"
    }
   ],
   "_src": "https://sgz.ejoy.com/second/detail-5298.html",
@@ -3584,14 +3603,15 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_note": "批23: 補上原文遺漏的武力增益段(見effects[1]._note評估與取值理由)。 || 批K(A): effects[1]改e.fromStack動態同步(見其_note)。type由charge改為passive——原「發動普通攻擊前」語意需要「先於本回合普攻」的時序, charge在engine既有管線中固定於doNormalAttack內部(普攻後)才判定, passive型(rate:1.0全觸發)則在同一回合的command/passive派發區塊、doNormalAttack()呼叫之前就結算, 精確對應「普攻前」語意, 取代舊有「暫用charge(普攻後)時機近似」。",
+  "_note": "批23: 補上原文遺漏的武力增益段。 || 批K(A): effects[1]改e.fromStack動態同步。type由charge改為passive——原「發動普通攻擊前」語意近似(見批106_note進一步重建)。 || 批106(coordinator追加user 3張戰報裁決2026-07-23, 推翻批106初版工單「同普攻目標」與「stackPer:buffCount即時計數快照」兩點設計): 全面重建為event-driven武力增益(k==\"buffCountArm\"訂閱+buffedFor() k==\"statOnBuff\"監聽, 取代舊fromStack動態計數)+doNormalAttack()內綁每一次普攻instance的傷害rider(新原語k==\"normalRider\", 取代舊頂層coef每回合固定擲骰一次)。頂層type維持passive但新增riderOnly:true旗標跳過舊有command/passive「每回合擲骰」old dispatch(頂層coef=1.22保留純供app.js等既有UI顯示, 不再驅動實際觸發, 兩者刻意解耦, 見engine.js/sgz.py主迴圈分支新增註解)。三個新原語(normalRider/buffCountArm/statOnBuff)明細與斷言見sgz.py批106測試區塊; countActiveBuffTypes()同批由6種類型擴充至9種(補rigorous嚴密/regen休整/lifesteal攻心倒戈)供normalRider段N值精確計數。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
    "BOW",
    "SPEAR",
    "SIEGE"
-  ]
+  ],
+  "riderOnly": true
  },
  {
   "nameZh": "引弦力戰",
@@ -6267,20 +6287,31 @@
   "effects": [
    {
     "k": "stat",
+    "who": "ally",
+    "stat": "all",
+    "addOfCasterStat": 0.4,
+    "dur": 99,
+    "targetSel": "minTroop",
+    "when": {
+     "rounds": [
+      2
+     ]
+    },
+    "_note": "批106重建(user戰報實錘2026-07-23批106追加): 本文「將自身屬性的20%→40%移交給兵力最低友軍」——過去(批C)用mult:1.4誤讀為「受贈者自身屬性再放大40%」(移交≠受贈者自我膨脹)。真實語意=以施放者(魯肅)當下各屬性值為基數, ×40%轉flat平移給受贈者, 改用e.addOfCasterStat:0.40(批106新原語, 讀caster.eff(各欄位)×係數,見engine.js/sgz.py k==\"stat\"分支)。stat:\"all\"時武/智/統/速四維各自獨立取caster當下值(不含魅力, 已核對charm不經eff()查表, 全域皆同)。when:{rounds:[2]}(批106新增, 取代舊版無回合限制的常駐bug——原效果過去無when, 開戰prep即套用, 與本文「戰鬥第2回合時」矛盾; 改用e.when.rounds精確限定只在第2回合觸發一次, 本戰法(t)無頂層t.when, 走engine既有e.when泛化clause(5)「無t.when母戰法」通道, 非clause(3)「t.when窗口首次開啟」通道, 天然一次性正確派發, 對稱酒池肉林stat/lifesteal e.when.rounds既有先例, 不重蹈金城湯池頂層t.when與effects[]e.when並存導致clause錯位的教訓)。順序: 本效果排在自身損失段(下一效果)「之前」, 讀取caster當下值早於自身被打折, 使受贈量與自身損失量精確鏡射相等(user戰報驗證:陸遜各項增量與魯肅同項減量逐位元相同, 非各自獨立百分比折算), targetSel:\"minTroop\"精確鎖定兵力最低單體(目標=1名友軍, 戰報實錘: 陸遜為隊上pre-heal最低兵力者)。 批106追加: 補excludeSelf:true(見engine.js/sgz.py新增targetSel pool過濾), 排除caster(魯肅)本人入選——「移交給友軍」的友軍語意上是他人, 若不排除, caster恰為隊上兵力最低者時會選中自己, 使自身-40%與受贈+40%同一次施放內互相抵銷成靜默no-op, 不符原文「移交給[另一人]」語意。",
+    "excludeSelf": true
+   },
+   {
+    "k": "stat",
     "who": "self",
     "stat": "all",
     "mult": 0.6,
     "dur": 99,
-    "_note": "「將自身屬性的20%→40%移交給兵力最低友軍」的自身損失面(原解析完全遺漏, 移交≠純增益); 第2回合才生效以prep套用近似(單次事件, 非heal效果無法用e.when精確限定, 沿用EV近似)"
-   },
-   {
-    "k": "stat",
-    "who": "ally",
-    "stat": "all",
-    "mult": 1.4,
-    "dur": 99,
-    "targetSel": "minTroop",
-    "_note": "批C: 原文「將自身屬性的20%→40%移交給兵力最低友軍」——先前用who:ally(全體, 無targetSel)+均攤近似(mult 1.13, 把+40%總量攤到全體我軍每人+13%)迴避「兵力最低單體」精確選標問題。經核對, targetSel:\"minTroop\"(批18新增原語)本就支援stat效果精確選中兵力最低的單一友軍(對稱mitig/amp等效果既有用法, 見剛柔並濟/桃園結義等戰法先例), 先前從未套用於本效果。改用targetSel:\"minTroop\"精確鎖定兵力最低的1名友軍, mult改回原文滿級值1.4(未均攤, 因現在只命中1人非全體), 取代舊版「均攤到全體, 每人只拿到1/3強度」的低估近似(3人隊時舊版每人只有+13%, 現在精確命中的那1人拿到完整+40%)。"
+    "when": {
+     "rounds": [
+      2
+     ]
+    },
+    "_note": "批106: 承上一效果(受贈段)之後執行, 自身四維打9折(即-40%, 移交40%給受贈者後自身剩60%)——mult:0.6可留(既有近似值本身無誤, 錯的是受贈段的mult:1.4誤讀,見上一效果_note), 本批僅補when:{rounds:[2]}(取代舊egghichi無回合限制之bug,理由同上一效果, 兩者共用同一次e.when.rounds:[2]觸發窗口, 一次性各自套用)。"
    },
    {
     "k": "heal",
@@ -6292,8 +6323,8 @@
      "from": 3,
      "until": 5
     },
-    "targetSel": "mostDamaged",
-    "_note": "批F: 本文「治療我軍兵力最低單體」→ targetSel:mostDamaged(與同戰法mitig段targetSel:minTroop選標準則一致, 原本漏加, 不一致)。"
+    "targetSel": "minTroop",
+    "_note": "批106: targetSel由mostDamaged改minTroop(本文「治療我軍兵力最低單體」——minTroop與mitig段/受贈段選標準則一致, mostDamaged語意實為「已損傷最多」而非「當下兵力最低」, 兩者在有回血/分批受損情境下可能選中不同單體, 本效果應與同戰法mitig段/受贈段用同一準則挑同一種「兵力最低」概念——批F舊note誤稱兩者一致, 實為兩個不同targetSel鍵值, 本批訂正為真正的minTroop)。"
    },
    {
     "k": "mitig",
@@ -6306,15 +6337,15 @@
      "from": 3,
      "until": 5
     },
-    "_note": "批30 B: 改用e.when:{from:3,until:5}精確表達(取代批15遺留的EV折算, val=0.1是3/8時間佔比折算值); mitig效果級e.when早已由批18泛化支援(engine_limitations.md §6.4「母戰法無t.when」條件下由回合迴圈通用掃描套用), 只是先前未套用到本戰法; val改回原文滿級值0.26(26%), dur=1比照同戰法heal段(每回合各自觸發一次, 非跨回合累積)。批C: 補targetSel:\"minTroop\"精確鎖定兵力最低單體(對應原文「其」回指同句heal段的「兵力最低單體」, 過去who:ally無targetSel會套用到全體我軍, 高估覆蓋人數; targetSel:minTroop與同戰法heal段的預設『最殘一人』行為皆挑兵力最低者, 兩者選標準則一致, 取代舊版「無等價選標可用」的判斷)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note": "批30 B: 改用e.when:{from:3,until:5}精確表達(取代批15遺留的EV折算, val=0.1是3/8時間佔比折算值); mitig效果級e.when早已由批18泛化支援(engine_limitations.md §6.4「母戰法無t.when」條件下由回合迴圈通用掃描套用), 只是先前未套用到本戰法; val改回原文滿級值0.26(26%), dur=1比照同戰法heal段(每回合各自觸發一次, 非跨回合累積)。批C: 補targetSel:\"minTroop\"精確鎖定兵力最低單體(對應原文「其」回指同句heal段的「兵力最低單體」, 過去who:ally無targetSel會套用到全體我軍, 高估覆蓋人數; targetSel:minTroop與同戰法heal段的預設『最殘一人』行為皆挑兵力最低者,兩者選標準則一致, 取代舊版「無等價選標可用」的判斷)。",
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測);僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
    }
   ],
   "_src": " +整批重解(15原語)",
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_note": "批15: heal改用效果級e.when:{from:3,until:5}(工作項1新增能力), 第3~5回合每回合都治療(對應「第3→5回合時，每回合治療...」的持續恢復), 不再需要「總量攤平/回合tick折算」的近似(批14因引擎限制把284%×3次總量攤平成每回合107%常駐橫跨全8回合, 現engine修正後可精確表達回合窗口, coef改為原文滿級值284%)。批30 B: mitig段同步比照heal段改用e.when精確表達(見上方mitig效果_note), 取代EV折算。批C: 兩個stat段(自身屬性移交)與mitig段皆補上targetSel:\"minTroop\"精確選標(見各自效果_note), 取代「均攤到全體/who:ally無選標高估」的近似——第2回合屬性移交段mult改回滿級值(1.4對單體, 取代原1.13均攤值); 第3-5回合mitig段補targetSel與heal段(預設『最殘一人』)選標一致。",
+  "_note": "批15: heal改用效果級e.when:{from:3,until:5}(工作項1新增能力), 第3~5回合每回合都治療(對應「第3→5回合時，每回合治療...」的持續恢復), 不再需要「總量攤平/回合tick折算」的近似(批14因引擎限制把284%×3次總量攤平成每回合107%常駐橫跨全8回合, 現engine修正後可精確表達回合窗口, coef改為原文滿級值284%)。批30 B: mitig段同步比照heal段改用e.when精確表達, 取代EV折算。批C: 兩個stat段(自身屬性移交)與mitig段皆補上targetSel:\"minTroop\"精確選標。 || 批106(user戰報實錘2026-07-23): 現行三病重建——(1)移交段過去無when, 開戰prep即套用, 與本文「戰鬥第2回合時」矛盾, 改用e.when:{rounds:[2]}精確限定只在第2回合觸發一次(母戰法t本身無頂層t.when, 走engine既有e.when泛化clause(5)「無t.when母戰法」通道,非clause(3), 天然一次性正確派發, 對稱酒池肉林stat/lifesteal e.when.rounds先例,查證通過——不重蹈金城湯池頂層t.when與effects[]e.when並存clause錯位教訓, 見金城湯池_note)。(2)受贈段mult:1.4誤讀為「受贈者自身屬性再放大40%」, 真實語意是「以施放者(魯肅)當下屬性值為基數, ×40%轉flat平移」, 改用新原語e.addOfCasterStat:0.40(見engine.js/sgz.py k==\"stat\"分支新增), 受贈段排在自身損失段之前執行使兩者鏡射相等(user戰報驗證: 陸遜各項增量==魯肅同項減量, 逐位元相同)。查證stealStat既有原語(雁行陣/先登死士/顧盼生姿等用)後判定不適用——stealStat語意是「victim現有值封頂之偷取」(victim可能不足額), 本戰法是caster對自身數值的無條件平移(caster必定有此數值可捐, 非偷取), 兩者語意不同, 故不重用stealStat改採最小新增addOfCasterStat。(3)heal段targetSel由mostDamaged改minTroop(本文「兵力最低單體」——mostDamaged與minTroop是engine兩個不同targetSel鍵值, 舊note誤稱兩者一致實為誤植, 本批訂正)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

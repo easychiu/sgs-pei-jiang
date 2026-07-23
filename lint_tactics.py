@@ -560,6 +560,10 @@ def check_r8(p, txt):
 # 故加進全域 KNOWN_EFFECT_FIELDS, 不需要為每個 k 逐一在 PER_KIND_FIELDS 補列。
 KNOWN_EFFECT_FIELDS = {
     "k", "who", "dur", "durMax", "scale", "when", "targetSel", "ifTargetHas",
+    "excludeSelf",  # 批106: targetSel選標pool額外排除caster本人(跨所有k種類通用, 與targetSel
+    # 同層級的修飾旗標), 濟貧好施「移交給友軍」首次落地——不排除的話caster剛好是隊上兵力最低
+    # 者時會選中自己, 使「自身-40%」與「受贈+40%」同一次施放內互相抵銷, 見engine.js/sgz.py
+    # applyEffects()/apply_effects()對e.excludeSelf的targetSel pool過濾判斷。
     "undispellable", "_est", "_todo", "_note", "_note2", "_approx", "_src",
     "n", "nMax", "rate", "ifLeader",  # ifLeader: 批26 B1, 施放者須為隊伍主將(index 0)才套用該效果段
     "ifLeaderIs",  # 批44 A: 施放者須為隊伍主將(index 0)且武將名匹配指定值(字串或陣列OR)才套用該效果段, 對稱ifLeader, 跨所有k種類通用
@@ -805,14 +809,19 @@ PER_KIND_FIELDS = {
     "chaos": set(), "ambush": set(), "insight": set(), "immune": {"types"}, "first": set(),
     "stat": {"stat", "add", "mult",
               "stackKey", "perStack", "maxStacks", "onMaxStacks", "globalMax", "globalEffects",
-              "addPerBuffType", "stackId", "fromStack", "perStackVal"},
+              "addPerBuffType", "stackId", "fromStack", "perStackVal", "addOfCasterStat"},
     # 批K7: stackId(dynamic_coef_from_counter族) —— stat+stackKey額外把疊層數寫進amp_layers_by_id
     # (供k=="dot"+e.coefFromStack跨效果讀取, 絕地反擊)。fromStack+perStackVal(同族stat版) ——
-    # 不自己疊層, 改讀同一持有者k=="stack"計數器(this.stack.n)即時驅動, 見上方別名「stat隨stack
-    # 動態同步」條目(弓腰姬)。
+    # 不自己疊層, 改讀同一持有者k=="stack"計數器(this.stack.n)即時驅動(弓腰姬批106前舊實作,
+    # 現已改走k=="buffCountArm"+buffedFor() k=="statOnBuff"事件驅動通道, 見PER_KIND_FIELDS
+    # ["statOnBuff"]/countActiveBuffTypes()註解; fromStack/perStackVal兩欄位仍為通用原語保留,
+    # 非死代碼)。
     # 批K: addPerBuffType(rate_self_dynamic族stat版本) —— {types,per,maxCount}, 依自身持有
-    # 增益狀態種類數動態疊加stat平加, 弓腰姬首次落地, 見上方別名「依自身持有增益狀態數動態
-    # 調整」條目。
+    # 增益狀態種類數動態疊加stat平加, 原供弓腰姬使用(現已改走上述event-driven通道)。
+    # 批106: addOfCasterStat(transfer轉移族stat版本) —— 讀caster(施放者)當下該屬性值為基數,
+    # ×係數轉flat add給who選定的目標(取代mult族「受贈者自身屬性再放大」的錯誤語意), 濟貧好施
+    # 「將自身屬性的20%→40%移交給兵力最低友軍」首次落地, 見engine.js/sgz.py k=="stat"分支
+    # 新增判斷式與該戰法tactics_parsed.json _note。
     # 批42: stackKey(truthy旗標)/perStack(每層量級)/maxStacks(單目標疊層上限)/onMaxStacks
     # (該目標本地池耗盡時額外套用的效果陣列)/globalMax(持有者跨目標累計觸發次數上限)/
     # globalEffects(全場觸發後套用的效果陣列) —— 傲睨王侯「敵軍目標受普攻時觸發1個破綻,
@@ -980,6 +989,23 @@ PER_KIND_FIELDS = {
     # 計數器(buffExtendCount/buff_extend_count)每滿counterEvery次, 對隨機存活我軍1人(以
     # evtTarget傳入)套用onEveryN效果陣列(各效果掛who:"eventTarget"精確綁定同一人)。見
     # engine.js/sgz.py buffedFor()/buffed_for() docstring與奉令平虜tactics_parsed.json _note。
+    "statOnBuff": {"stat", "add"},
+    # 批106: k=="statOnBuff" —— on:"buffed"事件的第二種消費k類型(與extendBuff同層級, 一併由
+    # buffedFor()/buffed_for()派發函式inline處理, 不經applyEffects的通用k分派), 弓腰姬「每有
+    # 一次功能性增益施加到自身+18武力, 最多疊加5次」首次落地(取代舊fromStack即時計數快照,
+    # 見engine.js/sgz.py countActiveBuffTypes()新增分支_note)。dur/maxStack/when/who皆為既有
+    # 全域欄位, 本k只新增stat(欲加成的屬性名, 弓腰姬用"force")/add(平點加成量, 弓腰姬用18)。
+    "buffCountArm": set(),
+    # 批106: k=="buffCountArm" —— prep一次性「訂閱」旗標(見applyEffects/apply_effects同名
+    # 分支), 只設caster.buffCountArmed=true, 不需任何額外欄位(who雖為既有全域欄位但本k實質
+    # 恆自我作用, 資料層填"self"僅供文件可讀性)。
+    "normalRider": {"coef", "kind", "bonusPerBuff", "buffTypes"},
+    # 批106: k=="normalRider" —— 「普攻前」單體傷害rider(弓腰姬首次落地, 見engine.js/sgz.py
+    # applyEffects()/apply_effects()同名分支+doNormalAttack()/do_normal_attack()內
+    # fireNormalAtkRiders()/fire_normal_atk_riders()消費端)。prep一次性註冊到
+    # caster.normalAtkRiders, 之後每一次真正的普攻instance(主攻擊本體+每一次連擊extra)各自
+    # 觸發一次完整傷害包(主傷coef+功能性增益加成傷bonusPerBuff×N, N=countActiveBuffTypes(u,
+    # buffTypes)即時快照)。rate為既有全域欄位(觸發率, 弓腰姬用1=100%)。
     # 批22: heal 的 rate 欄位 —— 效果級 e.when.on(急救類反應式治療, 如陷陣營/雲聚影從/長健/
     # 三軍之眾)專用的「本次觸發機率」(區分於戰法整體 t.rate), 見 engine.js/sgz.py 的
     # onHitEffectTacs/onHitEq/onHitBs 註解。
@@ -3293,6 +3319,28 @@ ENGINE_CAPABILITY_ALIASES = {
                 "mitig通道)/k==\"mitig\"(who:\"enemy\"&&v<0直接負mitig通道)兩個施加點的gangyi"
                 "查核。「剛毅無對應狀態/只能用insight近似」這類措辭是本原語落地前的舊近似說明,"
                 "落地後應改寫。",
+    "友軍不含自己": "excludeSelf(批106新增, targetSel通用修飾旗標)——選標pool額外排除caster"
+                "本人, 濟貧好施「移交給友軍」首次落地, 見engine.js/sgz.py applyEffects()/"
+                "apply_effects()對e.excludeSelf的targetSel pool過濾判斷。",
+    "以施放者屬性為基數的轉移": "addOfCasterStat(批106新增, k:\"stat\"效果欄位)——讀caster"
+                "(施放者)當下該屬性值為基數×係數轉flat add給who選定的目標, 取代mult族「受贈者"
+                "自身屬性再放大」的誤讀語意, 濟貧好施「將自身屬性的20%→40%移交給兵力最低友軍」"
+                "首次落地, 見engine.js/sgz.py k==\"stat\"分支。",
+    "普攻前傷害": "normalRider(批106新增k類型)——「普攻前」單體傷害rider, prep一次性註冊到"
+                "caster.normalAtkRiders, 消費端見doNormalAttack()/do_normal_attack()內"
+                "fireNormalAtkRiders()/fire_normal_atk_riders(), 每一次真正的普攻instance"
+                "(主攻擊本體+每一次連擊extra)各自觸發一次完整傷害包(主傷coef+bonusPerBuff×N"
+                "功能性增益加成傷, buffTypes指定計數範圍), 弓腰姬首次落地, 取代舊charge/passive"
+                "每回合固定觸發一次的近似。",
+    "每次普攻都觸發": "normalRider(同上)",
+    "依增益數量提傷": "normalRider(同上, bonusPerBuff/buffTypes欄位)",
+    "增益事件驅動加成": "buffCountArm/statOnBuff(批106新增, on:\"buffed\"事件監聽族)——"
+                "buffCountArm為prep一次性「訂閱」旗標(caster.buffCountArmed), statOnBuff為"
+                "buffedFor()/buffed_for()內第二種k消費分支(對稱既有extendBuff), 「每有一次"
+                "功能性增益施加到自身」各自獨立+N點屬性(累計疊層, 非即時計數快照), 弓腰姬"
+                "「依自身擁有的功能性增益數量額外提升武力」首次落地, 取代舊fromStack動態計數"
+                "近似。「引擎只能即時計數快照/無法表達事件驅動累計」這類措辭是本原語落地前的"
+                "舊近似說明, 落地後應改寫。",
 }
 
 # =============================================================================
@@ -4507,6 +4555,13 @@ _ACPA_SHARED = {
     # clause(3)通道」的近似(見金城湯池「灼燒逐偶數回合重複發」bug修復, chunk10 finding-10)。
     # 金城湯池為全庫頂層t0.coefWhen首例, 補上登記避免被R32誤判孤兒。
     "coefWhen",
+    # 批106: riderOnly(頂層, 新增) —— fight()主迴圈command/passive「每回合固定擲骰」fire判定式
+    # 既有讀取(engine.js「!t0.riderOnly」/sgz.py「not t0.get("riderOnly")」新增排除條件, 見
+    # 該分支詳細註解), 讓本戰法完全跳過這條old dispatch(改由k=="normalRider"效果驅動的
+    # doNormalAttack()內per-instance rider取代, 見PER_KIND_FIELDS["normalRider"])。頂層coef
+    # 刻意保留(供app.js等既有UI「傷害率」顯示, 純資訊性, 不驅動觸發), 兩者解耦避免UI顯示
+    # 回歸。弓腰姬為全庫頂層t0.riderOnly首例, 補上登記避免被R32誤判孤兒。
+    "riderOnly",
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到

@@ -598,6 +598,11 @@
   // 禁近似令-批K: countActiveBuffTypes(rate_self_dynamic族) —— 數出 u 當下持有的「功能性
   // 增益狀態」種類數(僅認連擊/洞察/先攻/必中/破陣五種, 對應臥薪嘗膽本文列舉的候選池), 供
   // rateBonusPerBuffType(見 applyEffects eRate 計算段)動態加成觸發率使用。
+  // 批106: 新增rigorous(嚴密)/regen(休整)/lifesteal(攻心/倒戈)三種類型鍵——onBuffedEffectTacs
+  // docstring(見其定義處)早已明文本引擎「功能性增益」全家族=9種(連擊/洞察/先攻/必中/破陣/
+  // 規避/嚴密/休整/攻心倒戈), 本函式過去只實作前6種(臥薪嘗膽當時只需要這6種), 弓腰姬「依自身
+  // 擁有的功能性增益數量」(user戰報實錘: 現場N值含攻心/倒戈)需要完整9家族才能精確計數, 故補
+  // 齊後3種, 對臥薪嘗膽(types陣列本就只含前5種)零回歸。
   function countActiveBuffTypes(u, types) {
     if (!u || !types || !types.length) return 0;
     let n = 0;
@@ -608,6 +613,9 @@
       else if (ty === "surehit" && u.surehitDur > 0) n++;
       else if (ty === "pierce" && u.addbonus("pierce") > 0) n++;
       else if (ty === "dodge" && u.dodgeDur > 0) n++;
+      else if (ty === "rigorous" && u.rigorous > 0) n++;
+      else if (ty === "regen" && u.regens && u.regens.length > 0) n++;
+      else if (ty === "lifesteal" && u.lifesteals && u.lifesteals.length > 0) n++;
     }
     return n;
   }
@@ -784,6 +792,14 @@
       // 戰鬥回合數。對稱 sgz.py own_round。
       this.ownRound = 0;
       this.stack = null; this.decay = null; this.swap = 0; this.dmgShare = null;
+      // 批106: normalAtkRiders(k=="normalRider"註冊清單) —— 「普攻前」單體傷害rider(弓腰姬
+      // 「發動普通攻擊前對敵軍單體造成兵刃傷害」首次落地), 見doNormalAttack()內
+      // fireNormalAtkRiders()消費端詳細註解。buffCountArmed(k=="buffCountArm"註冊旗標) ——
+      // 「訂閱語意」: 弓腰姬prep階段執行到自己這一步才開始「監聽」後續on:"buffed"事件, 之前
+      // (同一場prep掃描中排在她之前的其他單位/戰法)已施加的增益不計入(user戰報裁決: 凌統若
+      // 比孫尚香先觸發, 那些先攻就吃不到弓腰姬的武力素質), 見buffedFor() k=="statOnBuff"
+      // 消費端詳細註解。
+      this.normalAtkRiders = []; this.buffCountArmed = false;
       // 狀態疊加語意對齊批: 反擊(counter)為 NAMED_STATUS 已確認的 "multi"(可共存)具名狀態
       // —— user權威規則: 多來源各自獨立存在、全部生效, 不像急救/休整那樣同名覆蓋。改單一
       // 欄位 this.counter(object|null) 為清單 this.counters(array of objects), 每筆各自獨立
@@ -2736,6 +2752,36 @@
     // 扣血/amp已生效, 不受平手影響)。
   }
 
+  // 批106: fireNormalAtkRiders —— 「普攻前」單體傷害rider消費端(弓腰姬「發動普通攻擊前對
+  // 敵軍單體造成兵刃傷害；依自身擁有的功能性增益數量額外提傷」首次落地; 註冊端見applyEffects
+  // k=="normalRider"分支)。與既有k=="charge"(每次doNormalAttack()呼叫只擲骰一次, 不隨連擊/
+  // 追擊次數增加, 見fireChargeOnce())不同: 這裡掛在doNormalAttack()內部「每一次真正發生的
+  // 普攻instance」(主攻擊本體+每一次連擊extra命中, 各自獨立呼叫), 每次都完整重新觸發一次
+  // 弓腰姬整包(主傷+功能性增益加成傷), 精確對應user戰報實測「連擊2次=弓腰姬整包跑2輪(裸衣
+  // 血戰連擊實錄)」。目標=獨立隨機敵軍單體(與本次普攻真正打中的目標無關——user戰報實測:
+  // 普攻打趙雲/甘寧, 弓腰姬打馬超/太史慈; 同一輪的主傷+加成傷共用同一次獨立選標, 非各自
+  // 獨立重新選標), 100%發動(rate預設1)。加成傷=主傷×bonusPerBuff×N(N=countActiveBuffTypes
+  // 即時快照, 於本次觸發當下重新讀取, 隨戰鬥中buff增減浮動——與武力增益段的event-driven
+  // 累計計數器是兩個獨立概念, 不共用同一份計數, 見buffedFor() k=="statOnBuff"註解)、獨立
+  // hit(可各自觸發會心, user戰報實錄: 加成傷「觸發會心兵刃傷害提升100%」, 與主傷各自判定)。
+  // 偽報(fakeReport)抑制: 對稱applyOwnTurnEffects()既有fr102閘門(「指揮/被動戰法失效」),
+  // 本函式不經過那條通道(直接掛在doNormalAttack()內部, 非那4條既有command/passive派發
+  // 通路之一), 故需在此處補一份等價檢查。
+  function fireNormalAtkRiders(u, allies, enemies, onHit, onDeal) {
+    if (!u || !u.alive || !u.normalAtkRiders || !u.normalAtkRiders.length) return;
+    if (u.fakeReportDur > 0) return;
+    const fo = (enemies || []).filter(x => x.alive);
+    if (!fo.length) return;
+    for (const rc of u.normalAtkRiders) {
+      if (rnd() >= (rc.rate ?? 1)) continue;
+      const rtgt = fo[Math.floor(rnd() * fo.length)];
+      if (TRACE) lg(`【${u.side}】${u.nm} 執行來自【${rc.nameZh}】的『${rc.nameZh}』效果`);
+      hit(u, rtgt, rc.coef, rc.kind, false, onHit, onDeal);
+      const cnt = countActiveBuffTypes(u, rc.buffTypes || []);
+      if (TRACE) lg(`　▸ ${u.nm} 擁有【${cnt}】個增益`);
+      if (cnt > 0 && rc.bonusPerBuff) hit(u, rtgt, rc.coef * rc.bonusPerBuff * cnt, rc.kind, false, onHit, onDeal);
+    }
+  }
   // 批52i: 完整普通攻擊管線(垂心萬物 proxyNormal 與主迴圈普攻共用)
   // 批66: forcedTgt(選配第9參數) —— 指定主目標的完整普攻(威武並昭「對敵軍速度低於自身的
   // 武將發動1次普通攻擊」: 目標由戰法規則選定, 但攻擊本身須走全管線含突擊proc/連擊/濺射/
@@ -2815,6 +2861,8 @@
     // 普通攻擊。對既有redirectPre/healAllyPre兩個hookKind無影響(兩者皆不造成傷害, u必然
     // 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。
     if (u.alive) hit(u, tgt, u.normalCoefOverride ?? 1.0, u.normalKindOverride || "phys", true, onHit, onDeal);  // 批76: normalKindOverride(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸); 批89: normalCoefOverride——同上補上傷害率倍率, 未設定時維持1.0基準(零回歸)
+    // 批106: 主攻擊本體這一下普攻instance觸發一次弓腰姬類「普攻前」rider(見fireNormalAtkRiders()定義)
+    if (u.alive) fireNormalAtkRiders(u, al, fo, onHit, onDeal);
     // 禁近似令-批K: splash(splash_aoe_primitive族) —— 普攻命中tgt後, 若u持有splash加成
     // (val=濺射比例), 同時對tgt「同部隊其他武將」(即tgt所在敵隊除tgt外的存活成員)造成
     // splashRatio倍率的兵刃傷害, 與extra(重新隨機挑一個全新目標, 不保證同隊)語意不同——
@@ -2827,6 +2875,9 @@
       for (let i = 0; i < extraCount(u.addbonus("extra")); i++) {
         const nt = pickTargetChaos(u, al, foAtk);  // 無雙CO批2: 連擊/追擊(extra)本質仍是普通攻擊的延伸, 同樣套用untargetable過濾(見foAtk定義處)
         if (nt) hit(u, nt, 1.0, "phys", true, onHit, onDeal);
+        // 批106: 每一次連擊額外普攻各自獨立觸發一次弓腰姬類rider(user戰報實測: 連擊2次=
+        // 整包跑2輪), 對稱上方主攻擊本體的呼叫點。
+        if (nt && u.alive) fireNormalAtkRiders(u, al, fo, onHit, onDeal);
       }
     }
     for (const t of u.tactics) {
@@ -3155,7 +3206,12 @@
       case "gangyi": return `剛毅·免疫受到傷害提高施加${d || "(1回合)"}`;
       case "first": return "先攻·優先行動";
       case "ambush": return `遇襲(遲緩)${d || "(1回合)"}`;
-      case "stat": return e.add != null ? `${STAT_ZH[e.stat] || e.stat} +${(e.scale && caster ? e.add * scaleOf(caster, e.scale) : e.add)}${d}${sfx}` : `${STAT_ZH[e.stat] || e.stat} ×${(mult ?? 1).toFixed(2)}${d}${sfx}`;
+      // 批106: e.addOfCasterStat顯示分支 —— 若沿用既有「無e.add時顯示×mult」的else分支,
+      // e.mult/e.scale皆未設會使mult退回預設值1, 顯示「全屬性 ×1.00」誤導成看似無效果的
+      // no-op(實際上是以caster當下屬性值為基數的flat平移, 非乘法縮放, 見k=="stat"分支
+      // e.addOfCasterStat消費端), 故獨立一支明確顯示「移交X%(以施放者屬性為基數)」。
+      case "stat": return e.addOfCasterStat != null ? `${STAT_ZH[e.stat] || e.stat} 移交${p(e.addOfCasterStat)}(以施放者屬性為基數)${d}`
+        : (e.add != null ? `${STAT_ZH[e.stat] || e.stat} +${(e.scale && caster ? e.add * scaleOf(caster, e.scale) : e.add)}${d}${sfx}` : `${STAT_ZH[e.stat] || e.stat} ×${(mult ?? 1).toFixed(2)}${d}${sfx}`);
       case "dot": return `持續傷害${d}`;
       case "extra": return `額外攻擊+${e.val}`;
       case "stack": return "疊加增傷";
@@ -3355,10 +3411,26 @@
         if (holder.fakeReportDur) continue;         // 批16: 偽報 —— 抑制反應式觸發, 同 onHit/dealtDamage/healed 慣例
         for (const t of holder.onBuffedEffectTacs) {
           for (const e of t.effects) {
-            if (!e.when || e.when.on !== "buffed" || e.k !== "extendBuff") continue;
+            // 批106: 放寬e.k閘門(原只認"extendBuff")——新增"statOnBuff"分支(見下方), 兩者
+            // 共用前面when/who/roundOk判定, 內部再各自分派, 避免重複一份判定邏輯。
+            if (!e.when || e.when.on !== "buffed" || (e.k !== "extendBuff" && e.k !== "statOnBuff")) continue;
             const eWho = e.when.who === "self" ? undefined : e.when.who;
             if ((eWho || undefined) !== wantWho) continue;
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
+            if (e.k === "statOnBuff") {
+              // 批106: 弓腰姬「每有一次功能性增益施加到自身+18武力, 最多疊加5次」——事件驅動
+              // (非即時快照計數, 見k=="stat"+e.addPerBuffType/countActiveBuffTypes()舊分支
+              // _note棄用理由)。訂閱語意: holder.buffCountArmed(見k=="buffCountArm"註冊端)
+              // 為false時, 代表holder自己的弓腰姬prep註冊尚未執行到(prep掃描順序中排在gained
+              // 這次增益事件的施放者「之後」), 此次事件不計入(user戰報裁決)。
+              if (!holder.buffCountArmed) continue;
+              let ev2Rate = e.rate ?? t.rate ?? 1;
+              if (e.rateScale) ev2Rate = Math.max(0, Math.min(1, ev2Rate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+              if (rnd() >= ev2Rate) continue;
+              holder.pushStatAdd(e.stat || "force", e.add ?? 0, e.dur ?? 99, effectSrcName(t, e) || t.nameZh, undefined, e.maxStack);
+              if (TRACE) lg(`【${holder.side}】${holder.nm} 執行來自【${t.nameZh}】的『${t.nameZh}』效果（獲得增益${buffKind}觸發）: +${e.add ?? 0}${STAT_ZH[e.stat || "force"] || ""}`);
+              continue;
+            }
             let evRate = e.rate ?? t.rate ?? 1;
             if (e.rateLeader != null && uAllies[0] === holder) evRate = e.rateLeader;  // 主將時基礎值替代(奉令平虜20%→40%)
             if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
@@ -4669,6 +4741,41 @@
         if (caster.alive) caster.blockConsumeHooks.push({ ifEnemyHasStatus: e.ifEnemyHasStatus, coefPerConsume: e.coefPerConsume ?? 0, kind: e.kind || "phys" });
         continue;
       }
+      // 批106: normalRider(prep一次性註冊, 消費端見doNormalAttack()內fireNormalAtkRiders())
+      // —— 弓腰姬「發動普通攻擊前對敵軍單體造成兵刃傷害；依自身擁有的功能性增益數量額外提傷」
+      // 首次落地。與既有k=="stack"(掛在damage()的amp()/eff()讀取端, 每回合固定套用一次既有
+      // 傷害流程上)不同: 這是「整包獨立傷害(主傷+增益加成傷, 各自獨立hit可各自會心)」, 且
+      // 觸發頻率是「doNormalAttack()內每一次真正發生的普攻instance(主攻擊本體+每一次連擊
+      // extra)」而非「每回合一次」(user戰報實錘連擊2次=弓腰姬整包跑2輪, 見批66「發動1次普通
+      // 攻擊」全pipeline先例); 目標=獨立隨機敵軍單體(與本次普攻真正命中的目標無關, 主傷+
+      // 加成傷共用同一次獨立選標, user戰報實錘: 普攻打趙雲/甘寧, 弓腰姬打馬超/太史慈, 不同
+      // 目標)。只需註冊一次(prep, t.type=passive/command常規派發, 只是本效果本身無e.when,
+      // 不受批106新增riderOnly旗標影響——riderOnly只擋「頂層coef每回合擲骰」的old dispatch,
+      // 不影響effects[]本身在prep的正常一次性套用/註冊), 用e(效果物件本身)去重防止極端情形下
+      // 重複註冊。
+      if (k === "normalRider") {
+        if (caster.alive && !caster.normalAtkRiders.some(r => r._e === e)) {
+          caster.normalAtkRiders.push({
+            _e: e, coef: e.coef ?? 0, kind: e.kind || t.kind || "phys",
+            bonusPerBuff: e.bonusPerBuff ?? 0, buffTypes: e.buffTypes || [],
+            rate: e.rate ?? t.rate ?? 1, nameZh: t.nameZh || "?",
+          });
+        }
+        continue;
+      }
+      // 批106: buffCountArm(prep一次性「訂閱」旗標, 對稱noBasicAttack寫法) —— 弓腰姬武力
+      // 增益段改event-driven(見buffedFor() k=="statOnBuff"消費端)後, 需要一個「從此刻起開始
+      // 監聽」的時間錨點(user戰報裁決: 凌統若比孫尚香先觸發, 那些先攻不計入)——onBuffedEffectTacs
+      // 是prep前就已靜態建好的清單(見Unit建構式), 若不額外掛此旗標, buffedFor()的監聽器會從
+      // t=0(單位建構當下)就視為「已訂閱」, 無法表達「prep掃描順序中, 排在弓腰姬自己這一步
+      // 之前的增益事件不算」的時序語意。設caster.buffCountArmed=true(t.effects陣列順序:
+      // 本效果排在k=="normalRider"之後, 皆於同一次prep pass的applyEffects()呼叫內依序處理,
+      // 不影響時序——真正決定「排在弓腰姬之前/之後」的是CAT_ORDER迴圈的單位遍歷順序, 見
+      // applyPassives()/buffedFor()呼叫端)。
+      if (k === "buffCountArm") {
+        if (caster.alive) caster.buffCountArmed = true;
+        continue;
+      }
       // 批52i: proxyNormal/proxyHit(垂心萬物代打完整普攻/連擊謀略)
       if (k === "proxyNormal") {
         const atk = e.srcSel ? pickByCriterion(allies, e.srcSel) : caster;
@@ -4737,7 +4844,14 @@
         // 禁近似令-批K: who==="subs"+targetSel(counter_target_binding/split-ev族) —— pool
         // 限縮到「副將二人」(allies.slice(1)), 供「損失兵力較多的副將/另一名副將」這類只在
         // 兩名副將之間比較(而非全隊)的targetSel使用(三勢陣, 對稱既有enemy/ally兩種pool)。
-        const pool = who === "enemy" ? enemies : (who === "subs" ? allies.slice(1) : allies);
+        // 批106: e.excludeSelf(truthy, 選填) —— pool 額外排除caster本人, 供「移交/贈與給
+        // 友軍」這類「友軍」語意上排除施放者自身的效果使用(濟貧好施「將自身屬性移交給兵力
+        // 最低友軍」首次落地: 若不排除, caster自己剛好是隊上兵力最低者時會選中自己, 使「自身
+        // -40%」與「受贈+40%」在同一次施放內完全抵銷, 淪為靜默no-op, 與「移交給[另一人]」的
+        // 原文語意不符)。未設此欄位的既有全部targetSel資料(全庫既有全部使用場景)行為不變
+        // (pool含caster本人, 零回歸)。
+        let pool = who === "enemy" ? enemies : (who === "subs" ? allies.slice(1) : allies);
+        if (e.excludeSelf) pool = pool.filter(u => u !== caster);
         const picked = pickByCriterion(pool, e.targetSel);
         dests = picked ? [picked] : [];
       }
@@ -5307,22 +5421,43 @@
         else if (k === "stat") {
           const ms = e.maxStack; const statField = resolveStatField(u, e.stat);
           // 禁近似令-批K: e.addPerBuffType({types,per}) —— rate_self_dynamic族的stat版本
-          // (弓腰姬「每多1個功能性增益狀態,提高自身9→18點武力,最多疊加5次」與傷害段stack
-          // 同源計數但驅動stat而非amp, 過去無法讓stat讀取「當下持有幾種增益狀態」動態疊加,
-          // 取單層滿級值靜態近似)。add=per×count(封頂由呼叫端於e.maxCount控制, 對應「最多
-          // 疊加5次」——count本身已受countActiveBuffTypes天花板(最多5種可能類型)自然限制,
-          // 額外的e.maxCount再夾一次上限, 兩者皆非設計猜測而是既有候選類型數量的結構性上限)。
+          // (原供弓腰姬「每多1個功能性增益狀態,提高自身9→18點武力」動態疊加使用; 批106:
+          // user戰報實錘此段實為「事件驅動」而非「當下即時計數快照」——凌統先攻等增益是逐次
+          // 個別觸發+18各自累計, 非隨當下持有種類數浮動, 弓腰姬改走k=="buffCountArm"+
+          // buffedFor()新增k=="statOnBuff"事件監聽通道(見其定義), 不再使用本分支; addPerBuffType
+          // 保留為通用原語供未來其餘「讀當下增益種類數驅動stat」的戰法使用, 非死代碼)。add=
+          // per×count(封頂由呼叫端於e.maxCount控制)。
           // 無雙CO批1: 三分支統一改用resolveDur(e, caster, allies)取代直接讀e.dur —— 對從未
           // 帶e.extendDur的既有效果(全庫絕大多數)完全零行為改變(resolveDur在e.extendDur缺席
           // 時原樣透傳e.dur, 見其定義處註解), 只在帶e.extendDur時才會依機率延長, 供武聖之子
           // 「降低敵軍統率最高武將統率, 持續1回合, 並有90%機率增加1~3持續回合」使用。
-          if (e.addPerBuffType) {
+          // 批106: e.addOfCasterStat(transfer轉移族, stat版) —— 濟貧好施「將自身屬性的
+          // 20%→40%移交給兵力最低友軍」語意重建: 過去誤用mult(受贈者自身屬性再放大),
+          // 本欄位改讀「施放者(caster)當下各屬性值」為基數, ×係數轉flat add, 精確表達
+          // 「以捐贈方數值為基準的平移」(取代victim現有值封頂的stealStat語意——這裡caster
+          // 必定有此數值可捐, 非「偷取, 可能不足額」)。stat:"all"時武/智/統/速四維各自獨立
+          // 讀caster.eff(該欄位)(不含魅力charm——charm不經eff()查表, 只供scale:"charm"專用
+          // 查表讀u.charm, 見批106驗證docstring/Unit建構式charm欄位註解, 既有all語意天然只
+          // 及於四維, 無需另外exclude), 既有stat:"all"單一劃一數值機制無法表達「各自基數不同」
+          // 的per-stat轉移, 故拆成4個獨立pushStatAdd呼叫。user戰報實錘(2026-07-23批106):
+          // 受贈者增量精確等於施放者同回合減量(平移, 非各自獨立百分比), 只要本效果與自身
+          // mult:0.6減損段共用同一次t.effects陣列迴圈、且本效果排在減損段「之前」(讀取caster
+          // 當下值早於自身被打折), 兩者自然鏡射相等(受贈0.4×原值==自身損失0.4×原值), 不需要
+          // 額外「快照原始值」機制。
+          if (e.addOfCasterStat != null) {
+            const fields = e.stat === "all" ? ["force", "intel", "command", "speed"] : [statField];
+            for (const f of fields) {
+              const amt = caster.eff(f) * e.addOfCasterStat;
+              u.pushStatAdd(f, amt, resolveDur(e, caster, allies), src, udFlags, ms);
+            }
+          }
+          else if (e.addPerBuffType) {
             const cnt = Math.min(e.addPerBuffType.maxCount ?? 99, countActiveBuffTypes(caster, e.addPerBuffType.types || []));
             u.pushStatAdd(statField, svAdd((e.addPerBuffType.per ?? 0) * cnt), resolveDur(e, caster, allies), src, udFlags, ms);
           }
           else if (e.add != null) u.pushStatAdd(statField, svAdd(e.add), resolveDur(e, caster, allies), src, udFlags, ms);
           else u.pushMod(statField, svMult(e.mult ?? 1), resolveDur(e, caster, allies), src, udFlags, ms);
-        }  // 裝備平加(add)與乘算(mult)擇一; 批52 maxStack; 批I: e.stat==="maxStat"動態解析(resolveStatField)
+        }  // 裝備平加(add)與乘算(mult)擇一; 批52 maxStack; 批I: e.stat==="maxStat"動態解析(resolveStatField); 批106: e.addOfCasterStat(見上方詳細註解)
         // 批23 A3: dot 結算優先讀 e.kind(戰法整體是兵刃 t.kind="phys", 但灼燒/水攻類 dot 段
         // 依原文「受智力影響」應走謀略傷害類型, 過去誤用 t.kind 導致傷害類型錯位, 如天降火雨
         // 兵刃戰法掛的灼燒本應是 intel 類, 若戰法整體改記 kind="phys" 會連帶把 dot 也算成
@@ -6700,7 +6835,12 @@
               }
             }
           }
-          else if ((t0.type === "command" || t0.type === "passive") && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) fire = rnd() < baseRate;  // 指揮/被動: 每回合以資料 rate 擲骰; 批52续: whenLeader + extraHits 亦可觸發; 批52i: proxyNormal
+          // 批106: !t0.riderOnly —— 弓腰姬「普攻前」傷害改綁到doNormalAttack()內每一次真正
+          // 的普攻instance(見fireNormalAtkRiders()), 不再是「每回合固定擲骰觸發一次」的既有
+          // command/passive coef派發模型。riderOnly:true(頂層旗標)讓本戰法完全跳過這條每回合
+          // 一次的old dispatch(即使t0.coef維持1.22供app.js等既有UI「傷害率」顯示不受影響——
+          // 兩者刻意解耦, coef純資訊性欄位, 實際觸發改由k=="normalRider"效果的e.coef驅動)。
+          else if ((t0.type === "command" || t0.type === "passive") && !t0.riderOnly && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) fire = rnd() < baseRate;  // 指揮/被動: 每回合以資料 rate 擲骰; 批52续: whenLeader + extraHits 亦可觸發; 批52i: proxyNormal
           // 批52g: ammo —— 主將每回合補箭, 耗盡不發射(高櫓連營)
           if (fire && t0.ammo != null && t0.nameZh) {
             if (u.ammo[t0.nameZh] == null) u.ammo[t0.nameZh] = t0.ammo | 0;
