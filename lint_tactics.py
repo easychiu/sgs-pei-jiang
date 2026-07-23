@@ -969,7 +969,13 @@ PER_KIND_FIELDS = {
     "chargeup": {"val", "prepOnly", "nativeOnly", "leaderBonus"}, "healBoost": {"val"},
     "healGiven": {"val"}, "fakeReport": set(), "dispel": {"what"}, "heal": {"coef", "once", "rate", "ofDamage",
                                                                               "all", "preferLowest", "sharedPool", "maxPerRound",
-                                                                              "ofMissingTroop", "timesRandom"},
+                                                                              "ofMissingTroop", "timesRandom", "stealFromHealed"},
+    # 批112: stealFromHealed(truthy旗標, transfer轉移族) —— 「敵軍受到治療時...將其中X%轉移到
+    # 自身」的「轉移」語意補全(權僭九鼎)。只能與e.ofDamage+when.on:"healed"組合使用(見engine.js/
+    # sgz.py k=="heal"分支): holder(施放者)經由healedFor()/healed_for()實際獲得的這筆治療量
+    # (already-clamped actual), 同步從tgt(這次被治療的敵軍本人)troop等量扣回、wounded等量
+    # 回補(直接記帳, 非damage()結算, 不算殺敵/不觸發受傷反應式)——真正的zero-sum轉移, 取代
+    # 過去(批J)「自身獲得X%」半句鏡像複製(敵方治療完全未被扣減)的不完整落地。
     # 批89: timesRandom([min,max]) —— 「每回合治療N次(N為min~max均勻隨機整數)」重複次數
     # (深藏若虛「每回合治療自身1-3次」), 見engine.js/sgz.py k==="heal"分支times_count/timesCount
     # 計算, 對稱既有hitsRepeat(傷害段的多次獨立命中)但作用在heal段。
@@ -2561,6 +2567,15 @@ ENGINE_CAPABILITY_ALIASES = {
                 "傷害」首次落地。「redirect原語的guardian/guarded方向與本戰法相反, 無法表達"
                 "主將的傷害轉嫁給隨機1名副將」這類措辭是guard:\"random_sub\"落地前的舊近似說明,"
                 "落地後應改寫並補上guard:\"random_sub\"。",
+    "轉移敵方治療": "stealFromHealed(批112新增, 禁近似令-transfer轉移族, heal效果專屬欄位)——"
+                "與e.ofDamage+when.on:\"healed\"組合使用, holder經healedFor()/healed_for()實際"
+                "獲得的這筆治療量(已clamp的actual), 同步從tgt(這次被治療的敵軍本人)troop等量"
+                "扣回、wounded等量回補(直接記帳, 非damage()結算, 不算殺敵), 真正的zero-sum轉移"
+                "(敵方淨得=原量-我方拿走量), 見engine.js/sgz.py k==\"heal\"分支新增判斷式, 權僭"
+                "九鼎首次落地。「敵軍受到治療時...將其中X%轉移到自身, 但敵方治療量本身無法被"
+                "扣減, 只能鏡像複製一份給我方」這類措辭是stealFromHealed落地前的舊近似說明"
+                "(批J僅落地「自身獲得X%」半句), 落地後應改寫並補上e.stealFromHealed:true。",
+    "轉移治療量": "stealFromHealed(同上)",
     "e.ofHeal": "e.ofDamage(既有原語, 批33新增/批A擴充)——ofDamage欄位語意其實已是「本次觸發"
                 "事件的量」的通用比例治療, on:\"healed\"反應式(批43新增)呼叫端傳的是opt.healAmt/"
                 "heal_amt(本次觸發事件的實際治療量), 批A(11筆高嚴重重建)已補上讀取此分支的程式碼"

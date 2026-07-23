@@ -4903,6 +4903,25 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     actual = max(0.0, min(want, hurt.wounded, START_TROOP - hurt.troop))
                     hurt.troop += actual
                     hurt.wounded -= actual
+                    # 批112: e["stealFromHealed"] —— 對稱engine.js同名旗標(見其詳細註解)。
+                    # 權僭九鼎「敵軍受到治療時...將其中12%轉移到自身」的「轉移」語意補全: 過去
+                    # (批J)只落地「自身獲得12%」半句, 敵方那次治療完全未被扣減(單純鏡像複製,
+                    # 非「轉移」)。本效果只能經healed_for()/dealt_heal_for()的on:"healed"反應式
+                    # 路徑觸發(reactive=True呼叫), tgt(apply_effects頂層參數)是「敵方這次被治療
+                    # 的人」, hurt是本效果heal受益人(who:"self"→holder自己), 兩者為不同單位。
+                    # 轉移量=actual(holder剛剛實際獲得的治療量, 已含holder自身troop/wounded雙重
+                    # clamp)——「轉移」為zero-sum: 我方實際收多少, 敵方就精確扣多少; 若holder已
+                    # 滿編/傷兵池已空而實際收不到, 本次即無實際轉移。非damage()結算(不吃減傷/
+                    # 不觸發受傷反應式/不算殺敵, 直接troop/wounded記帳, 對稱heal本身troop+=/
+                    # wounded-=記帳方式做鏡射回滾)。防禦性clamp: min(actual, of_event_amt,
+                    # tgt.troop)。統計歸因(批107)刻意不計: 不呼叫stat_dmg/stat_heal記這筆扣減,
+                    # 對帳鐵則(分行殺敵和==總計)因此不受影響(遊戲怎麼算不確定, 保守歸「其他」
+                    # =不進任何per-tag統計列)。
+                    if e.get("stealFromHealed") and tgt is not None and tgt.alive and tgt is not hurt:
+                        steal = max(0.0, min(actual, of_event_amt if of_event_amt is not None else actual, tgt.troop))
+                        if steal > 0:
+                            tgt.troop -= steal
+                            tgt.wounded += steal
                     if shared:
                         # 扣掉「未乘 boost 前」消耗的池量, 避免 healBoost 把總池放大/縮小失真
                         used = actual / boost_mult if boost_mult > 0 else actual
@@ -21321,6 +21340,94 @@ def demo():
           "依賴缺口)(a)/倒戈+攻心雙掛且值受統率縮放(lifesteal首次接線e.scale)(b)/新原語"
           "e.valPerEnemyCmdPassive依敵軍指揮或被動戰法計數N縮放減傷, 兩組不同N成比例對照(c)/"
           "敵普攻傷害實測依mitig值精確降低(d) 驗證通過")
+
+    # ===================================================================
+    # 批112(小工單, user卡面2026-07-23核對後統籌裁定): 權僭九鼎(SP董卓自帶)「轉移」語意補全 ——
+    # e.stealFromHealed新增(見engine.js/sgz.py k=="heal"分支+lint_tactics.py
+    # PER_KIND_FIELDS["heal"]登記), 敵軍受到治療時我方拿走的量現同步從敵方扣回(zero-sum),
+    # 取代過去(批J)鏡像複製(敵方治療完全未被扣減, 只落地「自身獲得12%」半句)的不完整落地。
+    # ===================================================================
+    qsjd394_tac = TACTICS["權僭九鼎"]
+    qsjd394_e0 = qsjd394_tac["effects"][0]
+    assert qsjd394_e0.get("stealFromHealed") is True, \
+        f"394前置: 權僭九鼎effects[0]應帶stealFromHealed:true, 實得{qsjd394_e0}"
+
+    # (a) 敵治療100→實得88/我得12(量精確對應, zero-sum): holder統率取100基準令scale_of(command)
+    # 恰為1.0(排除縮放干擾, 得出乾淨的12%/88%數字), tgt(敵方/被治療者)模擬「這次治療事件已經
+    # 入帳」的既有狀態(troop已+100/wounded已-100, 對稱apply_effects heal分支既有hurt.troop+=
+    # actual/hurt.wounded-=actual記帳), 直接呼叫apply_effects(rate_checked=True繞過0.5機率骰,
+    # reactive=True放行e.when.on閘門, heal_amt=100模擬這次觸發事件量), 對稱269b既有手法。
+    # _b59_mk_unit()走真實_pipe管線(城建CITY+20/兵種營CAMP+4皆無條件套用, 見Unit.__init__),
+    # 故欲使caster.eff("command")恰為100(scale基準點, scale_of在此點恰為1.0), 需逆運算輸入
+    # 基礎統率值=100-CITY-CAMP(本測試組態apt/賽季乘/陣營加成皆為1.0中性值, 見_pipe公式)。
+    _holder394 = _b59_mk_unit("_b112_qsjd_holder", 統率=100 - CITY - CAMP)
+    _holder394.troop = 5000.0
+    _holder394.wounded = 5000.0  # 傷兵池充足, 確保自身12%治療不被clamp
+    _scale394 = scale_of(_holder394, "command")
+    assert abs(_scale394 - 1.0) < 1e-9, f"394前置: 統率基準應使scale_of(command)恰為1.0(排除縮放干擾), 實得{_scale394}(eff command={_holder394.eff('command'):.2f})"
+
+    _troop_before_outer_heal394 = 6000.0
+    _tgt394 = _b59_mk_unit("_b112_qsjd_tgt", 統率=100)
+    _tgt394.troop = _troop_before_outer_heal394 + 100.0   # 模擬外層heal已入帳(troop已+100)
+    _tgt394.wounded = 3000.0 - 100.0                       # 對稱既有hurt.wounded-=actual(傷兵池同步扣減)
+    _tgt_wounded_before394 = _tgt394.wounded
+    _holder_troop_before394 = _holder394.troop
+    _holder_wounded_before394 = _holder394.wounded
+
+    apply_effects(_holder394, _tgt394, {"effects": [qsjd394_e0], "kind": "phys", "nameZh": "權僭九鼎"},
+                  [_holder394], [_tgt394], rate_checked=True, reactive=True, heal_amt=100.0)
+
+    _gain394 = _holder394.troop - _holder_troop_before394
+    _loss394 = (_troop_before_outer_heal394 + 100.0) - _tgt394.troop
+    assert abs(_gain394 - 12.0) < 1e-6, f"394a: 統率100基準下我方應精確獲得12(=0.12×100×scale1.0), 實得{_gain394:.4f}"
+    assert abs(_loss394 - 12.0) < 1e-6, f"394a: 敵方應精確被轉移扣減12(與我方獲得量精確對應), 實得{_loss394:.4f}"
+    assert abs(_gain394 - _loss394) < 1e-9, \
+        f"394a: 轉移應為zero-sum(我方獲得量==敵方扣減量), 我得{_gain394:.4f}/敵損{_loss394:.4f}"
+    _tgt_net394 = _tgt394.troop - _troop_before_outer_heal394
+    assert abs(_tgt_net394 - 88.0) < 1e-6, f"394a: 敵方這次治療淨得應精確為88(100原量-12轉移量), 實得{_tgt_net394:.4f}"
+
+    # (b) 傷兵池一致性: 轉移屬直接troop/wounded記帳(非damage()結算), wounded應等量回補(對稱heal
+    # 本身troop+=actual/wounded-=actual記帳方式的鏡射回滾), troop/wounded皆不應為負, 且應維持
+    # 既有不變式(wounded<=START_TROOP-troop)。連帶驗證holder自身這筆12治療的傷兵池記帳同步正確。
+    assert abs((_tgt394.wounded - _tgt_wounded_before394) - 12.0) < 1e-6, \
+        f"394b: 敵方傷兵池應等量回補12(troop扣多少wounded就補多少, 對稱heal記帳鏡射回滾), 實得{_tgt394.wounded - _tgt_wounded_before394:.4f}"
+    assert _tgt394.troop >= 0 and _tgt394.wounded >= 0, "394b: 轉移後敵方troop/wounded皆不應為負"
+    assert _tgt394.wounded <= START_TROOP - _tgt394.troop + 1e-6, "394b: 敵方傷兵池不變式(wounded<=START_TROOP-troop)應維持"
+    assert abs((_holder_wounded_before394 - _holder394.wounded) - 12.0) < 1e-6, \
+        f"394b: holder自身這筆12治療應精確消耗自身傷兵池12(既有heal記帳, 與轉移機制無關但應維持一致), 實得{_holder_wounded_before394 - _holder394.wounded:.4f}"
+
+    # (c) 統計歸因(批107)取捨驗證: 扣減不計入殺敵——holder的per-tag統計列應只有heal(12, 這筆
+    # 自身治療的既有statHeal記帳), dmg應維持0(本效果從未呼叫statDmg/stat_dmg記這筆扣減), 對帳
+    # 鐵則(分行殺敵和==總計)因此不受污染(見_note「歸其他/不計入殺敵」取捨)。
+    _bucket394 = _holder394.stat.get("權僭九鼎", {})
+    assert abs(_bucket394.get("heal", 0.0) - 12.0) < 1e-6, \
+        f"394c: holder的權僭九鼎統計列heal應精確為12(既有statHeal記帳不受本批影響), 實得{_bucket394.get('heal')}"
+    assert _bucket394.get("dmg", 0.0) == 0.0, \
+        f"394c: 轉移扣減不應計入殺敵(dmg統計), 應維持0(未呼叫statDmg), 實得{_bucket394.get('dmg')}"
+
+    # (d) 偽報中(SP董卓被偽報)不觸發: 指揮型戰法受偽報管轄自動成立(healed_for()既有
+    # holder.fake_report_dur早退閘門, 對所有on:"healed"反應式holder一視同仁, 非本批新增邏輯),
+    # 用真實SP董卓Unit(native自帶, 免inherit, 對稱393組splu393x對SP盧植的既有手法)驗證wiring
+    # 正確: 被治療者(tgt)用合成單位排除其自身戰法干擾, 確保觀察到的troop不變純粹來自偽報抑制。
+    _sp_dz394 = Unit(POOL["SP 董卓"], "盾")
+    _sp_dz394.troop = 5000.0
+    _sp_dz394.wounded = 5000.0
+    _sp_dz394.fake_report_dur = 1  # 模擬SP董卓正被偽報中
+    _tgt394d = _b59_mk_unit("_b112_qsjd_tgt394d", 統率=100)
+    _tgt394d.troop = 6100.0
+    _tgt394d.wounded = 2900.0
+    _before_dz_troop394d = _sp_dz394.troop
+    _before_tgt_troop394d = _tgt394d.troop
+    healed_for(_tgt394d, _tgt394d, 100.0, [_tgt394d], [_sp_dz394])
+    assert _sp_dz394.troop == _before_dz_troop394d, \
+        f"394d: SP董卓偽報中應完全不觸發權僭九鼎(healed_for既有holder.fake_report_dur早退閘門), 自身troop不應變動, 實得變動{_sp_dz394.troop - _before_dz_troop394d:.4f}"
+    assert _tgt394d.troop == _before_tgt_troop394d, \
+        f"394d: 偽報中連帶轉移扣減也不應發生(敵方troop不應被扣), 實得變動{_tgt394d.troop - _before_tgt_troop394d:.4f}"
+
+    print("    [批112 394] 權僭九鼎「轉移」語意補全驗證: 敵治療100→我得12/敵實得88, 量精確"
+          "對應zero-sum(a)/傷兵池等量回補+troop/wounded不變式維持(b)/扣減不計入殺敵統計"
+          "(dmg維持0, 僅heal記帳)(c)/SP董卓被偽報時完全不觸發(指揮型受既有fake_report_dur"
+          "閘門管轄)(d) 驗證通過")
 
     print("self-check OK")
 

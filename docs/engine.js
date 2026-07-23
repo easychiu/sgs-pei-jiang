@@ -4377,6 +4377,33 @@
           const want = shared ? remain * boostMult : perWant * boostMult;
           const actual = Math.max(0, Math.min(want, hurt.wounded, START_TROOP - hurt.troop));
           hurt.troop += actual; hurt.wounded -= actual;
+          // 批112: e.stealFromHealed —— 權僭九鼎「敵軍受到治療時...將其中12%轉移到自身」的
+          // 「轉移」語意補全: 過去(批J)只落地「自身獲得12%」半句, 敵方那次治療完全未被扣減
+          // (單純鏡像複製, 非「轉移」)。本效果只能經healedFor()/healed_for()的on:"healed"
+          // 反應式路徑觸發(見上方「批23: e.when.on」閘門, 非opt.reactive呼叫一律跳過帶
+          // e.when.on的效果段, 故tgt在此處恆為healedFor()傳入的原始「這次被治療的敵軍」,
+          // 不會是prep/active/charge等其他呼叫路徑遺留的無關值)——此處hurt是本效果的heal
+          // 受益人(who:"self"→holder自己, 即施放者caster), tgt(applyEffects頂層參數)才是
+          // 「敵方這次被治療的人」, 兩者為不同單位。
+          // 轉移量=actual(holder剛剛實際獲得的治療量, 已含holder自身troop/wounded雙重clamp,
+          // 而非扣ofDamage理論want值)——「轉移」語意為zero-sum: 我方實際收多少, 敵方就精確
+          // 扣多少; 若holder已滿編/傷兵池已空而實際收不到, 本次即無實際轉移(非漏洞, 是「轉移」
+          // 字面義的自然結果, 非user本文額外要求的獨立扣減)。非damage()結算(不吃減傷/不觸發
+          // 受傷反應式dmgThreshold/不算殺敵, 直接troop/wounded記帳, 對稱heal本身troop+=/
+          // wounded-=記帳方式做鏡射回滾, 詳見heal_amt=actual即為這次事件量, ofEventAmt同源)。
+          // 防禦性clamp: min(actual, ofEventAmt, tgt.troop)——ofEventAmt(本次原始治療事件總量)
+          // 上限確保理論上不會超過事件量本身(即使極端屬性縮放下ofDamage×scale可能>1也不會
+          // 反噬扣過量); tgt.troop上限避免扣成負數(理論上tgt.troop剛被外層heal加過ofEventAmt,
+          // 恆>=steal, 此為雙重防禦非必要但保留)。統計歸因(批107)刻意不計: 不呼叫statDmg/
+          // statHeal記這筆扣減, 對帳鐵則(分行殺敵和==總計)因此不受影響(遊戲怎麼算不確定,
+          // 保守歸「其他」=不進任何per-tag統計列, 而非猜測算進SP董卓的殺敵), 見_note全文。
+          if (e.stealFromHealed && tgt && tgt.alive && tgt !== hurt) {
+            const steal = Math.max(0, Math.min(actual, ofEventAmt != null ? ofEventAmt : actual, tgt.troop));
+            if (steal > 0) {
+              tgt.troop -= steal; tgt.wounded += steal;
+              if (TRACE) lg(`　▸ ${tgt.nm}的治療被【${t.nameZh}】轉移了${Math.round(steal)}`);
+            }
+          }
           if (shared) remain -= boostMult > 0 ? actual / boostMult : actual;
           if (TRACE && hurt.troop - before >= 1) lg(`　▸ 治療 ${hurt.nm} +${Math.round(hurt.troop - before)}(傷兵池餘${Math.round(hurt.wounded)})` + (e.ofDamage != null && ofEventAmt != null ? `（${opt.dmg != null ? "傷害" : "治療"}量比例治療×${(e.ofDamage * ofDamageScaleMult * 100).toFixed(1)}%）` : (e.scale ? `（受${STAT_ZH[e.scale] || e.scale}影響, 實際治療率${Math.round(hcoef * 100)}%）` : "")) + (boostMult !== 1 ? `（治療加成×${boostMult.toFixed(2)}）` : ""));
           statHeal(caster, effectSrcName(t, e) || t.nameZh, hurt.troop - before);  // 批107: 即時heal效果歸屬caster(施放者)的統計來源(不重複計statFire, 母效果的觸發已在其呼叫端計過)
