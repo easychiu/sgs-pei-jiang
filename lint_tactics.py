@@ -3341,6 +3341,13 @@ ENGINE_CAPABILITY_ALIASES = {
                 "「依自身擁有的功能性增益數量額外提升武力」首次落地, 取代舊fromStack動態計數"
                 "近似。「引擎只能即時計數快照/無法表達事件驅動累計」這類措辭是本原語落地前的"
                 "舊近似說明, 落地後應改寫。",
+    "敵軍每有一個指揮或被動戰法": "valPerEnemyCmdPassive(批110新增, k:\"mitig\"效果欄位)——"
+                "value=每條敵方指揮/被動戰法貢獻的固定係數×countEnemyCmdPassive(enemies)/"
+                "count_enemy_cmd_passive(enemies)(新增輔助函式, 數出敵軍全隊this.tactics中"
+                "type∈{command,passive}的總數, 逐條計數非去重), 國之楨榦「敵軍每擁有一個指揮"
+                "或被動戰法, 我軍群體受到兵刃傷害降低3%(受統率影響)」首次落地, 取代舊"
+                "「conditional-count clause無DSL原語, 直接省略」的缺口, 見engine.js/sgz.py"
+                "applyEffects()/apply_effects()k==\"mitig\"分支。",
 }
 
 # =============================================================================

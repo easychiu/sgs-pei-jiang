@@ -829,6 +829,19 @@ def count_ally_faction(allies, faction):
     return len([a for a in (allies or []) if a.alive and a.g and a.g.faction == faction])
 
 
+def count_enemy_cmd_passive(enemies):
+    """批110新原語: 對稱engine.js countEnemyCmdPassive(enemy_tactic_count_scale族) —— 數出
+    敵軍全隊(enemies, 3人, 不論生死——靜態盤點隊伍組成, 非存活判定)身上self.tactics(含自帶
+    INNATE+傳承INHERITANCE+屯田建設_campBuilding+裝備特技proc)中type為"command"或"passive"者
+    的總數(逐條計數, 非去重)。國之楨榦「敵軍每擁有一個指揮或被動戰法, 我軍群體受到兵刃傷害
+    降低3%(受統率影響)」首次落地——敵方戰鬥中kit組成固定不變, 逐次呼叫結果恆等冪等, 現場計算
+    即可, 供apply_effects k=="mitig"+e["valPerEnemyCmdPassive"]消費。"""
+    n = 0
+    for u in (enemies or []):
+        n += len([t for t in (u.tactics or []) if t.get("type") in ("command", "passive")])
+    return n
+
+
 def count_active_buff_types(u, types):
     """禁近似令-批K: 對稱 engine.js countActiveBuffTypes(rate_self_dynamic族) —— 數出 u
     當下持有的「功能性增益狀態」種類數(連擊/洞察/先攻/必中/破陣/規避), 供
@@ -5727,6 +5740,25 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 批91: stack_topup 尾碼(見上方宣告處註解) —— 血刃爭鋒onMaxStacks子效果專用。
         if stack_topup and src:
             dt_src = (dt_src or src) + ":stackTopup"
+        # 批110新原語: e["valPerEnemyCmdPassive"](enemy_tactic_count_scale族, 對稱engine.js
+        # 同名分支) —— 「敵軍每有一個指揮或被動戰法, 我軍...降低X%」措辭(國之楨榦), 取代舊有
+        # 「conditional-count clause無DSL原語, 直接省略」的缺口。value = 每條敵方指揮/被動戰法
+        # 貢獻的固定係數 × count_enemy_cmd_passive(enemies), 只在效果帶此欄位時才計算, 供下方
+        # k=="mitig"分支消費。
+        enemy_cmd_passive_n = count_enemy_cmd_passive(enemies) if e.get("valPerEnemyCmdPassive") is not None else 0
+        # 批110修復(對稱engine.js同名段落詳細註解): e["addOfCasterStat"] 施放者屬性快照 ——
+        # 批106落地時(濟貧好施)recipient恆為exclude_self篩出的單一外部目標, caster.eff(f)全
+        # 函式只在該單一迭代讀一次從未暴露問題; 國之楨榦「我軍全體」(who=ally, 無excludeSelf,
+        # dests天然含caster本人)首次讓dests內出現「caster自己也是受益target之一」——若沿用
+        # 舊寫法逐u即時呼叫caster.eff(f), dests[0]若恰為caster本人(隊伍慣例主將=index 0),
+        # 其自身那筆push_stat_add會先改變caster當下值, 導致排在後面的其餘友軍讀到「已被自舉
+        # 加成過」的caster.eff(f), 使受贈量隨dests陣列順序失真。修法: 迴圈外快照一次caster
+        # 當下四維, k=="stat"分支全部改讀此快照。對批106濟貧好施(單一外部recipient, 迴圈只跑
+        # 一次)零回歸。
+        caster_stat_snap = {
+            "force": caster.eff("force"), "intel": caster.eff("intel"),
+            "command": caster.eff("command"), "speed": caster.eff("speed"),
+        } if e.get("addOfCasterStat") is not None else None
         for u in dests:
             # 批A(11筆高嚴重重建): k=="amp"+e["stackKey"] —— 對稱既有k=="stat"+e["stackKey"]
             # (批42/43, exploit_layers per-target疊層), amp的per-target疊層變體, 見engine.js
@@ -5805,7 +5837,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                             u.amp_layers_by_id = {}
                         u.amp_layers_by_id[e["stackId"]] = layers
             elif k == "mitig":
-                _mv = sv_val(e["val"])
+                # 批110: e["valPerEnemyCmdPassive"]優先於e["val"](見上方enemy_cmd_passive_n
+                # 宣告處詳細註解, 對稱engine.js同名分支) —— 國之楨榦「敵軍每有一個指揮或被動
+                # 戰法, 我軍降低3%(受統率影響)」: 原始值=係數×N, 再經sv_val()套用e["scale"]
+                # (command)縮放。未帶此欄位的既有全部mitig資料維持原行為(零回歸)。
+                _mv = sv_val(e["valPerEnemyCmdPassive"] * enemy_cmd_passive_n if e.get("valPerEnemyCmdPassive") is not None else e["val"])
                 # 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二(對稱engine.js同名
                 # 分支註解)。k=="mitig"本身who=="enemy" and val<0時是直接負mitig(不經上方
                 # k=="amp"分支轉譯, 見掣刀斫敵等真實資料precedent), 與上方amp分支是同一組
@@ -6148,9 +6184,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 讀caster當下各屬性值為基數×係數轉flat add(取代舊mult誤讀)。stat:"all"時
                 # 武/智/統/速四維各自獨立讀caster.eff(該欄位)(不含魅力, charm不經eff()查表)。
                 if e.get("addOfCasterStat") is not None:
+                    # 批110: 改讀caster_stat_snap(見上方宣告處詳細註解)取代即時caster.eff(_f)
+                    # ——國之楨榦「我軍全體」(dests含caster本人)首次暴露單一外部recipient(濟貧
+                    # 好施)從未出現的順序依賴問題, snapshot使全部受益者一致讀到施放前的基準值。
                     _fields = ["force", "intel", "command", "speed"] if e["stat"] == "all" else [stat_field]
                     for _f in _fields:
-                        _amt = caster.eff(_f) * e["addOfCasterStat"]
+                        _amt = caster_stat_snap[_f] * e["addOfCasterStat"]
                         u.push_stat_add(_f, _amt, resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
                 elif e.get("addPerBuffType"):
                     _abt = e["addPerBuffType"]
@@ -6561,7 +6600,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 為主將時,攻心效果提高至10%→20%」首次落地(舊資料寫valLeader但本分支從未
                 # 讀取, 是R9登記缺口兼真缺口——欄位寫了但引擎不讀, 批84對賬時發現並補上消費
                 # 端, 而非僅補白名單)。
-                _ls_val = e["valLeader"] if (e.get("valLeader") is not None and allies and allies[0] is caster) else e["val"]
+                # 批110: sv_val()縮放接線(對稱engine.js同名分支) —— 本k分支過去讀e["val"]/
+                # e["valLeader"]皆為裸值, 從未套用e["scale"](全庫既有全部17筆k=="lifesteal"
+                # 效果皆未帶e["scale"], _scale_ok_for_e()對e["scale"]為falsy時原樣回傳v, 零
+                # 回歸)。國之楨榦「10%倒戈和攻心(受統率影響)」首次需要量值本身受統率縮放。
+                _ls_val = sv_val(e["valLeader"] if (e.get("valLeader") is not None and allies and allies[0] is caster) else e["val"])
                 # 批103: 施放者歸因(user點名「倒戈」在範圍內) —— srcCaster/srcTacType掛在
                 # 攻心/倒戈實例上, 供 hit() 結算處(this.lifesteals消費點)查核施放者當下是否
                 # 偽報中。
@@ -21174,6 +21217,110 @@ def demo():
             _bad392.append((_g392.get("name"), _tn392, _t392.get("src")))
     assert not _bad392, f"392: 自帶戰法src非INNATE(會漏進傳承池): {_bad392}"
     print(f"    [批108 392] 自帶戰法不入傳承池守門: {len(_gl392)}將自帶逐一核驗src==INNATE, 零違規(鷹視狼顧案已修) 驗證通過")
+
+    # ===================================================================
+    # 批110: 國之楨榦(SP盧植自帶)依user卡面全文重建 —— 統率flat自舉(20%)+倒戈攻心受統率
+    # 縮放(10%)+敵軍指揮/被動戰法計數縮放減傷(3%×N)三段全新驗證
+    # ===================================================================
+    guozhi_tac393 = TACTICS["國之楨榦"]
+    _stat393, _ls393, _mitig393 = guozhi_tac393["effects"]
+    assert _stat393["k"] == "stat" and _stat393.get("addOfCasterStat") == 0.2 and _stat393.get("who") == "ally", \
+        f"393前置: 統率段應為k=stat+addOfCasterStat:0.2+who:ally, 實得{_stat393}"
+    assert _ls393["k"] == "lifesteal" and _ls393.get("val") == 0.1 and _ls393.get("scale") == "command", \
+        f"393前置: 倒戈/攻心段應為k=lifesteal+val:0.1+scale:command, 實得{_ls393}"
+    assert (_mitig393["k"] == "mitig" and _mitig393.get("valPerEnemyCmdPassive") == 0.03
+            and _mitig393.get("scale") == "command" and _mitig393.get("dmgType") == "phys"
+            and _mitig393.get("n") == 2 and _mitig393.get("nMax") == 3), \
+        f"393前置: 減傷段應為k=mitig+valPerEnemyCmdPassive:0.03+scale:command+dmgType:phys+n2/nMax3, 實得{_mitig393}"
+
+    # (a) 統率flat自舉: 全隊(含施放者自己)增量精確==0.2×施放者[施放前]統率(對稱批106
+    # addOfCasterStat原語, 但本批首次踩到「recipient含caster自己」的順序依賴問題並已修復,
+    # 見engine.js/sgz.py k=="stat"分支上方casterStatSnap/caster_stat_snap註解)。
+    splu393a = Unit(POOL["SP 盧植"], "弓")
+    allyA393a = Unit(POOL["太史慈"], "弓")
+    allyB393a = Unit(POOL["黃蓋"], "弓")
+    team393a = [splu393a, allyA393a, allyB393a]
+    _cmd0_393a = {u: u.eff("command") for u in team393a}
+    apply_effects(splu393a, None, {"effects": [_stat393], "kind": guozhi_tac393.get("kind", "phys"), "nameZh": guozhi_tac393["nameZh"]},
+                  team393a, [], no_heal=True, tac_type=guozhi_tac393["type"])
+    _expect393a = _cmd0_393a[splu393a] * 0.2
+    for _u393a, _nm393a in ((splu393a, "SP盧植自己"), (allyA393a, "太史慈"), (allyB393a, "黃蓋")):
+        _gain393a = _u393a.eff("command") - _cmd0_393a[_u393a]
+        assert abs(_gain393a - _expect393a) < 1e-6, \
+            f"393a: {_nm393a}統率增量應精確等於0.2×施放前統率{_expect393a:.3f}(非受caster自舉污染後的複合值), 實得{_gain393a:.3f}"
+
+    # (b) 倒戈/攻心雙掛且受統率縮放: 全隊(3人)皆掛lifesteal, val==0.1×scale_of(caster,"command")
+    # (非裸0.1, 驗證e.scale確實接線——本k分支過去從未套用svVal/sv_val, 本批首次接線)。
+    splu393b = Unit(POOL["SP 盧植"], "弓")
+    allyA393b = Unit(POOL["太史慈"], "弓")
+    allyB393b = Unit(POOL["黃蓋"], "弓")
+    team393b = [splu393b, allyA393b, allyB393b]
+    apply_effects(splu393b, None, {"effects": [_ls393], "kind": guozhi_tac393.get("kind", "phys"), "nameZh": guozhi_tac393["nameZh"]},
+                  team393b, [], no_heal=True, tac_type=guozhi_tac393["type"])
+    _scale393b = scale_of(splu393b, "command")
+    assert abs(_scale393b - 1.0) > 1e-6, "393b前置: 測試武將戰鬥內command需偏離100基準, 否則scale驗證退化(裸值與縮放值無法區分)"
+    for _u393b, _nm393b in ((splu393b, "SP盧植自己"), (allyA393b, "太史慈"), (allyB393b, "黃蓋")):
+        assert _u393b.lifesteals, f"393b: {_nm393b}應獲得攻心/倒戈(全隊皆應命中, who:ally無排除)"
+        assert abs(_u393b.lifesteals[0]["val"] - 0.1 * _scale393b) < 1e-6, \
+            f"393b: {_nm393b}倒戈/攻心值應為0.1×scale_of(command)={0.1 * _scale393b:.4f}, 實得{_u393b.lifesteals[0]['val']:.4f}"
+
+    # (c) 敵軍指揮/被動戰法計數縮放減傷: 兩組不同N對照(N=2 vs N=5), 減傷值應精確等於
+    # 0.03×N×scale_of(command), 成比例。用合成this.tactics直接控制N, 不依賴真實武將自帶組成
+    # (與遊戲版本無關, 測試穩定)。
+    def _mk_enemy393(name, n_cmd_passive):
+        # 全部3名敵軍皆改走本函式合成this.tactics(而非讓部分敵軍沿用Unit建構式自動掛載的
+        # 真實自帶戰法)——若混用真實武將(如「曹操」自帶本身就是command/passive型), N會被
+        # 這些未受控的真實戰法污染, 使N不再等於測試意圖指定的值(批110首次撰寫本測試時即
+        # 踩到: 混真實武將導致N=2組實際算出N=4, 剛好2倍, 因兩名filler各自帶1個真實command/
+        # passive自帶戰法)。3人皆合成tactics可完全消除此外部依賴, 與遊戲資料版本無關。
+        u = Unit(POOL[name], "弓")
+        u.tactics = ([{"type": "command"}] * n_cmd_passive) + [{"type": "active"}]  # 額外1個active型不應計入N
+        return u
+
+    _wrap393c = {"effects": [_mitig393], "kind": guozhi_tac393.get("kind", "phys"), "nameZh": guozhi_tac393["nameZh"]}
+    enemies393_n2 = [_mk_enemy393("甘寧", 2), _mk_enemy393("曹操", 0), _mk_enemy393("夏侯惇", 0)]   # 全隊N=2
+    enemies393_n5 = [_mk_enemy393("甘寧", 2), _mk_enemy393("曹操", 3), _mk_enemy393("夏侯惇", 0)]   # 全隊N=5
+
+    splu393c = Unit(POOL["SP 盧植"], "弓")
+    allyA393c = Unit(POOL["太史慈"], "弓")
+    allyB393c = Unit(POOL["黃蓋"], "弓")
+    team393c = [splu393c, allyA393c, allyB393c]
+    apply_effects(splu393c, None, _wrap393c, team393c, enemies393_n2, no_heal=True, tac_type=guozhi_tac393["type"])
+    _hits393c = [u for u in team393c if any(a[0] == "mitig" for a in u.adds)]
+    assert 2 <= len(_hits393c) <= 3, f"393c: n2/nMax3應命中2~3名友軍, 實得{len(_hits393c)}"
+    _val_n2_393c = next(a[1] for a in _hits393c[0].adds if a[0] == "mitig")
+    _scale393c = scale_of(splu393c, "command")
+    assert abs(_val_n2_393c - 0.03 * 2 * _scale393c) < 1e-6, \
+        f"393c: N=2時mitig值應為0.03×2×scale={0.03 * 2 * _scale393c:.4f}, 實得{_val_n2_393c:.4f}"
+
+    splu393d = Unit(POOL["SP 盧植"], "弓")
+    allyA393d = Unit(POOL["太史慈"], "弓")
+    allyB393d = Unit(POOL["黃蓋"], "弓")
+    team393d = [splu393d, allyA393d, allyB393d]
+    apply_effects(splu393d, None, _wrap393c, team393d, enemies393_n5, no_heal=True, tac_type=guozhi_tac393["type"])
+    _hits393d = [u for u in team393d if any(a[0] == "mitig" for a in u.adds)]
+    _val_n5_393d = next(a[1] for a in _hits393d[0].adds if a[0] == "mitig")
+    _scale393d = scale_of(splu393d, "command")
+    assert abs(_val_n5_393d - 0.03 * 5 * _scale393d) < 1e-6, \
+        f"393c: N=5時mitig值應為0.03×5×scale={0.03 * 5 * _scale393d:.4f}, 實得{_val_n5_393d:.4f}"
+    assert _val_n5_393d > _val_n2_393c * 2, "393c: N=5減傷值應顯著大於N=2的兩倍以上(比例關係佐證, 非固定值)"
+
+    # (d) 敵普攻傷害實測降低: 有mitig減傷的我軍單位, 對比同兵種/同屬性但無mitig的基準單位,
+    # 受到同一次敵方兵刃普攻時傷害應精確按(1-mitig值)比例降低(damage()結算式 base*=max(0.1,1-mit))。
+    _dmg_unit393d = _hits393d[0]
+    _plain_unit393d = Unit(POOL[_dmg_unit393d.g.name], _dmg_unit393d.ttype)
+    atk393d = Unit(POOL["呂布"], "騎")
+    _dmg_plain393d = damage(atk393d, _plain_unit393d, 1.0, "phys", is_normal=True)
+    _dmg_mitig393d = damage(atk393d, _dmg_unit393d, 1.0, "phys", is_normal=True)
+    assert _dmg_mitig393d < _dmg_plain393d, "393d: 敵普攻對有mitig減傷的我軍單位, 傷害應降低"
+    assert abs(_dmg_mitig393d - _dmg_plain393d * (1 - _val_n5_393d)) < 1e-6, \
+        f"393d: 減傷比例應精確等於mitig值{_val_n5_393d:.4f}, 預期傷害{_dmg_plain393d * (1 - _val_n5_393d):.2f}, 實得{_dmg_mitig393d:.2f}"
+
+    print("    [批110 393] 國之楨榦(SP盧植自帶)user卡面全文重建驗證: 統率flat自舉0.2×施放前"
+          "統率(全隊含施放者自己一致, 已修復addOfCasterStat單一外部recipient→我軍全體的順序"
+          "依賴缺口)(a)/倒戈+攻心雙掛且值受統率縮放(lifesteal首次接線e.scale)(b)/新原語"
+          "e.valPerEnemyCmdPassive依敵軍指揮或被動戰法計數N縮放減傷, 兩組不同N成比例對照(c)/"
+          "敵普攻傷害實測依mitig值精確降低(d) 驗證通過")
 
     print("self-check OK")
 

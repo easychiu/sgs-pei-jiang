@@ -595,6 +595,19 @@
     if (!faction) return 0;
     return (allies || []).filter(a => a.alive && a.g && a.g.faction === faction).length;
   }
+  // 批110新原語: countEnemyCmdPassive(enemy_tactic_count_scale族) —— 數出敵軍全隊(enemies,
+  // 3人, 不論生死——本統計是「敵方隊伍組成」的靜態盤點, 非「當下存活」判定)身上 this.tactics
+  // (含自帶INNATE+傳承INHERITANCE+屯田建設_campBuilding+裝備特技proc, 見Unit建構式this.tactics
+  // 組成)中 type 為 "command" 或 "passive" 者的總數(逐條計數, 非去重: 兩名敵軍武將各自帶同名
+  // 戰法算兩條)。國之楨榦「敵軍每擁有一個指揮或被動戰法, 我軍群體受到兵刃傷害降低3%(受統率
+  // 影響)」首次落地——敵方戰鬥中kit組成固定不變(不含臨時debuff/dispel後果, 那些不影響「配備了
+  // 哪些戰法」這件事本身), 逐次呼叫(command型逐回合重套用同一效果)結果恆等冪等, 故不需要開戰
+  // 快照機制, 現場計算即可, 供 applyEffects k==="mitig"+e.valPerEnemyCmdPassive 消費(見其定義處)。
+  function countEnemyCmdPassive(enemies) {
+    let n = 0;
+    for (const u of (enemies || [])) n += (u.tactics || []).filter(t => t.type === "command" || t.type === "passive").length;
+    return n;
+  }
   // 禁近似令-批K: countActiveBuffTypes(rate_self_dynamic族) —— 數出 u 當下持有的「功能性
   // 增益狀態」種類數(僅認連擊/洞察/先攻/必中/破陣五種, 對應臥薪嘗膽本文列舉的候選池), 供
   // rateBonusPerBuffType(見 applyEffects eRate 計算段)動態加成觸發率使用。
@@ -5212,6 +5225,29 @@
       // 批91: stackTopup 尾碼(見上方宣告處註解) —— 血刃爭鋒onMaxStacks子效果專用, 避免與
       // 頂層常駐amp(同戰法名+同normalOnly, 無此尾碼)共用dtSrc互相覆蓋。
       if (stackTopup && src) dtSrc = (dtSrc || src) + ":stackTopup";
+      // 批110新原語: e.valPerEnemyCmdPassive(enemy_tactic_count_scale族) —— 「敵軍每有一個
+      // 指揮或被動戰法, 我軍...降低X%」措辭(國之楨榦), 取代舊有「conditional-count clause
+      // 無DSL原語, 直接省略」的缺口(見tactics_parsed.json批109 _todo)。value = 每條敵方指揮/
+      // 被動戰法貢獻的固定係數 × countEnemyCmdPassive(enemies)(見其定義處), 只在效果帶此欄位
+      // 時才計算(未帶此欄位的既有全部mitig/amp資料為undefined, 短路為0且下方分支不讀
+      // enemyCmdPassiveN, 零回歸), 供下方 k==="mitig" 分支消費(與 e.scale 縮放各自獨立疊乘,
+      // 對稱 e.val 本身也可與 e.scale 並存的既有慣例)。
+      const enemyCmdPassiveN = e.valPerEnemyCmdPassive != null ? countEnemyCmdPassive(enemies) : 0;
+      // 批110修復: e.addOfCasterStat 施放者屬性快照 —— 批106落地時(濟貧好施)recipient恆為
+      // excludeSelf:true 篩出的單一外部目標, caster.eff(f) 全函式只在該單一迭代讀一次, 從未
+      // 暴露問題; 國之楨榦「我軍全體」(who:ally, 無excludeSelf, dests天然含caster本人)首次讓
+      // dests 內出現「caster自己也是受益target之一」且同批還有其餘友軍——若沿用舊寫法逐u即時
+      // 呼叫 caster.eff(f), dests[0]若恰為caster本人(隊伍慣例主將=index 0), 其自身那筆
+      // pushStatAdd 會先改變 caster 當下值, 導致排在它後面的其餘友軍讀到「已被自舉加成過」的
+      // caster.eff(f)(如command被自己的效果拉高後, 其餘友軍反而多收到20%×1.2而非20%×1.0),
+      // 使受贈量隨dests陣列順序失真, 违反本文「提升值相當於自身[原始]統率的20%」對全體一致的
+      // 語意(所有受益者應收到同一個基準值, 不因處理順序而異)。修法: 在dests迴圈外快照一次
+      // caster當下四維(此次施放前的即時值, 不受本次效果任何一次push影響), k=="stat"分支
+      // 全部改讀此快照而非即時caster.eff(f)。對批106濟貧好施(單一外部recipient, 迴圈只跑
+      // 一次, snapshot與即時值本就相等)零回歸。
+      const casterStatSnap = e.addOfCasterStat != null
+        ? { force: caster.eff("force"), intel: caster.eff("intel"), command: caster.eff("command"), speed: caster.eff("speed") }
+        : null;
       for (const u of dests) {
         // 批A(11筆高嚴重重建): k==="amp"+e.stackKey —— 對稱既有k==="stat"+e.stackKey(批42/43,
         // exploitLayers per-target疊層), 補上amp的per-target疊層變體。密計誅逆「使敵軍單體
@@ -5276,7 +5312,12 @@
           }
         }
         else if (k === "mitig") {
-          const mv = svVal(e.val);
+          // 批110: e.valPerEnemyCmdPassive優先於e.val(見上方dests迴圈外enemyCmdPassiveN宣告處
+          // 詳細註解) —— 國之楨榦「敵軍每有一個指揮或被動戰法, 我軍降低3%(受統率影響)」:
+          // 原始值=係數×N, 再經svVal()套用e.scale(command)縮放, 兩段縮放各自獨立(N由戰場現況
+          // 決定「基準量」, scale再依施放者統率縮放「每一份的幅度」, 與原文「受統率屬性影響」
+          // 修飾整體語意一致)。未帶此欄位的既有全部mitig資料維持原行為(mv=svVal(e.val), 零回歸)。
+          const mv = svVal(e.valPerEnemyCmdPassive != null ? e.valPerEnemyCmdPassive * enemyCmdPassiveN : e.val);
           // 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二。k==="mitig"本身
           // who==="enemy"&&val<0時是直接負mitig(不經上方k==="amp"分支轉譯, 見掣刀斫敵等真實
           // 資料precedent「使敵軍單體受到的兵刃傷害提高X%」直接用k:"mitig"+who:"enemy"+
@@ -5554,12 +5595,15 @@
           // 的per-stat轉移, 故拆成4個獨立pushStatAdd呼叫。user戰報實錘(2026-07-23批106):
           // 受贈者增量精確等於施放者同回合減量(平移, 非各自獨立百分比), 只要本效果與自身
           // mult:0.6減損段共用同一次t.effects陣列迴圈、且本效果排在減損段「之前」(讀取caster
-          // 當下值早於自身被打折), 兩者自然鏡射相等(受贈0.4×原值==自身損失0.4×原值), 不需要
-          // 額外「快照原始值」機制。
+          // 當下值早於自身被打折), 兩者自然鏡射相等(受贈0.4×原值==自身損失0.4×原值)。
+          // 批110: 改讀dests迴圈外的casterStatSnap(見上方宣告處詳細註解)取代即時caster.eff(f)
+          // ——國之楨榦「我軍全體」(dests含caster本人)首次暴露單一外部recipient(濟貧好施)
+          // 從未出現的「caster自己那筆push先發生, 污染後續友軍讀到的caster.eff(f)」順序依賴
+          // 問題, snapshot使全部受益者(含caster自己)一致讀到「施放前那一刻」的基準值。
           if (e.addOfCasterStat != null) {
             const fields = e.stat === "all" ? ["force", "intel", "command", "speed"] : [statField];
             for (const f of fields) {
-              const amt = caster.eff(f) * e.addOfCasterStat;
+              const amt = casterStatSnap[f] * e.addOfCasterStat;
               u.pushStatAdd(f, amt, resolveDur(e, caster, allies), src, udFlags, ms);
             }
           }
@@ -5967,7 +6011,13 @@
           // 施放者為隊伍主將時整個改用此替代值取代e.val。經天緯地「自身為主將時,攻心效果
           // 提高至10%→20%」首次落地(舊資料寫valLeader但本分支從未讀取, 是R9登記缺口兼真
           // 缺口——欄位寫了但引擎不讀, 批84對賬時發現並補上消費端, 而非僅補白名單)。
-          const lsVal = (e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val;
+          // 批110: svVal()縮放接線 —— 本k分支過去讀e.val/e.valLeader皆為裸值, 從未套用
+          // e.scale(全庫掃描: 既有全部17筆k=="lifesteal"效果皆未帶e.scale, scaleOkE()對
+          // e.scale為falsy時原樣回傳v, 故本次接線對既有資料零回歸)。國之楨榦「10%倒戈和攻心
+          // (受統率影響)」首次需要「攻心/倒戈量值本身受施放者統率縮放」, 比照amp/mitig/
+          // dmgShare等既有k分支同樣的svVal()包裹寫法(對稱svVal定義處docstring「stat的mult
+          // 對1.0的偏移量乘SCALE」一段所述縮放家族), 供e.scale:"command"接線。
+          const lsVal = svVal((e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val);
           // 批103: 施放者歸因(user點名「倒戈」在範圍內) —— srcCaster/srcTacType掛在攻心/倒戈
           // 實例上, 供 hit() 結算處(this.lifesteals消費點)查核施放者當下是否偽報中。
           const lsEnt = upsertNamedStatus(u.lifesteals, ["攻心倒戈", e], {

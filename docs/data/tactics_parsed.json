@@ -1999,27 +1999,34 @@
     "k": "stat",
     "who": "ally",
     "stat": "command",
-    "mult": 1.2,
-    "dur": 99
+    "addOfCasterStat": 0.2,
+    "dur": 99,
+    "_note": "批110(user卡面全文重建2026-07-23): 「我軍全體統率提升(提升值相當於自身統率的20%)」——「自身」=施放者(SP盧植)當下統率值, ×0.2轉flat加給我軍全體(who:ally無e.n/targetSel, 沿用既有全庫15筆precedent「無n則dests=全體存活allies」, 含施放者自己, 對稱丹陽兵/大戟士「全隊」寫法), 復用批106 addOfCasterStat原語(濟貧好施precedent, 見engine.js/sgz.py k==\"stat\"分支)。刻意無e.scale——本文明寫「相當於自身統率的20%」是「以自身當下統率值為基數」的flat轉移語意本身(基數已含統率, 不應再受統率SCALE二次縮放), 與下面兩段「受統率屬性影響」(=SCALE曲線縮放「幅度」)是不同構造, 不可混用。"
    },
    {
     "k": "lifesteal",
     "who": "ally",
     "val": 0.1,
-    "dur": 99
+    "scale": "command",
+    "dur": 99,
+    "_note": "批110: 「我軍全體獲得10%倒戈和攻心(受統率影響)」——引擎攻心/倒戈本就是同一個k:\"lifesteal\"原語(見engine.js L3472-3476既有docstring: 兩者engine欄位完全相同, statusName統一\"攻心/倒戈\", 顯示名僅由施放者智力/武力互比決定, 數值機制零差異), 故單一lifesteal效果即精確表達本文「倒戈和攻心」並列措辭, 不需dmgType區分或拆兩個效果(取代舊版誤拆ally+self兩條各0.1的重複結構——who:ally本身已含施放者, self段純屬冗餘)。scale:\"command\"接線「受統率影響」——本批新增(engine.js/sgz.py k==\"lifesteal\"分支過去只讀e.val裸值從未套用e.scale, 全庫既有17筆該k效果皆未設scale, 零回歸), 對稱批97 stealStat「e.scale?scaleOf(...):1」既有precedent。"
    },
    {
-    "k": "lifesteal",
-    "who": "self",
-    "val": 0.1,
-    "dur": 99
+    "k": "mitig",
+    "who": "ally",
+    "n": 2,
+    "nMax": 3,
+    "dmgType": "phys",
+    "valPerEnemyCmdPassive": 0.03,
+    "scale": "command",
+    "dur": 99,
+    "_note": "批110新原語e.valPerEnemyCmdPassive(engine.js/sgz.py新增countEnemyCmdPassive()/count_enemy_cmd_passive()輔助函式)——「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)受到兵刃傷害降低3%(受統率影響)」: 取代批95/109 _todo「conditional-count clause無DSL原語, 直接省略」的缺口。N=敵軍全隊(3人, 含自帶+傳承, 不論生死)this.tactics中type∈{command,passive}的總數(逐條計數非去重), 開戰後敵方kit固定不變, 逐回合重套用結果恆等冪等; val=0.03×N, scale:\"command\"再依SP盧植統率縮放幅度; dmgType:\"phys\"表達「兵刃傷害」(既有amp/mitig全庫既有欄位, 非新增); who:ally+n:2/nMax:3表達「我軍群體(2-3人)」隨機目標(對稱因利制權等既有n/nMax precedent), 與頂層t.n:3(戰法卡面標示目標數)刻意不同, 因本文明確另外重申「群體(2-3人)」這一段獨立的隨機子集措辭。"
    }
   ],
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_todo": "「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)兵刃減傷3%(受統率影響)」conditional-count clause has no DSL primitive (enemy-tactic-count gating); omitted. | 批109: 待user國之楨榦卡面截圖(本文+數值)核實現行effects。",
-  "_note": "批95: 幽靈條目排除——user遊戲內搜尋查無此戰法(2026-07-22裁決), 且全庫無任何武將自帶引用、data/tactics.json自始無源文條目; 依type:none慣例(七步成詩等51筆)退出戰鬥庫與傳承池(matchmaker.js L571過濾)。若日後遊戲更新出現同名戰法, 依user截圖重建。 | 批109: 幽靈判決更正(user截圖2026-07-23)——非幽靈, 是SP盧植自帶(賽季新幻神拒馬弓主將), 批95查無持有者的根因=SP盧植.tactic欄斷鏈(null), 已修鏈+復活type:command。現行effects(統率×1.2+全隊倒戈10%)無源文錨, 待user卡面截圖核實正名。"
+  "_note": "批95: 幽靈條目排除——user遊戲內搜尋查無此戰法(2026-07-22裁決), 且全庫無任何武將自帶引用、data/tactics.json自始無源文條目; 依type:none慣例(七步成詩等51筆)退出戰鬥庫與傳承池(matchmaker.js L571過濾)。若日後遊戲更新出現同名戰法, 依user截圖重建。 | 批109: 幽靈判決更正(user截圖2026-07-23)——非幽靈, 是SP盧植自帶(賽季新幻神拒馬弓主將), 批95查無持有者的根因=SP盧植.tactic欄斷鏈(null), 已修鏈+復活type:command。現行effects(統率×1.2+全隊倒戈10%)無源文錨, 待user卡面截圖核實正名。 | 批110(user卡面全文重建2026-07-23, Lv10滿級): 權威本文「戰鬥中，我軍全體統率提升（提升值相當於自身統率的20%）並獲得10%倒戈和攻心（受統率影響）；且敵軍每有一個指揮或被動戰法，我軍群體（2-3人）受到兵刃傷害降低3%（受統率影響）」——批109版本(統率×1.2倍率誤讀、倒戈拆兩條冗餘、第三句完全缺失)全部重建, 見各effects._note逐句對應與engine.js/sgz.py批110新原語consumption端。docs/data/tactics_overrides.json既有\"國之楨榦\"覆寫段effectText與本次user截圖全文一致(批95時期已由協作方寫入, 本批僅補上effects實作, 未動overrides本身)。"
  },
  {
   "nameZh": "國士將風",
