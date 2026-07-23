@@ -3382,6 +3382,10 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 顯示用, 非「戰法撰寫者可能誤稱不支援」的能力語意), 比照_eqNm/_bsNm同慣例列入忽略
     # 清單。_key(upsertNamedStatus去重鍵本身)同理。
     "statusName", "srcName", "_key",
+    # 批107: _bondNm(緣分效果來源標名, 對稱既有_eqNm/_bsNm), 見 fight() 緣分套用端每筆effect
+    # 淺拷貝附加, 純內部bookkeeping欄位(供effectSrcName()/對戰列表統計層讀取來源顯示名),
+    # 與_eqNm/_bsNm同一性質, 比照既有慣例列入忽略清單。
+    "_bondNm",
     # when.on 基礎字面值: attack(自身普攻次數計數, everyN機制)/attacked(受擊反應式,
     # 批8即存在的既有機制, R17已管轄「反應式治療缺失」不需要R20額外重複警示)/damaged
     # (受任意傷害反應式, 與attacked同批既有機制, 批31 A修復onHitTacs/onHitEffectTacs預篩
