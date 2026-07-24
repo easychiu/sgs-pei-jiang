@@ -195,6 +195,46 @@
     if (scale === "teamIntelSum") return 1 + ((teamSum != null ? teamSum : caster.eff("intel")) - b) / div;
     return scale === "charm" ? 1 + (caster.charm - b) / div : (scale ? 1 + (caster.eff(scale) - b) / div : 1);
   };
+  // 批113: lockedRateScaleOf —— 對稱既有 lockedScaleOf(批35 B, 鎖「數值縮放」的 scaleOf 結果),
+  // 但鎖的是「發動機率縮放」的 rateScaleOf 結果。過去 rateScaleOf 每次呼叫都用 caster 當下即時
+  // 屬性重算, 對「指揮戰法, 加多少/多容易觸發在準備階段就定好」語意(權僭九鼎user裁決
+  // 2026-07-24)無鎖定機制——見 e.scaleAtPrep 消費端(healedFor() 內對本函式與 lockedScaleOf
+  // 的呼叫擇一)。快取鍵沿用同一套「效果物件本身」慣例, 但用獨立的 Map(caster.rateScaleLock,
+  // 與 caster.scaleLock 分開儲存, 避免同一個效果物件 e 同時需要「數值縮放」與「機率縮放」兩把鎖
+  // 時互相覆寫——block 等既有 lockedScaleOf 呼叫點不消費 rateScale, 兩個 Map 現階段不會有
+  // 相同鍵但不同語意值衝突的情形, 純粹是保守分離、語意各自獨立)。
+  function lockedRateScaleOf(caster, e) {
+    if (!e.rateScale) return 1;
+    if (!caster.rateScaleLock) caster.rateScaleLock = new Map();
+    let v = caster.rateScaleLock.get(e);
+    if (v === undefined) { v = rateScaleOf(caster, e.rateScale, e.rateScaleDiv); caster.rateScaleLock.set(e, v); }
+    return v;
+  }
+  // 批113: warmPrepScaleLocks —— e.scaleAtPrep(通用旗標, 本批新增)的實際「鎖定時機」實作:
+  // 「因為是指揮戰法, 所以加多少/多容易觸發在準備階段就定好」(user裁決2026-07-24)不能只靠
+  // lockedScaleOf/lockedRateScaleOf既有的「首次實際觸發時鎖定」語意——反應式效果(如
+  // on:"healed")的「首次觸發」時間點是隨戰鬥進程隨機的(取決於何時真的發生一次治療事件),
+  // 可能發生在戰鬥中段(此時caster可能已被其他效果buff過), 並不等於「開戰準備階段當下屬性」;
+  // 且同一戰法內若有多個各自獨立鎖定的效果段(如權僭九鼎批113前的統率/智力兩效果), 谁先實際
+  // 觸發谁就先鎖定, 若两者不同時觸發, 後鎖定者會讀到已被前者的buff墊高的屬性, 兩者鎖定值
+  // 不一致(批113 user裁決前的實際bug, 見tactics_parsed.json權僭九鼎_note)。本函式在battle
+  // 真正開打前(fight()主迴圈 applyPassives({prep:true}) 完成之後, 亦即全部裝備/兵書/戰法的
+  // prep一次性效果皆已套用完畢、回合迴圈尚未開始之時)對每個單位主動「預熱」快取, 確保鎖定值
+  // ==開戰準備階段當下屬性, 與該效果實際何時首次觸發、觸發順序皆無關。只掃描onHealEffectTacs
+  // (現階段唯一使用e.scaleAtPrep的事件族, on:"healed"), 通用不寫死戰法名——未來其餘指揮戰法
+  // 效果只要標e.scaleAtPrep就自動受益, 不需要逐一在此函式內硬編。抽成獨立函式(而非直接inline
+  // 在fight()內)供測試腳本在不跑完整fight()的情形下重現同一份「prep已完成」前置條件(對稱
+  // healedFor()既有測試慣例: 直接建構Unit手動賦值onHealEffectTacs再呼叫)。
+  function warmPrepScaleLocks(u) {
+    for (const t of (u.onHealEffectTacs || [])) {
+      for (const e of (t.effects || [])) {
+        if (!e.scaleAtPrep) continue;
+        if (!e.when || e.when.on !== "healed") continue;
+        if (e.scale) lockedScaleOf(u, e);
+        if (e.rateScale) lockedRateScaleOf(u, e);
+      }
+    }
+  }
   // 批77: sumStatOf —— 隊伍(存活成員)某屬性加總, 供rateScaleOf的teamIntelSum通道使用(「發動率
   // 受我軍全體智力之和影響」, 眾志成城首例)。只加總存活單位(陣亡武將不再貢獻我軍集體判定,
   // 比照全庫「我軍全體」類效果排除陣亡者的既有慣例——co_wushuang.json「我軍全體智力+18」等
@@ -993,6 +1033,7 @@
       this.huchen = null;                           // 批52d: 虎嗔(將門虎女負面狀態, 可被 dispel debuffs 清除)
       this.whenFired = new Set();                   // 條件觸發(when.rounds/from/until) 已套用效果的戰法(一次性), 依戰法物件去重; 批8: delayedEq(裝備效果級when)共用同一個 Set(效果物件本身去重, 不與戰法物件撞)
       this.scaleLock = null;                        // 批35 B: 「準備階段鎖定」的 scale 縮放值快取, Map<效果物件, scaleOf結果>, 惰性建立(見 lockedScaleOf)
+      this.rateScaleLock = null;                    // 批113: 對稱scaleLock, 但鎖rateScaleOf(發動機率縮放)結果, Map<效果物件, rateScaleOf結果>, 惰性建立(見 lockedRateScaleOf/warmPrepScaleLocks)
       // 批42: exploitLayers —— 「持有者對本單位(受害目標)累積的疊層負面buff」計數器, Map<效果
       // 物件, 已疊層數>, 掛在**目標**(受害者)身上而非持有者(與stack/scaleLock等「掛在自己
       // 身上」的既有欄位方向相反, 因為疊層語意是「敵人身上累積的破綻層數」, 不是「自己累積的
@@ -3320,8 +3361,28 @@
       // e.mult/e.scale皆未設會使mult退回預設值1, 顯示「全屬性 ×1.00」誤導成看似無效果的
       // no-op(實際上是以caster當下屬性值為基數的flat平移, 非乘法縮放, 見k=="stat"分支
       // e.addOfCasterStat消費端), 故獨立一支明確顯示「移交X%(以施放者屬性為基數)」。
-      case "stat": return e.addOfCasterStat != null ? `${STAT_ZH[e.stat] || e.stat} 移交${p(e.addOfCasterStat)}(以施放者屬性為基數)${d}`
-        : (e.add != null ? `${STAT_ZH[e.stat] || e.stat} +${(e.scale && caster ? e.add * scaleOf(caster, e.scale) : e.add)}${d}${sfx}` : `${STAT_ZH[e.stat] || e.stat} ×${(mult ?? 1).toFixed(2)}${d}${sfx}`);
+      // 批113(統籌抓到的顯示bug修復): e.stackKey+e.add===true(add型stackKey疊層家族, 批43 A,
+      // 虎侯/權僭九鼎等) —— e.add在這族是「選add分支還是mult分支」的路由旗標(布林true, 非
+      // 數值本身), 真正單層量級讀e.perStack。過去沒有獨立分支, 落到下面的通用「e.add != null」
+      // 分支, 該分支假設e.add本身就是要顯示的數值——`e.add * scaleOf(...)`把true當數值1相乘,
+      // 顯示結果變成單純的scale值本身(如「統率 +2.03」), 而非真正的每層增量(perStack×scale,
+      // 如「統率 +10.2」), 使用者難以由TRACE判讀實際疊層速率。獨立分支正確讀e.perStack, 並用
+      // lockedScaleOf(而非即時scaleOf)保持與k==="stat"&&e.stackKey實際套用分支(見上方消費端)
+      // 一致的「準備階段鎖定」語意(否則顯示值會隨戰鬥中屬性浮動, 與實際套用的鎖定值不符,
+      // 顯示層與數學層打架)。支援e.stats(批113單擲雙漲新增, 權僭九鼎統率/智力合併單一觸發源
+      // 首次使用)——多維度用"/"連接顯示。
+      case "stat": {
+        if (e.addOfCasterStat != null) return `${STAT_ZH[e.stat] || e.stat} 移交${p(e.addOfCasterStat)}(以施放者屬性為基數)${d}`;
+        if (e.stackKey && e.add === true) {
+          const perStack = e.perStack ?? 0.03;
+          const stFields = e.stats || [e.stat];
+          const perLayerScale = (e.scale && caster) ? lockedScaleOf(caster, e) : 1;
+          const perLayer = perStack * perLayerScale;
+          const sfxLocked = (e.scale && caster) ? `〔受${STAT_ZH[e.scale] || e.scale}影響, ×${perLayerScale.toFixed(2)}〕` : "";
+          return `${stFields.map(s => STAT_ZH[s] || s).join("/")} 每層+${perLayer.toFixed(1)}${d}${sfxLocked}`;
+        }
+        return e.add != null ? `${STAT_ZH[e.stat] || e.stat} +${(e.scale && caster ? e.add * scaleOf(caster, e.scale) : e.add)}${d}${sfx}` : `${STAT_ZH[e.stat] || e.stat} ×${(mult ?? 1).toFixed(2)}${d}${sfx}`;
+      }
       case "dot": return `持續傷害${d}`;
       case "extra": return `額外攻擊+${e.val}`;
       case "stack": return "疊加增傷";
@@ -3412,7 +3473,11 @@
             // rate判定路徑(呼叫applyEffects時rateChecked:true, 見下方), 過去完全未消費此欄位,
             // 對稱activeFiredEffectTacs等既有e.rateScale補線寫法(見其註解)。權僭九鼎「機率(受
             // 統率影響)」/離月「機率(受智力影響)」首次使用此通道的屬性縮放。
-            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            // 批113: e.scaleAtPrep —— 「指揮戰法, 觸發機率受X影響」也要「準備階段就定好」的
+            // user裁決(權僭九鼎), 改用lockedRateScaleOf(prep階段已由warmPrepScaleLocks預熱鎖定)
+            // 取代即時rateScaleOf, 使發動機率不隨戰鬥中holder自身屬性浮動(含自己疊層buff墊高
+            // 自己統率的自我餵養)重新計算。未標e.scaleAtPrep的既有效果(離月等)行為不變。
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
             if (rnd() >= evRate) continue;
             if (e.maxPerRound != null) holder.reactFireCount.set(e, (holder.reactFireCount.get(e) || 0) + 1);
             else holder.hitFlags.add(e);
@@ -5520,8 +5585,17 @@
           const perStack = e.perStack ?? 0.03;
           if (e.add) {
             const totalAdd = perStack * layers * sc;
-            u.pushStatAdd(e.stat, totalAdd, e.dur ?? 99, src, udFlags);
-            if (TRACE) lg(`　▸ ${u.nm} 疊層 第${layers}層（累計${STAT_ZH[e.stat] || e.stat}+${totalAdd.toFixed(1)}, 受${STAT_ZH[e.scale] || e.scale}影響）`);
+            // 批113: e.stats(陣列, 對稱既有k==="stealStat"+e.stats「同一次觸發同時套用多項
+            // 屬性, 但只共用同一次選標/疊層計數」精神) —— 權僭九鼎「統率+智力兩維同時增加」
+            // user裁決(2026-07-24): 過去統率/智力各自獨立成一個effect物件、各自獨立50%擲骰
+            // (見tactics_parsed.json權僭九鼎批113前_note), 兩維可能各自觸發不同次數(層數不
+            // 同步)。改為單一effect物件帶e.stats:["command","intel"], 共用同一份
+            // exploitLayers疊層計數(layers)與同一份lockedScaleOf鎖定值(sc)——單一次擲骰
+            // (單一e.rate判定)同時決定兩維是否同時各自+totalAdd, 天然保證兩維層數恆相等。
+            // 未帶e.stats的既有資料(虎侯等)退回單一e.stat(向後相容, 零回歸)。
+            const statFields = e.stats || [e.stat];
+            for (const st of statFields) u.pushStatAdd(st, totalAdd, e.dur ?? 99, src, udFlags);
+            if (TRACE) lg(`　▸ ${u.nm} 疊層 第${layers}層（累計${statFields.map(st => STAT_ZH[st] || st).join("/")}+${totalAdd.toFixed(1)}, 受${STAT_ZH[e.scale] || e.scale}影響）`);
           } else {
             const totalMult = 1 - Math.min(0.95, perStack * layers * sc);  // 0.95下限防止全屬性歸零/負值(既有SCALE_CLAMP同族安全側保護, 本效果無實測樣本佐證超過maxStacks後的極端行為, 保守夾住)
             u.pushMod(e.stat, totalMult, e.dur ?? 99, src, udFlags);
@@ -6836,6 +6910,14 @@
       }
     }
     applyPassives({ noHeal: true, prep: true, skipWhenEffects: true });    // 依序套用並記錄各類戰法; skipWhenEffects: 批18 e.when泛化, 非heal效果帶e.when且母戰法無t.when時prep階段不套用, 改由回合迴圈通用掃描
+    // 批113: warmPrepScaleLocks —— 全部prep一次性效果(裝備/兵書/戰法)已套用完畢、回合迴圈
+    // 尚未開始的這個時間點, 即「開戰準備階段」本尊, 對每個單位預熱e.scaleAtPrep旗標效果的
+    // scale/rateScale鎖定值(見該函式詳細docstring)。必須放在上面applyPassives(prep)之後
+    // (否則equip/bingshu的prep屬性加成尚未套用, 鎖到的會是「更早的、不含equip/bingshu」的
+    // 屬性, 與user「裝備在戰法計算前生效算入」既有慣例不符, 見lockedScaleOf/status_scale_
+    // 375_20260704 laws同款要求), 也必須放在回合迴圈開始前(否則失去「不受戰鬥中buff影響」
+    // 的鎖定意義)。
+    for (const u of [...A, ...B]) warmPrepScaleLocks(u);
     if (TRACE) {                                    // 備戰後面板(含適性) + 預備戰法
       lg("〔備戰面板〕屬性 = (基礎+加點+城建)×兵種適性×陣營");
       for (const u of [...A, ...B]) {
@@ -7389,7 +7471,7 @@
     rollNextCtrlImmune, rollCtrlImmuneGate, rollAutoUndispel, applyTeamSplit, dealtHealFor, setFightCtxForTest,
     resolveEnemyLeaderAction, scaleCompareOf,
     applyControlDur, collectDebuffTokens, ctrlNotUD,
-    buffedFor, healedFor };  // 批64: buffedFor/healedFor供parity測試腳本直接驗證on:"buffed"事件(奉令平虜extendBuff延長/counterEvery計數/onEveryN套用)與on:"healed"的e.maxPerRound每回合N次上限(離月C8修正), 同sgz.py buffed_for/healed_for(模組層級函式向來可直接呼叫)直接測  // 批63: applyControlDur/collectDebuffTokens/ctrlNotUD供測試腳本直接驗證控制狀態per-instance結構重構(gate通過才roll全新覆蓋/transferDebuff排除undispellable候選/逐欄位undispellable查詢, 同sgz.py apply_control_dur/collect_debuff_tokens/ctrl_not_ud直接測); 批62: resolveEnemyLeaderAction供測試腳本直接驗證威武並昭「敵軍主將行動前」時點+3次獨立判定統計+minSpeed(ifStatCompare)選標(同sgz.py resolve_enemy_leader_action直接測); scaleCompareOf(批I既有函式, 過去未匯出)本批一併補上供parity腳本直接呼叫同一條「雙方屬性差值縮放」公式比對  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
+    buffedFor, healedFor, lockedScaleOf, lockedRateScaleOf, warmPrepScaleLocks };  // 批113: lockedScaleOf(過去未匯出)/lockedRateScaleOf/warmPrepScaleLocks供測試腳本直接驗證權僭九鼎prep鎖定(e.scaleAtPrep)機制, 同sgz.py locked_scale_of/locked_rate_scale_of/warm_prep_scale_locks(模組層級函式向來可直接呼叫)直接測  // 批64: buffedFor/healedFor供parity測試腳本直接驗證on:"buffed"事件(奉令平虜extendBuff延長/counterEvery計數/onEveryN套用)與on:"healed"的e.maxPerRound每回合N次上限(離月C8修正), 同sgz.py buffed_for/healed_for(模組層級函式向來可直接呼叫)直接測  // 批63: applyControlDur/collectDebuffTokens/ctrlNotUD供測試腳本直接驗證控制狀態per-instance結構重構(gate通過才roll全新覆蓋/transferDebuff排除undispellable候選/逐欄位undispellable查詢, 同sgz.py apply_control_dur/collect_debuff_tokens/ctrl_not_ud直接測); 批62: resolveEnemyLeaderAction供測試腳本直接驗證威武並昭「敵軍主將行動前」時點+3次獨立判定統計+minSpeed(ifStatCompare)選標(同sgz.py resolve_enemy_leader_action直接測); scaleCompareOf(批I既有函式, 過去未匯出)本批一併補上供parity腳本直接呼叫同一條「雙方屬性差值縮放」公式比對  // 批16 新原語供測試腳本直接驗證內部機制(同 sgz.py 直接測 Unit/hit); 批45 C: pickByCriterion供測試腳本直接驗證targetSel(如maxTroop)選標方向; 時序一致化(2026-07批次)A.2: settleTick供測試腳本直接驗證settle倒數/爆發邏輯(對稱sgz.py settle_tick); 無雙CO批1: resolveDur供測試腳本直接驗證extendDur機率延長機制(同sgz.py resolve_dur直接測); 無雙CO批2: selfAllyRankOk供測試腳本直接驗證ifSelfAllyRank比較邏輯, doNormalAttack供測試腳本直接驗證untargetable普攻選標排除(同sgz.py resolve_dur/self_ally_rank_ok/do_normal_attack直接測); 無雙CO批3: fireLiWeiChengdi/expireTimedBlocks供測試腳本直接驗證立魏稱帝結算/計時型格擋清理(同sgz.py fire_li_wei_chengdi/expire_timed_blocks直接測); 無雙CO批4: fireContestPre/pickRandomN供測試腳本直接驗證堅強之花角力級聯/隨機N選抽樣(同sgz.py fire_contest_pre/pick_random_n直接測), scaleOf供測試腳本直接驗證縮放係數(過去批次皆用已知公式手算比對值, 本批新增直接匯出供更精確驗證); 無雙CO批5: rollShieldCtrlImmune/resolvePendingShieldStrike供測試腳本直接驗證伏盾反攻shieldCtrlImmune機率免疫/ifShieldSurvives延遲反擊(同sgz.py roll_shield_ctrl_immune/resolve_pending_shield_strike直接測); 批59: rateScaleOf(獨立於scaleOf的機率縮放曲線, 見其定義處docstring)供測試腳本直接驗證機率閘門縮放公式(對稱scaleOf既有匯出理由), sgz.py rate_scale_of本為模組層級函式向來可直接呼叫, engine.js過去無對應匯出, 本批補上使雙引擎parity測試腳本皆可直接呼叫同一條公式函式比對; 批61: rollNextCtrlImmune/rollCtrlImmuneGate/rollAutoUndispel/applyTeamSplit/dealtHealFor供測試腳本直接驗證以逸待勞ctrlImmuneChance一次性機率控制免疫/功不唐捐autoUndispel施加時機率標記不可驅散/義心昭烈teamDamageSplit團隊傷害分攤與dealtHeal caster-framed治療事件(同sgz.py roll_next_ctrl_immune/roll_ctrl_immune_gate/roll_auto_undispel/apply_team_split/dealt_heal_for直接測)
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.SGZ = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

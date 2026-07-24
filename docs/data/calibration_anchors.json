@@ -601,5 +601,21 @@
   "rule": "補充status_stacking_detail_20260712/NAMED_STATUS「倒戈」multi(可共存)定則: multi語意描述的是『跨戰法』多實例共存(不同戰法/兵書/裝備各自的lifesteal效果各自獨立並存, 這條不變), 但『同一個戰法內部』的倒戈本身不會因為回合推進而疊加——本文「每回合使我軍男性武將獲得...4%倒戈...可疊加...」中的『可疊加』只修飾同段落的武力(force, 隨回合遞增), 不修飾倒戈; 倒戈是每回合都重新授予的固定滿級值(4%), 非逐回合累加。",
   "engine_status": "engine.js/sgz.py k===\"lifesteal\"分支的去重鍵是[\"攻心倒戈\", e](效果物件本身參考/id(e)), 不是src戰法名——若同一戰法的資料層誤建多個各自帶不同val的lifesteal effect物件(如酒池肉林批M曾建的R1..R8共8段, val 0.04..0.32), 引擎會將這8個物件視為8個互不相干的獨立來源, 全部並存加總(hit()逐筆結算), 導致同一戰法內部倒戈疊加到144%——這不是引擎bug, 而是『同一戰法不應該產生多個lifesteal效果物件』這件事本身需要在資料層(tactics_parsed.json)遵守, 引擎的multi(可共存)語意設計初衷是給『跨戰法』場景用的。批100修法: 酒池肉林lifesteal收斂為單一effect物件(val:0.04, when:{rounds:[1]}, dur:99), 天然不存在『多物件互不去重』的疊加空間。",
   "linked": "docs/data/tactics_parsed.json 酒池肉林 effects lifesteal段_note(批100); engine.js/sgz.py NAMED_STATUS[\"倒戈\"]/[\"攻心\"]表項(status_stacking_detail_20260712原始定則, 本錨點為其資料層落地補充, 非取代); sgz.py demo() #382(批100驗證)"
+ },
+ "quanjian_stack_20260724": {
+  "_src": "user實測(2026-07-24), 權僭九鼎(SP董卓自帶)疊層戰報——進場後統率563.12時觀察單次疊層增量",
+  "tactic": "權僭九鼎",
+  "user_decisions": [
+   "同時增加: 每次受療的50%擲骰=單次擲骰, 過骰則統率+智力兩維同漲(過去兩維各自獨立擲=錯)",
+   "曲線錨: scaleDiv改518.1(rateScale同曲線同錨_est, 未獨立驗證機率縮放曲線)",
+   "準備階段鎖定: 因為是指揮戰法, 所以加多少/多容易觸發在準備階段就定好, 不隨疊層/戰中buff重算"
+  ],
+  "sample": {"cmd_at_prep": 563.12, "per_layer_increment_each_stat": 9.47, "n_points": 1, "note": "單點錨(非多點迴歸), 統率/智力兩維觀察值相同(9.47/9.47), 支持「兩維同漲同scale」的裁決"},
+  "derivation": "單次擲骰過骰時單維增量 = perStack(5) × scale(cmd_at_prep) = 5 × scale(563.12) = 9.47 → scale(563.12) = 1.894 → 代入標準曲線1+(v-100)/D: 1.894 = 1+(563.12-100)/D → D = 463.12/0.894 = 518.1",
+  "comparison_to_old_default": "全域SCALE預設除數350: scale(563.12,350) = 1+463.12/350 = 2.3232 → 單維增量 = 5×2.3232 = 11.62, 較實測9.47偏高約22.7%(≈23%)——確認舊預設除數350對本效果不適用, 需效果級scaleDiv:518.1覆蓋。",
+  "prep_lock_bug_before_fix": "批113修復前, 統率/智力段各自是獨立effect物件、各自獨立lockedScaleOf鎖定(見engine.js/sgz.py舊版locked_scale_of「首次實際觸發時鎖定」語意)——on:\"healed\"是隨機時點才首次觸發的反應式事件, 兩個獨立效果物件的『首次觸發』時間點可能不同步, 若一方先觸發(其自身+5點統率的buff已生效), 另一方稍後才首次觸發並鎖定, 就會讀到已被前者墊高的統率, 兩維鎖定值不一致——此為裁決3所指「不隨疊層/戰中buff重算」要求解決的實際bug根源(而非簡單的『每次都重算導致線性遞增疊乘』, 增量本身用locked_scale_of鎖定後在單一效果內部確實不會複利遞增, 真正的偏差來源是『兩個獨立效果物件各自鎖定時機不同步』, 見tactics_parsed.json權僭九鼎effects[1]._note技術細節全文)。",
+  "fix": "engine.js/sgz.py新增e.scaleAtPrep通用旗標+lockedRateScaleOf/locked_rate_scale_of(對稱既有lockedScaleOf/locked_scale_of但鎖rateScaleOf機率縮放)+warmPrepScaleLocks/warm_prep_scale_locks(fight()主迴圈開戰準備階段結束/回合迴圈開始前主動預熱鎖定, 不等待反應式效果的隨機首次觸發時點), 使增量與發動機率皆在開戰準備階段一次性定案。統率/智力兩維合併為單一effect物件(e.stats:[\"command\",\"intel\"], 對稱既有k==\"stealStat\"+e.stats), 單一次擲骰+單一份lockedScaleOf鎖定值天然保證兩維層數與鎖定值恆一致, 徹底消除「兩個獨立效果物件各自鎖定」的不同步根源(而非只是『各自鎖定但湊巧同步』的權宜修補)。",
+  "scope": "scaleDiv/rateScaleDiv:518.1+scaleAtPrep:true僅套用於本疊層效果(tactics_parsed.json權僭九鼎effects[1]), 不涉及effects[0](敵軍受治療時12%轉移段, when.who:\"enemy\"方向, 獨立事件+獨立機制)——錨點樣本只觀察到疊層段的9.47/層, 未涵蓋effects[0], 該段沿用批112既有現狀(scaleDiv預設350/rate:0.5無scaleAtPrep)不變, 待user未來若有effects[0]專屬樣本再裁決是否比照擴大e.scaleAtPrep通用原語的適用範圍。",
+  "linked": "docs/data/tactics_parsed.json 權僭九鼎 effects[1]._note(批113全文)/engine.js/sgz.py lockedRateScaleOf+warmPrepScaleLocks(locked_rate_scale_of/warm_prep_scale_locks)定義處+k==\"stat\"&&e.stackKey分支e.stats路由/lint_tactics.py PER_KIND_FIELDS[\"stat\"][\"stats\"]+KNOWN_EFFECT_FIELDS[\"scaleAtPrep\"]登記; sgz.py demo() #395(a單擲雙漲統計/b增量恆定零複利/c錨點驗算/d prep後戰中統率暴漲counterfactual)"
  }
 }

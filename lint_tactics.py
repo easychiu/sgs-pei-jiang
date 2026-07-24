@@ -592,6 +592,16 @@ KNOWN_EFFECT_FIELDS = {
     # 預設除數384.6, 十二奇策 scaleDiv:335, 見 rateScaleOf/rate_scale_of 定義處), 兩者共用
     # 同一個欄位名稱與「覆蓋預設除數」語意, 但各自的預設值/曲線函式彼此獨立(scaleDiv的具體
     # 數值意義依 k 決定用哪條 rateScaleOf 或 scaleOf 曲線, 非全域單一常數)。
+    "scaleAtPrep",  # 批113: 通用旗標(truthy) —— 「指揮戰法, 加多少/多容易觸發在準備階段就
+    # 定好」(user裁決2026-07-24, 權僭九鼎疊層錨點案), 對稱既有scaleDiv/capVal同層級的跨k
+    # 通用欄位, 但語意是「鎖定時機」而非「曲線形狀」: 標此旗標的效果, 其e.scale(數值縮放)與
+    # e.rateScale(機率縮放)皆在開戰準備階段(fight()主迴圈apply_passives(prep=True)完成後、
+    # 回合迴圈開始前)一次性鎖定, 之後不論該效果實際何時首次觸發、觸發順序為何、戰鬥中屬性如何
+    # 浮動, 皆沿用鎖定值。見engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks(消費端,
+    # 掃描onHealEffectTacs/on_heal_effect_tacs)+lockedRateScaleOf/locked_rate_scale_of(新增
+    # 的機率縮放鎖定, 對稱既有lockedScaleOf/locked_scale_of數值縮放鎖定)。現階段全庫僅權僭
+    # 九鼎(on:"healed"事件族)使用, 但欄位本身語意不限定戰法名/事件類型——未來其餘指揮戰法
+    # 效果只要標此旗標即自動受益。
     "sameTargets",  # 批45 A: 沿用同一次apply_effects呼叫內先前已命中的群體目標(main_hit_tgts),
     # 取代「coef段與效果段各自獨立pick_targets」的舊近似, 跨所有k種類通用(見 apply_effects
     # 對 e.sameTargets 的判斷式, engine_limitations.md 第45節)。
@@ -809,7 +819,12 @@ PER_KIND_FIELDS = {
     "chaos": set(), "ambush": set(), "insight": set(), "immune": {"types"}, "first": set(),
     "stat": {"stat", "add", "mult",
               "stackKey", "perStack", "maxStacks", "onMaxStacks", "globalMax", "globalEffects",
-              "addPerBuffType", "stackId", "fromStack", "perStackVal", "addOfCasterStat"},
+              "addPerBuffType", "stackId", "fromStack", "perStackVal", "addOfCasterStat",
+              "stats"},
+    # 批113: stats(陣列, 對稱既有k=="stealStat"+e["stats"]) —— add型stackKey疊層(e["add"]:true)
+    # 「單一次擲骰/單一份疊層計數同時套用多項屬性」語意, 權僭九鼎「統率+智力兩維同時增加」
+    # user裁決(2026-07-24)首次落地, 見engine.js/sgz.py k=="stat"&&e.stackKey分支e.add路由
+    # 內的statFields/stat_fields迴圈。
     # 批K7: stackId(dynamic_coef_from_counter族) —— stat+stackKey額外把疊層數寫進amp_layers_by_id
     # (供k=="dot"+e.coefFromStack跨效果讀取, 絕地反擊)。fromStack+perStackVal(同族stat版) ——
     # 不自己疊層, 改讀同一持有者k=="stack"計數器(this.stack.n)即時驅動(弓腰姬批106前舊實作,
@@ -2408,7 +2423,19 @@ ENGINE_CAPABILITY_ALIASES = {
                 "「狀態效果上限=基礎值×2」慣例不自動套用, 逐效果顯式標)",
     "準備階段鎖定": "lockedScaleOf/locked_scale_of(批35新增, 見 engine.js/sgz.py 對 block 效果"
                 "scale 縮放值的準備階段鎖定快取, caster.scaleLock/scale_lock, 效果物件本身當鍵;"
-                "「開戰後智力變動會重新計算」這類措辭若指 block 是 stale 的, 落地後應改寫)",
+                "「開戰後智力變動會重新計算」這類措辭若指 block 是 stale 的, 落地後應改寫)。"
+                "批113補充: lockedScaleOf/locked_scale_of的快取語意是「首次實際觸發時鎖定」"
+                "(對block等prep階段必定至少掃描過一次的效果已足夠等同「準備階段」), 但"
+                "on:\"healed\"等隨機時點才首次觸發的反應式效果並不保證首次觸發==開戰準備"
+                "階段——效果級旗標e.scaleAtPrep(truthy)+lockedRateScaleOf/locked_rate_scale_of"
+                "(對稱本函式但鎖rateScaleOf/rate_scale_of「機率縮放」結果, 獨立快取"
+                "caster.rateScaleLock/rate_scale_lock)+warmPrepScaleLocks/warm_prep_scale_locks"
+                "(在fight()主迴圈開戰準備階段結束、回合迴圈開始前主動預熱鎖定, 而非被動等待"
+                "首次觸發)三者組合, 使「加多少/多容易觸發在準備階段就定好」對這類隨機時點反應式"
+                "效果也精確成立(權僭九鼎「疊層增量+發動機率皆不受戰鬥中buff影響」user裁決"
+                "2026-07-24首次落地)。「反應式效果的準備階段鎖定只能等到首次觸發才鎖定,"
+                "可能鎖到戰鬥中段已被buff過的值」這類措辭若指帶e.scaleAtPrep的效果是stale的,"
+                "落地後應改寫。",
     # 批42: eventTarget(who值)/stackKey+perStack+maxStacks(per-target疊層)/onMaxStacks+
     # globalMax+globalEffects(雙閾值觸發) —— 傲睨王侯「敵軍目標受普攻時觸發1個破綻, 該目標
     # 降3%可疊…單目標破綻全觸發→…全場破綻觸發後→…」首次落地新增的一族原語, 見

@@ -5330,44 +5330,29 @@
    {
     "k": "stat",
     "who": "self",
-    "stat": "command",
+    "stats": ["command", "intel"],
     "add": true,
     "perStack": 5,
     "maxStacks": 99,
     "stackKey": true,
     "dur": 99,
     "scale": "command",
+    "scaleDiv": 518.1,
+    "scaleAtPrep": true,
     "rate": 0.5,
     "when": {
      "on": "healed",
      "who": "self"
     },
-    "_note": "批43 B: 遷移至批43新增on:\"healed\"反應式事件(見engine.js/sgz.py healedFor/healed_for)+add型stackKey疊層(見批43 A)——自身受到治療時(e.when:{on:\"healed\",who:\"self\"}, 效果級, 母戰法無t.when故可與下方intel效果/heal效果各自獨立掛不同who), 50%機率(e.rate)+5點統率, 可疊加99次(maxStacks:99, 實務上8回合戰鬥不會真的疊滿99層, 純粹取原文「可疊加99次」字面值當上限, 近似等同無上限)。過去「引擎無疊加計數器,近似為持續加成單次期望」的限制已解決, 現逐次真實觸發疊加(每次受治療且擲中50%機率就真的+5點, 而非期望值攤平的固定加成)。批28 A2 scale:\"command\"沿用不變(「受統率影響」修飾量值分量)。",
-    "rateScale": "command"
-   },
-   {
-    "k": "stat",
-    "who": "self",
-    "stat": "intel",
-    "add": true,
-    "perStack": 5,
-    "maxStacks": 99,
-    "stackKey": true,
-    "dur": 99,
-    "scale": "command",
-    "rate": 0.5,
-    "when": {
-     "on": "healed",
-     "who": "self"
-    },
-    "_note": "批43 B: 遷移同上(見effects[1]_note)——自身受到治療時50%機率+5點智力,可疊加99次。scale:\"command\"沿用批28 A2既有設定(量值分量受統率影響, 非智力自身)。",
-    "rateScale": "command"
+    "rateScale": "command",
+    "rateScaleDiv": 518.1,
+    "_note": "批113(user三裁決落地, 2026-07-24實測錨點): 過去(批43 B)統率/智力各自獨立成一個effect物件、各自獨立50%擲骰(見下方歷史_note)——user裁決1「同時增加: 每次受療的50%擲骰=單次擲骰, 過骰則統率+智力兩維同漲(現行兩維各自獨立擲=錯)」, 現合併為單一effect物件, 用e.stats:[\"command\",\"intel\"]取代單一e.stat(對稱既有k==\"stealStat\"+e.stats「同一次觸發同時套用多項屬性, 但只共用同一次選標/疊層計數」精神, 見engine.js/sgz.py k==\"stat\"&&e.stackKey分支e.add路由內的statFields/stat_fields迴圈)——單一次擲骰(單一e.rate判定)同時決定兩維是否同時各自+perStack×layers×sc, 天然保證兩維層數恆相等(sgz.py demo() #395a驗證)。user裁決2「曲線錨: scaleDiv改518.1」——user實測錨點: 進場後統率563.12時, 單次增加統率智力各9.47, 即5×scale(563.12)=9.47→scale=1.894→D=(563.12-100)/0.894=518.1(單點錨, 見docs/data/calibration_anchors.json quanjian_stack_20260724); 現行全域SCALE除數350會給11.62(=5×SCALE_G(563.12,350)=5×2.3232), 偏高23%, 改scaleDiv:518.1精確吻合錨點(rateScaleDiv同步改518.1, 但這是「同曲線同錨_est」的估計延伸——錨點樣本只獨立驗證了數值縮放這一段, 觸發機率縮放沿用同一條曲線/同一除數是假設而非獨立實測, 待user未來若有機率相關樣本可再校準)。user裁決3「準備階段鎖定: 因為是指揮戰法, 所以加多少在準備階段就定好」——過去lockedScaleOf/locked_scale_of的「首次實際觸發時鎖定」語意對本效果不夠精確: on:\"healed\"是隨機時點才首次觸發的反應式事件, 「首次觸發」可能發生在戰鬥中段(caster已被其他效果buff過), 且(批113前)統率/智力兩個獨立效果物件各自的lockedScaleOf鎖定時機可能不同步(誰先實際觸發誰就先鎖定, 若非同時觸發, 後鎖定者讀到已被前者的buff墊高的統率), 兩者鎖定值不一致——此為批113 user裁決前的實際bug(非「複利遞增」字面意義上的每層遞增, 而是「兩維各自的鎖定值可能不同步/偏高」), 已用e.scaleAtPrep:true(新增通用旗標)+engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks(fight()主迴圈開戰準備階段結束、回合迴圈開始前主動預熱鎖定, 不等待首次觸發)+lockedRateScaleOf/locked_rate_scale_of(新增, 對稱lockedScaleOf但鎖rateScaleOf「機率縮放」結果)解決——現在增量(每層perStack×sc)與發動機率(e.rate×rateScaleOf)皆在開戰準備階段一次性鎖定, 之後不論疊層本身/戰鬥中buff皆恆定, 兩維(因單一次擲骰+單一sc)也恆一致(sgz.py demo() #395b/d驗證: 第1層增量==第9層增量==5×prep快照scale, 零複利; prep後戰中統率暴漲不影響已鎖定的增量)。範圍界定: scaleDiv/rateScaleDiv:518.1+scaleAtPrep:true僅套用本效果(疊層段), 不涉及effects[0](敵軍受治療時12%轉移段)——該段的50%機率+12%轉移比例是另一個獨立事件方向(when.who:\"enemy\", 非疊層), user錨點樣本(9.47/層)只對應本疊層效果, 未涵蓋effects[0], 故effects[0]的scaleDiv/rateScale/prep鎖定維持批112既有現狀不變, 待user未來若有effects[0]專屬樣本再裁決是否比照擴大。歷史(批43 B, 已由本批取代): 「遷移至批43新增on:\"healed\"反應式事件+add型stackKey疊層——自身受到治療時, 50%機率(e.rate)+5點統率/智力(分屬兩個effect物件各自獨立擲骰), 可疊加99次(maxStacks:99, 近似等同無上限)。過去『引擎無疊加計數器』的限制已解決, 現逐次真實觸發疊加。scale:\"command\"(『受統率影響』修飾量值分量, 非智力自身)」。"
    }
   ],
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_note": "批43 B: 全庫兄弟遷移掃描候選——「自身受到治療時...可疊加99次」兩段(統率/智力)已用批43新增on:\"healed\"事件+add型stackKey疊層遷移完成(見effects[1]/[2]_note), 過去「無疊加計數器」限制已解決。批J(禁近似令-transfer轉移族): 「敵軍受到治療時...偷取其中12%轉移到自身」(effects[0], heal效果)先前(批43 B)聲稱「需要e.ofDamage的heal版本(如e.ofHeal讀opt.healAmt),需新增獨立欄位」——複核engine.js/sgz.py確認此讀取分支已於批A(11筆高嚴重重建)補上(見heal k-type分支對opt.healAmt/heal_amt的讀取), 批43 B判斷已因後續批次補齊能力而過期(此note本身即R20_RESOLVED_KW『已因後續』的適用案例), 本批複核後改用既有on:healed+e.ofDamage組合精確落地(見effects[0]._note), 取代prob-ev近似。批112(小工單, user卡面2026-07-23核對後統籌裁定): 「轉移」語意最終補全——effects[0]先前只落地「自身獲得12%」半句(prob-ev取代後仍是鏡像複製, 敵方治療未被扣減), 現新增e.stealFromHealed:true, 敵方這次治療被實際扣減與我方獲得的量精確對應(zero-sum, 淨得88%/12%), 見effects[0]._note全文技術細節+engine.js/sgz.py k===\"heal\"分支新增判斷式。",
+  "_note": "批43 B: 全庫兄弟遷移掃描候選——「自身受到治療時...可疊加99次」段(統率/智力)已用批43新增on:\"healed\"事件+add型stackKey疊層遷移完成(見effects[1]_note), 過去「無疊加計數器」限制已解決。批J(禁近似令-transfer轉移族): 「敵軍受到治療時...偷取其中12%轉移到自身」(effects[0], heal效果)先前(批43 B)聲稱「需要e.ofDamage的heal版本(如e.ofHeal讀opt.healAmt),需新增獨立欄位」——複核engine.js/sgz.py確認此讀取分支已於批A(11筆高嚴重重建)補上(見heal k-type分支對opt.healAmt/heal_amt的讀取), 批43 B判斷已因後續批次補齊能力而過期(此note本身即R20_RESOLVED_KW『已因後續』的適用案例), 本批複核後改用既有on:healed+e.ofDamage組合精確落地(見effects[0]._note), 取代prob-ev近似。批112(小工單, user卡面2026-07-23核對後統籌裁定): 「轉移」語意最終補全——effects[0]先前只落地「自身獲得12%」半句(prob-ev取代後仍是鏡像複製, 敵方治療未被扣減), 現新增e.stealFromHealed:true, 敵方這次治療被實際扣減與我方獲得的量精確對應(zero-sum, 淨得88%/12%), 見effects[0]._note全文技術細節+engine.js/sgz.py k===\"heal\"分支新增判斷式。批113(user三裁決落地, 2026-07-24實測錨點): 效果[1]/[2](統率/智力兩段疊層)合併為單一effect(e.stats陣列, 單擲雙漲)+scaleDiv/rateScaleDiv改518.1(user實測錨點quanjian_stack_20260724)+e.scaleAtPrep:true(prep鎖定通用旗標, 增量與發動機率皆在開戰準備階段一次性定案, 不隨疊層/戰中buff重算), 詳見effects[1]._note全文。effects[0](敵軍受治療12%轉移段)本批未動, 範圍界定見effects[1]._note「範圍界定」段。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

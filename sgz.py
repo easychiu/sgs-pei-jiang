@@ -567,6 +567,54 @@ def rate_scale_of(caster, scale, scale_div=None, scale_base=None, team_sum=None)
     return 1 + (v - base) / div
 
 
+def locked_rate_scale_of(caster, e):
+    """批113: 對稱locked_scale_of(批35 B, 鎖scale_of的「數值縮放」結果), 但鎖rate_scale_of的
+    「發動機率縮放」結果。過去rate_scale_of每次呼叫都用caster當下即時屬性重算, 對「指揮戰法,
+    加多少/多容易觸發在準備階段就定好」語意(權僭九鼎user裁決2026-07-24)無鎖定機制——見
+    e["scaleAtPrep"]消費端(healed_for()內對本函式與rate_scale_of的呼叫擇一)。快取鍵沿用
+    「效果物件本身」(id(e))慣例, 用獨立的dict(caster.rate_scale_lock, 與caster.scale_lock
+    分開儲存, 語意各自獨立: 一個鎖「量值」、一個鎖「機率」, 目前無效果需要同一個e同時掛兩把
+    不同語意鎖互相衝突的情形)。對稱engine.js同名函式。"""
+    scale = e.get("rateScale")
+    if not scale:
+        return 1.0
+    if caster.rate_scale_lock is None:
+        caster.rate_scale_lock = {}
+    key = id(e)
+    if key not in caster.rate_scale_lock:
+        caster.rate_scale_lock[key] = rate_scale_of(caster, scale, e.get("rateScaleDiv"))
+    return caster.rate_scale_lock[key]
+
+
+def warm_prep_scale_locks(u):
+    """批113: e["scaleAtPrep"](通用旗標, 本批新增)的實際「鎖定時機」實作 —— 「因為是指揮戰法,
+    所以加多少/多容易觸發在準備階段就定好」(user裁決2026-07-24)不能只靠locked_scale_of/
+    locked_rate_scale_of既有的「首次實際觸發時鎖定」語意: 反應式效果(如on:"healed")的「首次
+    觸發」時間點是隨戰鬥進程隨機的(取決於何時真的發生一次治療事件), 可能發生在戰鬥中段(此時
+    caster可能已被其他效果buff過), 並不等於「開戰準備階段當下屬性」; 且同一戰法內若有多個各自
+    獨立鎖定的效果段(如權僭九鼎批113前的統率/智力兩效果), 誰先實際觸發誰就先鎖定, 若兩者不
+    同時觸發, 後鎖定者會讀到已被前者的buff墊高的屬性, 兩者鎖定值不一致(批113 user裁決前的
+    實際bug, 見tactics_parsed.json權僭九鼎_note)。本函式在battle真正開打前(fight()主迴圈
+    apply_passives(prep=True)完成之後, 亦即全部裝備/兵書/戰法的prep一次性效果皆已套用完畢、
+    回合迴圈尚未開始之時)對每個單位主動「預熱」快取, 確保鎖定值==開戰準備階段當下屬性, 與該
+    效果實際何時首次觸發、觸發順序皆無關。只掃描on_heal_effect_tacs(現階段唯一使用
+    e["scaleAtPrep"]的事件族, on:"healed"), 通用不寫死戰法名——未來其餘指揮戰法效果只要標
+    e["scaleAtPrep"]就自動受益, 不需要逐一在此函式內硬編。抽成獨立函式(而非直接inline在
+    fight()內)供測試腳本在不跑完整fight()的情形下重現同一份「prep已完成」前置條件(對稱
+    healed_for()既有測試慣例: 直接建構Unit手動賦值on_heal_effect_tacs再呼叫)。對稱engine.js
+    同名函式。"""
+    for t in (u.on_heal_effect_tacs or []):
+        for e in (t.get("effects") or []):
+            if not e.get("scaleAtPrep"):
+                continue
+            if (e.get("when") or {}).get("on") != "healed":
+                continue
+            if e.get("scale"):
+                locked_scale_of(u, e)
+            if e.get("rateScale"):
+                locked_rate_scale_of(u, e)
+
+
 # 批77: sum_stat_of —— 隊伍(存活成員)某屬性加總, 供rate_scale_of的teamIntelSum通道使用(「發動
 # 率受我軍全體智力之和影響」, 眾志成城首例)。只加總存活單位(陣亡武將不再貢獻我軍集體判定,
 # 比照全庫「我軍全體」類效果排除陣亡者的既有慣例), 沿用既有.eff(stat)取戰鬥內即時屬性(含
@@ -1349,6 +1397,7 @@ class Unit:
         self.huchen = None
         self.when_fired = set()                        # 條件觸發(when.rounds/from/until) 已套用效果的戰法(一次性, 用 id() 去重); 批8: delayed_eq(裝備效果級when)共用同一個 set(效果物件本身 id() 去重, 不與戰法物件撞)
         self.scale_lock = None                          # 批35 B: 「準備階段鎖定」的 scale 縮放值快取, dict[id(效果物件) -> scale_of結果], 惰性建立(見 locked_scale_of)
+        self.rate_scale_lock = None                      # 批113: 對稱scale_lock, 但鎖rate_scale_of(發動機率縮放)結果, dict[id(效果物件) -> rate_scale_of結果], 惰性建立(見 locked_rate_scale_of/warm_prep_scale_locks)
         # 批42: exploit_layers —— 「持有者對本單位(受害目標)累積的疊層負面buff」計數器,
         # dict[id(效果物件) -> 已疊層數], 掛在**目標**(受害者)身上(對稱 engine.js
         # exploitLayers, 見其註解), 惰性建立。傲睨王侯: 敵軍目標受普攻時觸發1層(該目標降3%
@@ -3619,8 +3668,16 @@ def healed_for(hurt, caster, actual, allies, enemies):
                     # 完全未消費此欄位, 對稱active_fired_effect_tacs等既有e["rateScale"]補線寫法。
                     # 權僭九鼎「機率(受統率影響)」/離月「機率(受智力影響)」首次使用此通道的
                     # 屬性縮放。
+                    # 批113: e["scaleAtPrep"] —— 「指揮戰法, 觸發機率受X影響」也要「準備階段就
+                    # 定好」的user裁決(權僭九鼎), 改用locked_rate_scale_of(prep階段已由
+                    # warm_prep_scale_locks預熱鎖定)取代即時rate_scale_of, 使發動機率不隨戰鬥中
+                    # holder自身屬性浮動(含自己疊層buff墊高自己統率的自我餵養)重新計算。未標
+                    # e["scaleAtPrep"]的既有效果(離月等)行為不變。
                     if e.get("rateScale"):
-                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                        if e.get("scaleAtPrep"):
+                            ev_rate = max(0.0, min(1.0, ev_rate * locked_rate_scale_of(holder, e)))
+                        else:
+                            ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
                     if random.random() >= ev_rate:
                         continue
                     if max_per_round is not None:
@@ -6090,7 +6147,18 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 per_stack = e.get("perStack", 0.03)
                 if e.get("add"):
                     total_add = per_stack * layers * sc
-                    u.push_stat_add(e["stat"], total_add, e.get("dur", 99), src, ud_flags)
+                    # 批113: e["stats"](陣列, 對稱既有k=="stealStat"+e["stats"]「同一次觸發同時
+                    # 套用多項屬性, 但只共用同一次選標/疊層計數」精神) —— 權僭九鼎「統率+智力
+                    # 兩維同時增加」user裁決(2026-07-24): 過去統率/智力各自獨立成一個effect物件、
+                    # 各自獨立50%擲骰(見tactics_parsed.json權僭九鼎批113前_note), 兩維可能各自
+                    # 觸發不同次數(層數不同步)。改為單一effect物件帶e["stats"]=["command",
+                    # "intel"], 共用同一份exploit_layers疊層計數(layers)與同一份locked_scale_of
+                    # 鎖定值(sc)——單一次擲骰(單一e["rate"]判定)同時決定兩維是否同時各自
+                    # +total_add, 天然保證兩維層數恆相等。未帶e["stats"]的既有資料(虎侯等)退回
+                    # 單一e["stat"](向後相容, 零回歸)。對稱engine.js同分支。
+                    stat_fields = e.get("stats") or [e["stat"]]
+                    for st in stat_fields:
+                        u.push_stat_add(st, total_add, e.get("dur", 99), src, ud_flags)
                 else:
                     total_mult = 1 - min(0.95, per_stack * layers * sc)  # 0.95下限防止全屬性歸零/負值
                     u.push_mod(e["stat"], total_mult, e.get("dur", 99), src, ud_flags)
@@ -7592,6 +7660,14 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
     _FIGHT_CTX["active_fired"] = active_fired
 
     apply_passives(no_heal=True, skip_when_effects=True)  # 開戰套持久效果(治療除外); skip_when_effects: 批18 e.when泛化, 非heal效果帶e.when且母戰法無t.when時prep階段不套用, 改由回合迴圈通用掃描
+    # 批113: warm_prep_scale_locks —— 全部prep一次性效果(裝備/兵書/戰法)已套用完畢、回合迴圈
+    # 尚未開始的這個時間點, 即「開戰準備階段」本尊, 對每個單位預熱e["scaleAtPrep"]旗標效果的
+    # scale/rateScale鎖定值(見該函式詳細docstring)。必須放在上面apply_passives(prep)之後
+    # (否則equip/bingshu的prep屬性加成尚未套用, 鎖到的會是「更早的、不含equip/bingshu」的
+    # 屬性), 也必須放在回合迴圈開始前(否則失去「不受戰鬥中buff影響」的鎖定意義)。對稱
+    # engine.js同批同名呼叫點。
+    for _u113 in A + B:
+        warm_prep_scale_locks(_u113)
 
     global CUR_ROUND
     for rnd in range(1, ROUNDS + 1):
@@ -15403,8 +15479,12 @@ def demo():
         _N269b = 3000
         _lo269b_eff = _b59_mk_unit("_b59_qsjd_probe_lo", 統率=20).eff("command")
         _hi269b_eff = _b59_mk_unit("_b59_qsjd_probe_hi", 統率=300).eff("command")
-        _lo269b_expect = min(1.0, 0.5 * rate_scale_of(_b59_mk_unit("_b59_qsjd_probe_lo2", 統率=20), "command"))
-        _hi269b_expect = min(1.0, 0.5 * rate_scale_of(_b59_mk_unit("_b59_qsjd_probe_hi2", 統率=300), "command"))
+        # 批113: 曲線改scaleDiv/rateScaleDiv:518.1(user實測錨點quanjian_stack_20260724, 見
+        # tactics_parsed.json權僭九鼎effects[1]), 取代批59當時的預設除數384.6——期望值公式
+        # 同步改用518.1, 對稱e.get("rateScaleDiv")實際讀值(healed_for()的rate_scale_of呼叫
+        # 已透傳e.get("rateScaleDiv"), 見其消費端), 非本測試獨立假設。
+        _lo269b_expect = min(1.0, 0.5 * rate_scale_of(_b59_mk_unit("_b59_qsjd_probe_lo2", 統率=20), "command", 518.1))
+        _hi269b_expect = min(1.0, 0.5 * rate_scale_of(_b59_mk_unit("_b59_qsjd_probe_hi2", 統率=300), "command", 518.1))
         _lo269b_rate = sum(1 for _ in range(_N269b) if _b59_qsjd_trial(20)) / _N269b
         _hi269b_rate = sum(1 for _ in range(_N269b) if _b59_qsjd_trial(300)) / _N269b
         assert abs(_lo269b_rate - _lo269b_expect) < 0.04, \
@@ -21428,6 +21508,114 @@ def demo():
           "對應zero-sum(a)/傷兵池等量回補+troop/wounded不變式維持(b)/扣減不計入殺敵統計"
           "(dmg維持0, 僅heal記帳)(c)/SP董卓被偽報時完全不觸發(指揮型受既有fake_report_dur"
           "閘門管轄)(d) 驗證通過")
+
+    # =====================================================================
+    # 批113(user三裁決落地, 2026-07-24實測錨點): 權僭九鼎(SP董卓自帶)疊層段(effects[1]) ——
+    # (a) 單擲雙漲: 統率層數恆==智力層數(統計驗證, 自然機率通道, 非強制成功)
+    # (b) 增量恆定: 第1層==第9層==5×prep快照scale, 零複利(強制成功通道, 隔離機率雜訊)
+    # (c) 錨點驗算: 統率563.12→每層9.47±0.01(quanjian_stack_20260724)
+    # (d) prep後戰中統率暴漲不影響增量(counterfactual, 驗證prep鎖定真正抵抗戰中buff)
+    # =====================================================================
+    qsjd395_tac = TACTICS["權僭九鼎"]
+    qsjd395_stat_e = qsjd395_tac["effects"][1]
+    assert qsjd395_stat_e.get("stats") == ["command", "intel"], \
+        f"395前置: 權僭九鼎效果[1]應為單一effect帶stats:[command,intel](單擲雙漲合併), 實得{qsjd395_stat_e.get('stats')}"
+    assert qsjd395_stat_e.get("scaleAtPrep") is True, \
+        f"395前置: 權僭九鼎效果[1]應帶scaleAtPrep:true(prep鎖定), 實得{qsjd395_stat_e.get('scaleAtPrep')}"
+    assert abs(qsjd395_stat_e.get("scaleDiv", 0) - 518.1) < 1e-9, \
+        f"395前置: 權僭九鼎效果[1]scaleDiv應為518.1(user實測錨點), 實得{qsjd395_stat_e.get('scaleDiv')}"
+    assert len(qsjd395_tac["effects"]) == 2, \
+        f"395前置: 權僭九鼎應只剩2個effects(heal轉移段+合併後的疊層段), 實得{len(qsjd395_tac['effects'])}(若>2代表批113合併未生效或殘留舊的獨立command/intel效果)"
+
+    # (a) 統計: 統率層數恆==智力層數 —— 自然機率通道(不強制成功), 每回合各自可能觸發/不觸發,
+    # 但只要觸發, 兩維必定同時各自+total_add(單一次擲骰驅動兩維), 統計N回合後兩者累計增量
+    # 應精確相等(容許浮點誤差)。
+    random.seed(2026072439501)
+    _u395a = _b59_mk_unit("_b113_qsjd_u395a", 統率=200)
+    _u395a.on_heal_effect_tacs = [qsjd395_tac]
+    for _r395a in range(300):
+        _u395a.own_round += 1
+        _u395a.hit_flags.clear()
+        _u395a.react_fire_count.clear()
+        healed_for(_u395a, None, 100.0, [_u395a], [])
+        _cmd395a = sum(a[1] for a in _u395a.stat_adds if a[0] == "command")
+        _intel395a = sum(a[1] for a in _u395a.stat_adds if a[0] == "intel")
+        assert abs(_cmd395a - _intel395a) < 1e-6, \
+            f"395a(第{_r395a + 1}回合): 統率累計增量應精確==智力累計增量(單擲雙漲, 兩維層數恆相等), 統率{_cmd395a:.4f}/智力{_intel395a:.4f}"
+    assert sum(a[1] for a in _u395a.stat_adds if a[0] == "command") > 0, \
+        "395a: 300回合0.5機率下應至少觸發過一次疊層(否則測試前提不成立)"
+
+    # (b)+(c)+(d): 統率563.12基準(user實測錨點), 強制成功(monkeypatch random.random)隔離
+    # 機率雜訊, 純粹驗證增量本身的數學行為。
+    _raw395 = 563.12 - CITY - CAMP
+    _u395b = _b59_mk_unit("_b113_qsjd_u395b", 統率=_raw395)
+    _u395b.on_heal_effect_tacs = [qsjd395_tac]
+    assert abs(_u395b.eff("command") - 563.12) < 1e-6, \
+        f"395前置: 測試基準應使eff(command)精確為563.12(user實測錨點), 實得{_u395b.eff('command'):.4f}"
+    warm_prep_scale_locks(_u395b)  # 模擬fight()開戰準備階段預熱鎖定
+
+    _orig_rand395 = random.random
+    _increments395 = []
+    _prev_cmd395 = 0.0
+    try:
+        random.random = lambda: 0.0  # 強制通過所有機率骰(rate/rateScale判定與後續e.rate判定)
+        for _layer395 in range(9):
+            _u395b.own_round += 1
+            _u395b.hit_flags.clear()
+            _u395b.react_fire_count.clear()
+            healed_for(_u395b, None, 100.0, [_u395b], [])
+            _tot_cmd395 = sum(a[1] for a in _u395b.stat_adds if a[0] == "command")
+            _tot_intel395 = sum(a[1] for a in _u395b.stat_adds if a[0] == "intel")
+            assert abs(_tot_cmd395 - _tot_intel395) < 1e-6, \
+                f"395b(第{_layer395 + 1}層): 強制成功通道下統率/智力累計仍應精確相等, 統率{_tot_cmd395:.4f}/智力{_tot_intel395:.4f}"
+            _increments395.append(_tot_cmd395 - _prev_cmd395)
+            _prev_cmd395 = _tot_cmd395
+    finally:
+        random.random = _orig_rand395
+
+    # (b) 增量恆定: 第1層==第9層, 零複利(容許浮點誤差, 不容許遞增/遞減趨勢)
+    assert all(abs(_inc - _increments395[0]) < 1e-6 for _inc in _increments395), \
+        f"395b: 全部9層增量應精確恆定(零複利), 實得{[round(x, 4) for x in _increments395]}"
+    # (c) 錨點驗算: 統率563.12→每層9.47±0.01
+    assert abs(_increments395[0] - 9.47) < 0.01, \
+        f"395c: 統率563.12基準下每層增量應≈9.47(quanjian_stack_20260724錨點, D=518.1), 實得{_increments395[0]:.4f}"
+    # 反推scale應精確等於5×locked_scale_of鎖定值(prep鎖定的精確定義本身, 非僅範圍容忍)——
+    # 確認公式與鎖定機制完全對應, 非巧合近似。刻意讀locked_scale_of(prep快照值)而非即時
+    # scale_of(_u395b當下eff("command"))——command本身正是本效果疊加的兩維之一, 9層跑完後
+    # 當下command早已被自己的疊層墊高(563.12+9×9.47≈648), 若用即時scale_of反算會得到錯誤
+    # 的膨脹值(自我參照污染), 這正是「不隨疊層重算」的prep鎖定要解決的問題本身。
+    _expected395c = 5 * locked_scale_of(_u395b, qsjd395_stat_e)
+    assert abs(_increments395[0] - _expected395c) < 1e-9, \
+        f"395c: 每層增量應精確等於5×locked_scale_of(prep快照)={_expected395c:.6f}(非近似), 實得{_increments395[0]:.6f}"
+
+    # (d) counterfactual: prep鎖定後, 戰中統率暴漲(外部buff, 非權僭九鼎自身疊層)不應影響
+    # 之後任何一層的增量——用另一個全新Unit(避免(b)(c)已疊的層數污染), prep鎖定後立即
+    # 外部注入+500統率(模擬戰中段某個其他戰法/兵書大幅buff統率), 再觸發疊層, 增量應仍==
+    # prep鎖定時的原始值, 與boost後的當下eff(command)完全脫鉤。
+    _u395d = _b59_mk_unit("_b113_qsjd_u395d", 統率=_raw395)
+    _u395d.on_heal_effect_tacs = [qsjd395_tac]
+    warm_prep_scale_locks(_u395d)
+    _cmd_before_boost395d = _u395d.eff("command")
+    _u395d.push_stat_add("command", 500.0, 99, "395d_counterfactual_boost")
+    _cmd_after_boost395d = _u395d.eff("command")
+    assert _cmd_after_boost395d > _cmd_before_boost395d + 400, \
+        f"395前置: counterfactual boost應確實大幅拉高當下eff(command), boost前{_cmd_before_boost395d:.2f}/boost後{_cmd_after_boost395d:.2f}"
+    _orig_rand395d = random.random
+    try:
+        random.random = lambda: 0.0
+        _u395d.own_round += 1
+        healed_for(_u395d, None, 100.0, [_u395d], [])
+    finally:
+        random.random = _orig_rand395d
+    _inc395d = sum(a[1] for a in _u395d.stat_adds if a[0] == "command" and a[3] != "395d_counterfactual_boost")
+    assert abs(_inc395d - _increments395[0]) < 1e-6, \
+        f"395d: prep後戰中統率暴漲(+500, 當下eff={_cmd_after_boost395d:.2f})不應影響疊層增量(應與boost前的{_increments395[0]:.4f}一致, prep鎖定生效), 實得{_inc395d:.4f}"
+
+    print("    [批113 395] 權僭九鼎三裁決(user 2026-07-24)驗證: 統率+智力單擲雙漲(統計300回合"
+          "自然機率通道兩維增量恆相等)(a)/增量恆定零複利(強制成功通道9層全等, 且精確等於"
+          "5×locked_scale_of, 非近似)(b)/錨點驗算(統率563.12→每層9.4694≈9.47, 誤差<0.01,"
+          "quanjian_stack_20260724)(c)/prep鎖定counterfactual(戰中+500統率暴漲不影響已鎖定"
+          "增量)(d) 驗證通過")
 
     print("self-check OK")
 
