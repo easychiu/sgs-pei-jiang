@@ -193,6 +193,16 @@
     const b = base != null ? base : 100;
     if (scale === "maxStat") return 1 + (Math.max(caster.eff("force"), caster.eff("intel"), caster.eff("command"), caster.eff("speed")) - b) / div;
     if (scale === "teamIntelSum") return 1 + ((teamSum != null ? teamSum : caster.eff("intel")) - b) / div;
+    // 批115: scale==="intelPlusCharm" —— 對稱maxStat/teamIntelSum既有雙/多屬性複合分支慣例,
+    // 離月mitig段「機率(受智力和魅力影響)」首次需要「兩項固定屬性相加」的複合縮放依據(非
+    // 「取兩者較高一項」的maxXxx族, 是「兩者相加」)。intel走caster.eff("intel")(戰中可被buff
+    // 拉高的即時值), charm走caster.charm(魅力全庫既有慣例是靜態面板值, 見上面charm分支同樣
+    // 直讀不經eff()——戰鬥中無魅力buff機制, 兩者結果恆相同, 故是否scaleAtPrep鎖定對charm
+    // 分量無影響, 只對intel分量有意義, 見tactics_parsed.json離月mitig效果_note)。呼叫端須另外
+    // 傳base(建議200=intel/charm各自100基準之和, 對稱teamIntelSum「N人×100」precedent), 未傳
+    // 時仍用預設100(單屬性基準, 對雙屬性複合而言會系統性偏移, 呼叫端不應省略)。曲線斜率沿用
+    // 預設RATE_SCALE_DEFAULT_DIV(未獨立測得複合曲線是否同斜率, 見離月mitig效果_note _est標記)。
+    if (scale === "intelPlusCharm") return 1 + ((caster.eff("intel") + caster.charm) - b) / div;
     return scale === "charm" ? 1 + (caster.charm - b) / div : (scale ? 1 + (caster.eff(scale) - b) / div : 1);
   };
   // 批113: lockedRateScaleOf —— 對稱既有 lockedScaleOf(批35 B, 鎖「數值縮放」的 scaleOf 結果),
@@ -1317,6 +1327,15 @@
       this.dmgAccum = 0;
       this.hpBelowFired = new Set();                 // hpPct: when.hpBelow(一次性, 首次跨越即觸發) 已觸發的戰法, 依戰法物件去重
       this.fakeReportDur = 0;                        // fakeReport(偽報): 剩餘回合數, >0 時指揮/被動 coef 擲骰段與 onHit 反應式觸發受抑制(prep已套用效果不回收)
+      // 批115新原語: healOverflowAccum —— 自身累計「造成溢出治療量」計數器(全戰鬥期間累計,
+      // 不隨回合重置; 對稱dmgAccum「累計受傷」的姊妹欄位但方向相反: 這裡計的是「自己身為
+      // 施療者時, 因傷兵池已空或目標已滿編而被浪費掉的治療量」, 即heal效果want-actual差值),
+      // 供k=="overflowStrike"(離月「第3回合起自身行動後對敵軍單體造成謀略傷害, 受自身造成
+      // 溢出治療量影響, 觸發後重置累計進度」)消費: 每次caster自己的heal效果結算(applyEffects
+      // k=="heal"分支)或regen逐回合tick(dotSettle())時累加, overflowStrikeFor()於own_round
+      // 行動結算尾讀取後歸零, 見該處呼叫端。全域欄位(非離月專屬), 供未來其餘「溢出XX量」戰法
+      // 共用同一累計原語。
+      this.healOverflowAccum = 0;
 
     }
     // 狀態疊加語意對齊批: counter 向後相容捷徑 —— 反擊已改為 this.counters(清單, 支援多實例
@@ -1664,6 +1683,10 @@
         for (const rg of this.regens) {
           const actual = Math.max(0, Math.min(rg[0], this.wounded, START_TROOP - this.troop));
           this.troop += actual; this.wounded -= actual;
+          // 批115: healOverflowAccum累計(regen逐tick版, 對稱k=="heal"分支同名累計, 見其註解)
+          // —— rg[0]是本次tick「原本想回復」的量, actual是傷兵池/滿編clamp後的實得量, 差值
+          // 累加到rg[4](施放這筆regen狀態的caster)身上。
+          if (rg[4] && rg[0] > actual) rg[4].healOverflowAccum = (rg[4].healOverflowAccum || 0) + (rg[0] - actual);
           // 遊戲式戰報批: 逐回合治療過去無TRACE, 用既有rg[2]/rg[3](狀態名/來源名, 見k==="regen"
           // 施加處註解)組成user指定格式「執行來自【來源】的【狀態】」。
           if (TRACE && actual >= 1) lg(`　▸ ${this.nm} 執行來自【${rg[3] || "?"}】的【${rg[2] || "持續治療"}】, 回復+${Math.round(actual)}`, { etype: "heal", status: rg[2] || null, src: rg[3] || null });
@@ -4474,6 +4497,13 @@
           const want = shared ? remain * boostMult : perWant * boostMult;
           const actual = Math.max(0, Math.min(want, hurt.wounded, START_TROOP - hurt.troop));
           hurt.troop += actual; hurt.wounded -= actual;
+          // 批115新原語: healOverflowAccum累計 —— want(本次原本想回復的量)減actual(傷兵池已空
+          // 或目標已滿編clamp後實際回復的量)之差=本次「浪費掉」的治療量, 累加到caster(施療者
+          // 本人, 非hurt受療者)身上, 供k=="overflowStrike"消費(離月「受自身造成溢出治療量
+          // 影響」)。全域通用(任何heal效果結算皆計入, 不限特定戰法), caster是誰身上的heal
+          // 事件就累加到誰(勠力同心/深藏若虛等她主動施放的一切治療皆計入, 對稱user本文「她為
+          // 施療者的所有heal事件」全稱範圍)。
+          if (want > actual) caster.healOverflowAccum = (caster.healOverflowAccum || 0) + (want - actual);
           // 批112: e.stealFromHealed —— 權僭九鼎「敵軍受到治療時...將其中12%轉移到自身」的
           // 「轉移」語意補全: 過去(批J)只落地「自身獲得12%」半句, 敵方那次治療完全未被扣減
           // (單純鏡像複製, 非「轉移」)。本效果只能經healedFor()/healed_for()的on:"healed"
@@ -6464,6 +6494,49 @@
         }
       }
     };
+    // 批115新原語: overflowStrikeFor —— own_round行動結算尾(u這回合的完整行動, 含全部戰法
+    // 派發+普通攻擊, 皆已結束後才呼叫; 對稱applyOwnTurnEffects的「行動前」掛點但方向相反,
+    // 見fight()主迴圈doNormalAttack()之後、decayDurations()之前的呼叫點), 對敵軍單體造成
+    // 傷害, 傷害率依「自身累計造成的溢出治療量」(u.healOverflowAccum, 見k=="heal"分支/
+    // dotSettle()regen tick兩處新增累計, Unit建構式docstring)動態縮放, 觸發後累計歸零。
+    // 離月「第3回合起,自身行動後對敵軍單體造成謀略傷害,傷害率受自身造成溢出治療量影響,
+    // 觸發後重置累計進度」首次落地此新原語。
+    //
+    // 效果級k=="overflowStrike"(掛在command/passive戰法的effects[]內), 消費e.when(僅讀
+    // roundOk()認得的.from/.until/.rounds/.parity/.every欄位, 判斷「第N回合起」的門檻; 效果
+    // 本身另掛e.when.on(本批新增marker值"ownActionEnd", 不對應任何既有事件派發函式, 純作用
+    // 是讓applyEffects()頂端「非opt.reactive呼叫一律跳過帶e.when.on效果」的既有通用閘門
+    // (見批23, 4046行附近)把本效果從channel(3)/(5)/prep/main-coef等一般派發路徑全部擋下,
+    // 因為本函式繞過applyEffects()整個k分派管線、直接呼叫hit()結算單體傷害, 不需要也不應該
+    // 被那些路徑重複套用——對稱mitig/heal兩效果借用e.when.on="healed"達到「只被自己專屬
+    // 反應式函式讀取」同一設計原則, 唯一差別是這裡改讀e.when.on的呼叫端是本函式而非healedFor)。
+    // 掃描u身上command/passive戰法的effects(理論上未來可有多筆, 各自獨立判定+各自讀寫自己
+    // 施放者u的同一份healOverflowAccum——目前全庫僅離月一筆使用, 保守設計支援未來擴充同名
+    // 原語的第二筆資料)。fr102/silence比照fight()主迴圈「計窮時跳過主動/指揮/被動」與
+    // applyOwnTurnEffects()「fakeReportDur期間指揮/被動戰法失效」既有慣例(本效果屬於command
+    // 型戰法的一部分, 邏輯上應與同戰法其餘部分共享同一組「戰法本身是否可發動」閘門)。
+    const overflowStrikeFor = (u) => {
+      if (u.fakeReportDur || u.silence) return;
+      for (const t of u.tactics) {
+        if (!(t.type === "command" || t.type === "passive")) continue;
+        for (const e of (t.effects || [])) {
+          if (e.k !== "overflowStrike") continue;
+          if (!roundOk({ when: e.when }, u.ownRound)) continue;
+          const div = e.overflowDiv || 10000;
+          const overflow = Math.max(0, u.healOverflowAccum || 0);
+          const mult = 1 + overflow / div;
+          const dmgCoef = (e.coef || 0) * mult;
+          const foes = foesOf(u);
+          const v = pickTarget(foes, u);
+          if (v && dmgCoef > 0) {
+            if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t.nameZh}】行動結算(累計溢出治療${Math.round(overflow)}, 傷害率${Math.round(dmgCoef * 10000) / 100}%)`);
+            statFire(u, t.nameZh);
+            hit(u, v, dmgCoef, e.kind || t.kind || "intel", false, onHit, dealtDamage, undefined, undefined, undefined, t.nameZh);
+          }
+          u.healOverflowAccum = 0;  // 觸發後累計歸零(user本文明文, 不論本次overflow是否>0皆歸零, 只要視窗開啟且未被計窮/偽報阻擋)
+        }
+      }
+    };
     // 批38 A: 跨單位事件廣播 —— e.when.who/t.when.who(選填, 預設"self"向後相容零變化)。
     // 過去 onHit/dealtDamage/activeFired 只掃描「事件發生的那個單位自己」攜帶的反應式戰法/
     // 效果(見上方各陣列皆以「持有者=事件單位本身」為前提預篩+觸發), 無法表達「任一友軍受擊/
@@ -7402,6 +7475,10 @@
           if (TRACE) lg(`【${u.side}】${u.nm} 普通攻擊`);
           doNormalAttack(u, alliesOf(u), foesOf(u), onHit, dealtDamage, activeFired);
         } else if (TRACE) lg(`【${u.side}】${u.nm} 陷入繳械，無法普通攻擊`);
+        // 批115: own_round行動結算尾 —— u這回合的完整行動(全部戰法派發+普通攻擊)已結束,
+        // 讀取overflowStrike效果(見overflowStrikeFor()定義docstring), 對稱applyOwnTurnEffects
+        // (行動前)但掛點相反, 置於decayDurations()之前(與doNormalAttack同屬「行動段」內)。
+        overflowStrikeFor(u);
         // 時序重構(2026-07, user權威規則): 該單位行動後才持續-1(取代舊回合末全體tick())。
         // dotSettle()已在本單位行動前結算過掉血, 此處只負責持續回合數遞減/到期清除, 與
         // hitFlags(每輪節流)重置 —— 皆對「這一單位」而言, 於它自己這輪行動之後。

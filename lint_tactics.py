@@ -891,6 +891,19 @@ PER_KIND_FIELDS = {
     "regen": {"coef", "scale"},
     # 批K7: engine_wiring_gaps_misc族 —— 對稱dot的傷害版但方向是治療, 每回合各自結算, 消費
     # 於tick(), 乘敵不虞首次落地, 見上方別名「每回合恢復持續N回合」條目。
+    "overflowStrike": {"coef", "kind", "overflowDiv"},
+    # 批115新原語: own_round行動結算尾(自身完整行動——含全部戰法+普通攻擊——結束後才觸發,
+    # 對稱applyOwnTurnEffects「行動前」但方向相反的新掛點overflowStrikeFor()/
+    # overflow_strike_for()), 對敵軍單體造成傷害, 傷害率=coef×(1+healOverflowAccum/
+    # overflowDiv)(overflowDiv預設10000)。healOverflowAccum為Unit新增累計欄位(全域, 見
+    # engine.js/sgz.py Unit建構式), 累計「自身身為施療者的一切heal/regen效果因傷兵池已空/
+    # 目標已滿編而被浪費掉的量」, 觸發後歸零。e["when"]["on"]刻意標記本批新增marker值
+    # "ownActionEnd"(不對應任何既有反應式事件), 純作用是借用apply_effects()/applyEffects()
+    # 既有的「非reactive呼叫一律跳過帶e.when.on效果」通用閘門, 使本效果不被channel(3)/(5)/
+    # prep/main-coef等一般派發路徑誤套用(本k完全繞過apply_effects()的k分派管線, 由專屬新函式
+    # 直接呼叫hit()結算)。離月「第3回合起,自身行動後對敵軍單體造成謀略傷害,傷害率受自身造成
+    # 溢出治療量影響,觸發後重置累計進度」首次落地, 見tactics_parsed.json該戰法effects[2]
+    # _note/_todo(f(overflow)曲線與overflowDiv皆為_est佔位, 待user戰報樣本校準)。
     "dmgShare": {"val", "scale"},
     # 批K7: engine_wiring_gaps_misc族 —— 目標受傷後額外對其隊友分攤傷害, 消費於hit(), 連環計
     # 首次落地, 見上方別名「受傷回饋隊友」條目。
@@ -3248,6 +3261,23 @@ ENGINE_CAPABILITY_ALIASES = {
                 "副將時, 統率提升和兵力恢復受武力和智力較高一項影響」首次落地, 搭配既有"
                 "scaleIfSub閘門)。「武智較高一項的數值縮放無對應原語/只能固定取單一屬性近似」"
                 "這類措辭是本分支落地前的舊近似說明, 落地後應改寫。",
+    "受智力和魅力影響": "rateScale:\"intelPlusCharm\"(批115新增rate_scale_of()/rateScaleOf()"
+                "分支, 智力(caster.eff(\"intel\"), 戰中可變)+魅力(caster.charm, 全庫既有慣例"
+                "靜態面板值)兩者相加代入1+(v-base)/div機率曲線, 呼叫端另傳rateScaleBase:200"
+                "(intel/charm各自100基準之和); 離月mitig段「機率(受智力和魅力影響)」首次落地,"
+                "取代舊有「只支援單一固定屬性, 複合縮放無原語」的近似。「機率受雙屬性影響無"
+                "對應原語/只能取單一屬性近似」這類措辭是本分支落地前的舊近似說明, 落地後應"
+                "改寫; 若該效果需要的是「取兩者較高一項」而非「相加」, 應改用既有maxXxx族"
+                "(如maxForceIntel/maxCommandIntel/maxSpeedCommand), 非本分支適用範圍。",
+    "受自身造成溢出治療量影響": "k:\"overflowStrike\"(批115新增原語, 見PER_KIND_FIELDS"
+                "[\"overflowStrike\"]已登記)——heal_overflow_accum/healOverflowAccum(Unit新增"
+                "累計欄位, 全域, 見engine.js/sgz.py Unit建構式)累計caster身為施療者的一切heal/"
+                "regen效果因傷兵池已空/目標已滿編而浪費的量, own_round行動結算尾(overflow_"
+                "strike_for()/overflowStrikeFor(), fight()主迴圈do_normal_attack()之後、"
+                "decay_durations()之前新掛點)讀取後對敵單體造成coef×(1+累計/overflowDiv)傷害"
+                "並歸零。離月「傷害率受自身造成溢出治療量影響,觸發後重置累計進度」首次落地,"
+                "取代舊有「溢出治療量縮放無原語,以固定值近似」的措辭。「溢出治療量無累計機制/"
+                "只能取固定值近似」這類措辭是本原語落地前的舊近似說明, 落地後應改寫。",
     "機率受最高屬性影響": "rateScale:\"maxStat\"(批74新增rate_scale_of()/rateScaleOf()分支, "
                 "動態取施放者當下四維force/intel/command/speed最高一項代入1+(v-base)/div機率"
                 "曲線, 對稱scale_of()批I既有maxStat分支但作用於機率縮放曲線族; 剛柔並濟"

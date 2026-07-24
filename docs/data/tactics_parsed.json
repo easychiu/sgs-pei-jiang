@@ -1949,7 +1949,7 @@
   "cat": "ACTIVE",
   "src": "INHERITANCE",
   "nMax": 3,
-  "_note": "批14修正: bucket2原始推導的effects:[]為衍生錯誤(其_diff/_evidence只討論rate冷卻折算,從未提及移除dodge效果, 但空陣列會宣告式清空該戰法唯一payload即25%規避buff, 確認為非預期資料流失); 已移除該空effects鍵, 使dodge效果維持base資料原樣不變, 只套用rate:0.55->0.35的合法修正 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dodge] 缺 e['n'], 原文目標為「(2~3人)」, 補 e['n']=2/e['nMax']=3。批C: 改用真冷卻cd:1取代舊版EV折算rate:0.35(見_diff), rate回填至原文滿級值0.55。 || 批87: dodge效果補scale:\"maxSpeedCommand\"(engine.js L41-46批76新增,程式碼註解直接點名本戰法「受速度和統率較高一項影響」為此scale枚舉值的立法動機案例, 且dodge k分支L5375已消費e.scale)——同批同一段註解點名的姊妹戰法合軍聚眾(受統率和智力較高一項影響)已補scale:\"maxCommandIntel\", 本戰法明顯是批76修正時遺漏的另一半, 姊妹戰法修了、這個沒修。",
+  "_note": "批14修正: bucket2原始推導的effects:[]為衍生錯誤(其_diff/_evidence只討論rate冷卻折算,從未提及移除dodge效果, 但空陣列會宣告式清空該戰法唯一payload即25%規避buff, 確認為非預期資料流失); 已移除該空effects鍵, 使dodge效果維持base資料原樣不變, 只套用rate:0.55->0.35的合法修正 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dodge] 缺 e['n'], 原文目標為「(2~3人)」, 補 e['n']=2/e['nMax']=3。批C: 改用真冷卻cd:1取代舊版EV折算rate:0.35(見_diff), rate回填至原文滿級值0.55。 || 批87: dodge效果補scale:\"maxSpeedCommand\"(engine.js L41-46批76新增,程式碼註解直接點名本戰法「受速度和統率較高一項影響」為此scale枚舉值的立法動機案例, 且dodge k分支L5375已消費e.scale)——同批同一段註解點名的姊妹戰法合軍聚眾(受統率和智力較高一項影響)已補scale:\"maxCommandIntel\", 本戰法明顯是批76修正時遺漏的另一半, 姊妹戰法修了、這個沒修。 || 批115(user全文2026-07-24核對「使我軍群體(2-3人)獲得12.5%→25%規避(受速度和統率較高一項影響), 持續1回合, 該戰法發動後會進入1回合冷卻。(發動機率30%→55%)」): 逐欄核對現行資料與本文四項——rate==0.55(滿級發動機率55%)/n:2+nMax:3(群體2-3人)/effects[0].dur:1(持續1回合)/cd:1(發動後1回合冷卻, 批52既有t.cd原語, fight()主迴圈成功發動時寫入tacCd+1, decayDurations()逐回合遞減歸零前不可再發, 見engine.js/sgz.py「批52: 冷卻攔截」段)——四項與現行資料完全吻合, 零diff, 本批不改動任何數值; dodge.prob:0.25(=25%規避滿級值)/scale:maxSpeedCommand公式(批76既有)亦與本文「受速度和統率較高一項影響」精確對應(scaleOf(caster,\"maxSpeedCommand\")取max(速度,統率)代入曲線, 見engine.js L45-46), 一併核實無誤。斷言#398新增: 冷卻行為(發動成功後下一行動輪不可再發, 隔輪才恢復)+本四欄資料值的靜態驗證。",
   "cd": 1,
   "troopLimit": [
    "CAVALRY",
@@ -11227,7 +11227,7 @@
   "nameZh": "離月",
   "type": "command",
   "kind": "intel",
-  "coef": 0.68,
+  "coef": 0,
   "rate": 1,
   "n": 1,
   "prep": 0,
@@ -11261,8 +11261,23 @@
     "rate": 0.4,
     "stackKey": true,
     "maxStacks": 5,
-    "rateScale": "intel",
-    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
+    "rateScale": "intelPlusCharm",
+    "rateScaleBase": 200,
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。 || 批115(user全文2026-07-24裁決「機率40%(受智力和魅力影響)」為雙屬性複合觸發率, 非單一intel): rateScale由\"intel\"改\"intelPlusCharm\"(engine.js/sgz.py rateScaleOf/rate_scale_of新增分支, v=caster.eff(\"intel\")+caster.charm)+rateScaleBase:200(對稱眾志成城teamIntelSum「N人×100基準」precedent, 兩項各自基準100故合計200, 使雙方皆恰為基準值時倍率=1.0)。曲線斜率沿用預設RATE_SCALE_DEFAULT_DIV(未拆分獨立實測「智力+魅力」複合曲線與單一intel曲線是否同斜率, 純代數線性疊加假設, 標_est待user樣本校準, 見戰法層_todo); scaleAtPrep既有旗標同時鎖定scale(3%減傷值本身, 受intel)與rateScale(本次新的intel+charm觸發率)兩者(healedFor()/healed_for()同一個e.scaleAtPrep旗標共同閘控, 見其消費端), 魅力戰中不變故此旗標對魅力分量無實質影響(快照鎖定=即時讀值同一結果), 對intel分量則沿用批114既有鎖定行為不變。"
+   },
+   {
+    "k": "overflowStrike",
+    "who": "enemy",
+    "coef": 0.68,
+    "kind": "intel",
+    "overflowDiv": 10000,
+    "when": {
+     "on": "ownActionEnd",
+     "from": 3
+    },
+    "_est": true,
+    "_note": "批115(user全文2026-07-24「第3回合起，自身行動後對敵軍單體造成謀略傷害（傷害率34%→68%，受自身造成溢出治療量影響，觸發後重置累計進度）」): 核心新原語overflowStrike首次落地, 取代批34以來「溢出治療量縮放無原語, 以固定68%近似」的舊缺口(見本戰法舊_note主修正段)。機制: (1)累計器——caster.healOverflowAccum/caster.heal_overflow_accum(Unit新增欄位, 全戰鬥期間累計, 見engine.js/sgz.py Unit建構式), 每當「caster自己是施療者」的任一heal事件結算(k==\"heal\"分支, 含本戰法effects[0]自身受療觸發的治療/勠力同心/深藏若虛等她主動施放的一切治療)或regen逐回合tick結算(dotSettle()/dot_settle()消費端)時, 皆累加該次want-actual差值(=傷兵池已空或目標已滿編而「浪費掉」的治療量, 對稱heal分支既有actual clamp計算式, 全域通用不限本戰法, 供未來其餘戰法共用此原語); (2)own_round行動結算尾——e.when={on:\"ownActionEnd\",from:3}(on為新marker值, 只作為「非反應式呼叫一律跳過」的通用閘門盾牌用途, 不對應任何既有事件派發函式, 純供本效果不被channel(3)/(5)/prep/一般派發路徑誤套用; 實際消費點是engine.js overflowStrikeFor()/sgz.py overflow_strike_for(), 新增於fight()主迴圈u完整行動(全部戰法+普通攻擊)結束後、decayDurations()/decay_durations()之前呼叫, 對稱u.ownRound>=3精確表達「第3回合起, 自身行動後」), 對敵軍隨機單體造成謀略傷害coef 0.68×mult, mult=1+max(0,healOverflowAccum)/overflowDiv(overflowDiv=10000_est, 取START_TROOP同量級的最簡潔待校準除數, 使「浪費一整池治療量」時傷害翻倍, 純代數選擇非實測), 觸發後(不論本次overflow是否>0, 只要e.when視窗開啟且未被計窮/偽報阻擋)累計歸零。戰法頂層原coef(舊值0.68, 見頂層_note)本批已改為歸零值(移除批34以來借用main-coef通用派發管線(t.when={from:3}控制回合窗)的舊實作路徑, 真正的R3+傷害改由本效果專屬新hook承接, 對稱批71火燒連營頂層coef孤兒欄位歸零precedent——頂層t.when={from:3}維持不變不影響任何行為, 因channel(3)/主派發皆已被歸零的頂層coef與本效果新e.when.on盾牌雙重阻斷, 見demo() 291號既有測試docstring「離月頂層t.when={from:3}」描述仍準確, 零回歸)。",
+    "_todo": "f(overflow)曲線形狀(1+overflow/10000線性假設)與overflowDiv數值皆為_est佔位, 待user提供戰報樣本(傷害實測數字+觸發當時的累計奶量, 兩者對比即可反解實際曲線/除數), 見批115任務單揭露。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -11272,7 +11287,7 @@
   "when": {
    "from": 3
   },
-  "_note": "主修正: 補 when:{from:3} —— coef 0.68 原本第1回合起每回合擲骰(高估2回合份); engine的heal效果不吃when窗口, 治療段不受影響。溢出治療量縮放無原語, 以固定68%近似。批34: grok查證確認離月卡面文字精確(見effects[0]_note); 「魅月」並非獨立戰法/特技,是離月本身第②段(減傷疊層, 受智力和魅力雙屬性影響)在遊戲UI的分段顯示標籤, calibration_anchors.json先前記錄的「魅月[預備]」即指此段, 非缺卡——不需新建戰法條目(見docs/data/tactic_corrections.json本節與engine_limitations.md新增節)。 || 批K(A): heal(每回合EV折算0.27)改真反應式e.when={on:\"healed\"}(既有原語, 批43C)+e.rate=0.4+coef=0.68, 精確表達「自身受到治療時,40%機率治療友軍單體68%」的事件觸發, 取代「每回合約1次受治療事件」的頻率折算。「每回合最多觸發5次」的封頂本批未額外實作計數器(on:healed天然每次事件各自獨立判定, 實務上自身每回合受治療次數遠低於5次, 影響有限,已知揭露此細微簡化)。 || 批K(A): mitig(prob-ev穩態期望折算0.06)改真反應式e.when={on:\"healed\",who:\"ally\"}(既有原語,批43C)+e.rate=0.4+e.stackKey(既有per-target疊層,maxStacks=5)+who:eventTarget(鎖定受治療的那個人本身), 精確表達「友軍受到治療時,40%機率+3%減傷,可疊5層,持續2回合」的真反應式疊層機制, 取代穩態期望值的常駐折算。雙屬性複合縮放公式(SCALE(智力)×SCALE(魅力), 經user戰報反推但疊層規則樣本不足以裁決)本批未動, 維持scale:intel單屬性, 已知揭露此殘留簡化(非機制近似, 是縮放公式精度問題, 見既有_todo)。",
+  "_note": "主修正: 補 when:{from:3} —— coef 0.68 原本第1回合起每回合擲骰(高估2回合份); engine的heal效果不吃when窗口, 治療段不受影響。溢出治療量縮放無原語, 以固定68%近似。批34: grok查證確認離月卡面文字精確(見effects[0]_note); 「魅月」並非獨立戰法/特技,是離月本身第②段(減傷疊層, 受智力和魅力雙屬性影響)在遊戲UI的分段顯示標籤, calibration_anchors.json先前記錄的「魅月[預備]」即指此段, 非缺卡——不需新建戰法條目(見docs/data/tactic_corrections.json本節與engine_limitations.md新增節)。 || 批K(A): heal(每回合EV折算0.27)改真反應式e.when={on:\"healed\"}(既有原語, 批43C)+e.rate=0.4+coef=0.68, 精確表達「自身受到治療時,40%機率治療友軍單體68%」的事件觸發, 取代「每回合約1次受治療事件」的頻率折算。「每回合最多觸發5次」的封頂本批未額外實作計數器(on:healed天然每次事件各自獨立判定, 實務上自身每回合受治療次數遠低於5次, 影響有限,已知揭露此細微簡化)。 || 批K(A): mitig(prob-ev穩態期望折算0.06)改真反應式e.when={on:\"healed\",who:\"ally\"}(既有原語,批43C)+e.rate=0.4+e.stackKey(既有per-target疊層,maxStacks=5)+who:eventTarget(鎖定受治療的那個人本身), 精確表達「友軍受到治療時,40%機率+3%減傷,可疊5層,持續2回合」的真反應式疊層機制, 取代穩態期望值的常駐折算。雙屬性複合縮放公式(SCALE(智力)×SCALE(魅力), 經user戰報反推但疊層規則樣本不足以裁決)本批未動, 維持scale:intel單屬性, 已知揭露此殘留簡化(非機制近似, 是縮放公式精度問題, 見既有_todo)。 || 批115(user全文2026-07-24三句整批重建): 頂層coef 0.68→0(舊main-coef派發管線借用t.when={from:3}控制回合窗的近似手法已淘汰, 見effects[2]overflowStrike新_note——頂層when:{from:3}保留不動, 因已被coef=0與新效果專屬e.when.on盾牌雙重阻斷, 對channel(3)/主派發而言是雙重no-op, 零行為改變, 亦使既有demo()291號測試docstring「離月頂層t.when={from:3}」維持準確不需連帶修改)。effects[1]mitig的rateScale由intel單屬性改intelPlusCharm雙屬性複合(見該效果_note)。effects[2]新增overflowStrike(核心新原語, 見其_note/_todo), 首次精確落地本文第三句「第3回合起自身行動後對敵軍單體造成謀略傷害, 受自身造成溢出治療量影響, 觸發後重置累計進度」, 取代本段舊_note「溢出治療量縮放無原語, 以固定68%近似」的缺口。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -11280,7 +11295,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_todo": " mitig的縮放公式為單屬性intel近似(本文「受智力和魅力影響」的複合縮放SCALE(智力)×SCALE(魅力)經user戰報反推吻合度高, 但engine scale欄位只支援單一固定屬性, 需新增複合scale原語才能精確接線, 樣本亦不足以裁決疊層規則細節), 見既有_note詳細分析。"
+  "_todo": "mitig的intelPlusCharm複合縮放曲線(見effects[1]_note)與overflowStrike的f(overflow)曲線/overflowDiv(見effects[2]_todo)皆為_est佔位, 待user戰報樣本校準; 「每回合最多觸發5次」heal封頂/mitig疊5層規則本身已由既有原語(maxPerRound/stackKey+maxStacks)精確落地, 非本_todo範圍。"
  },
  {
   "nameZh": "雲聚影從",

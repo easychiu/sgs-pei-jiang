@@ -562,6 +562,13 @@ def rate_scale_of(caster, scale, scale_div=None, scale_base=None, team_sum=None)
         v = max(caster.eff(s) for s in ("force", "intel", "command", "speed"))
     elif scale == "teamIntelSum":
         v = team_sum if team_sum is not None else caster.eff("intel")
+    elif scale == "intelPlusCharm":
+        # 批115: 對稱maxStat/teamIntelSum既有複合縮放分支, 離月mitig段「機率(受智力和魅力
+        # 影響)」首次需要「兩項固定屬性相加」的複合縮放依據(非取較高一項的maxXxx族, 是相加)。
+        # intel走caster.eff("intel")(戰中可被buff拉高), charm走caster.charm(全庫既有慣例
+        # 靜態面板值, 不經eff())。呼叫端應另傳scale_base=200(intel/charm各自100基準之和,
+        # 對稱team_sum「N人×100」precedent), 見engine.js同批rateScaleOf新增分支註解。
+        v = caster.eff("intel") + caster.charm
     else:
         v = caster.charm if scale == "charm" else caster.eff(scale)
     return 1 + (v - base) / div
@@ -1682,6 +1689,13 @@ class Unit:
         self.dmg_accum = 0.0
         self.hp_below_fired = set()                    # hpPct: when.hpBelow(一次性, 首次跨越即觸發) 已觸發的戰法, 用 id(t) 去重
         self.fake_report_dur = 0                       # fakeReport(偽報): 剩餘回合數, >0 時指揮/被動 coef 擲骰段與 on_hit 反應式觸發受抑制
+        # 批115新原語: heal_overflow_accum —— 自身累計「造成溢出治療量」計數器(全戰鬥期間
+        # 累計, 不隨回合重置; 對稱dmg_accum「累計受傷」的姊妹欄位但方向相反), 供
+        # k=="overflowStrike"(離月「第3回合起自身行動後對敵軍單體造成謀略傷害, 受自身造成
+        # 溢出治療量影響, 觸發後重置累計進度」)消費: 每次caster自己的heal效果結算或regen
+        # 逐回合tick(dot_settle())時累加want-actual差值, overflow_strike_for()於own_round
+        # 行動結算尾讀取後歸零, 對稱engine.js同名欄位。全域欄位(非離月專屬)。
+        self.heal_overflow_accum = 0.0
 
     @property
     def alive(self):
@@ -2031,6 +2045,11 @@ class Unit:
                 actual = max(0, min(rg[0], self.wounded, START_TROOP - self.troop))
                 self.troop += actual
                 self.wounded -= actual
+                # 批115: heal_overflow_accum累計(regen逐tick版, 對稱k=="heal"分支/engine.js
+                # 同批新增) —— rg[0]是本次tick原本想回復的量, actual是clamp後實得量, 差值
+                # 累加到rg[4](施放這筆regen狀態的caster)身上。
+                if len(rg) > 4 and rg[4] is not None and rg[0] > actual:
+                    rg[4].heal_overflow_accum = (rg[4].heal_overflow_accum or 0.0) + (rg[0] - actual)
                 # 批107: regen逐tick治療歸來源(rg[4]=施放caster, rg[3]=統計來源名)。
                 if len(rg) > 4 and rg[4] is not None:
                     stat_heal(rg[4], rg[3] if len(rg) > 3 and rg[3] else "休整", actual)
@@ -4994,6 +5013,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     actual = max(0.0, min(want, hurt.wounded, START_TROOP - hurt.troop))
                     hurt.troop += actual
                     hurt.wounded -= actual
+                    # 批115: heal_overflow_accum累計 —— want-actual差=本次「浪費掉」的治療量,
+                    # 累加到caster(施療者本人)身上, 供k=="overflowStrike"消費(離月「受自身
+                    # 造成溢出治療量影響」), 對稱engine.js同批新增。全域通用(任何heal效果結算
+                    # 皆計入, 不限特定戰法)。
+                    if want > actual:
+                        caster.heal_overflow_accum = (caster.heal_overflow_accum or 0.0) + (want - actual)
                     # 批112: e["stealFromHealed"] —— 對稱engine.js同名旗標(見其詳細註解)。
                     # 權僭九鼎「敵軍受到治療時...將其中12%轉移到自身」的「轉移」語意補全: 過去
                     # (批J)只落地「自身獲得12%」半句, 敵方那次治療完全未被扣減(單純鏡像複製,
@@ -7062,6 +7087,43 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                         "n": t.get("n", 1), "nMax": t.get("nMax", 0),
                                         "nameZh": t.get("nameZh")}, allies_of(u), foes_of(u), no_heal=True, tac_type=t["type"])
 
+    # 批115新原語: overflow_strike_for —— own_round行動結算尾(u這回合的完整行動, 含全部戰法
+    # 派發+普通攻擊, 皆已結束後才呼叫; 對稱apply_own_turn_effects的「行動前」掛點但方向相反,
+    # 見fight()主迴圈do_normal_attack()之後、decay_durations()之前的呼叫點), 對敵軍單體造成
+    # 傷害, 傷害率依「自身累計造成的溢出治療量」(u.heal_overflow_accum, 見k=="heal"分支/
+    # dot_settle()regen tick兩處新增累計)動態縮放, 觸發後累計歸零。離月「第3回合起,自身行動
+    # 後對敵軍單體造成謀略傷害,傷害率受自身造成溢出治療量影響,觸發後重置累計進度」首次落地
+    # 此新原語, 對稱engine.js overflowStrikeFor()。
+    #
+    # 效果級k=="overflowStrike"(掛在command/passive戰法的effects[]內), 消費e["when"](僅讀
+    # round_ok()認得的from/until/rounds/parity/every欄位, 判斷「第N回合起」的門檻; 效果本身
+    # 另掛e["when"]["on"]=本批新增marker值"ownActionEnd", 不對應任何既有事件派發函式, 純作用
+    # 是讓apply_effects()頂端「非reactive呼叫一律跳過帶e["when"]["on"]效果」的既有通用閘門
+    # 把本效果從channel(3)/(5)/prep/main-coef等一般派發路徑全部擋下, 因本函式繞過
+    # apply_effects()整個k分派管線、直接呼叫hit()結算單體傷害, 對稱mitig/heal兩效果借用
+    # e["when"]["on"]=="healed"達到「只被自己專屬反應式函式讀取」同一設計原則)。fake_report_dur
+    # /silence比照fight()主迴圈「計窮時跳過主動/指揮/被動」既有慣例。
+    def overflow_strike_for(u):
+        if u.fake_report_dur or u.silence:
+            return
+        for t in u.tactics:
+            if t["type"] not in ("command", "passive"):
+                continue
+            for e in (t.get("effects") or []):
+                if e.get("k") != "overflowStrike":
+                    continue
+                if not round_ok({"when": e.get("when")}, u.own_round):
+                    continue
+                div = e.get("overflowDiv") or 10000
+                overflow = max(0.0, u.heal_overflow_accum or 0.0)
+                mult = 1 + overflow / div
+                dmg_coef = (e.get("coef") or 0) * mult
+                v = pick_target(foes_of(u), u)
+                if v and dmg_coef > 0:
+                    stat_fire(u, t.get("nameZh"))
+                    hit(u, v, dmg_coef, e.get("kind") or t.get("kind") or "intel", False, on_hit, dealt_damage, src_tag=t.get("nameZh"))
+                u.heal_overflow_accum = 0.0  # 觸發後累計歸零(user本文明文, 不論本次overflow是否>0皆歸零)
+
     # 批38 A: 跨單位事件廣播 —— e["when"]["who"]/t["when"]["who"](選填, 預設None=向後相容
     # "self"零變化)。過去 on_hit/dealt_damage/active_fired 只掃描「事件發生的那個單位自己」
     # 攜帶的反應式戰法/效果, 無法表達「任一友軍受擊/造成傷害/發動主動戰法時, 我(持有者,
@@ -8163,6 +8225,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                             _fire_tactic_exec()
             # 批52i: 普攻管線抽成 do_normal_attack(連擊/everyN/突擊), 與 proxyNormal 共用
             do_normal_attack(u, allies_of(u), foes_of(u), on_hit, dealt_damage, active_fired)
+            # 批115: own_round行動結算尾 —— u這回合的完整行動(全部戰法派發+普通攻擊)已結束,
+            # 讀取overflowStrike效果(見overflow_strike_for()定義docstring), 對稱
+            # apply_own_turn_effects(行動前)但掛點相反, 置於decay_durations()之前。
+            overflow_strike_for(u)
             # 時序重構(2026-07, user權威規則): 該單位行動後才持續-1(取代舊回合末全體tick())。
             # dot_settle()已在本單位行動前結算過掉血, 此處只負責持續回合數遞減/到期清除,
             # 與 hit_flags(每輪節流)重置 —— 皆對「這一單位」而言, 於它自己這輪行動之後。
@@ -17712,7 +17778,12 @@ def demo():
         # 過期條目)。
         # legal(本文確有兩個獨立子句, 同值為巧合, 批71逐字核對本文確認):
         "眾志成城": "legal: 本文「治療我方最低血量單位**並**對隨機敵人造成謀略傷害」雙子句並列",
-        "離月": "legal: 治療率34%→68%與第3回合起謀略傷害34%→68%為兩個獨立子句, 同值巧合",
+        # 批115: 「離月」原頂層coef=0.68與effects[0]heal.coef=0.68同值巧合(治療率34%→68%與
+        # 舊版main-coef借道實作的第3回合謀略傷害34%→68%, 兩個獨立子句)——本批整批重建三句,
+        # 頂層coef已歸零(真正的R3+傷害改由effects[2]新原語k=="overflowStrike"專屬own_round
+        # 行動結算尾hook承接, 不再借用main-coef通用派發管線, 見tactics_parsed.json該戰法
+        # effects[2]_note), 頂層coef==0天然不再進入下方掃描, 比照批72precedent從本白名單
+        # 移除(#307雙向一致assert要求: 白名單不可含掃描結果外的過期條目)。
     }
     # 批84對賬: _b71_ghost_regressed(306號已算出)是本批對賬確認的「批71歸零修復被回退」名單
     # ——這5筆重新觸發本掃描器(307)是掃描器正確運作的證據(非誤判), 但它們不是「合法巧合同值」
@@ -21853,6 +21924,140 @@ def demo():
     print(f"    [批114 396c] 全庫掃描不變式驗證: type==command戰法的增減益類k帶scale/rateScale者"
           f"全數已標scaleAtPrep(0缺口, 對稱lint_tactics.py R39), 現行{_r39_tagged_count_396}筆已標記"
           " 驗證通過")
+
+    # ============================================================
+    # 批115 斷言#397: 離月三句重建行為級驗證(user全文2026-07-24)
+    # ============================================================
+    print("\n--- 批115 斷言#397: 離月三句重建行為級驗證 ---")
+    _liyue_tac397 = TACTICS["離月"]
+    _heal_e397 = next(e for e in _liyue_tac397["effects"] if e["k"] == "heal")
+    _mitig_e397 = next(e for e in _liyue_tac397["effects"] if e["k"] == "mitig")
+    _ovf_e397 = next(e for e in _liyue_tac397["effects"] if e["k"] == "overflowStrike")
+
+    # (a) 資料結構前置檢查: 三句對應engine原語現況未回歸
+    assert _heal_e397.get("maxPerRound") == 5 and (_heal_e397.get("when") or {}).get("on") == "healed" \
+           and _heal_e397.get("rate") == 0.4, \
+        "397a: 離月effects[0](heal)應維持批64既有結構(when.on=healed/rate0.4/maxPerRound:5), 見既有291號測試"
+    assert _mitig_e397.get("rateScale") == "intelPlusCharm" and _mitig_e397.get("rateScaleBase") == 200 \
+           and _mitig_e397.get("maxStacks") == 5 and _mitig_e397.get("dur") == 2, \
+        "397a: 離月effects[1](mitig)應為rateScale:intelPlusCharm+rateScaleBase:200+maxStacks:5+dur:2"
+    assert _ovf_e397.get("coef") == 0.68 and (_ovf_e397.get("when") or {}).get("from") == 3 \
+           and _liyue_tac397.get("coef") == 0, \
+        "397a: 離月effects[2](overflowStrike)coef應0.68/when.from應3, 且頂層coef應已歸零(批115移除main-coef舊借道實作)"
+
+    # (b) rateScale:"intelPlusCharm"雙屬性複合公式精確驗算(直接呼叫rate_scale_of, 不透過heal
+    # 事件反應式, 純代數驗證公式本身+counterfactual智力動態性/魅力靜態性)
+    _u397b = _b59_mk_unit("_397b_u", 智力=250, 魅力=180)
+    _got397b = rate_scale_of(_u397b, "intelPlusCharm", None, 200)
+    _expect397b = 1 + ((_u397b.eff("intel") + _u397b.charm) - 200) / RATE_SCALE_DEFAULT_DIV
+    assert abs(_got397b - _expect397b) < 1e-9, \
+        f"397b: rate_scale_of(intelPlusCharm)應精確等於1+((intel+charm)-200)/div, 實得{_got397b}, 預期{_expect397b}"
+    _u397b.push_stat_add("intel", 300.0, 99, "397b_boost")
+    _got397b_boost = rate_scale_of(_u397b, "intelPlusCharm", None, 200)
+    assert _got397b_boost > _got397b, \
+        "397b: 拉高智力後intelPlusCharm縮放應提高(智力分量隨eff()戰中動態變動, 魅力分量charm為靜態面板值不受此boost影響)"
+
+    # (c)(d)(e)(f) own_round行動結算尾R3+觸發+溢出量傷害縮放+觸發後歸零(端到端fight()驗證)。
+    # 合成戰法_test397_healer: 掛在貂蟬自己身上(她親自施放, 對應user本文「她為施療者的所有
+    # heal事件」全稱範圍——非僅離月本身effects[0]那句), who:"subs"固定治療隊友(華佗), 巨大
+    # coef使治療量遠超真實對戰數值級距, 純為在僅2~3回合內製造出可觀測的巨額溢出治療量(壓力
+    # 測試數值, 非代表真實平衡數值)。
+    def _run397(heal_coef, rounds_cap, seed):
+        _synth397 = {
+            "nameZh": "_test397_healer", "type": "command", "kind": "phys", "coef": 0,
+            "rate": 1, "n": 1, "prep": 0,
+            "effects": [{"k": "heal", "who": "subs", "coef": heal_coef, "dur": 99}],
+        }
+        TACTICS["_test397_healer"] = _synth397
+        _bak397 = globals()["ROUNDS"]
+        globals()["ROUNDS"] = rounds_cap
+        random.seed(seed)
+        _exposed397 = []
+        try:
+            fight(["貂蟬", "華佗"], ["張飛", "呂布"], troopA="騎", troopB="騎",
+                  inhA=[["離月", "_test397_healer"], None], expose=_exposed397)
+        finally:
+            globals()["ROUNDS"] = _bak397
+            del TACTICS["_test397_healer"]
+        _u = _exposed397[0][0]  # 貂蟬(teamA[0])
+        return _u.heal_overflow_accum, _u.stat.get("離月", {}).get("dmg", 0.0)
+
+    _accum397_r2, _dmg397_r2 = _run397(200.0, 2, 397001)
+    assert _accum397_r2 > 100000, \
+        f"397c: own_round<3(僅2輪)結束時累計溢出治療應已大量累積(2輪巨額治療皆全數浪費), 實得{_accum397_r2}"
+    assert _dmg397_r2 == 0.0, \
+        f"397c: 第3回合前(own_round<3)不應觸發overflowStrike對敵傷害, 實得離月標籤傷害={_dmg397_r2}"
+
+    _accum397_r3, _dmg397_r3 = _run397(200.0, 3, 397001)
+    assert _dmg397_r3 > 0.0, \
+        f"397d: 第3回合起自身行動後應觸發overflowStrike對敵軍單體造成謀略傷害, 實得離月標籤傷害={_dmg397_r3}"
+    assert _accum397_r3 < _accum397_r2, \
+        (f"397e: 觸發後累計應歸零(第3輪結束時的殘留量應遠小於第2輪結束時累計量, 證明中途確實"
+         f"被清空過, 非單調累加), 實得r3={_accum397_r3} vs r2={_accum397_r2}")
+
+    # counterfactual: 同seed(排除目標選標/普攻等其餘隨機性干擾)僅改治療係數, 溢出量越大時
+    # overflowStrike傷害應越大(受累計溢出治療量影響)
+    _, _dmg397_small = _run397(1.0, 3, 397001)
+    _, _dmg397_big = _run397(200.0, 3, 397001)
+    assert _dmg397_big > _dmg397_small * 5, \
+        (f"397f(counterfactual): 溢出治療量越大, overflowStrike傷害率應顯著越高, "
+         f"大溢出(coef200)={_dmg397_big} vs 小溢出(coef1)={_dmg397_small}")
+
+    print("    [批115 397] 離月三句重建行為級驗證: 資料結構三句對應原語現況(a)/rateScale "
+          "intelPlusCharm雙屬性複合公式精確驗算+智力boost counterfactual(b)/own_round<3不觸發但"
+          "累計持續累加(c)/第3輪起觸發overflowStrike傷害(d)/觸發後累計歸零(e)/溢出量越大傷害越大"
+          "counterfactual(f) 驗證通過")
+
+    # ============================================================
+    # 批115 斷言#398: 因利制權四欄核對+冷卻行為驗證(user全文2026-07-24)
+    # ============================================================
+    print("\n--- 批115 斷言#398: 因利制權四欄核對+冷卻行為驗證 ---")
+    _ylzq_tac398 = TACTICS["因利制權"]
+    _ylzq_e398 = next(e for e in _ylzq_tac398["effects"] if e["k"] == "dodge")
+    assert _ylzq_tac398.get("rate") == 0.55, \
+        f"398a: 因利制權rate應為0.55(發動機率30%→55%滿級值), 實得{_ylzq_tac398.get('rate')}"
+    assert _ylzq_tac398.get("n") == 2 and _ylzq_tac398.get("nMax") == 3, \
+        f"398a: 因利制權n/nMax應為2/3(群體2-3人), 實得{_ylzq_tac398.get('n')}/{_ylzq_tac398.get('nMax')}"
+    assert _ylzq_e398.get("dur") == 1, \
+        f"398a: 因利制權dodge效果dur應為1(持續1回合), 實得{_ylzq_e398.get('dur')}"
+    assert _ylzq_tac398.get("cd") == 1, \
+        f"398a: 因利制權cd應為1(發動後1回合冷卻, 批52既有t.cd原語), 實得{_ylzq_tac398.get('cd')}"
+    assert abs(_ylzq_e398.get("prob", 0) - 0.25) < 1e-9, \
+        f"398a: 因利制權dodge.prob應為0.25(=25%規避滿級值), 實得{_ylzq_e398.get('prob')}"
+    assert _ylzq_e398.get("scale") == "maxSpeedCommand", \
+        f"398a: 因利制權dodge.scale應為maxSpeedCommand(受速度和統率較高一項影響), 實得{_ylzq_e398.get('scale')}"
+
+    # (b) 冷卻行為端到端驗證: rate強制1.0(排除機率雜訊, 純驗證cd攔截本身)後, 逐輪截斷跑8組
+    # fight(每組ROUNDS各異但同seed), 應恰精確交替發動(第1,3,5,7個own_round各新增1次, 第
+    # 2,4,6,8個own_round因冷卻被攔0次), 累計發動數=ceil(own_round/2), 對稱既有demo() cd221號
+    # 測試(直接驗證decay_durations()的tac_cd遞減機制)但本測試改走端到端fight()真實驗證「發動
+    # 後下一輪確實不可發, 再下一輪確實恢復可發」的完整攔截+恢復行為(非僅遞減數字本身)。
+    import copy as _copy398
+    _ylzq_patched398 = _copy398.deepcopy(_ylzq_tac398)
+    _ylzq_patched398["rate"] = 1.0
+    TACTICS["因利制權"] = _ylzq_patched398
+    _rounds_bak398 = globals()["ROUNDS"]
+    try:
+        for _cap398 in range(1, 9):
+            globals()["ROUNDS"] = _cap398
+            random.seed(398001)
+            _exposed398 = []
+            fight(["貂蟬", "華佗"], ["張飛", "呂布"], troopA="騎", troopB="騎",
+                  inhA=[["因利制權"], None], expose=_exposed398)
+            _u398 = _exposed398[0][0]
+            _fires398 = _u398.stat.get("因利制權", {}).get("fires", 0)
+            _expect398 = (_cap398 + 1) // 2
+            assert _fires398 == _expect398, \
+                (f"398b: rate強制1.0後第{_cap398}個own_round結束時累計發動數應={_expect398}"
+                 f"(cd:1精確交替發動, 每次發動後下一輪必攔下、再下一輪恢復可發), 實得{_fires398}")
+    finally:
+        TACTICS["因利制權"] = _ylzq_tac398
+        globals()["ROUNDS"] = _rounds_bak398
+
+    print("    [批115 398] 因利制權四欄核對+冷卻行為驗證: rate/n+nMax/dur/cd/dodge.prob/scale"
+          "六項資料與user全文精確吻合, 零diff(a)/rate強制1.0後端到端驗證cd:1使8個own_round內"
+          "精確交替發動(1,3,5,7輪各新增1次/2,4,6,8輪攔下無新增), 逐輪累計發動數精確符合"
+          "ceil(own_round/2)(b) 驗證通過")
 
     print("self-check OK")
 
