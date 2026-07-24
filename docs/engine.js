@@ -6326,6 +6326,11 @@
     const aptsA = teamA.map(n => (POOL[n].apt || {})[troopA]), aptsB = teamB.map(n => (POOL[n].apt || {})[troopB]);
     const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA, aptsA), { nm: n, side: "我" }));
     const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB, aptsB), { nm: n, side: "敵" }));
+    // 批117: 戰損比一級指標 —— remainOf(team)=該邊「當下」存活troop和(殲滅時全員troop<=0,
+    // Math.max(0,·)天然歸零, 無需額外分支), 供fight()三處return點共用回傳remainA/remainB。
+    // 起始兵力=team.length×START_TROOP(讀模組常數×實際隊伍人數, 非硬編30000——Unit建構子
+    // 恆以START_TROOP起始, 見上方 new Unit(...) 呼叫, 見simulate()算lossA/lossB處)。
+    const remainOf = team => team.reduce((s, u) => s + Math.max(0, u.troop), 0);
     const setA = new Set(A);
     const alliesOf = u => setA.has(u) ? A : B, foesOf = u => setA.has(u) ? B : A;
     const bondsA = activeBonds(teamA), bondsB = activeBonds(teamB);
@@ -7493,13 +7498,15 @@
       // 迴圈已整段移除。
       CUR_PHASE = "broadcast"; CUR_ACTOR = null;  // 遊戲式戰報批: 本回合行動輪已結束, 之後的戰鬥結束判定訊息不屬於任何人的行動段
       // 批8: 殲滅(kill) —— ROUNDS 回合內一方全滅, 對比「判定勝」(打滿8回合按剩餘兵力比較)。
-      if (!A.some(u => u.alive)) { if (TRACE) lg(`〔戰鬥結束〕敵方【殲滅】我方，第${r}回合`); return { winner: "B", rounds: r, kill: true, stats: _statsReport() }; }
-      if (!B.some(u => u.alive)) { if (TRACE) lg(`〔戰鬥結束〕我方【殲滅】敵方，第${r}回合`); return { winner: "A", rounds: r, kill: true, stats: _statsReport() }; }
+      // 批117: remainA/remainB —— 殲滅場的殲滅邊天然remainOf()=0(全員troop已<=0), 非殲滅邊
+      // 為當下實際存活troop和, 供simulate()戰損比彙總(見simulate() exchange計算)。
+      if (!A.some(u => u.alive)) { if (TRACE) lg(`〔戰鬥結束〕敵方【殲滅】我方，第${r}回合`); return { winner: "B", rounds: r, kill: true, remainA: remainOf(A), remainB: remainOf(B), stats: _statsReport() }; }
+      if (!B.some(u => u.alive)) { if (TRACE) lg(`〔戰鬥結束〕我方【殲滅】敵方，第${r}回合`); return { winner: "A", rounds: r, kill: true, remainA: remainOf(A), remainB: remainOf(B), stats: _statsReport() }; }
     }
-    const ta = A.reduce((s, u) => s + Math.max(0, u.troop), 0), tb = B.reduce((s, u) => s + Math.max(0, u.troop), 0);
+    const ta = remainOf(A), tb = remainOf(B);
     const winner = ta >= tb ? "A" : "B";
     if (TRACE) lg(`〔戰鬥結束〕【判定勝(剩餘兵力)】${winner === "A" ? "我方" : "敵方"}　我方剩餘${Math.round(ta)}　敵方剩餘${Math.round(tb)}`);
-    return { winner, rounds: ROUNDS, kill: false, stats: _statsReport() };
+    return { winner, rounds: ROUNDS, kill: false, remainA: ta, remainB: tb, stats: _statsReport() };
   }
 
   function trace(POOL, teamA, teamB, troopA = null, troopB = null, bsA = null, bsB = null, eqA = null, eqB = null, addA = null, addB = null, inhA = null, inhB = null, scenario = null, campLvA = 0, campLvB = 0) {
@@ -7527,6 +7534,13 @@
   // (見batch107效能量測: 1000場開關耗時差)。
   function simulate(POOL, teamA, teamB, n = 2000, troopA = null, troopB = null, bsA = null, bsB = null, eqA = null, eqB = null, addA = null, addB = null, inhA = null, inhB = null, scenario = null, campLvA = 0, campLvB = 0, opt = {}) {
     let a = 0, rs = 0, killA = 0, killB = 0;          // 批8: 殲滅(kill) vs 判定勝(8回合打滿按剩餘兵力) 分開統計
+    // 批117: 戰損比一級指標(user判準: 「幻神的意思當然是戰損比優秀」——幻神vs一般T0的區別是
+    // 交換比, 非單純名次) —— remainASum/remainBSum逐場累加fight()回傳的remainA/remainB(各邊
+    // 存活troop和, 殲滅時該邊天然0), 取平均avgRemainA/avgRemainB。起始兵力=隊伍人數×
+    // START_TROOP(讀模組常數×實際傳入的teamA/teamB長度, 不硬編30000——Unit建構子恆以
+    // START_TROOP起始, 見fight()內 new Unit(...) 呼叫, 全部n場對同一組teamA/teamB恆定不變)。
+    let remainASum = 0, remainBSum = 0;
+    const startTroopA = teamA.length * START_TROOP, startTroopB = teamB.length * START_TROOP;
     const collectStats = !!opt.collectStats;
     // 統計累積: Map<單位名, Map<來源tag, {fires,dmg,heal}>> —— 以「單位名」而非side分組(A/B
     // 陣營每場對局身分固定不變, 名字即唯一鍵), 逐場加總後除以n取平均(見迴圈尾端)。
@@ -7535,6 +7549,7 @@
       const r = fight(POOL, teamA, troopA, teamB, troopB, bsA, bsB, eqA, eqB, addA, addB, inhA, inhB, scenario, campLvA, campLvB, collectStats);
       if (r.winner === "A") { a++; if (r.kill) killA++; } else if (r.kill) killB++;
       rs += r.rounds;
+      remainASum += r.remainA; remainBSum += r.remainB;
       if (collectStats && r.stats) {
         for (const rep of r.stats) {
           let m = statAcc.get(rep.name);
@@ -7547,10 +7562,20 @@
         }
       }
     }
+    // 批117: avgRemainA/avgRemainB(平均剩兵) → lossA/lossB(起始-平均剩兵, 起始讀實際值非硬編)
+    // → exchange=lossB/lossA(我方視角: 敵損/我損, >1=賺; 防除零用Math.max(lossA,1)墊底分母
+    // ——我方零損失時分母改用1兵而非0, 避免Infinity/NaN污染輸出JSON, 且lossB>0時仍能得到一個
+    // 夠大的有限數值正確反映「近乎完美交換」)。
+    const avgRemainA = remainASum / n, avgRemainB = remainBSum / n;
+    const lossA = startTroopA - avgRemainA, lossB = startTroopB - avgRemainB;
+    const exchange = lossB / Math.max(lossA, 1);
     const out = {
       winA: +(a / n).toFixed(3), winB: +(1 - a / n).toFixed(3), rounds: +(rs / n).toFixed(1),
       killRate: +((killA + killB) / n).toFixed(3), killA: +(killA / n).toFixed(3), killB: +(killB / n).toFixed(3),
       judgeA: +((a - killA) / n).toFixed(3), judgeB: +((n - a - killB) / n).toFixed(3),  // 判定勝(剩餘兵力比較, 非殲滅)分邊統計
+      avgRemainA: +avgRemainA.toFixed(1), avgRemainB: +avgRemainB.toFixed(1),           // 批117: 平均剩兵(雙方)
+      lossA: +lossA.toFixed(1), lossB: +lossB.toFixed(1),                               // 批117: 平均損兵(雙方, 起始-平均剩兵)
+      exchange: +exchange.toFixed(3),                                                   // 批117: 我方視角戰損比=敵損/我損, >1=賺
     };
     if (collectStats) {
       out.avgStats = [...statAcc.entries()].map(([name, m]) => ({

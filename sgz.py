@@ -6908,6 +6908,12 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
     if expose is not None:
         expose.append(A)
         expose.append(B)
+    # 批117: 戰損比一級指標(對稱engine.js remainOf) —— remain_of(team)=該邊「當下」存活troop和
+    # (殲滅時全員troop<=0, max(0,·)天然歸零, 無需額外分支), 供fight()三處return點共用回傳
+    # remain_a/remain_b。起始兵力由simulate()以len(teamA)*START_TROOP讀模組常數×實際隊伍
+    # 人數計算(不硬編30000——Unit.__init__恆以START_TROOP起始, 同engine.js對稱處理)。
+    def remain_of(team):
+        return sum(max(0, u.troop) for u in team)
     setA = set(map(id, A))
     allies_of = lambda u: A if id(u) in setA else B
     foes_of = lambda u: B if id(u) in setA else A
@@ -8240,13 +8246,15 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # settle_tick(u)——於u(持有者/中毒目標)自己的行動輪、行動前結算(比照dot_settle掛點,
         # 見上方行動迴圈 apply_own_turn_effects/settle_tick 呼叫點), 此處全局迴圈已整段移除。
         # 批8: 殲滅(kill) —— ROUNDS 回合內一方全滅, 對比「判定勝」(打滿8回合按剩餘兵力比較)。
+        # 批117: remain_a/remain_b隨kill/判定勝三處return點一併回傳(殲滅邊remain_of()天然0,
+        # 見remain_of()定義docstring), 對稱engine.js三處return點附加remainA/remainB。
         if not any(u.alive for u in A):
-            return "B", rnd, True
+            return "B", rnd, True, remain_of(A), remain_of(B)
         if not any(u.alive for u in B):
-            return "A", rnd, True
-    ta = sum(max(0, u.troop) for u in A)
-    tb = sum(max(0, u.troop) for u in B)
-    return ("A" if ta >= tb else "B"), ROUNDS, False
+            return "A", rnd, True, remain_of(A), remain_of(B)
+    ta = remain_of(A)
+    tb = remain_of(B)
+    return ("A" if ta >= tb else "B"), ROUNDS, False, ta, tb
 
 
 def simulate(teamA, teamB, n=3000, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, eqB=None,
@@ -8254,17 +8262,38 @@ def simulate(teamA, teamB, n=3000, troopA=None, troopB=None, bsA=None, bsB=None,
     w = {"A": 0, "B": 0}
     kill = {"A": 0, "B": 0}                           # 批8: 殲滅 vs 判定勝(8回合打滿按剩餘兵力) 分開統計
     rs = 0
+    # 批117: 戰損比一級指標(user判準: 「幻神的意思當然是戰損比優秀」——幻神vs一般T0的區別是
+    # 交換比, 非單純名次), 對稱engine.js simulate()同批註解。remain_a_sum/remain_b_sum逐場
+    # 累加fight()回傳的remain_a/remain_b, 取平均avg_remain_a/avg_remain_b。起始兵力=隊伍
+    # 人數×START_TROOP(讀模組常數×實際傳入的teamA/teamB長度, 不硬編30000)。
+    remain_a_sum = 0.0
+    remain_b_sum = 0.0
+    start_troop_a = len(teamA) * START_TROOP
+    start_troop_b = len(teamB) * START_TROOP
     for _ in range(n):
-        winner, r, k = fight(teamA, teamB, troopA, troopB, bsA, bsB, eqA, eqB, addA, addB, inhA, inhB, scenario, campLvA, campLvB)
+        winner, r, k, remain_a, remain_b = fight(teamA, teamB, troopA, troopB, bsA, bsB, eqA, eqB, addA, addB, inhA, inhB, scenario, campLvA, campLvB)
         w[winner] += 1
         if k:
             kill[winner] += 1
         rs += r
+        remain_a_sum += remain_a
+        remain_b_sum += remain_b
+    # 批117: avg_remain_a/avg_remain_b(平均剩兵) → loss_a/loss_b(起始-平均剩兵, 起始讀實際值
+    # 非硬編) → exchange=loss_b/loss_a(我方視角: 敵損/我損, >1=賺; 防除零用max(loss_a,1)墊底
+    # 分母, 對稱engine.js同款Math.max(lossA,1)處理, 避免我方零損失時除以0)。
+    avg_remain_a = remain_a_sum / n
+    avg_remain_b = remain_b_sum / n
+    loss_a = start_troop_a - avg_remain_a
+    loss_b = start_troop_b - avg_remain_b
+    exchange = loss_b / max(loss_a, 1)
     return {"A勝率": round(w["A"] / n, 3), "B勝率": round(w["B"] / n, 3),
             "平均回合": round(rs / n, 1),
             "殲滅率": round((kill["A"] + kill["B"]) / n, 3),
             "A殲滅": round(kill["A"] / n, 3), "B殲滅": round(kill["B"] / n, 3),
-            "A判定勝": round((w["A"] - kill["A"]) / n, 3), "B判定勝": round((w["B"] - kill["B"]) / n, 3)}
+            "A判定勝": round((w["A"] - kill["A"]) / n, 3), "B判定勝": round((w["B"] - kill["B"]) / n, 3),
+            "A平均剩兵": round(avg_remain_a, 1), "B平均剩兵": round(avg_remain_b, 1),  # 批117
+            "A損兵": round(loss_a, 1), "B損兵": round(loss_b, 1),                      # 批117
+            "戰損比": round(exchange, 3)}                                              # 批117: 我方視角戰損比=敵損/我損, >1=賺
 
 
 # ---------------------------------------------------------------------------
@@ -8797,7 +8826,7 @@ def demo():
 
     # 37) 殲滅(kill) / 判定勝(剩餘兵力) 拆分: fight() 應回傳第三值 kill(bool), simulate() 統計應合理
     #     (殲滅+判定勝 應等於總勝場, 8回合戰鬥多數會被殲滅, 故殲滅率理應顯著>0)
-    w37, r37, k37 = fight(["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"])
+    w37, r37, k37, remain_a37, remain_b37 = fight(["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"])
     assert isinstance(k37, bool), "fight() 第三個回傳值 kill 應為 bool"
     if k37:
         # 批12: 殲滅可能發生在最後一回合(r==ROUNDS)本身 —— fight() 在每回合 tick() 後立即檢查殲滅,
@@ -10131,7 +10160,7 @@ def demo():
         "when": {"on": "dealtDamage", "dmgType": "phys"}, "coef": 3.0, "rate": 1.0, "n": 1, "prep": 0,
         "targetSel": "mostDamaged", "effects": [], "extraHits": [],
     }
-    dd_ts_winner, dd_ts_rounds, dd_ts_kill = fight(["呂布"], ["張飛", "關羽"], inhA=[["測試dealtDamageTargetSel88"]])
+    dd_ts_winner, dd_ts_rounds, dd_ts_kill, dd_ts_remain_a, dd_ts_remain_b = fight(["呂布"], ["張飛", "關羽"], inhA=[["測試dealtDamageTargetSel88"]])
     del TACTICS["測試dealtDamageTargetSel88"]
     assert dd_ts_rounds >= 1, "dealtDamage+targetSel 端到端測試: fight() 應正常跑完至少1回合(未拋例外)"
     # (行為已由 scratchpad/b32_verify_fsz.js 同款 node TRACE 對真實監統震軍資料驗證: 傷害穩定
@@ -22058,6 +22087,101 @@ def demo():
           "六項資料與user全文精確吻合, 零diff(a)/rate強制1.0後端到端驗證cd:1使8個own_round內"
           "精確交替發動(1,3,5,7輪各新增1次/2,4,6,8輪攔下無新增), 逐輪累計發動數精確符合"
           "ceil(own_round/2)(b) 驗證通過")
+
+    # ============================================================
+    # 批117 斷言#399: 戰損比一級指標(user判準2026-07-24: 「幻神的意思當然是戰損比優秀」——
+    # 幻神vs一般T0的區別=交換比(贏且損兵極少), 非單純名次)
+    # ============================================================
+    print("\n--- 批117 斷言#399: 戰損比一級指標(remainA/remainB/exchange) ---")
+
+    # (a) 剩餘回傳與戰報終值一致(單場對照): fight()回傳的remain_a/remain_b應與expose拿到的
+    # A/B隊Unit陣列「戰鬥結束當下」實際troop和(max(0,troop)加總, 對稱remain_of()定義)完全一致
+    # ——非重算一次不同公式, 而是直接核對fight()回傳值有沒有確實反映內部Unit最終狀態。
+    random.seed(399301)
+    _exposed399a = []
+    _w399a, _r399a, _k399a, _ra399a, _rb399a = fight(
+        ["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"], expose=_exposed399a)
+    _A399a, _B399a = _exposed399a[0], _exposed399a[1]
+    _check_ra399a = sum(max(0, u.troop) for u in _A399a)
+    _check_rb399a = sum(max(0, u.troop) for u in _B399a)
+    assert abs(_ra399a - _check_ra399a) < 1e-9, \
+        f"399a: fight()回傳remain_a應與expose拿到的A隊實際troop和一致, 回傳{_ra399a} vs 實測{_check_ra399a}"
+    assert abs(_rb399a - _check_rb399a) < 1e-9, \
+        f"399a: fight()回傳remain_b應與expose拿到的B隊實際troop和一致, 回傳{_rb399a} vs 實測{_check_rb399a}"
+
+    # (b) exchange計算式驗算: monkeypatch全域fight()回傳2場「已知損兵」的合成戰報(不跑真實
+    # 隨機戰鬥, 純驗證simulate()聚合公式本身)——teamA/teamB各3人, 起始兵力=3×START_TROOP=
+    # 30000(讀模組常數, 非硬編)。場1: 我損1000(remain_a=29000)/敵損9000(remain_b=21000);
+    # 場2: 我損3000(remain_a=27000)/敵損7000(remain_b=23000)。平均: avgRemainA=28000→lossA=
+    # 2000, avgRemainB=22000→lossB=8000, exchange=lossB/lossA=8000/2000=4.0(手算期望值, 供
+    # 對照simulate()實際輸出)。
+    _canned399 = [("A", 5, False, 29000, 21000), ("A", 5, False, 27000, 23000)]
+    _idx399 = [0]
+    _orig_fight399 = globals()["fight"]
+
+    def _fake_fight399(*_a, **_kw):
+        v = _canned399[_idx399[0]]
+        _idx399[0] += 1
+        return v
+    globals()["fight"] = _fake_fight399
+    try:
+        _res399b = simulate(["張飛", "呂布", "關羽"], ["諸葛亮", "周瑜", "司馬懿"], n=2)
+    finally:
+        globals()["fight"] = _orig_fight399
+    assert abs(_res399b["A平均剩兵"] - 28000) < 1e-9, \
+        f"399b: 合成2場A平均剩兵應=28000, 實得{_res399b['A平均剩兵']}"
+    assert abs(_res399b["B平均剩兵"] - 22000) < 1e-9, \
+        f"399b: 合成2場B平均剩兵應=22000, 實得{_res399b['B平均剩兵']}"
+    assert abs(_res399b["A損兵"] - 2000) < 1e-9, \
+        f"399b: 合成2場A損兵應=2000(起始30000-平均剩兵28000, 起始讀len(team)×START_TROOP非硬編), 實得{_res399b['A損兵']}"
+    assert abs(_res399b["B損兵"] - 8000) < 1e-9, \
+        f"399b: 合成2場B損兵應=8000(起始30000-平均剩兵22000), 實得{_res399b['B損兵']}"
+    assert abs(_res399b["戰損比"] - 4.0) < 1e-9, \
+        f"399b: exchange=lossB/lossA=8000/2000應=4.0(我方視角, >1=賺), 實得{_res399b['戰損比']}"
+
+    # (b2) 防除零: 我方損兵=0時分母應墊底為1(非除以0/非Infinity/非NaN), 敵損500 → exchange=500。
+    _canned399c = [("A", 5, False, 30000, 29500), ("A", 5, False, 30000, 29500)]
+    _idx399c = [0]
+
+    def _fake_fight399c(*_a, **_kw):
+        v = _canned399c[_idx399c[0]]
+        _idx399c[0] += 1
+        return v
+    globals()["fight"] = _fake_fight399c
+    try:
+        _res399c = simulate(["張飛", "呂布", "關羽"], ["諸葛亮", "周瑜", "司馬懿"], n=2)
+    finally:
+        globals()["fight"] = _orig_fight399
+    assert _res399c["A損兵"] == 0, f"399b2前置: 合成場A損兵應=0, 實得{_res399c['A損兵']}"
+    assert abs(_res399c["戰損比"] - 500) < 1e-9, \
+        (f"399b2: 我方零損兵時exchange應=lossB/max(lossA,1)=500/1=500(防除零, 非Infinity/NaN), "
+         f"實得{_res399c['戰損比']}")
+    assert isinstance(_res399c["戰損比"], float) and _res399c["戰損比"] == _res399c["戰損比"], \
+        "399b2: exchange應為有限實數(非NaN——NaN!=NaN, 此處自我比對驗證非NaN)"
+
+    # (c) 殲滅場剩兵歸零邊正確: 掃描若干seed直到出現至少1次殲滅(kill=True, 8回合戰鬥殲滅率
+    # 顯著>0, 見既有396/37號測試同款前提), 核對「被殲滅那一邊」的remain應精確=0(非約等於,
+    # remain_of()以max(0,troop)加總, 全員troop<=0時天然精確0)。
+    _kill_found399c = False
+    for _seed399c in range(399000, 399200):
+        random.seed(_seed399c)
+        _w399c, _r399c, _k399c, _ra399c, _rb399c = fight(
+            ["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"])
+        if _k399c:
+            _kill_found399c = True
+            if _w399c == "A":
+                assert _rb399c == 0, \
+                    f"399c: A方殲滅B方時remain_b應精確歸零, 實得{_rb399c}(seed={_seed399c})"
+            else:
+                assert _ra399c == 0, \
+                    f"399c: B方殲滅A方時remain_a應精確歸零, 實得{_ra399c}(seed={_seed399c})"
+            break
+    assert _kill_found399c, "399c前置: 200個seed內應至少出現1次殲滅(kill=True), 供驗證remain歸零邊"
+
+    print("    [批117 399] 戰損比一級指標: fight()回傳remain_a/remain_b與expose實測troop和"
+          "完全一致(單場對照)(a)/simulate()聚合公式(avgRemain→loss→exchange)合成2場已知損兵"
+          "手算驗算exchange=4.0精確吻合, 含防除零場景exchange=500非Infinity/NaN(b)/殲滅場"
+          "被殲滅邊remain精確歸零(c) 驗證通過")
 
     print("self-check OK")
 

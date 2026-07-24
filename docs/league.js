@@ -292,12 +292,22 @@ function shuffleInPlace(arr) {                       // Fisher-Yates, 用全局(
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
 }
+// 批117: 戰損比一級指標(user判準2026-07-24: 「幻神的意思當然是戰損比優秀」——幻神vs一般T0的
+// 區別是交換比(贏且損兵極少), 非單純名次)。exchangeRatioOf(s)=lossAgainst總和/lossFor總和
+// (敵損/我損, >1=賺; 防除零用Math.max(lossFor,1)墊底分母, 對稱docs/engine.js simulate()同款
+// Math.max(lossA,1)處理), 供aggregateGeneralScore()/main()兩處讀取共用同一條公式。
+function exchangeRatioOf(s) {
+  if (!s || !s.matches) return null;
+  return s.lossAgainst / Math.max(s.lossFor, 1);
+}
 function runLeague(teamMap) {
   const teamKeys = Array.from(teamMap.keys());
   const nTeams = teamKeys.length;
   log(`B. 聯賽開始 — ${nTeams}隊, 每隊vs${K_OPPONENTS}個隨機對手, 每對局n=${LEAGUE_N}`);
-  const stats = new Map();     // teamKey -> {wins, matches, roundsSum}
-  teamKeys.forEach(k => stats.set(k, { wins: 0, matches: 0 }));
+  // 批117: stats新增lossFor(我方累計損兵)/lossAgainst(敵方累計損兵, 即我方造成的損失——方向
+  // 刻意對調命名, lossAgainst越大代表「我方讓敵人流血越多」), 供聯賽結束後算exchangeRatio。
+  const stats = new Map();     // teamKey -> {wins, matches, lossFor, lossAgainst}
+  teamKeys.forEach(k => stats.set(k, { wins: 0, matches: 0, lossFor: 0, lossAgainst: 0 }));
 
   // 生成配對排程: 每隊抽K個不同對手(排除自己); 用 pairSeen 避免同一對(A,B)雙向重複模擬。
   const pairSeen = new Set();
@@ -326,6 +336,11 @@ function runLeague(teamMap) {
     const sA = stats.get(keyA), sB = stats.get(keyB);
     sA.wins += r.winA * LEAGUE_N; sA.matches += LEAGUE_N;
     sB.wins += r.winB * LEAGUE_N; sB.matches += LEAGUE_N;
+    // 批117: r.lossA/r.lossB(SGZ.simulate LEAGUE_N場的雙方平均損兵)×LEAGUE_N還原成本對局累計
+    // 損兵量, 對稱既有wins累計慣例(場次加權)。A隊視角: 自己損兵=lossA(lossFor), 敵方(B)損兵=
+    // lossB(lossAgainst); B隊視角方向相反。
+    sA.lossFor += r.lossA * LEAGUE_N; sA.lossAgainst += r.lossB * LEAGUE_N;
+    sB.lossFor += r.lossB * LEAGUE_N; sB.lossAgainst += r.lossA * LEAGUE_N;
     if ((i + 1) % 500 === 0 || i === schedule.length - 1) {
       const elapsed = Date.now() - t0;
       const etaMs = (elapsed / (i + 1)) * (schedule.length - i - 1);
@@ -372,6 +387,11 @@ function aggregateGeneralScore(teamMap, stats, perGeneralTeams) {
       const teamOutRec = {
         team: rec.team, troop: rec.troop, winRate: s.wins / s.matches, matches: s.matches, isAnchor,
         isGuestBuilt: !!rec.isGuestBuilt,
+        // 批117: 戰損比一級指標 —— exchangeRatio=敵損/我損(>1=賺), avgLossFor/avgLossAgainst
+        // 為每場平均損兵(供UI顯示原始損兵量, 非只有比值黑盒), 皆由stats(見runLeague累計)算出。
+        exchangeRatio: (() => { const e = exchangeRatioOf(s); return e == null ? null : +e.toFixed(3); })(),
+        avgLossFor: +(s.lossFor / s.matches).toFixed(1),
+        avgLossAgainst: +(s.lossAgainst / s.matches).toFixed(1),
       };
       // 批101: 三幻神固定隊旗標/標籤保留到 teams 記錄(供報告頁識別——app.js buildLadderTeams/
       // gen_ladder_report.js 的隊伍去重皆直接複製此物件, fixed/label 會隨之保留到顯示層)。
@@ -439,9 +459,15 @@ async function main() {
   const tierStats = assignTiers(ratings);
   const fixedTeamsSummary = fixedTeamsInjected.map(f => {
     const s = stats.get(f.teamKey);
+    // 批117: fixedTeams摘要一併附戰損比(exchangeRatio)+平均損兵雙欄, 對稱teamsOut(見
+    // aggregateGeneralScore同款欄位), 供快速核對「幻神隊是否真的戰損比優秀」(user判準)
+    // 而不必翻進generals[各成員].teams[]裡找。
     return {
       key: f.key, label: f.label, team: f.team, troop: f.troop, teamKey: f.teamKey,
       matches: s ? s.matches : 0, winRate: s && s.matches ? s.wins / s.matches : null,
+      exchangeRatio: (() => { const e = exchangeRatioOf(s); return e == null ? null : +e.toFixed(3); })(),
+      avgLossFor: s && s.matches ? +(s.lossFor / s.matches).toFixed(1) : null,
+      avgLossAgainst: s && s.matches ? +(s.lossAgainst / s.matches).toFixed(1) : null,
     };
   });
 
