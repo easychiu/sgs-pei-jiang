@@ -41,7 +41,7 @@
 //   批101新增, 供驗證/測試時導到 scratchpad/ 之類的路徑, 避免蓋掉正式產物。
 const fs = require("fs");
 const path = require("path");
-const { loadMetaT0Teams } = require(path.join(__dirname, "..", "scratchpad", "meta_t0_teams.js"));
+const { loadMetaT0Teams, loadAllFixedTeams } = require(path.join(__dirname, "..", "scratchpad", "meta_t0_teams.js"));  // 批116: 全套注入
 
 // ---- 參數(可由 CLI 覆寫) ----
 const ARGS = process.argv.slice(2).reduce((a, s) => {
@@ -246,7 +246,7 @@ function injectFixedTeams(ctx, teamMap, perGeneralTeams) {
   const { POOL, Matchmaker } = ctx;
   let metaTeams;
   try {
-    metaTeams = loadMetaT0Teams();
+    metaTeams = loadAllFixedTeams();  // 批116: 四幻神+sgsdeck T0全套(user令「都新增進去」), 缺將隊下方既有WARN過濾
   } catch (e) {
     log(`  [WARN] 三幻神權威配置讀取失敗(docs/app.js), 略過固定隊注入: ${e.message}`);
     return [];
