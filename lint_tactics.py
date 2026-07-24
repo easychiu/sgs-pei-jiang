@@ -5397,6 +5397,65 @@ def check_r38(p, txt):
     return violations
 
 
+# R39(批114: 指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是
+# 準備階段」): scaleAtPrep欄位完整性防線 —— type:"command"戰法內, 「增減益類」k(數值本身或
+# 觸發機率「受X屬性影響」的buff/debuff族原語)只要帶e["scale"]或e["rateScale"]任一者, 就必須
+# 顯式標e["scaleAtPrep"](true=依定則prep鎖定, false=user戰報逐一點名的顯式豁免), 完全缺此
+# 欄位視為違規(「幾乎都是」的預設套用被沉默漏標, 而非有意識豁免)。
+#
+# 範圍界定(對稱R38等既有規則的低誤報設計, 非文字比對規則, 純結構掃描, 不依賴effectText):
+# - 只檢查 p["type"]=="command"(user定則原話明確限定「指揮戰法」, 不擴及active/passive/
+#   charge/building——這些型態的「受X影響」縮放不在本次user定則討論範圍內, 維持既有行為)。
+# - R39_APPLICABLE_KINDS(增減益類k白名單): amp/mitig/stat/critUp/critDmgUp(會心/奇謀機率與
+#   幅度)/rateup/chargeup(主動/突擊發動機率提升)/dodge(規避)/lifesteal(攻心倒戈)/block(格擋
+#   抵禦警戒)/stealStat(偷屬性)——直接取自批113附錄b113_command_scale_inventory.txt(「全庫
+#   type==command戰法效果帶scale欄位清單」, 79筆窮舉掃描結果實證: amp/mitig/stat/stealStat/
+#   lifesteal/critUp/block/rateup八種即為現行全部帶scale的k, 見批114報告逐筆分類表)+task原文
+#   明確追加點名的chargeup/dodge(現行資料尚無實例掛此二者+scale/rateScale組合, 純forward-
+#   looking防線, 零現行影響)。
+# - R39_EXCLUDED_KINDS(排除, 即使帶scale也不算違規, 維持動態不鎖定): heal/regen(治療類)、dot
+#   (傷害載體類)——user措辭「增減益」明確不含治療/傷害本身(見批114報告排除理由)。
+# - 其餘k(immune/gangyi/insight/strike/preAttackHook/stackCounter/capture/recast等現行
+#   個別存在rateScale或scale但屬控制狀態/機制觸發族而非「增減益數值」本身的原語)不在R39白/黑
+#   名單內, 本規則刻意不對其下判斷(無法從79筆窮舉實證得知user定則是否意在涵蓋, 依全庫「無法
+#   判斷時保守維持既有行為, 不擅自擴大範圍」慣例, 見NAMED_STATUS「休整」同款保守取捨), 待
+#   user未來若有戰報樣本觸及這些k再個別裁決是否併入白名單。
+# - e["scaleAtPrep"]==False(顯式豁免)與True皆視為「已裁決」, 不觸發違規——本規則只抓「完全
+#   缺此欄位」的沉默漏標, 不對user已明確裁決的個別豁免案例有意見。
+#
+# 純結構掃描(不掃effectText/txt), 故不受lint()主迴圈「effectText缺失則整戰法跳過全部規則」
+# 既有閘門限制(見lint()對R39的特別繞行, 對稱R36-live全庫實掃描precedent但走法不同: R36-live
+# 是--selftest專屬的額外驗證段, R39則是lint()本身正式產出的一部分, 需要無論有無effectText
+# 都對全庫command戰法生效, 見lint()函式內註解)。
+R39_APPLICABLE_KINDS = {
+    "amp", "mitig", "stat", "critUp", "critDmgUp", "rateup", "chargeup", "dodge",
+    "lifesteal", "block", "stealStat",
+}
+R39_EXCLUDED_KINDS = {"heal", "regen", "dot"}
+
+
+def check_r39(p, txt):
+    violations = []
+    if p.get("type") != "command":
+        return violations
+    for i, e in enumerate(p.get("effects") or []):
+        k = e.get("k")
+        if k in R39_EXCLUDED_KINDS or k not in R39_APPLICABLE_KINDS:
+            continue
+        if not (e.get("scale") or e.get("rateScale")):
+            continue
+        if "scaleAtPrep" in e:
+            continue  # true(prep鎖定)或顯式false(user豁免)皆視為已裁決
+        violations.append({
+            "name": p["nameZh"], "rule": "R39",
+            "message": f"效果[{i}](k=\"{k}\")為指揮戰法增減益類數值縮放且帶scale/rateScale, "
+                       "依user定則(2026-07-24「指揮戰法增減益幾乎都是準備階段」)應標"
+                       "scaleAtPrep(true或顯式false豁免), 但完全缺此欄位(沉默漏標)",
+            "evidence": f"k={k}, scale={e.get('scale')!r}, rateScale={e.get('rateScale')!r}",
+        })
+    return violations
+
+
 RULES = [
     ("R1", check_r1), ("R2", check_r2), ("R3", check_r3), ("R4", check_r4),
     ("R5", check_r5), ("R6", check_r6), ("R7", check_r7), ("R8", check_r8),
@@ -5408,6 +5467,7 @@ RULES = [
     ("R27", check_r27), ("R28", check_r28), ("R29", check_r29), ("R30", check_r30),
     ("R31", check_r31), ("R32", check_r32), ("R33", check_r33), ("R34", check_r34),
     ("R35", check_r35), ("R36", check_r36), ("R37", check_r37), ("R38", check_r38),
+    ("R39", check_r39),
 ]
 
 
@@ -5422,6 +5482,12 @@ def lint():
         r = raw_by_name.get(name)
         txt = (r.get("effectText") if r else "") or ""
         if not txt:
+            # 批114 R39: 唯一不依賴effectText的純結構規則(見check_r39 docstring)——若在此處
+            # 跟其餘全部規則一併被effectText缺失擋下, 會漏檢查像「國之楨榦」這類raw effectText
+            # 缺失(見其_note「幽靈判決」歷史, tactic_corrections無對應原文條目)但type:command
+            # 且已有增減益scale效果的真實戰法, 造成R39防線出現一個「沒有原文就永遠不會被檢查」
+            # 的盲區。其餘R1-R38皆依賴txt語意比對, 維持既有「無txt則跳過」行為不變。
+            all_violations.extend(check_r39(p, ""))
             continue
         for rule_id, fn in RULES:
             all_violations.extend(fn(p, txt))
@@ -6146,6 +6212,49 @@ SELFTEST_CASES = {
          _base_tactic(coef=0.6, rate=0.5,
                       effects=[{"k": "stat", "who": "ally", "stat": "force", "add": 10, "dur": 99}]),
          "戰鬥第5回合起，若我軍副將存活，每回合對敵我全體造成兵刃傷害", False),
+    ],
+    "R39": [
+        ("指揮戰法amp帶scale但完全缺scaleAtPrep應抓到(沉默漏標)",
+         _base_tactic(type="command",
+                      effects=[{"k": "amp", "who": "self", "val": 0.1, "dur": 99, "scale": "intel"}]),
+         "", True),
+        ("指揮戰法mitig只帶rateScale(無scale)缺scaleAtPrep應抓到(觸發機率縮放同樣算數)",
+         _base_tactic(type="command",
+                      effects=[{"k": "mitig", "who": "self", "val": 0.1, "dur": 1, "everyRound": True,
+                                "rate": 0.3, "rateScale": "command"}]),
+         "", True),
+        ("已標scaleAtPrep:true不應誤報(依定則prep鎖定)",
+         _base_tactic(type="command",
+                      effects=[{"k": "amp", "who": "self", "val": 0.1, "dur": 99, "scale": "intel",
+                                "scaleAtPrep": True}]),
+         "", False),
+        ("已標scaleAtPrep:false不應誤報(user戰報顯式豁免, 同true一樣視為已裁決)",
+         _base_tactic(type="command",
+                      effects=[{"k": "amp", "who": "self", "val": 0.1, "dur": 99, "scale": "intel",
+                                "scaleAtPrep": False}]),
+         "", False),
+        ("非指揮戰法(active)不應誤報(user定則明確限定「指揮戰法」, 不擴及active)",
+         _base_tactic(type="active",
+                      effects=[{"k": "amp", "who": "self", "val": 0.1, "dur": 99, "scale": "intel"}]),
+         "", False),
+        ("k=heal(治療類, 排除)即使帶scale也不應誤報(user措辭增減益不含治療)",
+         _base_tactic(type="command",
+                      effects=[{"k": "heal", "who": "self", "coef": 0.5, "dur": 99, "scale": "intel"}]),
+         "", False),
+        ("k=dot(傷害載體, 排除)即使帶scale也不應誤報",
+         _base_tactic(type="command",
+                      effects=[{"k": "dot", "who": "enemy", "coef": 0.1, "dur": 2, "scale": "intel"}]),
+         "", False),
+        ("k不在白名單內(immune, 控制狀態族而非增減益數值)即使帶rateScale也不應誤報"
+         "(保守範圍界定, 待user未來裁決是否併入白名單)",
+         _base_tactic(type="command",
+                      effects=[{"k": "immune", "who": "self", "types": ["stun"], "dur": 1,
+                                "everyRound": True, "rate": 0.2, "rateScale": "maxStat"}]),
+         "", False),
+        ("完全無scale/rateScale的指揮戰法stat效果不應誤報(規則只管「有縮放卻漏標」這件事)",
+         _base_tactic(type="command",
+                      effects=[{"k": "stat", "who": "self", "stat": "force", "add": 20, "dur": 99}]),
+         "", False),
     ],
 }
 

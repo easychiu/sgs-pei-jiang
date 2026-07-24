@@ -396,8 +396,10 @@
     "val": 0.16,
     "dur": 99,
     "scale": "intel",
+    "scaleAtPrep": true,
     "n": 2,
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "mitig",
@@ -405,7 +407,9 @@
     "val": 0.18,
     "dur": 99,
     "scale": "intel",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "scaleAtPrep": true,
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "heal",
@@ -497,11 +501,12 @@
     "val": 0.04,
     "dur": 1,
     "scale": "intel",
+    "scaleAtPrep": true,
     "everyRound": true,
-    "_note": "每回合自參照時序修正批: 原文明說「每回合...使其受到傷害降低4%,持續1回合」——本應每回合輪到持有者行動時重新套用一次1回合的減傷, 舊版因指揮戰法效果只在準備階段套用一次(無everyRound機制前的權宜作法)而改dur:99偽裝成常駐(見下方舊_note2「dur1只蓋首回合→改99」), 兩者最終數值雖同(0.04恆定)但語意不同: dur:99一旦被驅散/覆蓋即永久消失, 且scale:intel鎖死在prep當下智力值不再重算; 改everyRound+dur:1後每回合own_round重新套用, 忠實對應「每回合」文字, 亦修復驅散後的復原能力。target(who:ally,n:1, 隨機我方1人)未指定為heal相同對象的既有近似(原文「其」實指被治療的2-3人)維持不變, 非本批範圍(見批28 A1既有揭露)。 批82: 「其」回指被治療群體2-3人→n:2/nMax:3（舊 n:1 低估）。",
     "n": 2,
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
-    "nMax": 3
+    "nMax": 3,
+    "_note": "每回合自參照時序修正批: 原文明說「每回合...使其受到傷害降低4%,持續1回合」——本應每回合輪到持有者行動時重新套用一次1回合的減傷, 舊版因指揮戰法效果只在準備階段套用一次(無everyRound機制前的權宜作法)而改dur:99偽裝成常駐(見下方舊_note2「dur1只蓋首回合→改99」), 兩者最終數值雖同(0.04恆定)但語意不同: dur:99一旦被驅散/覆蓋即永久消失, 且scale:intel鎖死在prep當下智力值不再重算; 改everyRound+dur:1後每回合own_round重新套用, 忠實對應「每回合」文字, 亦修復驅散後的復原能力。target(who:ally,n:1, 隨機我方1人)未指定為heal相同對象的既有近似(原文「其」實指被治療的2-3人)維持不變, 非本批範圍(見批28 A1既有揭露)。 批82: 「其」回指被治療群體2-3人→n:2/nMax:3（舊 n:1 低估）。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "amp",
@@ -727,6 +732,7 @@
     "maxStacks": 5,
     "scale": "intel",
     "scaleDiv": 385,
+    "scaleAtPrep": true,
     "dur": 99,
     "when": {
      "on": "attacked",
@@ -762,7 +768,7 @@
       "_note2": "同上: 曲線族(350/375)未經實測裁決, 沿用350預設"
      }
     ],
-    "_note": "批42: 官方卡精確重建(取代舊版ramp-avg固定均值近似, 見calibration_anchors.json aoni_wanghou_20260707: user兩點白字標智力戰報獨立解出第五條曲線scaleDiv=385, 兩位小數精確吻合)。機制: 15個破綻池分布全體敵軍(≈每敵5個, maxStacks:5為均攤近似, 官方未明說每敵確切分配數, 若有敵軍陣亡/隊伍人數非3人的極端情形, 實際分配可能非均5, 此為近似點); 敵軍目標受普攻(when.on:\"attacked\"+who:\"enemy\", 批38廣播機制)觸發1層, 該目標全屬性(武智統速, 不含魅力)-3%×(1+(持有者智力-100)/385)可疊(who:\"eventTarget\"+e.stackKey/maxStacks, 批42新增per-target疊層原語, 見engine.js/sgz.py); 單目標5層全觸發(onMaxStacks, 批42新增)→該目標1回合虛弱(amp val:-1.0既有慣例)+受傷+15%持續2回合(mitig負值=易傷既有慣例)——觸發時點精確綁定「該目標第5次受普攻」而非近似開場; 全場15層觸發後(globalMax/globalEffects, 批42新增, 掛在持有者身上跨目標累計計數)→敵軍隨機2人全屬性-20%(scale同曲線族未定, 沿用350預設, 已揭露)。三個新原語(stackKey疊層/onMaxStacks/globalMax+globalEffects)為本批新增, 首次落地使用即本戰法, engine_limitations.md新增第40節記錄設計。"
+    "_note": "批42: 官方卡精確重建(取代舊版ramp-avg固定均值近似, 見calibration_anchors.json aoni_wanghou_20260707: user兩點白字標智力戰報獨立解出第五條曲線scaleDiv=385, 兩位小數精確吻合)。機制: 15個破綻池分布全體敵軍(≈每敵5個, maxStacks:5為均攤近似, 官方未明說每敵確切分配數, 若有敵軍陣亡/隊伍人數非3人的極端情形, 實際分配可能非均5, 此為近似點); 敵軍目標受普攻(when.on:\"attacked\"+who:\"enemy\", 批38廣播機制)觸發1層, 該目標全屬性(武智統速, 不含魅力)-3%×(1+(持有者智力-100)/385)可疊(who:\"eventTarget\"+e.stackKey/maxStacks, 批42新增per-target疊層原語, 見engine.js/sgz.py); 單目標5層全觸發(onMaxStacks, 批42新增)→該目標1回合虛弱(amp val:-1.0既有慣例)+受傷+15%持續2回合(mitig負值=易傷既有慣例)——觸發時點精確綁定「該目標第5次受普攻」而非近似開場; 全場15層觸發後(globalMax/globalEffects, 批42新增, 掛在持有者身上跨目標累計計數)→敵軍隨機2人全屬性-20%(scale同曲線族未定, 沿用350預設, 已揭露)。三個新原語(stackKey疊層/onMaxStacks/globalMax+globalEffects)為本批新增, 首次落地使用即本戰法, engine_limitations.md新增第40節記錄設計。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "_src": " +他AI補全effectText/重解",
@@ -888,9 +894,10 @@
     "when": {
      "on": "damaged"
     },
-    "_note": "批L(禁近似令-最後3筆深水區): 原「enemy統率debuff近似其中一分支+EV折算」的舊代理值(21×0.45≈9.5, 且方向誤植成ally自身, 完全非反應式)全面拆除, 改建真雙分支反應。原文「若兵力百分比低於攻擊者則偷取其10.5→21點統率」——真反應式(when.on:\"damaged\", 受任意傷害觸發, 非限普攻)+e.victimIsTgt(批L新增, 精確鎖定本次反應式事件的攻擊者本人, 對稱既有who===\"eventTarget\"精確選標精神, 但stealStat有自己的targeting早退路徑不經過通用dests/who pipeline, 故另立此欄位)+e.ifStatCompare(stat:\"hpPct\", op:\"lt\", vs:\"caster\"——批L為statCompareOk新增的hpPct比較維度, 精確表達「自身兵力%低於攻擊者兵力%」跨單位血量比較)。rate:0.6(30%→60%取滿級, 兩分支各自獨立擲骰同一機率值, 由ifStatCompare互斥的兩個分支自然構成「單一機率決定觸發與否, 觸發後依血量條件分流」的等價語意, 不需要共享單一擲骰結果)。amount:21(10.5→21取滿級)+maxStack:4/maxStackIfLeaderIs:{who:\"麴義\",max:5}(批L新增resolveMaxStack覆寫式讀取, 對稱既有coefLeader/rateLeader「基礎值+主將時替代值」家族, 但套用維度是maxStack這個「封頂」整數, 無法像coef/rate那樣用base+topup相加表達, 改用「條件成立則整個替換上限值」)。stealStat本身「一方扣多少另一方收多少, 不無中生有」的核心約束不變, maxStack封頂時雙方(受害者/受益者)都不記帳(僅刷新既有疊層dur), 避免phantom steal。",
     "rateScale": "command",
-    "scale": "command"
+    "scale": "command",
+    "scaleAtPrep": true,
+    "_note": "批L(禁近似令-最後3筆深水區): 原「enemy統率debuff近似其中一分支+EV折算」的舊代理值(21×0.45≈9.5, 且方向誤植成ally自身, 完全非反應式)全面拆除, 改建真雙分支反應。原文「若兵力百分比低於攻擊者則偷取其10.5→21點統率」——真反應式(when.on:\"damaged\", 受任意傷害觸發, 非限普攻)+e.victimIsTgt(批L新增, 精確鎖定本次反應式事件的攻擊者本人, 對稱既有who===\"eventTarget\"精確選標精神, 但stealStat有自己的targeting早退路徑不經過通用dests/who pipeline, 故另立此欄位)+e.ifStatCompare(stat:\"hpPct\", op:\"lt\", vs:\"caster\"——批L為statCompareOk新增的hpPct比較維度, 精確表達「自身兵力%低於攻擊者兵力%」跨單位血量比較)。rate:0.6(30%→60%取滿級, 兩分支各自獨立擲骰同一機率值, 由ifStatCompare互斥的兩個分支自然構成「單一機率決定觸發與否, 觸發後依血量條件分流」的等價語意, 不需要共享單一擲骰結果)。amount:21(10.5→21取滿級)+maxStack:4/maxStackIfLeaderIs:{who:\"麴義\",max:5}(批L新增resolveMaxStack覆寫式讀取, 對稱既有coefLeader/rateLeader「基礎值+主將時替代值」家族, 但套用維度是maxStack這個「封頂」整數, 無法像coef/rate那樣用base+topup相加表達, 改用「條件成立則整個替換上限值」)。stealStat本身「一方扣多少另一方收多少, 不無中生有」的核心約束不變, maxStack封頂時雙方(受害者/受益者)都不記帳(僅刷新既有疊層dur), 避免phantom steal。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stealStat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "rateup",
@@ -912,8 +919,9 @@
     "when": {
      "on": "damaged"
     },
-    "_note": "批L: 原文「否則降低其1.5%→3%主動戰法發動率」(若兵力百分比不低於攻擊者的互斥分支)——沿用既有k===\"rateup\"原語(val用負值表達「降低」, addbonusFor(\"rateup\",t0)在fight()主迴圈對任意來源的rateup adds一視同仁加總, 負值天然表達debuff方向, 不需要新增獨立的「降低發動率」debuff類型, 批K收官筆記原先評估「新debuff類型」現複核後確認可直接複用既有rateup)。who:\"enemy\"+n:1(批23 A1既有e.n原語)使dests在反應式派發context下精確解析成tgt(本次事件的攻擊者, 見engine.js/sgz.py dests resolution「who===enemy且cnt<=1時優先鎖定tgt」既有邏輯, 非新增)。val:-0.03(1.5%→3%取滿級)+ifStatCompare(stat:\"hpPct\",op:\"gte\",vs:\"caster\", 與stealStat段op:\"lt\"互斥, 恰好覆蓋若/否則兩種情形)。maxStack/maxStackIfLeaderIs同stealStat段(見其_note)。",
-    "rateScale": "command"
+    "rateScale": "command",
+    "scaleAtPrep": true,
+    "_note": "批L: 原文「否則降低其1.5%→3%主動戰法發動率」(若兵力百分比不低於攻擊者的互斥分支)——沿用既有k===\"rateup\"原語(val用負值表達「降低」, addbonusFor(\"rateup\",t0)在fight()主迴圈對任意來源的rateup adds一視同仁加總, 負值天然表達debuff方向, 不需要新增獨立的「降低發動率」debuff類型, 批K收官筆記原先評估「新debuff類型」現複核後確認可直接複用既有rateup)。who:\"enemy\"+n:1(批23 A1既有e.n原語)使dests在反應式派發context下精確解析成tgt(本次事件的攻擊者, 見engine.js/sgz.py dests resolution「who===enemy且cnt<=1時優先鎖定tgt」既有邏輯, 非新增)。val:-0.03(1.5%→3%取滿級)+ifStatCompare(stat:\"hpPct\",op:\"gte\",vs:\"caster\", 與stealStat段op:\"lt\"互斥, 恰好覆蓋若/否則兩種情形)。maxStack/maxStackIfLeaderIs同stealStat段(見其_note)。 批114附加(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果為k=\"rateup\"且帶rateScale(觸發機率受屬性影響, 無scale欄位——本效果的值本身是固定值, 只有「多容易觸發」這件事受屬性縮放), 不在批113附錄b113_command_scale_inventory.txt(「帶scale欄位」為篩選條件)的79筆窮舉範圍內, 而是本批新增R39 lint規則(同時檢查scale「或」rateScale, 見lint_tactics.py check_r39)實際跑一次全庫掃描後才浮現的額外缺口——按同一user定則(觸發率縮放與數值縮放同樣適用prep鎖定, 見任務原文「其縮放數值(scale)與觸發率縮放(rateScale)以準備階段屬性快照求值恆定」)比照補上scaleAtPrep:true。消費端: applyEffects通用eRate前置區塊(e.rateScale && eRate!=null分支)e.scaleAtPrep時改讀lockedRateScaleOf(caster,e), 使這幾筆rateup debuff/buff效果「有多容易觸發自己(或使敵軍)」的機率不隨戰中caster屬性浮動重算。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -984,8 +992,10 @@
     "val": -0.3,
     "dur": 3,
     "scale": "intel",
+    "scaleAtPrep": true,
     "n": 2,
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "first",
@@ -1247,9 +1257,10 @@
     "broadcast": true,
     "rate": 0.6,
     "targetSel": "minTroop",
-    "_note": "批I: 原文「有30%→60%機率(受最高屬性影響)使我軍兵力最低武將受到傷害降低3%→6%(受最高屬性影響)」——數值段(val:0.06)補scale:\"maxStat\"(批I新增原語)解決「受最高屬性影響」動態縮放。機率段(rate:0.6, 同句「受最高屬性影響」)仍是缺口: e.rate(效果級機率閘門)目前完全不支援任何屬性縮放(不論固定單屬性或最高屬性), 此為與scale_max_stat(縮放\"值\"的表達力)正交的另一個缺口(縮放\"機率擲骰\"的表達力), 不屬本批(scale/比較族)3原語任一者管轄範圍, 見戰法_todo誠實揭露, 待future batch評估。時序徹底一致化批: 本文「每回合開始時...使我軍兵力最低武將受到傷害降低」——「每回合開始時」明確=相一(回合開頭統一施加, 不隨持有者出手順序), 補broadcast:true走apply_passives(broadcast_only=True)。與同戰法immune段的「自身每回合行動時」(相二own_turn)本文措辭刻意二分, 佐證相一/相二判準。",
     "scale": "maxStat",
-    "rateScale": "maxStat"
+    "scaleAtPrep": true,
+    "rateScale": "maxStat",
+    "_note": "批I: 原文「有30%→60%機率(受最高屬性影響)使我軍兵力最低武將受到傷害降低3%→6%(受最高屬性影響)」——數值段(val:0.06)補scale:\"maxStat\"(批I新增原語)解決「受最高屬性影響」動態縮放。機率段(rate:0.6, 同句「受最高屬性影響」)仍是缺口: e.rate(效果級機率閘門)目前完全不支援任何屬性縮放(不論固定單屬性或最高屬性), 此為與scale_max_stat(縮放\"值\"的表達力)正交的另一個缺口(縮放\"機率擲骰\"的表達力), 不屬本批(scale/比較族)3原語任一者管轄範圍, 見戰法_todo誠實揭露, 待future batch評估。時序徹底一致化批: 本文「每回合開始時...使我軍兵力最低武將受到傷害降低」——「每回合開始時」明確=相一(回合開頭統一施加, 不隨持有者出手順序), 補broadcast:true走apply_passives(broadcast_only=True)。與同戰法immune段的「自身每回合行動時」(相二own_turn)本文措辭刻意二分, 佐證相一/相二判準。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "amp",
@@ -1260,9 +1271,10 @@
     "broadcast": true,
     "rate": 0.6,
     "targetSel": "maxTroop",
-    "_note": "批I: 同上mitig段, 數值段(val:-0.06)補scale:\"maxStat\"解決敵軍段「受最高屬性影響」動態縮放。機率段(rate:0.6)受最高屬性影響部分同樣是e.rate缺乏屬性縮放支援的正交缺口, 見戰法_todo。時序徹底一致化批: 本文「每回合開始時...使敵軍兵力最高武將造成傷害降低」——「每回合開始時」+ who=enemy減益 = 相一(回合開頭統一施加), 補broadcast:true。",
     "scale": "maxStat",
-    "rateScale": "maxStat"
+    "scaleAtPrep": true,
+    "rateScale": "maxStat",
+    "_note": "批I: 同上mitig段, 數值段(val:-0.06)補scale:\"maxStat\"解決敵軍段「受最高屬性影響」動態縮放。機率段(rate:0.6)受最高屬性影響部分同樣是e.rate缺乏屬性縮放支援的正交缺口, 見戰法_todo。時序徹底一致化批: 本文「每回合開始時...使敵軍兵力最高武將造成傷害降低」——「每回合開始時」+ who=enemy減益 = 相一(回合開頭統一施加), 補broadcast:true。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "immune",
@@ -2008,8 +2020,9 @@
     "who": "ally",
     "val": 0.1,
     "scale": "command",
+    "scaleAtPrep": true,
     "dur": 99,
-    "_note": "批110: 「我軍全體獲得10%倒戈和攻心(受統率影響)」——引擎攻心/倒戈本就是同一個k:\"lifesteal\"原語(見engine.js L3472-3476既有docstring: 兩者engine欄位完全相同, statusName統一\"攻心/倒戈\", 顯示名僅由施放者智力/武力互比決定, 數值機制零差異), 故單一lifesteal效果即精確表達本文「倒戈和攻心」並列措辭, 不需dmgType區分或拆兩個效果(取代舊版誤拆ally+self兩條各0.1的重複結構——who:ally本身已含施放者, self段純屬冗餘)。scale:\"command\"接線「受統率影響」——本批新增(engine.js/sgz.py k==\"lifesteal\"分支過去只讀e.val裸值從未套用e.scale, 全庫既有17筆該k效果皆未設scale, 零回歸), 對稱批97 stealStat「e.scale?scaleOf(...):1」既有precedent。"
+    "_note": "批110: 「我軍全體獲得10%倒戈和攻心(受統率影響)」——引擎攻心/倒戈本就是同一個k:\"lifesteal\"原語(見engine.js L3472-3476既有docstring: 兩者engine欄位完全相同, statusName統一\"攻心/倒戈\", 顯示名僅由施放者智力/武力互比決定, 數值機制零差異), 故單一lifesteal效果即精確表達本文「倒戈和攻心」並列措辭, 不需dmgType區分或拆兩個效果(取代舊版誤拆ally+self兩條各0.1的重複結構——who:ally本身已含施放者, self段純屬冗餘)。scale:\"command\"接線「受統率影響」——本批新增(engine.js/sgz.py k==\"lifesteal\"分支過去只讀e.val裸值從未套用e.scale, 全庫既有17筆該k效果皆未設scale, 零回歸), 對稱批97 stealStat「e.scale?scaleOf(...):1」既有precedent。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"lifesteal\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "mitig",
@@ -2019,8 +2032,9 @@
     "dmgType": "phys",
     "valPerEnemyCmdPassive": 0.03,
     "scale": "command",
+    "scaleAtPrep": true,
     "dur": 99,
-    "_note": "批110新原語e.valPerEnemyCmdPassive(engine.js/sgz.py新增countEnemyCmdPassive()/count_enemy_cmd_passive()輔助函式)——「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)受到兵刃傷害降低3%(受統率影響)」: 取代批95/109 _todo「conditional-count clause無DSL原語, 直接省略」的缺口。N=敵軍全隊(3人, 含自帶+傳承, 不論生死)this.tactics中type∈{command,passive}的總數(逐條計數非去重), 開戰後敵方kit固定不變, 逐回合重套用結果恆等冪等; val=0.03×N, scale:\"command\"再依SP盧植統率縮放幅度; dmgType:\"phys\"表達「兵刃傷害」(既有amp/mitig全庫既有欄位, 非新增); who:ally+n:2/nMax:3表達「我軍群體(2-3人)」隨機目標(對稱因利制權等既有n/nMax precedent), 與頂層t.n:3(戰法卡面標示目標數)刻意不同, 因本文明確另外重申「群體(2-3人)」這一段獨立的隨機子集措辭。"
+    "_note": "批110新原語e.valPerEnemyCmdPassive(engine.js/sgz.py新增countEnemyCmdPassive()/count_enemy_cmd_passive()輔助函式)——「敵軍每擁有一個指揮或被動戰法，我軍群體(2-3人)受到兵刃傷害降低3%(受統率影響)」: 取代批95/109 _todo「conditional-count clause無DSL原語, 直接省略」的缺口。N=敵軍全隊(3人, 含自帶+傳承, 不論生死)this.tactics中type∈{command,passive}的總數(逐條計數非去重), 開戰後敵方kit固定不變, 逐回合重套用結果恆等冪等; val=0.03×N, scale:\"command\"再依SP盧植統率縮放幅度; dmgType:\"phys\"表達「兵刃傷害」(既有amp/mitig全庫既有欄位, 非新增); who:ally+n:2/nMax:3表達「我軍群體(2-3人)」隨機目標(對稱因利制權等既有n/nMax precedent), 與頂層t.n:3(戰法卡面標示目標數)刻意不同, 因本文明確另外重申「群體(2-3人)」這一段獨立的隨機子集措辭。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -2043,7 +2057,9 @@
     "val": 0.2,
     "dur": 3,
     "scale": "speed",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "scaleAtPrep": true,
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "first",
@@ -2062,7 +2078,8 @@
     "dur": 3,
     "n": 1,
     "scale": "speed",
-    "_note": "批C: 補齊原文「使自己及友軍單體獲得...」的友軍那一份(舊_todo明確點名此缺口, 用既有who:ally+e.n=1標準句式補上, 無需新原語, 見同批兵鋒的既有拆分先例)。"
+    "scaleAtPrep": true,
+    "_note": "批C: 補齊原文「使自己及友軍單體獲得...」的友軍那一份(舊_todo明確點名此缺口, 用既有who:ally+e.n=1標準句式補上, 無需新原語, 見同批兵鋒的既有拆分先例)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "first",
@@ -2121,9 +2138,10 @@
     "val": 0.39,
     "dur": 2,
     "scale": "command",
+    "scaleAtPrep": true,
     "dmgType": "intel",
-    "_note": "批25 R19: 原文「使敵軍造成的謀略傷害降低19.5%→39%」為單一傷害類型措辭, 補dmgType:\"intel\"(批24新增原語, 精確限定只對謀略傷害生效, 不再誤及兵刃傷害)。 批45 D: R13排查澄清——原文「當敵軍群體(2人)處於潰逃或叛逃狀態時壓制敵軍」的「群體(2人)」是觸發本效果的條件子句(敵軍需有2人處於特定狀態才觸發此mitig), 並非本效果(who:\"ally\", 降低我方受到的謀略傷害)的目標範圍描述——mitig的目標本就是「我方」而非「敵軍2人」, e['n']在此不適用(e.n是描述who=\"enemy\"/\"ally\"的目標人數上限, 而非觸發條件的敵方狀態人數)。「需敵軍2人處於潰逃/叛逃狀態才觸發」這個條件閘門本身目前未建模(mitig現為常駐生效, 未檢查敵方狀態計數), 屬既有近似(_todo已記錄的另一組時機缺口,本節僅釐清e.n誤判疑慮, 非新增缺口)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批25 R19: 原文「使敵軍造成的謀略傷害降低19.5%→39%」為單一傷害類型措辭, 補dmgType:\"intel\"(批24新增原語, 精確限定只對謀略傷害生效, 不再誤及兵刃傷害)。 批45 D: R13排查澄清——原文「當敵軍群體(2人)處於潰逃或叛逃狀態時壓制敵軍」的「群體(2人)」是觸發本效果的條件子句(敵軍需有2人處於特定狀態才觸發此mitig), 並非本效果(who:\"ally\", 降低我方受到的謀略傷害)的目標範圍描述——mitig的目標本就是「我方」而非「敵軍2人」, e['n']在此不適用(e.n是描述who=\"enemy\"/\"ally\"的目標人數上限, 而非觸發條件的敵方狀態人數)。「需敵軍2人處於潰逃/叛逃狀態才觸發」這個條件閘門本身目前未建模(mitig現為常駐生效, 未檢查敵方狀態計數), 屬既有近似(_todo已記錄的另一組時機缺口,本節僅釐清e.n誤判疑慮, 非新增缺口)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "mitig",
@@ -2279,9 +2297,10 @@
     "val": 0.2,
     "dur": 1,
     "scale": "intel",
+    "scaleAtPrep": true,
     "dmgType": "phys",
     "n": 1,
-    "_note": "奇數回合: 武力最高武將兵刃傷害+20%(受智力影響)1回合"
+    "_note": "奇數回合: 武力最高武將兵刃傷害+20%(受智力影響)1回合 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "proxyNormal",
@@ -2757,10 +2776,11 @@
     "val": -0.32,
     "dur": 3,
     "scale": "speed",
+    "scaleAtPrep": true,
     "targetSel": "maxForce",
     "dmgType": "phys",
-    "_note": "批25 R19: 原parsed有兩條完全重複的amp效果(疑似解析時誤重複), 拆分成正確的兩條——本效果對應「使敵軍武力最高的武將造成的兵刃傷害降低16%→32%」, 補targetSel:\"maxForce\"(批18已支援的效果級選標準則, 精確篩選武力最高單體, 取代舊有who=enemy套全體敵軍的寬鬆近似)+dmgType:\"phys\"(批24新增原語, 限定僅兵刃傷害, 不再誤及謀略傷害)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批25 R19: 原parsed有兩條完全重複的amp效果(疑似解析時誤重複), 拆分成正確的兩條——本效果對應「使敵軍武力最高的武將造成的兵刃傷害降低16%→32%」, 補targetSel:\"maxForce\"(批18已支援的效果級選標準則, 精確篩選武力最高單體, 取代舊有who=enemy套全體敵軍的寬鬆近似)+dmgType:\"phys\"(批24新增原語, 限定僅兵刃傷害, 不再誤及謀略傷害)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "amp",
@@ -2768,10 +2788,11 @@
     "val": -0.32,
     "dur": 3,
     "scale": "speed",
+    "scaleAtPrep": true,
     "targetSel": "maxIntel",
     "dmgType": "intel",
-    "_note": "批25 R19: 本效果對應「使敵軍智力最高的武將造成的謀略傷害降低16%→32%」, 補targetSel:\"maxIntel\"(精確篩選智力最高單體)+dmgType:\"intel\"(限定僅謀略傷害)。與上一條(武力最高+兵刃)為兩個獨立篩選對象+不同傷害類型的效果, 過去被誤判「完全重複」而合併成一條, 現分開精確表達。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批25 R19: 本效果對應「使敵軍智力最高的武將造成的謀略傷害降低16%→32%」, 補targetSel:\"maxIntel\"(精確篩選智力最高單體)+dmgType:\"intel\"(限定僅謀略傷害)。與上一條(武力最高+兵刃)為兩個獨立篩選對象+不同傷害類型的效果, 過去被誤判「完全重複」而合併成一條, 現分開精確表達。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -3355,6 +3376,7 @@
     "maxStacks": 3,
     "dur": 2,
     "scale": "command",
+    "scaleAtPrep": true,
     "n": 1,
     "when": {
      "on": "dealtDamage",
@@ -3363,7 +3385,7 @@
      "dmgAbove": 300
     },
     "rate": 0.5,
-    "_note": "批A(11筆高嚴重重建): 本文首段「當我軍主將造成大於300的傷害時,有50%機率使敵軍單體造成的最終傷害降低15%(受統率影響),持續2回合,最多疊加3次」→ 落地兩個新原語: (1)when.dmgAbove:300(戰法級, dealtDamage反應式的傷害量閾值閘門, 對稱既有dmgType) + when.casterIsLeader:true(復用十勝十敗新增的同名旗標, 限定觸發事件的造成傷害者src本身須為隊伍主將)+ who:\"ally\"(廣播, 因持有者可能是副將監聽主將觸發的事件); (2)k:\"amp\"+e.stackKey(新, 對稱既有k:\"stat\"+stackKey, 見docs/engine.js/sgz.py k==\"amp\"分支的amp_layers/ampLayers per-target疊層計數)+maxStacks:3(封頂)+perStack:-0.15(每層-15%)——每次觸發時隨機選中的敵軍單體(dests由n:1的既有pickTargets邏輯決定)各自累計層數, 同一目標多次被選中才會疊到2/3層, 貼合原文「敵軍單體(隨機)...最多疊加3次」的語意。rate:0.5(50%機率)。既有的_note2(scale曲線族350/375未定案)維持不動。"
+    "_note": "批A(11筆高嚴重重建): 本文首段「當我軍主將造成大於300的傷害時,有50%機率使敵軍單體造成的最終傷害降低15%(受統率影響),持續2回合,最多疊加3次」→ 落地兩個新原語: (1)when.dmgAbove:300(戰法級, dealtDamage反應式的傷害量閾值閘門, 對稱既有dmgType) + when.casterIsLeader:true(復用十勝十敗新增的同名旗標, 限定觸發事件的造成傷害者src本身須為隊伍主將)+ who:\"ally\"(廣播, 因持有者可能是副將監聽主將觸發的事件); (2)k:\"amp\"+e.stackKey(新, 對稱既有k:\"stat\"+stackKey, 見docs/engine.js/sgz.py k==\"amp\"分支的amp_layers/ampLayers per-target疊層計數)+maxStacks:3(封頂)+perStack:-0.15(每層-15%)——每次觸發時隨機選中的敵軍單體(dests由n:1的既有pickTargets邏輯決定)各自累計層數, 同一目標多次被選中才會疊到2/3層, 貼合原文「敵軍單體(隨機)...最多疊加3次」的語意。rate:0.5(50%機率)。既有的_note2(scale曲線族350/375未定案)維持不動。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "settle",
@@ -3930,7 +3952,8 @@
     "val": 0.39,
     "dur": 1,
     "scale": "maxStat",
-    "_note": "批I(禁近似令-scale/比較族): 原文「使我軍全體受到的傷害降低19.5→39%(受自身最高屬性影響)」——scale=\"maxStat\"(批I新增原語, 見scale_of())動態取施放者當下四維(武/智/統/速)最高一項代入縮放曲線, 取代先前val:0.39固定不縮放的近似(舊_note2/engine_limitations.md第12/6.6節已記錄此鏡像缺口, 現已解決)。次段ifLeader top-up(effects[1], 42%-39%=3%差額)維持不變, 主將加成本身與「最高屬性」縮放是兩件獨立的事(前者是身份條件, 後者是數值縮放), 不互相取代。"
+    "scaleAtPrep": true,
+    "_note": "批I(禁近似令-scale/比較族): 原文「使我軍全體受到的傷害降低19.5→39%(受自身最高屬性影響)」——scale=\"maxStat\"(批I新增原語, 見scale_of())動態取施放者當下四維(武/智/統/速)最高一項代入縮放曲線, 取代先前val:0.39固定不縮放的近似(舊_note2/engine_limitations.md第12/6.6節已記錄此鏡像缺口, 現已解決)。次段ifLeader top-up(effects[1], 42%-39%=3%差額)維持不變, 主將加成本身與「最高屬性」縮放是兩件獨立的事(前者是身份條件, 後者是數值縮放), 不互相取代。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "mitig",
@@ -3947,9 +3970,10 @@
     "mult": 1.03,
     "dur": 2,
     "scale": "intel",
+    "scaleAtPrep": true,
     "rate": 0.4,
     "everyRound": true,
-    "_note": "每回合自參照時序修正批: 原文「自身每回合有20→40%概率(受統率影響)淨化我軍主將並使武智統提升1.5→3%」——本段(與下2段intel/command同組)過去完全沒有rate欄位, 於準備階段100%無條件套用一次(較原文「20-40%機率」嚴重高估, 且dur:2使其僅蓋開戰前2回合, 之後永久不再觸發), 與同句的dispel段(effects[5], 早已有rate:0.4)明顯脫節——本應是同一次20-40%擲骰驅動「淨化+提升武智統」兩件事, 過去卻只有dispel半句被機率化。補rate:0.4(與dispel同機率值, 取滿級)+everyRound:true, 使3個stat段與dispel段同步依own_round每回合重新判定/重擲。「可疊加」(重複觸發應累積而非覆蓋)仍是push_mod同源刷新限制的既有缺口, 未在本批解決(見頂層_note)。"
+    "_note": "每回合自參照時序修正批: 原文「自身每回合有20→40%概率(受統率影響)淨化我軍主將並使武智統提升1.5→3%」——本段(與下2段intel/command同組)過去完全沒有rate欄位, 於準備階段100%無條件套用一次(較原文「20-40%機率」嚴重高估, 且dur:2使其僅蓋開戰前2回合, 之後永久不再觸發), 與同句的dispel段(effects[5], 早已有rate:0.4)明顯脫節——本應是同一次20-40%擲骰驅動「淨化+提升武智統」兩件事, 過去卻只有dispel半句被機率化。補rate:0.4(與dispel同機率值, 取滿級)+everyRound:true, 使3個stat段與dispel段同步依own_round每回合重新判定/重擲。「可疊加」(重複觸發應累積而非覆蓋)仍是push_mod同源刷新限制的既有缺口, 未在本批解決(見頂層_note)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "stat",
@@ -3958,9 +3982,10 @@
     "mult": 1.03,
     "dur": 2,
     "scale": "intel",
+    "scaleAtPrep": true,
     "rate": 0.4,
     "everyRound": true,
-    "_note": "每回合自參照時序修正批: 同effects[2](force段)理由, 補rate:0.4+everyRound:true。"
+    "_note": "每回合自參照時序修正批: 同effects[2](force段)理由, 補rate:0.4+everyRound:true。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "stat",
@@ -3969,9 +3994,10 @@
     "mult": 1.03,
     "dur": 2,
     "scale": "intel",
+    "scaleAtPrep": true,
     "rate": 0.4,
     "everyRound": true,
-    "_note": "每回合自參照時序修正批: 同effects[2](force段)理由, 補rate:0.4+everyRound:true。"
+    "_note": "每回合自參照時序修正批: 同effects[2](force段)理由, 補rate:0.4+everyRound:true。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "dispel",
@@ -4466,9 +4492,10 @@
     "val": 0.24,
     "dur": 3,
     "scale": "command",
+    "scaleAtPrep": true,
     "n": 2,
-    "_note": "批37 A(R13): 原文「使我軍群體（2人）...受到的兵刃傷害和謀略傷害降低12%→24%」明確群體（2人）, 補e.n=2(過去無e.n時mitig套用到全體, 高估覆蓋人數, 見批23 A1)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批37 A(R13): 原文「使我軍群體（2人）...受到的兵刃傷害和謀略傷害降低12%→24%」明確群體（2人）, 補e.n=2(過去無e.n時mitig套用到全體, 高估覆蓋人數, 見批23 A1)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "amp",
@@ -4803,10 +4830,11 @@
     "val": 0.4,
     "dur": 3,
     "scale": "intel",
+    "scaleAtPrep": true,
     "targetSel": "maxIntel",
     "dmgType": "phys",
-    "_note": "批24 D2: dmgType落地: 原_todo稱「mitig無dmgType欄位, 兩種定向減傷被迫合併成同一種全類型減傷, 待mitig支援dmgType欄位後再精修」, 批24新增e.dmgType原語後正式拆分——本段對應「我軍智力最高的武將受到的兵刃傷害降低20%→40%」, 用targetSel:maxIntel精確選中智力最高單體+dmgType:phys限定只減兵刃傷害。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批24 D2: dmgType落地: 原_todo稱「mitig無dmgType欄位, 兩種定向減傷被迫合併成同一種全類型減傷, 待mitig支援dmgType欄位後再精修」, 批24新增e.dmgType原語後正式拆分——本段對應「我軍智力最高的武將受到的兵刃傷害降低20%→40%」, 用targetSel:maxIntel精確選中智力最高單體+dmgType:phys限定只減兵刃傷害。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "mitig",
@@ -4814,10 +4842,11 @@
     "val": 0.4,
     "dur": 3,
     "scale": "intel",
+    "scaleAtPrep": true,
     "targetSel": "maxForce",
     "dmgType": "intel",
-    "_note": "批24 D2: dmgType落地: 本段對應「我軍武力最高的武將受到的謀略傷害降低20%→40%」, 用targetSel:maxForce精確選中武力最高單體+dmgType:intel限定只減謀略傷害。與上一段(maxIntel+phys)各自獨立生效, 若智力最高與武力最高恰為同一人, 該人會同時吃到兩段(合理, 對應原文邏輯上兩個條件皆成立於同一人)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批24 D2: dmgType落地: 本段對應「我軍武力最高的武將受到的謀略傷害降低20%→40%」, 用targetSel:maxForce精確選中武力最高單體+dmgType:intel限定只減謀略傷害。與上一段(maxIntel+phys)各自獨立生效, 若智力最高與武力最高恰為同一人, 該人會同時吃到兩段(合理, 對應原文邏輯上兩個條件皆成立於同一人)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -4923,7 +4952,8 @@
     "dur": 99,
     "dmgType": "intel",
     "scale": "intel",
-    "_note": "批H: 會心真擲骰化——原文「14%奇謀機率(受智力影響)」拆回critUp(真擲骰, dmgType:intel)+scale:intel(「受智力影響」修飾的正是這個機率分量本身, EV折算年代因機率與幅度已耦合成單一常數而不敢疊加scale, 現拆開後可還原)。scale曲線族(除數350 vs 375 vs rateup系384.6等)本效果尚無user實測樣本可裁決, 沿用全域SCALE預設(除數350), 屬D類(曲線precise但常數未定)保留, 非本批crit真擲骰化範圍。"
+    "scaleAtPrep": true,
+    "_note": "批H: 會心真擲骰化——原文「14%奇謀機率(受智力影響)」拆回critUp(真擲骰, dmgType:intel)+scale:intel(「受智力影響」修飾的正是這個機率分量本身, EV折算年代因機率與幅度已耦合成單一常數而不敢疊加scale, 現拆開後可還原)。scale曲線族(除數350 vs 375 vs rateup系384.6等)本效果尚無user實測樣本可裁決, 沿用全域SCALE預設(除數350), 屬D類(曲線precise但常數未定)保留, 非本批crit真擲骰化範圍。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"critUp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "critDmgUp",
@@ -5164,10 +5194,11 @@
     "times": 2,
     "scale": "intel",
     "scaleDiv": 375,
+    "scaleAtPrep": true,
     "capVal": 0.8,
-    "_note": "批22: 原文『準備回合使我軍群體(2-3人)獲得2次警戒』(deterministic, 非機率)改用block(次數型格擋, val=基礎40%減傷/次, scale:intel會依即時智力縮放)精確表達準備階段固定授予的2次警戒(取代批13舊版 mitig val:0.4 dur:99 常駐減傷近似, 該近似把『2次消耗性減傷』誤建模成『永久性持續減傷』, 方向性錯誤: 常駐減傷不會用完, 但警戒次數用完後應失效)。批35: 依 docs/data/calibration_anchors.json → status_scale_375_20260704(user 機鑑先識警戒六點實測, 荀彧智力478.84~389.72, 六點小數點後兩位精確吻合)補上 scaleDiv:375(狀態效果族曲線, 與傷害/治療的350不同) + capVal:0.8(=基礎值0.4×2, 錨點顯示486.69/478.84兩點皆封頂在80%而非100%, 舊版無capVal時只受block既有0~1 clamp保護, 高智力時會超過80%真實上限)。 批81: 準備段群體2-3警戒；補 n:2/nMax:3（舊無 n=三人）。",
     "n": 2,
-    "nMax": 3
+    "nMax": 3,
+    "_note": "批22: 原文『準備回合使我軍群體(2-3人)獲得2次警戒』(deterministic, 非機率)改用block(次數型格擋, val=基礎40%減傷/次, scale:intel會依即時智力縮放)精確表達準備階段固定授予的2次警戒(取代批13舊版 mitig val:0.4 dur:99 常駐減傷近似, 該近似把『2次消耗性減傷』誤建模成『永久性持續減傷』, 方向性錯誤: 常駐減傷不會用完, 但警戒次數用完後應失效)。批35: 依 docs/data/calibration_anchors.json → status_scale_375_20260704(user 機鑑先識警戒六點實測, 荀彧智力478.84~389.72, 六點小數點後兩位精確吻合)補上 scaleDiv:375(狀態效果族曲線, 與傷害/治療的350不同) + capVal:0.8(=基礎值0.4×2, 錨點顯示486.69/478.84兩點皆封頂在80%而非100%, 舊版無capVal時只受block既有0~1 clamp保護, 高智力時會超過80%真實上限)。 批81: 準備段群體2-3警戒；補 n:2/nMax:3（舊無 n=三人）。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"block\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "block",
@@ -5176,6 +5207,7 @@
     "times": 1,
     "scale": "intel",
     "scaleDiv": 375,
+    "scaleAtPrep": true,
     "capVal": 0.8,
     "n": 2,
     "nMax": 3,
@@ -5184,8 +5216,8 @@
     "when": {
      "until": 3
     },
-    "_note": "批30 A: 『隨後每回合21%→42%機率(受智力影響)使我軍群體(2-3人)獲得1次警戒』改用e.everyRound(新原語, 非heal效果的逐回合重擲通道)精確表達, 取代批22遺留的_todo缺口(當時引擎無此機制, 只能誠實揭露未建模)。when.until:3對應原文『持續3回合』的視窗(第1~3回合, 準備回合=第0回合不算在內); 每回合獨立擲骰rate=0.42(取滿級值), 命中則對群體(e.n=2~e.nMax=3人, 同prep段一致的隨機不重複選標)各自追加1次警戒。『最多重複4次』的疊次上限未顯式加cap(engine無此原語), 但because until:3視窗內最多只會擲骰3次(每回合1次), 天然結果上限=3次<原文4次上限, 故不會超額, 反而略為保守低估(最多只能疊到3次額外警戒, 而非原文的4次), 已誠實記錄於此(而非聲稱完全精確)。批35: 補scaleDiv:375+capVal:0.8(同effects[0], 見該條_note); 且此效果的scale縮放值改用引擎新增的lockedScaleOf/locked_scale_of——『準備階段鎖定』語意(見calibration_anchors status_scale_375_20260704 laws「數值鎖定準備階段」), 即使此段要等第2~3回合擲骰命中才實際套用警戒, 其40%×SCALE(智力)的縮放倍率仍固定用prep階段(第一次掃描到此效果, 即開戰當下)算出的值, 不隨戰鬥中智力浮動重算(引擎過去對everyRound效果會在每次成功擲骰的當下用caster當時即時智力重算, 方向性錯誤)。",
-    "rateScale": "intel"
+    "rateScale": "intel",
+    "_note": "批30 A: 『隨後每回合21%→42%機率(受智力影響)使我軍群體(2-3人)獲得1次警戒』改用e.everyRound(新原語, 非heal效果的逐回合重擲通道)精確表達, 取代批22遺留的_todo缺口(當時引擎無此機制, 只能誠實揭露未建模)。when.until:3對應原文『持續3回合』的視窗(第1~3回合, 準備回合=第0回合不算在內); 每回合獨立擲骰rate=0.42(取滿級值), 命中則對群體(e.n=2~e.nMax=3人, 同prep段一致的隨機不重複選標)各自追加1次警戒。『最多重複4次』的疊次上限未顯式加cap(engine無此原語), 但because until:3視窗內最多只會擲骰3次(每回合1次), 天然結果上限=3次<原文4次上限, 故不會超額, 反而略為保守低估(最多只能疊到3次額外警戒, 而非原文的4次), 已誠實記錄於此(而非聲稱完全精確)。批35: 補scaleDiv:375+capVal:0.8(同effects[0], 見該條_note); 且此效果的scale縮放值改用引擎新增的lockedScaleOf/locked_scale_of——『準備階段鎖定』語意(見calibration_anchors status_scale_375_20260704 laws「數值鎖定準備階段」), 即使此段要等第2~3回合擲骰命中才實際套用警戒, 其40%×SCALE(智力)的縮放倍率仍固定用prep階段(第一次掃描到此效果, 即開戰當下)算出的值, 不隨戰鬥中智力浮動重算(引擎過去對everyRound效果會在每次成功擲骰的當下用caster當時即時智力重算, 方向性錯誤)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"block\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "amp",
@@ -5251,12 +5283,13 @@
     "val": 0.2,
     "dur": 99,
     "scale": "speed",
+    "scaleAtPrep": true,
     "when": {
      "from": 3
     },
-    "_note": "批24 A: stale揭露清剿: 原_todo稱「引擎amp原語目前不讀取nested e.when, 故此效果實際從第1回合就套用(較原文提早2回合生效)」, 現已證實批18的fight()回合迴圈通用掃描(母戰法無t.when時逐一檢查passive/command效果的e.when)會正確處理本效果——本戰法type=command且無t.when, 補上when:{from:3}(先前因誤信引擎不支援而省略)後, 此amp現在會精確從第3回合起才套用, 貼合原文「第3回合起...持續到戰鬥結束」, 不再提早2回合生效。 批25 R19: 原文「使我軍全體造成的兵刃傷害提升20%」為單一傷害類型措辭, 補dmgType:\"phys\"(批24新增原語, 精確限定只對兵刃傷害生效, 不再誤及謀略傷害)。",
     "dmgType": "phys",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批24 A: stale揭露清剿: 原_todo稱「引擎amp原語目前不讀取nested e.when, 故此效果實際從第1回合就套用(較原文提早2回合生效)」, 現已證實批18的fight()回合迴圈通用掃描(母戰法無t.when時逐一檢查passive/command效果的e.when)會正確處理本效果——本戰法type=command且無t.when, 補上when:{from:3}(先前因誤信引擎不支援而省略)後, 此amp現在會精確從第3回合起才套用, 貼合原文「第3回合起...持續到戰鬥結束」, 不再提早2回合生效。 批25 R19: 原文「使我軍全體造成的兵刃傷害提升20%」為單一傷害類型措辭, 補dmgType:\"phys\"(批24新增原語, 精確限定只對兵刃傷害生效, 不再誤及謀略傷害)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -5402,7 +5435,9 @@
     "val": 0.3,
     "dur": 5,
     "scale": "command",
-    "_note2": "批I(禁近似令-scale/比較族)盤點複核: no_approx_inventory.json 曾將本戰法列入scale_max_stat族, 但本文原句為「使該戰法對其造成的傷害降低15%→30%(受主將統率影響)」——「受主將統率影響」是單一固定屬性(command), 非「受最高屬性影響」, scale:\"command\"已是精確表達, 不需要新的maxStat原語, 確認為盤點誤分類(見inventory該筆approx_desc「減傷段scale受統率影響部分維持既有」字面已暗示無需改動)。本戰法真正的引擎缺口是「80%機率優先成為敵戰法目標」的吸怪語意, 屬force_attack_reverse族(taunt反向機制), 非本批(scale/比較族)範圍, 見上方_approx。"
+    "scaleAtPrep": true,
+    "_note2": "批I(禁近似令-scale/比較族)盤點複核: no_approx_inventory.json 曾將本戰法列入scale_max_stat族, 但本文原句為「使該戰法對其造成的傷害降低15%→30%(受主將統率影響)」——「受主將統率影響」是單一固定屬性(command), 非「受最高屬性影響」, scale:\"command\"已是精確表達, 不需要新的maxStat原語, 確認為盤點誤分類(見inventory該筆approx_desc「減傷段scale受統率影響部分維持既有」字面已暗示無需改動)。本戰法真正的引擎缺口是「80%機率優先成為敵戰法目標」的吸怪語意, 屬force_attack_reverse族(taunt反向機制), 非本批(scale/比較族)範圍, 見上方_approx。",
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "heal",
@@ -5682,14 +5717,15 @@
     "who": "enemy",
     "dur": 99,
     "scale": "intel",
+    "scaleAtPrep": true,
     "dmgType": "intel",
     "everyRound": true,
     "broadcast": true,
     "rate": 1,
-    "_note": "批25 R19: 原文「使敵軍全體受到謀略傷害提高2%→4%」為單一傷害類型措辭, 補dmgType:\"intel\"(批24新增原語, 精確限定只對謀略傷害生效, 不再誤及兵刃傷害)。時序徹底一致化批(user親口舉的相一主例): 本文「戰鬥中每回合使敵軍全體受到謀略傷害提高2%→4%(可疊加)」= SP周瑜每回合對敵施加長焰, user權威裁決=相一(回合開始不論出手順序先施加, 使排在SP周瑜之後行動的敵軍/在SP周瑜之後攻擊該敵的我軍皆吃到當回合已上好的易傷)。補everyRound:true+broadcast:true, 改走apply_passives(broadcast_only=True)回合開頭統一施加(同高櫓連營), 取代舊「每次command成功發動即疊1層」(走命令輪詢, 在SP周瑜自己行動輪才施加——SP周瑜排最後時長焰會在回合末才上, 違反user規則)。rate為1: 本文「每回合使敵軍全體受到易傷」為UNCONDITIONAL(不受下句「25%→50%機率造成謀略傷害」的rate閘門節制), 顯式設e.rate為1避免everyRound通道誤繼承戰法頂層rate(值0.5, 屬coef傷害段的機率)——這也順帶修正舊模型把無條件易傷錯誤鎖在coef機率後的缺口。",
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
     "stackKey": true,
-    "perStack": 0.04
+    "perStack": 0.04,
+    "_note": "批25 R19: 原文「使敵軍全體受到謀略傷害提高2%→4%」為單一傷害類型措辭, 補dmgType:\"intel\"(批24新增原語, 精確限定只對謀略傷害生效, 不再誤及兵刃傷害)。時序徹底一致化批(user親口舉的相一主例): 本文「戰鬥中每回合使敵軍全體受到謀略傷害提高2%→4%(可疊加)」= SP周瑜每回合對敵施加長焰, user權威裁決=相一(回合開始不論出手順序先施加, 使排在SP周瑜之後行動的敵軍/在SP周瑜之後攻擊該敵的我軍皆吃到當回合已上好的易傷)。補everyRound:true+broadcast:true, 改走apply_passives(broadcast_only=True)回合開頭統一施加(同高櫓連營), 取代舊「每次command成功發動即疊1層」(走命令輪詢, 在SP周瑜自己行動輪才施加——SP周瑜排最後時長焰會在回合末才上, 違反user規則)。rate為1: 本文「每回合使敵軍全體受到易傷」為UNCONDITIONAL(不受下句「25%→50%機率造成謀略傷害」的rate閘門節制), 顯式設e.rate為1避免everyRound通道誤繼承戰法頂層rate(值0.5, 屬coef傷害段的機率)——這也順帶修正舊模型把無條件易傷錯誤鎖在coef機率後的缺口。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "_src": " +他AI補全effectText/重解",
@@ -5928,7 +5964,9 @@
     "mult": 1.03,
     "dur": 99,
     "scale": "intel",
-    "alwaysOn": true
+    "scaleAtPrep": true,
+    "alwaysOn": true,
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "stat",
@@ -5937,7 +5975,9 @@
     "mult": 1.03,
     "dur": 99,
     "scale": "intel",
-    "alwaysOn": true
+    "scaleAtPrep": true,
+    "alwaysOn": true,
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -6325,13 +6365,14 @@
     "val": 0.26,
     "dur": 1,
     "scale": "intel",
+    "scaleAtPrep": true,
     "targetSel": "minTroop",
     "when": {
      "from": 3,
      "until": 5
     },
-    "_note": "批30 B: 改用e.when:{from:3,until:5}精確表達(取代批15遺留的EV折算, val=0.1是3/8時間佔比折算值); mitig效果級e.when早已由批18泛化支援(engine_limitations.md §6.4「母戰法無t.when」條件下由回合迴圈通用掃描套用), 只是先前未套用到本戰法; val改回原文滿級值0.26(26%), dur=1比照同戰法heal段(每回合各自觸發一次, 非跨回合累積)。批C: 補targetSel:\"minTroop\"精確鎖定兵力最低單體(對應原文「其」回指同句heal段的「兵力最低單體」, 過去who:ally無targetSel會套用到全體我軍, 高估覆蓋人數; targetSel:minTroop與同戰法heal段的預設『最殘一人』行為皆挑兵力最低者,兩者選標準則一致, 取代舊版「無等價選標可用」的判斷)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測);僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測);僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批30 B: 改用e.when:{from:3,until:5}精確表達(取代批15遺留的EV折算, val=0.1是3/8時間佔比折算值); mitig效果級e.when早已由批18泛化支援(engine_limitations.md §6.4「母戰法無t.when」條件下由回合迴圈通用掃描套用), 只是先前未套用到本戰法; val改回原文滿級值0.26(26%), dur=1比照同戰法heal段(每回合各自觸發一次, 非跨回合累積)。批C: 補targetSel:\"minTroop\"精確鎖定兵力最低單體(對應原文「其」回指同句heal段的「兵力最低單體」, 過去who:ally無targetSel會套用到全體我軍, 高估覆蓋人數; targetSel:minTroop與同戰法heal段的預設『最殘一人』行為皆挑兵力最低者,兩者選標準則一致, 取代舊版「無等價選標可用」的判斷)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -6469,12 +6510,13 @@
     "dur": 3,
     "n": 2,
     "nMax": 3,
-    "_note": "批13 ModeA修正: 原文「武力提升10→20(受武力影響)」為flat平加,非mult係數,stat.mult:1.1→stat.add:20。批37 A(R13): 原文「使我軍群體（2-3人）武力提升」明確群體2-3人, 補e.n=2/e.nMax=3(過去無e.n時stat套用到全體我軍, 高估覆蓋人數, 見批23 A1; 頂層n:2/nMax:3只被CTRL_K效果讀到, stat屬非CTRL效果需要自己的e.n/e.nMax, 過去遺漏)。 || 批90工程A(全庫靜默回退掃描): 補回批76三合一修正(5f1bcf6快照回退victim, note文字聲稱已修但欄位實已丟失): (a)when:{from:3,until:5}對應本文「第3回合...持續3回合」視窗; (b)scale:\"force\"對應「受武力影響」; (c)dur由99改回3, 與when視窗一致(非常駐)。",
     "scale": "force",
+    "scaleAtPrep": true,
     "when": {
      "from": 3,
      "until": 5
-    }
+    },
+    "_note": "批13 ModeA修正: 原文「武力提升10→20(受武力影響)」為flat平加,非mult係數,stat.mult:1.1→stat.add:20。批37 A(R13): 原文「使我軍群體（2-3人）武力提升」明確群體2-3人, 補e.n=2/e.nMax=3(過去無e.n時stat套用到全體我軍, 高估覆蓋人數, 見批23 A1; 頂層n:2/nMax:3只被CTRL_K效果讀到, stat屬非CTRL效果需要自己的e.n/e.nMax, 過去遺漏)。 || 批90工程A(全庫靜默回退掃描): 補回批76三合一修正(5f1bcf6快照回退victim, note文字聲稱已修但欄位實已丟失): (a)when:{from:3,until:5}對應本文「第3回合...持續3回合」視窗; (b)scale:\"force\"對應「受武力影響」; (c)dur由99改回3, 與when視窗一致(非常駐)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "heal",
@@ -7064,8 +7106,9 @@
     "dur": 2,
     "scale": "speed",
     "scaleDiv": 1003,
+    "scaleAtPrep": true,
     "ifLeaderIs": "公孫瓚",
-    "_note": "批47 A: 「若公孫瓚統領，提高發動率受速度影響」落地——同src(戰法名\"白馬義從\")+同kind(\"rateup\")觸發pushAdd的「同來源刷新覆蓋」機制(engine.js/sgz.py既有慣例, 見批44白毦兵/丹陽兵等ifLeaderIs+topup家族), 本效果在陣列順序上排在無條件base(val:0.1)之後, 公孫瓚統領時整條覆蓋掉base的固定10%, 非公孫瓚時ifLeaderIs閘門擋下、base原樣生效, 精確表達原文「整條數值替換」語意(而非額外疊加一段獨立加成)。\n\n數值來源與推導(user實測+加法定律, 見calibration_anchors.json→baima_yicong_20260708/level_additive_law_20260708): user Lv1公孫瓚統領兩點——速度133.78→5.64%/速度209.78→6.42%。斜率=(6.42-5.64)/(209.78-133.78)=0.010263%/速度點(等級無關, user加法定律核心主張)。反推Lv1基值(速度=100時)=5.64-0.010263×(133.78-100)=5.293%。卡面Lv1 5%→Lv10 10%(×2慣例), 按加法定律「卡面%=屬性100時的值」比對: Lv1基值理論上應為5%整, 但兩點反推出5.293%, 差0.293%——本批判定為殘留誤差(見下方殘謎), 不強行覆蓋實測反推值。若機械套用「Lv1基值×2」慣例會得Lv10基值=5.293%×2=10.586%, 但user本批明確給出Lv10基值=10.293%(非10.586%)——兩者不同表示Lv1→Lv10的基值換算並非單純對兩點反推值×2(可能卡面Lv1整數5%才是×2起點: 5%×2=10%, 而10.293%是「10%再疊上速度斜率在某個非100基準點的偏移」, 與下方殘謎同源), 本批不強行調和、直接採信user提供的Lv10基值10.293%與斜率0.010263%/點(斜率與等級無關, 加法定律核心, 不隨Lv1/Lv10改變)落地: rv = 0.10293 × (1+(速度-100)/1003), 即e.val=0.10293, e.scaleDiv=1003(=0.10293/0.00010263, 乘法等價形, 在Lv10這一個等級點上與加法式「10.293%+0.010263%×(速度-100)」數學等價; 引擎現行只模擬滿級Lv10, 故只需落地這一個等價的乘法scaleDiv即可, 不需要跨等級查表機制)。\n\n驗證: 速度133.78時Lv10公式值=10.293%+0.010263%×(133.78-100)=10.64%(±0.01), 與sgz.py test新增assert一致。\n\n殘謎(誠實保留, 見calibration_anchors.json baima_yicong_20260708/level_additive_law_20260708): 兩點擬合的speed=100基準值(Lv1)=5.293%, 與卡面印的Lv1 5%整數有0.293%落差——可能原因(a)卡面文字本身取整數顯示(遊戲UI慣例, 未必是精確值); (b)「受速度影響」的基準點本身不是速度=100(即speed系效果的縮放公式可能是value=base×(1+(speed-基準點)/D)且基準點≠100, 與智力系/統率系已驗證的『基準點=100』慣例不同, 待更多速度系『受X影響』樣本才能裁決是否為速度系普遍特徵抑或本戰法個案)。本批不因此殘謎推翻兩點實測反推的斜率(0.010263%/點對兩點是精確解, 無自由度可調), 僅對「基準值是否恰為卡面整數5%/10%」保留開放待驗證, 不影響現行落地數值。"
+    "_note": "批47 A: 「若公孫瓚統領，提高發動率受速度影響」落地——同src(戰法名\"白馬義從\")+同kind(\"rateup\")觸發pushAdd的「同來源刷新覆蓋」機制(engine.js/sgz.py既有慣例, 見批44白毦兵/丹陽兵等ifLeaderIs+topup家族), 本效果在陣列順序上排在無條件base(val:0.1)之後, 公孫瓚統領時整條覆蓋掉base的固定10%, 非公孫瓚時ifLeaderIs閘門擋下、base原樣生效, 精確表達原文「整條數值替換」語意(而非額外疊加一段獨立加成)。\n\n數值來源與推導(user實測+加法定律, 見calibration_anchors.json→baima_yicong_20260708/level_additive_law_20260708): user Lv1公孫瓚統領兩點——速度133.78→5.64%/速度209.78→6.42%。斜率=(6.42-5.64)/(209.78-133.78)=0.010263%/速度點(等級無關, user加法定律核心主張)。反推Lv1基值(速度=100時)=5.64-0.010263×(133.78-100)=5.293%。卡面Lv1 5%→Lv10 10%(×2慣例), 按加法定律「卡面%=屬性100時的值」比對: Lv1基值理論上應為5%整, 但兩點反推出5.293%, 差0.293%——本批判定為殘留誤差(見下方殘謎), 不強行覆蓋實測反推值。若機械套用「Lv1基值×2」慣例會得Lv10基值=5.293%×2=10.586%, 但user本批明確給出Lv10基值=10.293%(非10.586%)——兩者不同表示Lv1→Lv10的基值換算並非單純對兩點反推值×2(可能卡面Lv1整數5%才是×2起點: 5%×2=10%, 而10.293%是「10%再疊上速度斜率在某個非100基準點的偏移」, 與下方殘謎同源), 本批不強行調和、直接採信user提供的Lv10基值10.293%與斜率0.010263%/點(斜率與等級無關, 加法定律核心, 不隨Lv1/Lv10改變)落地: rv = 0.10293 × (1+(速度-100)/1003), 即e.val=0.10293, e.scaleDiv=1003(=0.10293/0.00010263, 乘法等價形, 在Lv10這一個等級點上與加法式「10.293%+0.010263%×(速度-100)」數學等價; 引擎現行只模擬滿級Lv10, 故只需落地這一個等價的乘法scaleDiv即可, 不需要跨等級查表機制)。\n\n驗證: 速度133.78時Lv10公式值=10.293%+0.010263%×(133.78-100)=10.64%(±0.01), 與sgz.py test新增assert一致。\n\n殘謎(誠實保留, 見calibration_anchors.json baima_yicong_20260708/level_additive_law_20260708): 兩點擬合的speed=100基準值(Lv1)=5.293%, 與卡面印的Lv1 5%整數有0.293%落差——可能原因(a)卡面文字本身取整數顯示(遊戲UI慣例, 未必是精確值); (b)「受速度影響」的基準點本身不是速度=100(即speed系效果的縮放公式可能是value=base×(1+(speed-基準點)/D)且基準點≠100, 與智力系/統率系已驗證的『基準點=100』慣例不同, 待更多速度系『受X影響』樣本才能裁決是否為速度系普遍特徵抑或本戰法個案)。本批不因此殘謎推翻兩點實測反推的斜率(0.010263%/點對兩點是精確解, 無自由度可調), 僅對「基準值是否恰為卡面整數5%/10%」保留開放待驗證, 不影響現行落地數值。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"rateup\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -8000,8 +8043,9 @@
     "val": -0.4,
     "dur": 3,
     "scale": "force",
-    "_note": "批79(本文vs實作稽核修復): 本文「使敵軍主將造成傷害降低20%→40%」——who 由 enemy(誤套全體) 改 enemyLeader。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "scaleAtPrep": true,
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批79(本文vs實作稽核修復): 本文「使敵軍主將造成傷害降低20%→40%」——who 由 enemy(誤套全體) 改 enemyLeader。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "mitig",
@@ -8320,11 +8364,12 @@
     "val": 0.14,
     "dur": 1,
     "scale": "intel",
-    "_note": "原文為「自身造成治療效果時」觸發(反應式), 以常駐套用近似(較原文寬鬆,可能高估;若自身無治療效果則不應觸發)。批43 B更正: 過去聲稱「engine無治療觸發when.on類型」已stale——批43新增on:\"healed\"事件(見engine.js/sgz.py healedFor/healed_for, 權僭九鼎已用此遷移「自身受到治療時」), 但方向不對應: 本效果要的是「自身造成治療效果時」(caster-framed, 以施法者/健者為主詞, 對稱既有dealtDamage「自己造成傷害時」), 批43 healed事件是receiver-framed(以受治療者為主詞, 對稱onHit「自己受擊時」), 兩者是相反方向的事件, 現有healed事件無法表達「自己是healer」這個條件(除非caster剛好就是hurt本人, 但heal效果的hurt是「allies中最殘一人」, 不保證等於caster), 此限制對本戰法依然真實存在, 只是措辭需更新為精確版本(非完全無治療觸發原語, 而是只有receiver-framed方向, 本戰法需要的是尚未建的caster-framed方向), 已改寫避免被R20誤判為完全stale。",
+    "scaleAtPrep": true,
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
     "when": {
      "on": "dealtHeal"
-    }
+    },
+    "_note": "原文為「自身造成治療效果時」觸發(反應式), 以常駐套用近似(較原文寬鬆,可能高估;若自身無治療效果則不應觸發)。批43 B更正: 過去聲稱「engine無治療觸發when.on類型」已stale——批43新增on:\"healed\"事件(見engine.js/sgz.py healedFor/healed_for, 權僭九鼎已用此遷移「自身受到治療時」), 但方向不對應: 本效果要的是「自身造成治療效果時」(caster-framed, 以施法者/健者為主詞, 對稱既有dealtDamage「自己造成傷害時」), 批43 healed事件是receiver-framed(以受治療者為主詞, 對稱onHit「自己受擊時」), 兩者是相反方向的事件, 現有healed事件無法表達「自己是healer」這個條件(除非caster剛好就是hurt本人, 但heal效果的hurt是「allies中最殘一人」, 不保證等於caster), 此限制對本戰法依然真實存在, 只是措辭需更新為精確版本(非完全無治療觸發原語, 而是只有receiver-framed方向, 本戰法需要的是尚未建的caster-framed方向), 已改寫避免被R20誤判為完全stale。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "teamDamageSplit",
@@ -8667,9 +8712,10 @@
     "dur": 1,
     "dmgType": "intel",
     "scale": "speed",
+    "scaleAtPrep": true,
     "targetSel": "minTroop",
-    "_note": "批34修正: val改0.12(滿級12%, 取代原0.2估計值), scale=speed(原文明確『受速度影響』與heal段的scale屬性不同——這是同一戰法內兩個效果各自受不同屬性影響的情形, 引擎支援效果級各自獨立scale, 無衝突); targetSel:minTroop對應『我軍兵力最低單體』(新增, 原版本無targetSel, 減傷對象隨引擎預設隨機/群體選標, 現用targetSel精確表達選標準則); dur維持1(原文『持續1回合』, 原99改為1, 更貼合原文, 可疊加則由每次觸發各自重新計時, push_mod同src刷新慣例已隱含此語意, 非嚴格『疊加』但方向更正確)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批34修正: val改0.12(滿級12%, 取代原0.2估計值), scale=speed(原文明確『受速度影響』與heal段的scale屬性不同——這是同一戰法內兩個效果各自受不同屬性影響的情形, 引擎支援效果級各自獨立scale, 無衝突); targetSel:minTroop對應『我軍兵力最低單體』(新增, 原版本無targetSel, 減傷對象隨引擎預設隨機/群體選標, 現用targetSel精確表達選標準則); dur維持1(原文『持續1回合』, 原99改為1, 更貼合原文, 可疊加則由每次觸發各自重新計時, push_mod同src刷新慣例已隱含此語意, 非嚴格『疊加』但方向更正確)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -8824,7 +8870,8 @@
     },
     "rate": 0.5,
     "scale": "intel",
-    "_note": "批91(chunk09 finding-09-2): dur 99→5——effectText與戰法自身_real欄位皆明寫「可疊加，持續5回合」, 舊值99(直到戰鬥結束)比原文多出數倍持續時間。緊鄰兩段mitig(35%普攻減傷)用dur:99合理(原文本身無持續時間字樣, 屬常駐), 但本段偷屬性debuff原文明確寫出「持續5回合」, 疑似歷史上與鄰近mitig段共用同一個dur值的copy-paste遺留(批K(A)整理此效果的_note只討論『三選一隨機』與『反應式50%觸發』兩點改善, 完全未提及dur數值本身)。"
+    "scaleAtPrep": true,
+    "_note": "批91(chunk09 finding-09-2): dur 99→5——effectText與戰法自身_real欄位皆明寫「可疊加，持續5回合」, 舊值99(直到戰鬥結束)比原文多出數倍持續時間。緊鄰兩段mitig(35%普攻減傷)用dur:99合理(原文本身無持續時間字樣, 屬常駐), 但本段偷屬性debuff原文明確寫出「持續5回合」, 疑似歷史上與鄰近mitig段共用同一個dur值的copy-paste遺留(批K(A)整理此效果的_note只討論『三選一隨機』與『反應式50%觸發』兩點改善, 完全未提及dur數值本身)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stealStat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "strike",
@@ -9303,7 +9350,8 @@
     "dur": 99,
     "add": 20,
     "scale": "intel",
-    "_note": "原文「受各自智力影響」, engine scale 以施放者智力近似各自智力"
+    "scaleAtPrep": true,
+    "_note": "原文「受各自智力影響」, engine scale 以施放者智力近似各自智力 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "preDmgHook",
@@ -9332,9 +9380,10 @@
     "val": 0.2,
     "dur": 99,
     "scale": "intel",
+    "scaleAtPrep": true,
     "dmgType": "phys",
-    "_note": "批24 D2: dmgType落地: 原_note稱「條件『蘭心首次降至4層時』且僅限兵刃傷害」, 批24新增e.dmgType原語後補dmgType:phys精確限定, 不再誤及謀略傷害的減傷。條件觸發(僅首次降至4層時)本身仍維持既有常駐近似。 || 批91(chunk09 finding-09-4): 本段只實作了「敵我全體造成的兵刃傷害降低」的我方受益一半(敵方輸出對我方的影響降低), 已於effects[4]補上who:enemy的對稱段(我方輸出對敵方的影響降低), 「敵我全體」語意才算雙側對齊(比照同chunk至柔動剛「降低我軍及敵軍全體普通攻擊傷害」的雙mitig寫法)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批24 D2: dmgType落地: 原_note稱「條件『蘭心首次降至4層時』且僅限兵刃傷害」, 批24新增e.dmgType原語後補dmgType:phys精確限定, 不再誤及謀略傷害的減傷。條件觸發(僅首次降至4層時)本身仍維持既有常駐近似。 || 批91(chunk09 finding-09-4): 本段只實作了「敵我全體造成的兵刃傷害降低」的我方受益一半(敵方輸出對我方的影響降低), 已於effects[4]補上who:enemy的對稱段(我方輸出對敵方的影響降低), 「敵我全體」語意才算雙側對齊(比照同chunk至柔動剛「降低我軍及敵軍全體普通攻擊傷害」的雙mitig寫法)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "mitig",
@@ -9342,9 +9391,10 @@
     "val": 0.2,
     "dur": 99,
     "scale": "intel",
+    "scaleAtPrep": true,
     "dmgType": "phys",
-    "_note": "批91(chunk09 finding-09-4, high): 新增——effectText「蘭心首次降至4層時，敵我全體造成的兵刃傷害降低10%→20%」要求雙方陣營的兵刃傷害輸出都降低, 過去只有who:ally一段(近似敵方輸出對我方的影響降低), who:enemy一段(近似我方輸出對敵方的影響降低)完全缺席, 只實作了一半。比照effects[3](who:ally)同款scale/dmgType/dur設定補上對稱段, 使「敵我全體」雙方兵刃傷害輸出降低皆有對應近似實作。條件觸發(僅首次降至4層時)本身仍維持既有常駐近似, 與effects[3]同一殘留限制。",
-    "_note2": "批35 C同款: scale曲線族(350/375)未經實測樣本裁決, 沿用全域SCALE(除數350)預設, 待未來實測樣本才裁決(見effects[3]._note2)。"
+    "_note2": "批35 C同款: scale曲線族(350/375)未經實測樣本裁決, 沿用全域SCALE(除數350)預設, 待未來實測樣本才裁決(見effects[3]._note2)。",
+    "_note": "批91(chunk09 finding-09-4, high): 新增——effectText「蘭心首次降至4層時，敵我全體造成的兵刃傷害降低10%→20%」要求雙方陣營的兵刃傷害輸出都降低, 過去只有who:ally一段(近似敵方輸出對我方的影響降低), who:enemy一段(近似我方輸出對敵方的影響降低)完全缺席, 只實作了一半。比照effects[3](who:ally)同款scale/dmgType/dur設定補上對稱段, 使「敵我全體」雙方兵刃傷害輸出降低皆有對應近似實作。條件觸發(僅首次降至4層時)本身仍維持既有常駐近似, 與effects[3]同一殘留限制。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -9429,9 +9479,10 @@
     "val": 0.24,
     "dur": 99,
     "scale": "command",
+    "scaleAtPrep": true,
     "dmgType": "phys",
-    "_note": "批25 R19: 原文「我軍全體受到兵刃傷害降低12%→24%」為單一傷害類型措辭, 補dmgType:\"phys\"(批24新增原語, 精確限定只對兵刃傷害生效, 不再誤及謀略傷害)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note": "批25 R19: 原文「我軍全體受到兵刃傷害降低12%→24%」為單一傷害類型措辭, 補dmgType:\"phys\"(批24新增原語, 精確限定只對兵刃傷害生效, 不再誤及謀略傷害)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "quality": "S",
@@ -9694,8 +9745,9 @@
     "mult": 1.08,
     "dur": 99,
     "scale": "intel",
+    "scaleAtPrep": true,
     "ifLeaderAptIs": "A",
-    "_note": "批80(user抓錯): 批78引擎 ifLeaderAptIs+sgz demo337 已就緒, 但 corrections/parsed 仍停在批30並列近似——本次落地資料。 本文「若我軍主將當前兵種適應性為A，則使其戰鬥屬性提升4%→8%」——who:leader(僅主將本人, 非全隊ally) + ifLeaderAptIs:A 與S支互斥。"
+    "_note": "批80(user抓錯): 批78引擎 ifLeaderAptIs+sgz demo337 已就緒, 但 corrections/parsed 仍停在批30並列近似——本次落地資料。 本文「若我軍主將當前兵種適應性為A，則使其戰鬥屬性提升4%→8%」——who:leader(僅主將本人, 非全隊ally) + ifLeaderAptIs:A 與S支互斥。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "rateup",
@@ -9703,9 +9755,10 @@
     "val": 0.08,
     "dur": 99,
     "scale": "intel",
+    "scaleAtPrep": true,
     "nativeOnly": true,
     "ifLeaderAptIs": "S",
-    "_note": "批80(user抓錯): 批78引擎 ifLeaderAptIs+sgz demo337 已就緒, 但 corrections/parsed 仍停在批30並列近似——本次落地資料。 本文「若為S則使其自帶主動戰法發動率提升4%→8%」——who:leader + ifLeaderAptIs:S + nativeOnly(僅自帶主動)。A適性主將(如SP法正弓A)不觸發本段。"
+    "_note": "批80(user抓錯): 批78引擎 ifLeaderAptIs+sgz demo337 已就緒, 但 corrections/parsed 仍停在批30並列近似——本次落地資料。 本文「若為S則使其自帶主動戰法發動率提升4%→8%」——who:leader + ifLeaderAptIs:S + nativeOnly(僅自帶主動)。A適性主將(如SP法正弓A)不觸發本段。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"rateup\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "gangyi",
@@ -10587,10 +10640,11 @@
     },
     "rate": 0.32,
     "rateScale": "intel",
-    "_note": "批81(user抓錯): 原文「友軍單體」自帶主動+100%。舊版 who:ally 無 e.n → 引擎預設全隊三人同吃 rateup，SP諸葛隊幻神分被系統性灌水。補 n:1+randomTarget(每回合隨機一人) + rateScale:intel(觸發率受智力影響)。 批83: 觸發時另有35%跳過準備(主將100%)→skipPrepRate/Leader, 引擎prepPending/skipPrep消費端已接線(見engine.js/sgz.py「批83」)。批84對賬: 確認skipPrepRate/skipPrepRateLeader/skipPrepDur三欄位已由R9登記(lint_tactics.py PER_KIND_FIELDS[\"rateup\"])。",
+    "scaleAtPrep": true,
     "skipPrepRate": 0.35,
     "skipPrepRateLeader": 1,
-    "skipPrepDur": 1
+    "skipPrepDur": 1,
+    "_note": "批81(user抓錯): 原文「友軍單體」自帶主動+100%。舊版 who:ally 無 e.n → 引擎預設全隊三人同吃 rateup，SP諸葛隊幻神分被系統性灌水。補 n:1+randomTarget(每回合隨機一人) + rateScale:intel(觸發率受智力影響)。 批83: 觸發時另有35%跳過準備(主將100%)→skipPrepRate/Leader, 引擎prepPending/skipPrep消費端已接線(見engine.js/sgz.py「批83」)。批84對賬: 確認skipPrepRate/skipPrepRateLeader/skipPrepDur三欄位已由R9登記(lint_tactics.py PER_KIND_FIELDS[\"rateup\"])。 批114附加(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果為k=\"rateup\"且帶rateScale(觸發機率受屬性影響, 無scale欄位——本效果的值本身是固定值, 只有「多容易觸發」這件事受屬性縮放), 不在批113附錄b113_command_scale_inventory.txt(「帶scale欄位」為篩選條件)的79筆窮舉範圍內, 而是本批新增R39 lint規則(同時檢查scale「或」rateScale, 見lint_tactics.py check_r39)實際跑一次全庫掃描後才浮現的額外缺口——按同一user定則(觸發率縮放與數值縮放同樣適用prep鎖定, 見任務原文「其縮放數值(scale)與觸發率縮放(rateScale)以準備階段屬性快照求值恆定」)比照補上scaleAtPrep:true。消費端: applyEffects通用eRate前置區塊(e.rateScale && eRate!=null分支)e.scaleAtPrep時改讀lockedRateScaleOf(caster,e), 使這幾筆rateup debuff/buff效果「有多容易觸發自己(或使敵軍)」的機率不隨戰中caster屬性浮動重算。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "rateup",
@@ -10606,10 +10660,11 @@
     },
     "rate": 0.75,
     "rateScale": "intel",
-    "_note": "批81: 偶數75% 同補 n:1+randomTarget+rateScale:intel。 批83: 觸發時另有35%跳過準備(主將100%)→skipPrepRate/Leader。",
+    "scaleAtPrep": true,
     "skipPrepRate": 0.35,
     "skipPrepRateLeader": 1,
-    "skipPrepDur": 1
+    "skipPrepDur": 1,
+    "_note": "批81: 偶數75% 同補 n:1+randomTarget+rateScale:intel。 批83: 觸發時另有35%跳過準備(主將100%)→skipPrepRate/Leader。 批114附加(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果為k=\"rateup\"且帶rateScale(觸發機率受屬性影響, 無scale欄位——本效果的值本身是固定值, 只有「多容易觸發」這件事受屬性縮放), 不在批113附錄b113_command_scale_inventory.txt(「帶scale欄位」為篩選條件)的79筆窮舉範圍內, 而是本批新增R39 lint規則(同時檢查scale「或」rateScale, 見lint_tactics.py check_r39)實際跑一次全庫掃描後才浮現的額外缺口——按同一user定則(觸發率縮放與數值縮放同樣適用prep鎖定, 見任務原文「其縮放數值(scale)與觸發率縮放(rateScale)以準備階段屬性快照求值恆定」)比照補上scaleAtPrep:true。消費端: applyEffects通用eRate前置區塊(e.rateScale && eRate!=null分支)e.scaleAtPrep時改讀lockedRateScaleOf(caster,e), 使這幾筆rateup debuff/buff效果「有多容易觸發自己(或使敵軍)」的機率不隨戰中caster屬性浮動重算。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "heal",
@@ -10869,9 +10924,10 @@
     "val": 0.16,
     "dur": 2,
     "scale": "force",
+    "scaleAtPrep": true,
     "everyRound": true,
     "ifStackMaxed": true,
-    "_note": "批43 B: 遷移至批43新增e.ifStackMaxed(讀取caster.stack.n>=caster.stack.max既有狀態的條件閘門, 見engine.js/sgz.py applyEffects對e.ifLeader之後新增的判斷式)+既有everyRound(批30, 逐回合重新判定)組合——精確表達『疊加5次後才觸發』: k==\"stack\"段(effects[0])沿用批32停損前的既有機制不變, stackPer預設\"round\"逐回合遞增, 約第5回合n達到max=5; mitig效果現在每回合重新檢查ifStackMaxed, 第5回合前(n<5)完全不觸發, 第5回合起(n>=5恆真, stack.n達max後由pushMod的min(max,n+1)封頂不再增加)才真正套用val:0.16(滿級值, 非舊版EV折算的0.08)dur:2(每回合刷新2回合, 貼合原文『持續2回合』且此後每回合都在疊滿狀態下重新刷新, 等同後半場持續生效)。取代舊版『prep套用0.08(0.16×0.5折算)全程』近似(舊版時序完全錯位: 前4回合尚未疊滿卻已生效, 第5回合起才應生效的窗口反而沒有特別放大)——批32停損時的困境『戰法級when會連帶鎖stack段』已由效果級ifStackMaxed(而非戰法級when)解套: stack效果(effects[0])本身無e.when/e.ifStackMaxed, 不受影響, 只有mitig效果新增判斷, 兩段互不干擾, 非戰法級鎖定。批43 B額外核對(dmgType, R19): raw effectText完整版為兩段複合語意——(a)『每次造成兵刃傷害後, 使自己造成的兵刃傷害提升7.5%→15%, 最大疊加5次』(此為effects[0]的k==\"stack\"段, per:0.15對應15%, who:\"ally\"我軍全體共享收益/持有者自身兵刃傷害驅動, 限定兵刃傷害觸發+兵刃傷害受益, 批86已補stackPer:\"dealtDamage\"+dmgType:\"phys\", 見effects[0]._note)(b)『疊加5次後, 使我軍全體受到傷害降低8%→16%（受武力影響）, 持續2回合』(此為本mitig段, 原文『受到傷害』完全未限定兵刃/謀略, 明確是全類型減傷, dmgType欄位不適用/不應加, 非缺漏)。R19(單一傷害類型措辭掃描)因(a)句的『兵刃傷害提升7.5%→15%』數值(15%)與本mitig的val(0.16≈16%)數值相近(diff<=6%容忍度內)而誤綁定觸發假陽性——兩者其實是完全不同的兩個效果段(k==\"stack\" vs k==\"mitig\"), 只是巧合數值相近(15% vs 16%), 非同一效果被漏標dmgType, 本note即此誤判之揭露(dmgType/傷害類型關鍵字供_topic_disclosed辨識豁免)。"
+    "_note": "批43 B: 遷移至批43新增e.ifStackMaxed(讀取caster.stack.n>=caster.stack.max既有狀態的條件閘門, 見engine.js/sgz.py applyEffects對e.ifLeader之後新增的判斷式)+既有everyRound(批30, 逐回合重新判定)組合——精確表達『疊加5次後才觸發』: k==\"stack\"段(effects[0])沿用批32停損前的既有機制不變, stackPer預設\"round\"逐回合遞增, 約第5回合n達到max=5; mitig效果現在每回合重新檢查ifStackMaxed, 第5回合前(n<5)完全不觸發, 第5回合起(n>=5恆真, stack.n達max後由pushMod的min(max,n+1)封頂不再增加)才真正套用val:0.16(滿級值, 非舊版EV折算的0.08)dur:2(每回合刷新2回合, 貼合原文『持續2回合』且此後每回合都在疊滿狀態下重新刷新, 等同後半場持續生效)。取代舊版『prep套用0.08(0.16×0.5折算)全程』近似(舊版時序完全錯位: 前4回合尚未疊滿卻已生效, 第5回合起才應生效的窗口反而沒有特別放大)——批32停損時的困境『戰法級when會連帶鎖stack段』已由效果級ifStackMaxed(而非戰法級when)解套: stack效果(effects[0])本身無e.when/e.ifStackMaxed, 不受影響, 只有mitig效果新增判斷, 兩段互不干擾, 非戰法級鎖定。批43 B額外核對(dmgType, R19): raw effectText完整版為兩段複合語意——(a)『每次造成兵刃傷害後, 使自己造成的兵刃傷害提升7.5%→15%, 最大疊加5次』(此為effects[0]的k==\"stack\"段, per:0.15對應15%, who:\"ally\"我軍全體共享收益/持有者自身兵刃傷害驅動, 限定兵刃傷害觸發+兵刃傷害受益, 批86已補stackPer:\"dealtDamage\"+dmgType:\"phys\", 見effects[0]._note)(b)『疊加5次後, 使我軍全體受到傷害降低8%→16%（受武力影響）, 持續2回合』(此為本mitig段, 原文『受到傷害』完全未限定兵刃/謀略, 明確是全類型減傷, dmgType欄位不適用/不應加, 非缺漏)。R19(單一傷害類型措辭掃描)因(a)句的『兵刃傷害提升7.5%→15%』數值(15%)與本mitig的val(0.16≈16%)數值相近(diff<=6%容忍度內)而誤綁定觸發假陽性——兩者其實是完全不同的兩個效果段(k==\"stack\" vs k==\"mitig\"), 只是巧合數值相近(15% vs 16%), 非同一效果被漏標dmgType, 本note即此誤判之揭露(dmgType/傷害類型關鍵字供_topic_disclosed辨識豁免)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -11115,18 +11171,19 @@
     "stat": "command",
     "amount": 10,
     "scale": "command",
+    "scaleAtPrep": true,
     "who": "enemy",
     "recipientSel": "minCommand",
     "dur": 1,
     "everyRound": true,
     "broadcast": true,
     "rate": 0.333,
-    "_note": "時序徹底一致化批: 本文「每回合...偷取敵軍全體統率(轉移給我軍)」——who=enemy + 每回合 + 持有者對他人(敵軍全體)廣播偷取/削弱 = 相一(回合開頭統一施加, 使被偷統率的敵軍在其行動前就已被削弱、獲得統率的我軍在其行動前就已增益, 不隨陣法持有者出手順序), 補broadcast:true。同陣法另兩段transferMitig/transferDebuff同屬「每回合35%獨立判定執行」的持有者對他人狀態操作, 一併相一。 | 批J(禁近似令-transfer轉移族): 原文「使我軍統率最低單體偷取敵軍全體10點統率」——k:\"stealStat\"(批J新增原語)精確表達: 從每個存活敵軍實際扣除min(10×scale, 該敵軍當下有效統率), 不得扣至負值(不無中生有); 我軍統率最低單體(recipientSel:\"minCommand\")獲得的量=所有敵軍實際被扣除量之加總(而非固定按敵軍人數×10點灌入——若某敵軍統率已被其他效果削弱到低於10點, 該敵軍能貢獻的量就相應變少, 甚至為0)。取代批24 D3「敵方stat add負值+我方stat add正值」的雙向量對稱近似(該近似不論敵軍當下統率多寡都固定各扣/各加10點, 兩邊與victim實際狀態脫鉤, 若victim效果被驅散/到期另一邊也不會連動)。rate:0.333/scale:\"command\"的機率與縮放曲線常數沿用批24既有校準值(機制精確、scale曲線族屬D類, 豁免本禁近似令), 本批只修正「轉移量是否連動victim實際持有量」這個transfer族核心約束。 批81: 敵軍隨機武將；n:1。",
     "n": 1,
     "randomTarget": true,
     "rateScale": "command",
     "rateScaleBase": 0,
-    "rateScaleDiv": 570
+    "rateScaleDiv": 570,
+    "_note": "時序徹底一致化批: 本文「每回合...偷取敵軍全體統率(轉移給我軍)」——who=enemy + 每回合 + 持有者對他人(敵軍全體)廣播偷取/削弱 = 相一(回合開頭統一施加, 使被偷統率的敵軍在其行動前就已被削弱、獲得統率的我軍在其行動前就已增益, 不隨陣法持有者出手順序), 補broadcast:true。同陣法另兩段transferMitig/transferDebuff同屬「每回合35%獨立判定執行」的持有者對他人狀態操作, 一併相一。 | 批J(禁近似令-transfer轉移族): 原文「使我軍統率最低單體偷取敵軍全體10點統率」——k:\"stealStat\"(批J新增原語)精確表達: 從每個存活敵軍實際扣除min(10×scale, 該敵軍當下有效統率), 不得扣至負值(不無中生有); 我軍統率最低單體(recipientSel:\"minCommand\")獲得的量=所有敵軍實際被扣除量之加總(而非固定按敵軍人數×10點灌入——若某敵軍統率已被其他效果削弱到低於10點, 該敵軍能貢獻的量就相應變少, 甚至為0)。取代批24 D3「敵方stat add負值+我方stat add正值」的雙向量對稱近似(該近似不論敵軍當下統率多寡都固定各扣/各加10點, 兩邊與victim實際狀態脫鉤, 若victim效果被驅散/到期另一邊也不會連動)。rate:0.333/scale:\"command\"的機率與縮放曲線常數沿用批24既有校準值(機制精確、scale曲線族屬D類, 豁免本禁近似令), 本批只修正「轉移量是否連動victim實際持有量」這個transfer族核心約束。 批81: 敵軍隨機武將；n:1。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stealStat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "transferMitig",
@@ -11195,6 +11252,7 @@
     "who": "eventTarget",
     "val": 0.03,
     "scale": "intel",
+    "scaleAtPrep": true,
     "dur": 2,
     "when": {
      "on": "healed",
@@ -11203,7 +11261,8 @@
     "rate": 0.4,
     "stackKey": true,
     "maxStacks": 5,
-    "rateScale": "intel"
+    "rateScale": "intel",
+    "_note": "批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    }
   ],
   "_src": " +整批重解(15原語)",
@@ -11379,8 +11438,9 @@
     "add": 40,
     "dur": 4,
     "scale": "intel",
+    "scaleAtPrep": true,
     "n": 2,
-    "_note": " 批81: 我軍群體(2人)+統率；補 n:2。"
+    "_note": " 批81: 我軍群體(2人)+統率；補 n:2。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
    },
    {
     "k": "heal",

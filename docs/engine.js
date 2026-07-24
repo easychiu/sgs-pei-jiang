@@ -203,11 +203,19 @@
   // 與 caster.scaleLock 分開儲存, 避免同一個效果物件 e 同時需要「數值縮放」與「機率縮放」兩把鎖
   // 時互相覆寫——block 等既有 lockedScaleOf 呼叫點不消費 rateScale, 兩個 Map 現階段不會有
   // 相同鍵但不同語意值衝突的情形, 純粹是保守分離、語意各自獨立)。
-  function lockedRateScaleOf(caster, e) {
-    if (!e.rateScale) return 1;
+  // 批114(指揮戰法增減益prep鎖定全庫掃蕩): 新增第3/4參數 scaleField/divField(選填,
+  // 預設"rateScale"/"rateScaleDiv", 省略時=批113原行為零回歸) —— rateup/chargeup(k=="rateup"/
+  // "chargeup")的「數值本身受屬性影響」縮放歷史上借用rateScaleOf曲線但欄位名是e.scale/
+  // e.scaleDiv(非e.rateScale/e.rateScaleDiv, 見該k分支rv/cv計算式), 過去lockedRateScaleOf
+  // 硬編死讀e.rateScale, 無法供rateup/chargeup的prep鎖定使用。加此參數後呼叫端可
+  // lockedRateScaleOf(caster,e,"scale","scaleDiv")借同一把鎖(仍以效果物件e本身+caster當
+  // 快取鍵, 同一效果物件只會屬於單一k分支, 不會有「同一e同時需要兩種field組合」的鍵衝突)。
+  function lockedRateScaleOf(caster, e, scaleField, divField) {
+    const sf = scaleField || "rateScale", df = divField || "rateScaleDiv";
+    if (!e[sf]) return 1;
     if (!caster.rateScaleLock) caster.rateScaleLock = new Map();
     let v = caster.rateScaleLock.get(e);
-    if (v === undefined) { v = rateScaleOf(caster, e.rateScale, e.rateScaleDiv); caster.rateScaleLock.set(e, v); }
+    if (v === undefined) { v = rateScaleOf(caster, e[sf], e[df], sf === "rateScale" ? e.rateScaleBase : undefined); caster.rateScaleLock.set(e, v); }
     return v;
   }
   // 批113: warmPrepScaleLocks —— e.scaleAtPrep(通用旗標, 本批新增)的實際「鎖定時機」實作:
@@ -220,17 +228,30 @@
   // 不一致(批113 user裁決前的實際bug, 見tactics_parsed.json權僭九鼎_note)。本函式在battle
   // 真正開打前(fight()主迴圈 applyPassives({prep:true}) 完成之後, 亦即全部裝備/兵書/戰法的
   // prep一次性效果皆已套用完畢、回合迴圈尚未開始之時)對每個單位主動「預熱」快取, 確保鎖定值
-  // ==開戰準備階段當下屬性, 與該效果實際何時首次觸發、觸發順序皆無關。只掃描onHealEffectTacs
-  // (現階段唯一使用e.scaleAtPrep的事件族, on:"healed"), 通用不寫死戰法名——未來其餘指揮戰法
-  // 效果只要標e.scaleAtPrep就自動受益, 不需要逐一在此函式內硬編。抽成獨立函式(而非直接inline
-  // 在fight()內)供測試腳本在不跑完整fight()的情形下重現同一份「prep已完成」前置條件(對稱
-  // healedFor()既有測試慣例: 直接建構Unit手動賦值onHealEffectTacs再呼叫)。
+  // ==開戰準備階段當下屬性, 與該效果實際何時首次觸發、觸發順序皆無關。
+  //
+  // 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備
+  // 階段」): 掃描範圍由「只掃onHealEffectTacs(on:healed單一事件族)」泛化為「掃該單位
+  // 全部type===command戰法的全部效果」——批113原版只覆蓋on:healed這一種反應式,
+  // user定則明確是「指揮戰法增減益」全體通用(常駐/everyRound/任何when.on事件族皆算),
+  // 若效果帶e.scaleAtPrep就該在prep預熱, 不應只挑on:healed這一種。不再檢查e.when.on
+  // 的值(移除舊版「!e.when || e.when.on !== healed」閘門)——常駐效果(無e.when)、
+  // everyRound效果、任何on:X反應式效果只要帶e.scaleAtPrep皆一視同仁預熱, 通用不寫死戰法名/
+  // 事件名。k===rateup/chargeup分支的「數值受屬性影響」歷史上借用rateScaleOf曲線但
+  // 欄位名是e.scale/e.scaleDiv(非e.rateScale, 見該k分支rv/cv消費端), 故對這兩種k改呼叫
+  // lockedRateScaleOf(u, e, "scale", "scaleDiv")借同一把rate鎖(而非lockedScaleOf)——
+  // 語意與消費端保持一致(該處縮放的是「機率曲線」rateScaleOf, 非「數值曲線」scaleOf, 只是
+  // 借用e.scale當欄位名, 見lockedRateScaleOf批114新增參數註解)。其餘k(amp/mitig/stat/
+  // critUp/critDmgUp/lifesteal/stealStat/block等既有全部, 見svVal/svMult/svAdd/stealStat/
+  // block消費端)e.scale皆走scaleOf曲線, 用lockedScaleOf。e.rateScale(若同時存在, 與e.scale
+  // 語意/消費端各自獨立, 見無雙CO批2原註解)一律用lockedRateScaleOf預設欄位。
   function warmPrepScaleLocks(u) {
-    for (const t of (u.onHealEffectTacs || [])) {
+    for (const t of (u.tactics || [])) {
+      if (t.type !== "command") continue;
       for (const e of (t.effects || [])) {
         if (!e.scaleAtPrep) continue;
-        if (!e.when || e.when.on !== "healed") continue;
-        if (e.scale) lockedScaleOf(u, e);
+        if (e.k === "rateup" || e.k === "chargeup") { if (e.scale) lockedRateScaleOf(u, e, "scale", "scaleDiv"); }
+        else if (e.scale) lockedScaleOf(u, e);
         if (e.rateScale) lockedRateScaleOf(u, e);
       }
     }
@@ -3409,7 +3430,10 @@
       // 故不沿用外層算好的 val/sfx, 另外用 rateScaleOf 算實際值(批7; 批46 A: e.scaleDiv 透傳)。
       case "rateup": case "chargeup": {
         const rsfx = e.scale && caster ? `〔受${STAT_ZH[e.scale] || e.scale}影響〕` : "";
-        const rv = e.scale && caster ? e.val * rateScaleOf(caster, e.scale, e.scaleDiv) : e.val;
+        // 批114: e.scaleAtPrep時顯示改用lockedRateScaleOf(u,e,"scale","scaleDiv")(prep鎖定值),
+        // 與實際套用端(k=="rateup"/"chargeup"分支rv/cv, 見下方消費點)一致, 對稱既有block顯示
+        // 已用lockedScaleOf的慣例(見上方case "block")。未標時零回歸(即時rateScaleOf)。
+        const rv = e.scale && caster ? e.val * (e.scaleAtPrep ? lockedRateScaleOf(caster, e, "scale", "scaleDiv") : rateScaleOf(caster, e.scale, e.scaleDiv)) : e.val;
         const label = k === "rateup" ? "主動戰法發動機率" : "突擊發動機率";
         return `${label}+${p(rv)}${d}${rsfx}`;
       }
@@ -3524,7 +3548,11 @@
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
             if (holder.hitFlags.has(e)) continue;   // 同回合每單位每效果最多觸發1次(防無限鏈), 沿用 onHit/dealtDamage 共用的 hitFlags 慣例
             let evRate = e.rate ?? t.rate ?? 1;
-            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            // 批114(指揮戰法增減益prep鎖定全庫掃蕩): dealtHealFor()是獨立於applyEffects()通用
+            // eRate前置區塊的另一條rate判定路徑(同healedFor(), 見line~3504), e.scaleAtPrep時
+            // 改用lockedRateScaleOf(prep鎖定)取代即時rateScaleOf。以下onHit/onDeal/activeFired/
+            // buffed/prepStart等各反應式派發函式的獨立evRate計算段同批比照補線, 不逐一重複説明。
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（自身造成治療觸發）發動`);
@@ -3602,7 +3630,7 @@
               // 這次增益事件的施放者「之後」), 此次事件不計入(user戰報裁決)。
               if (!holder.buffCountArmed) continue;
               let ev2Rate = e.rate ?? t.rate ?? 1;
-              if (e.rateScale) ev2Rate = Math.max(0, Math.min(1, ev2Rate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+              if (e.rateScale) ev2Rate = Math.max(0, Math.min(1, ev2Rate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
               if (rnd() >= ev2Rate) continue;
               holder.pushStatAdd(e.stat || "force", e.add ?? 0, e.dur ?? 99, effectSrcName(t, e) || t.nameZh, undefined, e.maxStack);
               if (TRACE) lg(`【${holder.side}】${holder.nm} 執行來自【${t.nameZh}】的『${t.nameZh}』效果（獲得增益${buffKind}觸發）: +${e.add ?? 0}${STAT_ZH[e.stat || "force"] || ""}`);
@@ -3611,7 +3639,7 @@
             }
             let evRate = e.rate ?? t.rate ?? 1;
             if (e.rateLeader != null && uAllies[0] === holder) evRate = e.rateLeader;  // 主將時基礎值替代(奉令平虜20%→40%)
-            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
             if (rnd() >= evRate) continue;
             if (extendFn) extendFn(e.extendBy ?? 1);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（友軍獲得增益觸發）發動: 延長 ${gained.nm} 的增益(${buffKind}) ${e.extendBy ?? 1} 回合`);
@@ -4056,7 +4084,11 @@
       // 批59: e.rateScaleBase(選填) —— 對稱rateScaleOf新增的第4參數(見其定義處), 雁行陣
       // 「(統率+570)/570」需要base:0(而非預設100)才能精確表達, 傳入時該效果零回歸(其餘
       // 效果不傳此欄位, base沿用預設100, 行為完全不變)。
-      if (e.rateScale && eRate != null) eRate = Math.max(0, Math.min(1, eRate * rateScaleOf(caster, e.rateScale, e.rateScaleDiv, e.rateScaleBase)));
+      // 批114: e.scaleAtPrep時改用lockedRateScaleOf(caster,e)(prep鎖定, 預設欄位rateScale/
+      // rateScaleDiv/rateScaleBase皆已透傳, 見其批114擴充參數), 取代即時rateScaleOf——
+      // 本前置區塊為prep/active/charge/everyRound/broadcast共用的通用eRate計算, 覆蓋面最廣。
+      // 未標e.scaleAtPrep的既有效果零回歸。
+      if (e.rateScale && eRate != null) eRate = Math.max(0, Math.min(1, eRate * (e.scaleAtPrep ? lockedRateScaleOf(caster, e) : rateScaleOf(caster, e.rateScale, e.rateScaleDiv, e.rateScaleBase))));
       // 批52g: ratePerTarget/rateStatusBonus —— 逐目標擲骰, 跳過全局一次 rate
       const perTgtRate = !!(e.ratePerTarget || e.rateStatusBonus);
       // 每回合自參照時序修正批: e.everyRound 效果本身在下方(批30分支)有自己專屬的 evRate 擲骰
@@ -4626,7 +4658,10 @@
         // 單元素陣列後迴圈跑1次, 與舊行為逐位元等價)。
         const statFields = e.stats ? e.stats
           : (e.statOptions ? [e.statOptions[Math.floor(rnd() * e.statOptions.length)]] : [e.stat]);
-        const wantEach = (e.amount ?? 0) * (e.scale ? scaleOf(caster, e.scale, e.scaleDiv) : 1);
+        // 批114: e.scaleAtPrep時改用lockedScaleOf(prep鎖定, 見svVal同款註解), 取代即時scaleOf
+        // ——先登死士/雁行陣/至柔動剛(stealStat族, 見批113附錄清單)若標此旗標, 偷取量本身
+        // 「受X屬性影響」的幅度不隨戰鬥中caster屬性浮動重算。未標時零回歸(即時scaleOf)。
+        const wantEach = (e.amount ?? 0) * (e.scale ? (e.scaleAtPrep ? lockedScaleOf(caster, e) : scaleOf(caster, e.scale, e.scaleDiv)) : 1);
         // 批97: e.recipientSel === "selfAndAlly" —— 受益者=施放者本人(必定)+隨機一名其他
         // 存活友軍(擇一), 對稱全庫既有「自身及友軍單體」近似慣例(who:"ally"+e.n=2, 批23 R13)
         // 但那條路徑是「N人皆隨機從整個ally池挑」(自身未必入選, 3人隊約1/3機率漏掉自身)。
@@ -5246,9 +5281,17 @@
       // 這個缺口(過去全庫 k=="amp"/"mitig" 效果從未有人標過 scaleDiv/capVal)。既有呼叫點
       // e.scaleDiv/e.capVal 皆為 undefined 時, scaleOf 第三參數退回預設350、capValOf 因
       // capVal==null 直接原樣通過, 逐位元零回歸。
-      const svVal = v => scaleOkE() ? capValOf(Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, v * scaleOf(caster, e.scale, e.scaleDiv))), e.capVal) : v;
-      const svMult = m => scaleOkE() ? 1 + (m - 1) * scaleOf(caster, e.scale) : m;
-      const svAdd = a => scaleOkE() ? a * scaleOf(caster, e.scale) : a;
+      // 批114(指揮戰法增減益prep鎖定全庫掃蕩): e.scaleAtPrep旗標時全部三者改讀
+      // lockedScaleOf(caster,e)(prep階段已由warmPrepScaleLocks預熱鎖定)取代即時scaleOf,
+      // 使amp/mitig/stat(mult/add)/critUp/critDmgUp/lifesteal(其k分支皆經由此三函式縮放,
+      // 見各自消費點)的增減益幅度不隨戰鬥中caster屬性浮動重新計算。未標e.scaleAtPrep的既有
+      // 全部效果行為不變(沿用即時scaleOf, 零回歸)。svMult/svAdd未標時原樣不傳scaleDiv
+      // (既有既知缺口, 非本批範圍, 見批67 svVal docstring), lockedScaleOf內部一律讀
+      // e.scaleDiv——僅新標e.scaleAtPrep的效果才因此吃到scaleDiv, 對這些新標效果而言是更
+      // 精確而非回歸(該欄位過去在svMult/svAdd路徑上本就被忽略, 現無新資料因此改變行為)。
+      const svVal = v => scaleOkE() ? capValOf(Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, v * (e.scaleAtPrep ? lockedScaleOf(caster, e) : scaleOf(caster, e.scale, e.scaleDiv)))), e.capVal) : v;
+      const svMult = m => scaleOkE() ? 1 + (m - 1) * (e.scaleAtPrep ? lockedScaleOf(caster, e) : scaleOf(caster, e.scale)) : m;
+      const svAdd = a => scaleOkE() ? a * (e.scaleAtPrep ? lockedScaleOf(caster, e) : scaleOf(caster, e.scale)) : a;
       // 批16: undispellable 旗標 —— 效果加此欄則 dispel 略過(附加進 pushAdd/pushMod 的 flags, 供 dispelUnit 讀取)
       // 批24 D2: dmgType 旗標 —— amp/mitig 效果可選填 e.dmgType:"phys"|"intel", 限定只對該類型
       // 傷害生效(damage() 結算時依 kind 過濾, 見 amp()/addbonus() 的 dmgType 參數)。與
@@ -6150,7 +6193,9 @@
           // addbonusFor() 在主動擲骰處依戰法屬性篩選加總。批46 A: e.scaleDiv(選填) —— 覆蓋預設
           // 除數384.6, 供不同曲線族的rateup戰法各自標記(見十二奇策 scaleDiv:335, calibration_
           // anchors.json → shierqice_20260707)。
-          const rv = e.scale ? rvBase * rateScaleOf(caster, e.scale, e.scaleDiv) : rvBase;
+          // 批114: e.scaleAtPrep時改用lockedRateScaleOf(caster,e,"scale","scaleDiv")(prep鎖定,
+          // 見warmPrepScaleLocks/effDesc同款), 取代即時rateScaleOf。未標時零回歸。
+          const rv = e.scale ? rvBase * (e.scaleAtPrep ? lockedRateScaleOf(caster, e, "scale", "scaleDiv") : rateScaleOf(caster, e.scale, e.scaleDiv)) : rvBase;
           const rBase = (e.prepOnly || e.nativeOnly || e.inheritedOnly) ? { prepOnly: !!e.prepOnly, nativeOnly: !!e.nativeOnly, inheritedOnly: !!e.inheritedOnly } : null;
           // 批103: 施放者歸因併入rateup自己的flags(user點名adds「rateup」在範圍內)。
           const flags = (rBase || attrFlags) ? Object.assign({}, rBase, attrFlags) : undefined;
@@ -6180,7 +6225,10 @@
         }
         else if (k === "chargeup") {                    // 提高(自身或對象)突擊戰法發動機率; 排除 t.proc===true 特技偽戰法見突擊擲骰處註解
           // chargeup 同樣支援 scale(未有實測前與 rateup 共用預設曲線, 假設同曲線, 見上方常數註解); e.scaleDiv 比照 rateup 透傳(批46 A, 目前 chargeup 尚無獨立實測需要非預設曲線的樣本, 保留擴充點)
-          const cv = e.scale ? e.val * rateScaleOf(caster, e.scale, e.scaleDiv) : e.val;
+          // 批114: e.scaleAtPrep時改用lockedRateScaleOf(caster,e,"scale","scaleDiv")(對稱rateup
+          // 同批補線), 取代即時rateScaleOf。未標時零回歸(全庫現無chargeup掛此旗標, 純架構
+          // 通用化補線, 供未來若有chargeup戰法比照裁決)。
+          const cv = e.scale ? e.val * (e.scaleAtPrep ? lockedRateScaleOf(caster, e, "scale", "scaleDiv") : rateScaleOf(caster, e.scale, e.scaleDiv)) : e.val;
           const cflags = (e.prepOnly || e.nativeOnly) ? { prepOnly: !!e.prepOnly, nativeOnly: !!e.nativeOnly } : undefined;
           const cSrc = (src && cflags) ? src + ":" + ["prepOnly", "nativeOnly"].filter(f => cflags[f]).join("") : src;
           u.pushAdd("chargeup", cv, e.dur, cSrc, cflags);
@@ -6532,7 +6580,7 @@
             // eRate前置區塊, 呼叫applyEffects時rateChecked:true, 見下方), 過去完全未消費此
             // 欄位。承天靖世「機率(受統帥影響)威懾隨機敵軍」/蕙質蘭心「機率(受智力影響)治療」
             // 首次使用此通道的屬性縮放。
-            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (e.once) holder.whenFired.add(e);
@@ -6555,7 +6603,7 @@
           let evRate = e.rate ?? 1;
           // 批59: e.rateScale —— 對稱同函式onHitEffectTacs段同款補線, 裝備效果級反應式過去
           // 同樣完全未消費此欄位。
-          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔特技·${e._eqNm || "?"}〕（${holder === dst ? "受擊觸發" : "友軍/敵軍受擊觸發"}）發動`);
@@ -6576,7 +6624,7 @@
           let evRate = e.rate ?? 1;
           // 批59: e.rateScale —— 對稱同函式onHitEffectTacs段同款補線, 兵書效果級反應式過去
           // 同樣完全未消費此欄位。
-          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書〕（${holder === dst ? "受擊觸發" : "友軍/敵軍受擊觸發"}）發動`);
@@ -6687,7 +6735,7 @@
             // 批59: e.rateScale —— onDealEffectTacs效果級反應式派發過去完全未消費此欄位,
             // 對稱onHitEffectTacs同款補線(見其註解)。藏器待時「機率(受武力影響)附帶破陣」
             // 首次使用此通道的屬性縮放。
-            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
             if (rnd() >= evRate) continue;
             if (!multi) holder.hitFlags.add(e);
             if (e.once) holder.whenFired.add(e);
@@ -6711,7 +6759,7 @@
           let evRate = e.rate ?? 1;
           // 批59: e.rateScale —— 對稱同函式onDealEffectTacs段同款補線, 裝備效果級dealtDamage
           // 反應式過去同樣完全未消費此欄位。
-          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           statFire(holder, e._eqNm || "裝備");  // 批107
@@ -6816,7 +6864,7 @@
             // 區塊新增的e.rateScale支援不會自動涵蓋這裡, 需在此另補一份同款判斷(對稱寫法,
             // 見上方applyEffects()的eRate計算段落)。純潔之花(CO小喬)「小喬有60%機率(受武力
             // 影響)對...造成兵刃傷害」首次使用。
-            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
@@ -6836,7 +6884,7 @@
           if (!roundOk({ when: e.when }, holder.ownRound)) continue;
           if (holder.hitFlags.has(e)) continue;
           let evRate = e.rate ?? 1;
-          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.rateScale, e.rateScaleDiv)));  // 無雙CO批2: 同上兩處e.rateScale(對稱寫法)
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));  // 無雙CO批2: 同上兩處e.rateScale(對稱寫法)
           if (rnd() >= evRate) continue;
           holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書〕（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
@@ -6878,7 +6926,7 @@
           if (!roundOk({ when: lead.when }, holder.ownRound)) continue;
           if (holder.hitFlags.has(lead)) continue;      // 同回合每單位每組最多觸發1次(防無限鏈), 與 onHit/activeFired 共用同一 hitFlags
           let evRate = lead.rate ?? t.rate ?? 1;
-          if (lead.rateScale) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, lead.rateScale, lead.rateScaleDiv)));
+          if (lead.rateScale) evRate = Math.max(0, Math.min(1, evRate * (lead.scaleAtPrep ? lockedRateScaleOf(holder, lead) : rateScaleOf(holder, lead.rateScale, lead.rateScaleDiv))));
           if (rnd() >= evRate) { if (TRACE) lg(`　▸ ${holder.nm} 戰法【${t.nameZh}】準備發動判定〔${Math.round(evRate * 100)}%機率〕未觸發`); continue; }
           holder.hitFlags.add(lead);
           if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】（${holder === u ? "自身" : "友軍/敵軍"}準備發動自帶準備戰法觸發）`);

@@ -567,22 +567,32 @@ def rate_scale_of(caster, scale, scale_div=None, scale_base=None, team_sum=None)
     return 1 + (v - base) / div
 
 
-def locked_rate_scale_of(caster, e):
+def locked_rate_scale_of(caster, e, scale_field=None, div_field=None):
     """批113: 對稱locked_scale_of(批35 B, 鎖scale_of的「數值縮放」結果), 但鎖rate_scale_of的
     「發動機率縮放」結果。過去rate_scale_of每次呼叫都用caster當下即時屬性重算, 對「指揮戰法,
     加多少/多容易觸發在準備階段就定好」語意(權僭九鼎user裁決2026-07-24)無鎖定機制——見
     e["scaleAtPrep"]消費端(healed_for()內對本函式與rate_scale_of的呼叫擇一)。快取鍵沿用
     「效果物件本身」(id(e))慣例, 用獨立的dict(caster.rate_scale_lock, 與caster.scale_lock
     分開儲存, 語意各自獨立: 一個鎖「量值」、一個鎖「機率」, 目前無效果需要同一個e同時掛兩把
-    不同語意鎖互相衝突的情形)。對稱engine.js同名函式。"""
-    scale = e.get("rateScale")
+    不同語意鎖互相衝突的情形)。對稱engine.js同名函式。
+
+    批114(指揮戰法增減益prep鎖定全庫掃蕩): 新增scale_field/div_field(選填, 預設"rateScale"/
+    "rateScaleDiv", 省略時=批113原行為零回歸) —— rateup/chargeup(k=="rateup"/"chargeup")的
+    「數值本身受屬性影響」縮放歷史上借用rate_scale_of曲線但欄位名是e["scale"]/e["scaleDiv"]
+    (非e["rateScale"]/e["rateScaleDiv"], 見該k分支rv/cv計算式), 加此參數後呼叫端可
+    locked_rate_scale_of(caster, e, "scale", "scaleDiv")借同一把鎖(仍以效果物件id(e)+caster
+    當快取鍵, 同一效果物件只屬於單一k分支, 不會有欄位組合衝突)。"""
+    sf = scale_field or "rateScale"
+    df = div_field or "rateScaleDiv"
+    scale = e.get(sf)
     if not scale:
         return 1.0
     if caster.rate_scale_lock is None:
         caster.rate_scale_lock = {}
     key = id(e)
     if key not in caster.rate_scale_lock:
-        caster.rate_scale_lock[key] = rate_scale_of(caster, scale, e.get("rateScaleDiv"))
+        base = e.get("rateScaleBase") if sf == "rateScale" else None
+        caster.rate_scale_lock[key] = rate_scale_of(caster, scale, e.get(df), base)
     return caster.rate_scale_lock[key]
 
 
@@ -597,19 +607,34 @@ def warm_prep_scale_locks(u):
     實際bug, 見tactics_parsed.json權僭九鼎_note)。本函式在battle真正開打前(fight()主迴圈
     apply_passives(prep=True)完成之後, 亦即全部裝備/兵書/戰法的prep一次性效果皆已套用完畢、
     回合迴圈尚未開始之時)對每個單位主動「預熱」快取, 確保鎖定值==開戰準備階段當下屬性, 與該
-    效果實際何時首次觸發、觸發順序皆無關。只掃描on_heal_effect_tacs(現階段唯一使用
-    e["scaleAtPrep"]的事件族, on:"healed"), 通用不寫死戰法名——未來其餘指揮戰法效果只要標
-    e["scaleAtPrep"]就自動受益, 不需要逐一在此函式內硬編。抽成獨立函式(而非直接inline在
-    fight()內)供測試腳本在不跑完整fight()的情形下重現同一份「prep已完成」前置條件(對稱
-    healed_for()既有測試慣例: 直接建構Unit手動賦值on_heal_effect_tacs再呼叫)。對稱engine.js
-    同名函式。"""
-    for t in (u.on_heal_effect_tacs or []):
+    效果實際何時首次觸發、觸發順序皆無關。
+
+    批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備
+    階段」): 掃描範圍由「只掃on_heal_effect_tacs(on:healed單一事件族)」泛化為「掃該單位
+    全部type=="command"戰法的全部效果」——批113原版只覆蓋on:healed這一種反應式, user定則
+    明確是「指揮戰法增減益」全體通用(常駐/everyRound/任何when.on事件族皆算), 若效果帶
+    e["scaleAtPrep"]就該在prep預熱, 不應只挑on:healed這一種。不再檢查e["when"]["on"]的值
+    (移除舊版「when.on!="healed"則跳過」閘門)——常駐效果(無when)、everyRound效果、任何
+    on:X反應式效果只要帶e["scaleAtPrep"]皆一視同仁預熱, 通用不寫死戰法名/事件名。
+    k=="rateup"/"chargeup"分支的「數值受屬性影響」歷史上借用rate_scale_of曲線但欄位名是
+    e["scale"]/e["scaleDiv"](非e["rateScale"], 見該k分支rv/cv消費端), 故對這兩種k改呼叫
+    locked_rate_scale_of(u, e, "scale", "scaleDiv")借同一把rate鎖(而非locked_scale_of)——
+    語意與消費端保持一致(該處縮放的是「機率曲線」rate_scale_of, 非「數值曲線」scale_of,
+    只是借用e["scale"]當欄位名, 見locked_rate_scale_of批114新增參數docstring)。其餘k
+    (amp/mitig/stat/critUp/critDmgUp/lifesteal/stealStat/block等既有全部, 見sv_val/
+    sv_mult/sv_add/steal_stat/block消費端)e["scale"]皆走scale_of曲線, 用locked_scale_of。
+    e["rateScale"](若同時存在, 與e["scale"]語意/消費端各自獨立)一律用locked_rate_scale_of
+    預設欄位。對稱engine.js同名函式。"""
+    for t in (u.tactics or []):
+        if t.get("type") != "command":
+            continue
         for e in (t.get("effects") or []):
             if not e.get("scaleAtPrep"):
                 continue
-            if (e.get("when") or {}).get("on") != "healed":
-                continue
-            if e.get("scale"):
+            if e.get("k") in ("rateup", "chargeup"):
+                if e.get("scale"):
+                    locked_rate_scale_of(u, e, "scale", "scaleDiv")
+            elif e.get("scale"):
                 locked_scale_of(u, e)
             if e.get("rateScale"):
                 locked_rate_scale_of(u, e)
@@ -3730,8 +3755,13 @@ def dealt_heal_for(hurt, caster, actual, allies, enemies):
                     if id(e) in holder.hit_flags:        # 同回合每單位每效果最多觸發1次(防無限鏈)
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
+                    # 批114(指揮戰法增減益prep鎖定全庫掃蕩): dealt_heal_for()是獨立於
+                    # apply_effects()通用_e_rate前置區塊的另一條rate判定路徑(同healed_for(),
+                    # 見上方~3701), e["scaleAtPrep"]時改用locked_rate_scale_of(prep鎖定)取代
+                    # 即時rate_scale_of。以下onHit/onDeal/activeFired/buffed/prepStart等各反應式
+                    # 派發函式的獨立ev_rate計算段同批比照補線, 不逐一重複説明。
                     if e.get("rateScale"):
-                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                        ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                     if random.random() >= ev_rate:
                         continue
                     holder.hit_flags.add(id(e))
@@ -3792,7 +3822,7 @@ def buffed_for(gained, allies, enemies, buff_kind, extend_fn, no_buffed_event=Fa
                             continue
                         ev2_rate = e.get("rate", t.get("rate", 1))
                         if e.get("rateScale"):
-                            ev2_rate = max(0.0, min(1.0, ev2_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                            ev2_rate = max(0.0, min(1.0, ev2_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                         if random.random() >= ev2_rate:
                             continue
                         holder.push_stat_add(e.get("stat", "force"), e.get("add", 0), e.get("dur", 99),
@@ -3803,7 +3833,7 @@ def buffed_for(gained, allies, enemies, buff_kind, extend_fn, no_buffed_event=Fa
                     if e.get("rateLeader") is not None and u_allies and u_allies[0] is holder:
                         ev_rate = e["rateLeader"]       # 主將時基礎值替代(奉令平虜20%→40%)
                     if e.get("rateScale"):
-                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                        ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                     if random.random() >= ev_rate:
                         continue
                     if extend_fn:
@@ -4565,7 +4595,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 「(統率+570)/570」需要scale_base=0(而非預設100)才能精確表達, 傳入時該效果零回歸
         # (其餘效果不傳此欄位, base沿用預設100, 行為完全不變)。
         if e.get("rateScale") and _e_rate is not None:
-            _e_rate = max(0.0, min(1.0, _e_rate * rate_scale_of(caster, e["rateScale"], e.get("rateScaleDiv"), e.get("rateScaleBase"))))
+            # 批114: e["scaleAtPrep"]時改用locked_rate_scale_of(caster,e)(prep鎖定, 預設欄位
+            # rateScale/rateScaleDiv/rateScaleBase皆已透傳), 取代即時rate_scale_of——本前置
+            # 區塊為prep/active/charge/everyRound/broadcast共用的通用eRate計算, 覆蓋面最廣。
+            # 未標e["scaleAtPrep"]的既有效果零回歸。
+            _e_rate = max(0.0, min(1.0, _e_rate * (locked_rate_scale_of(caster, e) if e.get("scaleAtPrep") else rate_scale_of(caster, e["rateScale"], e.get("rateScaleDiv"), e.get("rateScaleBase")))))
         # 批52g: ratePerTarget/rateStatusBonus —— 逐目標擲骰(五雷轟頂水攻/沙暴加機率),
         # 跳過此處全局一次擲骰, 改在 dests 選定後按目標狀態調 rate 再各自判定。
         _per_tgt_rate = bool(e.get("ratePerTarget") or e.get("rateStatusBonus"))
@@ -5143,7 +5177,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 逐位元等價)。
             stat_fields = e["stats"] if e.get("stats") else \
                 ([random.choice(e["statOptions"])] if e.get("statOptions") else [e["stat"]])
-            want_each = e.get("amount", 0) * (scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else 1.0)
+            # 批114: e["scaleAtPrep"]時改用locked_scale_of(prep鎖定, 見sv_val同款註解), 取代
+            # 即時scale_of——先登死士/雁行陣/至柔動剛(stealStat族)若標此旗標, 偷取量本身
+            # 「受X屬性影響」的幅度不隨戰鬥中caster屬性浮動重算。未標時零回歸(即時scale_of)。
+            _ss_sc = (locked_scale_of(caster, e) if e.get("scaleAtPrep") else scale_of(caster, e["scale"], e.get("scaleDiv"))) if e.get("scale") else 1.0
+            want_each = e.get("amount", 0) * _ss_sc
             # 批97: e["recipientSel"] == "selfAndAlly" —— 受益者=施放者本人(必定)+隨機一名
             # 其他存活友軍(擇一), 對稱全庫既有「自身及友軍單體」近似慣例(who=="ally"+e["n"]=2,
             # 批23 R13)但那條路徑是「N人皆隨機從整個ally池挑」(自身未必入選, 3人隊約1/3機率
@@ -5733,17 +5771,31 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # clamp, cap_val_of 批67已改符號感知可處理負值)才第一次踩到這個缺口。既有呼叫點
             # e["scaleDiv"]/e["capVal"] 皆為 None 時, scale_of 第三參數退回預設350、cap_val_of
             # 因 cap_val is None 直接原樣通過, 逐位元零回歸。對稱engine.js同名函式。
+            #
+            # 批114(指揮戰法增減益prep鎖定全庫掃蕩): e["scaleAtPrep"]旗標時全部三者改讀
+            # locked_scale_of(caster,e)(prep階段已由warm_prep_scale_locks預熱鎖定)取代即時
+            # scale_of, 使amp/mitig/stat(mult/add)/critUp/critDmgUp/lifesteal(其k分支皆經由
+            # 此三函式縮放, 見各自消費點)的增減益幅度不隨戰鬥中caster屬性浮動重新計算。未標
+            # e["scaleAtPrep"]的既有全部效果行為不變(沿用即時scale_of, 零回歸)。sv_mult/sv_add
+            # 未標時原樣不傳scaleDiv(既有既知缺口, 非本批範圍, 見批67 sv_val docstring),
+            # locked_scale_of內部一律讀e["scaleDiv"]——僅新標e["scaleAtPrep"]的效果才因此吃到
+            # scaleDiv, 對這些新標效果而言是更精確而非回歸。
             if not _scale_ok_for_e():
                 return v
-            return cap_val_of(max(-SCALE_CLAMP, min(SCALE_CLAMP, v * scale_of(caster, e["scale"], e.get("scaleDiv")))), e.get("capVal"))
+            sc = locked_scale_of(caster, e) if e.get("scaleAtPrep") else scale_of(caster, e["scale"], e.get("scaleDiv"))
+            return cap_val_of(max(-SCALE_CLAMP, min(SCALE_CLAMP, v * sc)), e.get("capVal"))
 
         def sv_mult(m):
             if not _scale_ok_for_e():
                 return m
-            return 1 + (m - 1) * scale_of(caster, e["scale"])
+            sc = locked_scale_of(caster, e) if e.get("scaleAtPrep") else scale_of(caster, e["scale"])
+            return 1 + (m - 1) * sc
 
         def sv_add(ad):                                  # 屬性平加縮放(一般裝備平加無 scale 直接用原值)
-            return ad * scale_of(caster, e["scale"]) if _scale_ok_for_e() else ad
+            if not _scale_ok_for_e():
+                return ad
+            sc = locked_scale_of(caster, e) if e.get("scaleAtPrep") else scale_of(caster, e["scale"])
+            return ad * sc
 
         # 批16: undispellable 旗標 —— 效果加此欄則 dispel 略過(附加進 push_add/push_mod/push_stat_add 的 flags, 供 dispel_unit 讀取)
         # 批24 D2: dmgType 旗標 —— amp/mitig 效果可選填 e["dmgType"]="phys"|"intel", 限定只對該
@@ -6721,7 +6773,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 加成(批7: 太平道法「受智力影響」, 見 docs/data/calibration_anchors.json → rate_scale)。
                 # prepOnly/nativeOnly/inheritedOnly(批8, nativeOnly反向) 修飾旗標存進 adds[4], 由
                 # addbonus_for() 在主動擲骰處依戰法屬性篩選加總。
-                rv = _rv_base * rate_scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else _rv_base
+                # 批114: e["scaleAtPrep"]時改用locked_rate_scale_of(caster,e,"scale","scaleDiv")
+                # (prep鎖定, 見warm_prep_scale_locks同款), 取代即時rate_scale_of。未標時零回歸。
+                rv = _rv_base * (locked_rate_scale_of(caster, e, "scale", "scaleDiv") if e.get("scaleAtPrep") else rate_scale_of(caster, e["scale"], e.get("scaleDiv"))) if e.get("scale") else _rv_base
                 _r_base = {"prepOnly": bool(e.get("prepOnly")), "nativeOnly": bool(e.get("nativeOnly")),
                            "inheritedOnly": bool(e.get("inheritedOnly"))} \
                     if (e.get("prepOnly") or e.get("nativeOnly") or e.get("inheritedOnly")) else None
@@ -6748,7 +6802,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 u.skip_prep_dur = max(u.skip_prep_dur or 0, e.get("dur") or 1)
             elif k == "chargeup":                      # 提高(自身或對象)突擊戰法發動機率; 排除 proc=True 特技偽戰法見突擊擲骰處註解
                 # chargeup 同樣支援 scale(未有實測前與 rateup 共用 RATE_SCALE_C, 假設同曲線, 見上方常數註解)
-                cv = e["val"] * rate_scale_of(caster, e["scale"], e.get("scaleDiv")) if e.get("scale") else e["val"]
+                # 批114: e["scaleAtPrep"]時改用locked_rate_scale_of(對稱rateup同批補線), 取代
+                # 即時rate_scale_of。未標時零回歸(全庫現無chargeup掛此旗標, 純架構通用化補線)。
+                cv = e["val"] * (locked_rate_scale_of(caster, e, "scale", "scaleDiv") if e.get("scaleAtPrep") else rate_scale_of(caster, e["scale"], e.get("scaleDiv"))) if e.get("scale") else e["val"]
                 cflags = {"prepOnly": bool(e.get("prepOnly")), "nativeOnly": bool(e.get("nativeOnly"))} \
                     if (e.get("prepOnly") or e.get("nativeOnly")) else None
                 c_src = (src + ":" + "".join(k2 for k2 in ("prepOnly", "nativeOnly") if cflags.get(k2))) \
@@ -7141,7 +7197,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 「機率(受統帥影響)威懾隨機敵軍」/蕙質蘭心「機率(受智力影響)治療」首次使用
                     # 此通道的屬性縮放。
                     if e.get("rateScale"):
-                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                        ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                     if random.random() >= ev_rate:
                         continue
                     holder.hit_flags.add(id(e))
@@ -7173,7 +7229,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 批59: e["rateScale"] —— 對稱同函式on_hit_effect_tacs段同款補線, 裝備效果級
                 # 反應式過去同樣完全未消費此欄位。
                 if e.get("rateScale"):
-                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                    ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -7202,7 +7258,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 批59: e["rateScale"] —— 對稱同函式on_hit_effect_tacs段同款補線, 兵書效果級
                 # 反應式過去同樣完全未消費此欄位。
                 if e.get("rateScale"):
-                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                    ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -7361,7 +7417,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 此欄位, 對稱on_hit_effect_tacs同款補線(見其註解)。藏器待時「機率(受武力
                     # 影響)附帶破陣」首次使用此通道的屬性縮放。
                     if e.get("rateScale"):
-                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                        ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                     if random.random() >= ev_rate:
                         continue
                     if not _multi:
@@ -7396,7 +7452,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 批59: e["rateScale"] —— 對稱同函式on_deal_effect_tacs段同款補線, 裝備效果級
                 # dealtDamage反應式過去同樣完全未消費此欄位。
                 if e.get("rateScale"):
-                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                    ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -7543,7 +7599,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 涵蓋這裡, 需在此另補一份同款判斷。純潔之花(CO小喬)「小喬有60%機率(受武力
                     # 影響)對...造成兵刃傷害」首次使用。
                     if e.get("rateScale"):
-                        ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                        ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                     if random.random() >= ev_rate:
                         continue
                     holder.hit_flags.add(id(e))
@@ -7570,7 +7626,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 ev_rate = e.get("rate", 1)
                 if e.get("rateScale"):  # 無雙CO批2: 同上兩處e["rateScale"](對稱寫法)
-                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv"))))
+                    ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(e))
@@ -7637,7 +7693,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 ev_rate = lead.get("rate", t.get("rate", 1))
                 if lead.get("rateScale"):
-                    ev_rate = max(0.0, min(1.0, ev_rate * rate_scale_of(holder, lead["rateScale"], lead.get("rateScaleDiv"))))
+                    ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, lead) if lead.get("scaleAtPrep") else rate_scale_of(holder, lead["rateScale"], lead.get("rateScaleDiv")))))
                 if random.random() >= ev_rate:
                     continue
                 holder.hit_flags.add(id(lead))
@@ -21550,6 +21606,10 @@ def demo():
     _raw395 = 563.12 - CITY - CAMP
     _u395b = _b59_mk_unit("_b113_qsjd_u395b", 統率=_raw395)
     _u395b.on_heal_effect_tacs = [qsjd395_tac]
+    # 批114: warm_prep_scale_locks掃描範圍泛化為u.tactics(type=="command")全體(見該函式批114
+    # docstring), 不再只掃on_heal_effect_tacs——合成測試單位需同步補u.tactics, 否則新版掃描
+    # 完全找不到這個手動monkey-patch進來的效果, prep鎖定形同虛設(對稱下方_u395d同款修正)。
+    _u395b.tactics = [qsjd395_tac]
     assert abs(_u395b.eff("command") - 563.12) < 1e-6, \
         f"395前置: 測試基準應使eff(command)精確為563.12(user實測錨點), 實得{_u395b.eff('command'):.4f}"
     warm_prep_scale_locks(_u395b)  # 模擬fight()開戰準備階段預熱鎖定
@@ -21594,6 +21654,7 @@ def demo():
     # prep鎖定時的原始值, 與boost後的當下eff(command)完全脫鉤。
     _u395d = _b59_mk_unit("_b113_qsjd_u395d", 統率=_raw395)
     _u395d.on_heal_effect_tacs = [qsjd395_tac]
+    _u395d.tactics = [qsjd395_tac]  # 批114: 見上方_u395b同款註解, warm_prep_scale_locks改掃u.tactics
     warm_prep_scale_locks(_u395d)
     _cmd_before_boost395d = _u395d.eff("command")
     _u395d.push_stat_add("command", 500.0, 99, "395d_counterfactual_boost")
@@ -21616,6 +21677,182 @@ def demo():
           "5×locked_scale_of, 非近似)(b)/錨點驗算(統率563.12→每層9.4694≈9.47, 誤差<0.01,"
           "quanjian_stack_20260724)(c)/prep鎖定counterfactual(戰中+500統率暴漲不影響已鎖定"
           "增量)(d) 驗證通過")
+
+    # =====================================================================
+    # 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備
+    # 階段」): 斷言#396 —— scaleAtPrep通用化落地驗證。#395只驗證權僭九鼎單一戰法(批113
+    # 原始案例), 本斷言把同一套「prep鎖定」機制的驗證擴大到全庫層級:
+    # (a) 抽3個代表(長驅直入疊滿減傷/藤甲兵/剛柔並濟)驗證增減益值戰中恆定==prep快照
+    #     (counterfactual: warm_prep_scale_locks鎖定後, 戰中屬性被外部大幅buff, 驗證套用
+    #     值仍==鎖定當下的prep快照, 不隨戰中buff重算);
+    # (b) heal/dot段維持動態(排除域對照) —— 驗證批114的「排除」決策未意外波及這兩類:
+    #     兩者現行實作皆完全未讀e["scaleAtPrep"](heal的scale段見hcoef計算式直接呼叫live
+    #     scale_of; dot的e["scale"]欄位本身自批68起就是死欄位, 未被消費, 見k=="dot"分支
+    #     註解), 本批未觸碰這兩段程式碼一行, 用同一caster連續兩次呼叫(中途大幅調高屬性)
+    #     驗證輸出量確實隨屬性變動(維持既有動態行為, 非本批不慎鎖死);
+    # (c) 全庫掃描不變式 —— 對稱lint_tactics.py check_r39的純結構規則, 在sgz.py自身測試
+    #     套件內建一份獨立防線(不透過import lint_tactics.py, 刻意重複一份精簡邏輯, 避免
+    #     兩套測試工具耦合——sgz.py test/lint_tactics.py是兩個獨立CI步驟, 各自完整才能
+    #     真正雙重把關), 確認TACTICS全庫任何type=="command"戰法的增減益類k只要帶
+    #     scale/rateScale, 必有scaleAtPrep欄位(true或顯式false)。
+    # =====================================================================
+    print("\n--- 批114 斷言#396: 指揮戰法增減益prep鎖定全庫掃蕩驗證 ---")
+
+    # (a-1) 長驅直入: mitig(scale:"force", everyRound, ifStackMaxed) —— 直接模擬「已疊滿5層」
+    # 狀態(略過驅動過程, 聚焦prep鎖定本身), warm_prep_scale_locks鎖定後戰中force暴漲, 觸發時
+    # 套用值應仍等於鎖定當下(暴漲前)的prep快照, 與battle-time即時scale_of明顯不同(反證確認
+    # 測試本身有鑑別力, 非巧合零回歸)。
+    cqzr396_tac = TACTICS["長驅直入"]
+    cqzr396_e = next(e for e in cqzr396_tac["effects"] if e["k"] == "mitig")
+    assert cqzr396_e.get("scaleAtPrep") is True, "396a: 長驅直入mitig效果應帶scaleAtPrep:true"
+    cqzr396_u = _b59_mk_unit("_b396_cqzr_u", 武力=250)
+    cqzr396_ally = _b59_mk_unit("_b396_cqzr_ally", 武力=200)
+    cqzr396_u.stack = {"per": 0.15, "max": 5, "n": 5}
+    cqzr396_u.tactics = [cqzr396_tac]  # 供warm_prep_scale_locks掃描(真正走u.tactics全掃, 非手動預熱locked_scale_of)
+    cqzr396_expect_scale = scale_of(cqzr396_u, "force")  # boost前的即時scale, 純數值快照(不觸碰scale_lock快取), 供之後比對
+    warm_prep_scale_locks(cqzr396_u)  # 應在此時就把scale_lock鎖定為上面同一個boost前的值
+    cqzr396_u.push_stat_add("force", 500.0, 99, "396a_counterfactual_force_boost")
+    assert cqzr396_u.eff("force") > 250 + 400, "396a前置: counterfactual boost應確實大幅拉高當下eff(force)"
+    cqzr396_u.own_round = 1
+    apply_effects(cqzr396_u, None, {"effects": [cqzr396_e], "kind": "phys", "nameZh": "長驅直入"},
+                  [cqzr396_u, cqzr396_ally], [], own_turn=True)
+    cqzr396_got = cqzr396_ally.addbonus("mitig")
+    assert abs(cqzr396_got - 0.16 * cqzr396_expect_scale) < 1e-9, \
+        f"396a: 長驅直入疊滿後mitig應精確等於0.16×prep鎖定scale({0.16 * cqzr396_expect_scale:.6f}), 不受戰中force暴漲影響, 實得{cqzr396_got:.6f}(若warm_prep_scale_locks掃描u.tactics失敗, 此處會誤讀成boost後的即時值)"
+    assert abs(cqzr396_got - 0.16 * scale_of(cqzr396_u, "force")) > 1e-6, \
+        "396a: 反證——若誤用即時scale_of(已被暴漲force拉高)應與鎖定值明顯不同, 確認本測試有鑑別力(非巧合通過)"
+
+    # (a-2) 藤甲兵: mitig(scale:"command", 常駐無when/everyRound, dur:99) —— 常駐一次性效果,
+    # prep鎖定後若被第二次套用(如未來擴充重觸發情境), 值仍應==鎖定當下快照, 不隨戰中command
+    # 暴漲重算。
+    tjb396_tac = TACTICS["藤甲兵"]
+    tjb396_e = tjb396_tac["effects"][0]
+    assert tjb396_e.get("k") == "mitig" and tjb396_e.get("scaleAtPrep") is True, \
+        "396a: 藤甲兵mitig效果應帶scaleAtPrep:true"
+    tjb396_u = _b59_mk_unit("_b396_tjb_u", 統率=250)
+    tjb396_ally = _b59_mk_unit("_b396_tjb_ally", 統率=200)
+    tjb396_u.tactics = [tjb396_tac]  # 供warm_prep_scale_locks掃描
+    tjb396_expect_scale = scale_of(tjb396_u, "command")  # boost前純數值快照
+    warm_prep_scale_locks(tjb396_u)
+    tjb396_u.push_stat_add("command", 500.0, 99, "396a_counterfactual_command_boost")
+    apply_effects(tjb396_u, None, {"effects": [tjb396_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [tjb396_u, tjb396_ally], [])
+    tjb396_got = tjb396_ally.addbonus("mitig")
+    assert abs(tjb396_got - 0.24 * tjb396_expect_scale) < 1e-9, \
+        f"396a: 藤甲兵mitig應精確等於0.24×prep鎖定scale({0.24 * tjb396_expect_scale:.6f}), 不受戰中command暴漲影響, 實得{tjb396_got:.6f}"
+
+    # (a-3) 剛柔並濟: mitig+amp(scale:"maxStat"+rateScale:"maxStat", everyRound+broadcast) ——
+    # broadcast_only通道(相一全局round-start), 強制random()=0確保必然通過rate:0.6判定(聚焦
+    # 驗證縮放值本身, 非機率雜訊); 用troop差異使targetSel(minTroop/maxTroop)選標決定性。
+    gr396_tac = TACTICS["剛柔並濟"]
+    gr396_mitig_e = next(e for e in gr396_tac["effects"] if e["k"] == "mitig")
+    gr396_amp_e = next(e for e in gr396_tac["effects"] if e["k"] == "amp")
+    assert gr396_mitig_e.get("scaleAtPrep") is True and gr396_amp_e.get("scaleAtPrep") is True, \
+        "396a: 剛柔並濟mitig/amp效果皆應帶scaleAtPrep:true"
+    gr396_u = _b59_mk_unit("_b396_gr_u", 武力=280)
+    gr396_ally = _b59_mk_unit("_b396_gr_ally", 武力=200)
+    gr396_ally.troop = 3000.0                          # 明確最低troop, 使minTroop選標鎖定gr396_ally
+    gr396_foe = _b59_mk_unit("_b396_gr_foe", 武力=200)
+    gr396_u.tactics = [gr396_tac]  # 供warm_prep_scale_locks掃描
+    gr396_expect_scale = scale_of(gr396_u, "maxStat")  # boost前純數值快照
+    warm_prep_scale_locks(gr396_u)
+    gr396_u.push_stat_add("force", 600.0, 99, "396a_counterfactual_maxstat_boost")
+    _orig_rand396 = random.random
+    try:
+        random.random = lambda: 0.0  # 必然通過rate:0.6判定, 聚焦驗證縮放值本身而非機率雜訊
+        apply_effects(gr396_u, None, gr396_tac, [gr396_u, gr396_ally], [gr396_foe], broadcast_only=True)
+    finally:
+        random.random = _orig_rand396
+    gr396_got_mitig = gr396_ally.addbonus("mitig")
+    assert abs(gr396_got_mitig - 0.06 * gr396_expect_scale) < 1e-9, \
+        f"396a: 剛柔並濟mitig應精確等於0.06×prep鎖定scale({0.06 * gr396_expect_scale:.6f}), 不受戰中force暴漲影響, 實得{gr396_got_mitig:.6f}"
+
+    print("    [批114 396a] 增減益值prep鎖定代表案例驗證: 長驅直入(疊滿減傷, own_turn通道)/"
+          "藤甲兵(常駐mitig)/剛柔並濟(broadcast通道)三戰法戰中屬性暴漲後套用值皆精確等於"
+          "prep鎖定快照, 不隨戰中buff重算, 驗證通過")
+
+    # (b) 排除域對照: heal/dot維持動態, 未被本批意外鎖死 —— 兩者現行實作皆完全未讀
+    # e["scaleAtPrep"](heal的hcoef計算式直接呼叫live scale_of; dot的e["scale"]自批68起
+    # 即為死欄位, 見k=="dot"分支docstring), 本批未觸碰這兩段程式碼一行。用同一caster
+    # 連續兩次呼叫(中途大幅調高屬性)驗證輸出量確實隨屬性變動。
+    sxb396_heal_e = next(e for e in TACTICS["陷陣營"]["effects"] if e["k"] == "heal")
+    assert "scaleAtPrep" not in sxb396_heal_e, \
+        "396b: 陷陣營heal效果不應被誤標scaleAtPrep(heal排除域, 應維持動態)"
+    sxb396_caster = _b59_mk_unit("_b396_sxb_caster", 智力=100)
+    sxb396_tgt_lo = _b59_mk_unit("_b396_sxb_tgt_lo", 統率=100)
+    sxb396_tgt_lo.troop, sxb396_tgt_lo.wounded = 5000.0, 5000.0
+    apply_effects(sxb396_caster, sxb396_tgt_lo, {"effects": [sxb396_heal_e], "kind": "phys", "nameZh": "陷陣營"},
+                  [sxb396_caster], [sxb396_tgt_lo], rate_checked=True, reactive=True, evt_target=sxb396_tgt_lo)
+    _gain_lo_intel396 = sxb396_tgt_lo.troop - 5000.0
+    sxb396_caster.push_stat_add("intel", 300.0, 99, "396b_intel_boost")
+    sxb396_tgt_hi = _b59_mk_unit("_b396_sxb_tgt_hi", 統率=100)
+    sxb396_tgt_hi.troop, sxb396_tgt_hi.wounded = 5000.0, 5000.0
+    apply_effects(sxb396_caster, sxb396_tgt_hi, {"effects": [sxb396_heal_e], "kind": "phys", "nameZh": "陷陣營"},
+                  [sxb396_caster], [sxb396_tgt_hi], rate_checked=True, reactive=True, evt_target=sxb396_tgt_hi)
+    _gain_hi_intel396 = sxb396_tgt_hi.troop - 5000.0
+    assert _gain_hi_intel396 > _gain_lo_intel396 * 1.1, \
+        f"396b: 陷陣營heal應維持動態(caster智力大幅提升後治療量應明顯提高, 非prep快照鎖死), 低智力{_gain_lo_intel396:.2f}/高智力{_gain_hi_intel396:.2f}"
+
+    wwt396_dot_e_raw = TACTICS["用武通神"]["effects"][0]
+    assert "scaleAtPrep" not in wwt396_dot_e_raw, \
+        "396b: 用武通神dot效果不應被誤標scaleAtPrep(dot排除域, 應維持動態)"
+    wwt396_dot_e = {k2: v2 for k2, v2 in wwt396_dot_e_raw.items() if k2 != "when"}  # 剝除when窗口, 聚焦scale/coef本身
+    wwt396_caster_lo = _b59_mk_unit("_b396_wwt_lo", 智力=100)
+    wwt396_caster_hi = _b59_mk_unit("_b396_wwt_hi", 智力=400)
+    wwt396_foe_lo = _b59_mk_unit("_b396_wwt_foe_lo", 智力=100, 統率=100)
+    wwt396_foe_hi = _b59_mk_unit("_b396_wwt_foe_hi", 智力=100, 統率=100)
+    wwt396_foe_lo.troop = wwt396_foe_hi.troop = 10000.0
+    wwt396_foe_lo.wounded = wwt396_foe_hi.wounded = 0.0
+    # dot k分支只登記(每tick傷害量算好存進u.dots[-1][0], 由dot_settle()於回合結算時才真正扣血,
+    # 見k=="dot"分支docstring), 本測試只關心「登記時算出的每tick量是否隨caster智力變動」,
+    # 讀u.dots[-1][0](本次新增的dot條目本身), 不需要真的跑settle。
+    apply_effects(wwt396_caster_lo, None, {"effects": [wwt396_dot_e], "kind": "intel", "nameZh": "用武通神"},
+                  [wwt396_caster_lo], [wwt396_foe_lo])
+    apply_effects(wwt396_caster_hi, None, {"effects": [wwt396_dot_e], "kind": "intel", "nameZh": "用武通神"},
+                  [wwt396_caster_hi], [wwt396_foe_hi])
+    _dmg_lo396 = wwt396_foe_lo.dots[-1][0]
+    _dmg_hi396 = wwt396_foe_hi.dots[-1][0]
+    assert _dmg_lo396 > 0 and _dmg_hi396 > 0, \
+        f"396b前置: 兩次dot登記皆應算出正傷害量, 低智力{_dmg_lo396:.2f}/高智力{_dmg_hi396:.2f}"
+    assert _dmg_hi396 > _dmg_lo396 * 1.1, \
+        f"396b: 用武通神dot應維持動態(受智力影響經damage()即時atk查表, 非scale快取), 低智力每tick量{_dmg_lo396:.2f}/高智力每tick量{_dmg_hi396:.2f}"
+
+    print("    [批114 396b] 排除域(heal/dot)動態對照驗證: 陷陣營heal(低智力治療"
+          f"{_gain_lo_intel396:.1f}/高智力治療{_gain_hi_intel396:.1f})/用武通神dot(低智力傷害"
+          f"{_dmg_lo396:.1f}/高智力傷害{_dmg_hi396:.1f})皆隨caster屬性即時變動, 確認排除決策"
+          "未被本批意外波及, 驗證通過")
+
+    # (c) 全庫掃描不變式 —— 對稱lint_tactics.py check_r39, sgz.py自身測試套件內獨立重複一份
+    # 精簡結構規則(刻意不import lint_tactics.py, 兩個獨立CI步驟各自完整才是真正雙重防線)。
+    _R39_APPLICABLE_KINDS_396 = {
+        "amp", "mitig", "stat", "critUp", "critDmgUp", "rateup", "chargeup", "dodge",
+        "lifesteal", "block", "stealStat",
+    }
+    _R39_EXCLUDED_KINDS_396 = {"heal", "regen", "dot"}
+    _r39_gaps_396 = []
+    for _tac_nm_396, _tac_396 in TACTICS.items():
+        if _tac_396.get("type") != "command":
+            continue
+        for _i_396, _e_396 in enumerate(_tac_396.get("effects") or []):
+            _k_396 = _e_396.get("k")
+            if _k_396 in _R39_EXCLUDED_KINDS_396 or _k_396 not in _R39_APPLICABLE_KINDS_396:
+                continue
+            if not (_e_396.get("scale") or _e_396.get("rateScale")):
+                continue
+            if "scaleAtPrep" not in _e_396:
+                _r39_gaps_396.append(f"{_tac_nm_396}[{_i_396}](k={_k_396})")
+    assert not _r39_gaps_396, \
+        f"396c: 全庫掃描應無缺口(對稱lint_tactics.py R39), 發現{len(_r39_gaps_396)}筆未標scaleAtPrep: {_r39_gaps_396}"
+    _r39_tagged_count_396 = sum(
+        1 for _t396 in TACTICS.values() if _t396.get("type") == "command"
+        for _e396b in (_t396.get("effects") or []) if _e396b.get("scaleAtPrep")
+    )
+    assert _r39_tagged_count_396 >= 53, \
+        f"396c: 全庫應至少53筆scaleAtPrep:true標記(批113的1筆+批114的52筆), 實得{_r39_tagged_count_396}(若變少代表資料回歸)"
+
+    print(f"    [批114 396c] 全庫掃描不變式驗證: type==command戰法的增減益類k帶scale/rateScale者"
+          f"全數已標scaleAtPrep(0缺口, 對稱lint_tactics.py R39), 現行{_r39_tagged_count_396}筆已標記"
+          " 驗證通過")
 
     print("self-check OK")
 
