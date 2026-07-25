@@ -1286,6 +1286,11 @@ class Unit:
         # "攻心/倒戈"(供未來戰報使用, 非擅自二選一裁定, 見 push_lifesteal()/upsert 呼叫處)。
         self.lifesteals = []
         self.dmg_share = None                         # 禁近似令-批K: {"pct","dur"} 受傷回饋給隊友(連環計), 見 hit() 消費端
+        # 批119工單A: dot_burn_penalty(藤甲兵灼燒懲罰標記, 對稱engine.js同名屬性) —— 對稱
+        # 既有dmg_share「持久旗標+dur到期清除」慣例(見decay_durations()), 由k=="mitig"分支
+        # e["dotBurnPenalty"] companion施加(見其定義處), dot_settle()消費(每回合檢查是否
+        # 處於指定具名DoT狀態, 命中則額外自損)。{"statusName","coef","kind","dur"}
+        self.dot_burn_penalty = None
         # 禁近似令-批K: regens —— 「每回合恢復一次兵力,持續N回合」逐回合累計治療清單(對稱
         # dots的傷害版), 每筆 [heal_amt, left], 見 tick() 消費端。
         self.regens = []
@@ -2037,6 +2042,19 @@ class Unit:
             # (施放當下main coef段已計過一次「發動」, tick本身是延續結算非重新觸發)。
             if len(d) > 5 and d[5] is not None:
                 stat_dmg(d[5], d[6] if len(d) > 6 and d[6] else (d[3] if len(d) > 3 and d[3] else "持續傷害"), dmg)
+        # 批119工單A: 藤甲兵灼燒懲罰結算(對稱engine.js同名段落, 詳細理由見其docstring) ——
+        # dot_burn_penalty標記持有者(見k=="mitig"分支e["dotBurnPenalty"] companion施加端),
+        # 若當下處於指定具名DoT狀態(灼燒), 每回合額外自損兵力。公式選型: 本文「傷害率
+        # 300%/250%」無「受X影響」修飾語, 比照k=="selfDamage"(苦肉計precedent)的「無對抗式
+        # 自傷」damage(self,self,coef,kind)公式, 非k=="dot"族(該族coef恆搭配scale消費)。
+        # 即時結算(非DoT本體「prep快照重播dots[0]」模式): 用self.dots含指定具名狀態動態判定
+        # (對稱target_has()查詢邏輯), 每回合用damage()即時算。
+        if self.dot_burn_penalty and any(len(d) > 3 and d[3] == self.dot_burn_penalty["statusName"] for d in self.dots):
+            bp = self.dot_burn_penalty
+            bp_dmg = damage(self, self, bp["coef"], bp["kind"])
+            self.troop -= bp_dmg
+            self.wounded += bp_dmg * wounded_rate(CUR_ROUND)
+            fire_self_reactive(self, "dmgThreshold", bump_dmg_accum(self, bp_dmg))
         # 禁近似令-批K: regens(engine_wiring_gaps_misc族, 對稱engine.js同名分支) —— 對稱上方
         # dots掉血, 逐回合按登記金額治療(受傷兵池/START_TROOP上限雙重夾住, 沿用heal效果既有
         # 相同clamp慣例)。
@@ -2185,6 +2203,10 @@ class Unit:
             self.dmg_share["dur"] -= 1
             if self.dmg_share["dur"] <= 0:
                 self.dmg_share = None
+        if self.dot_burn_penalty:                       # 批119工單A: dot_burn_penalty到期清除(對稱dmg_share既有慣例, 藤甲兵dur:99實務上恆定全戰鬥不會真正到期)
+            self.dot_burn_penalty["dur"] -= 1
+            if self.dot_burn_penalty["dur"] <= 0:
+                self.dot_burn_penalty = None
         if self.pre_attack_hooks:                       # 禁近似令-批K: pre_attack_hooks 到期清除(對稱pre_dmg_hooks既有慣例)
             for h in self.pre_attack_hooks:
                 h["dur"] -= 1
@@ -2919,6 +2941,10 @@ DOT_NAME_BY_TACTIC = {
     "天降火雨": "灼燒", "火炽原燎": "灼燒", "火熾原燎": "灼燒", "焰焚箕轸": "灼燒",
     "焰焚箕軫": "灼燒", "神火计": "灼燒", "神火計": "灼燒", "火烧连营": "灼燒",
     "火燒連營": "灼燒", "楚歌四起": "沙暴",
+    # 批119工單A驗收時發現的阻塞性登記缺口(對稱engine.js同名段落, 詳細理由見其docstring)——
+    # 金城湯池(郝昭自帶)的dot段過去未登記, resolve_dot_name()回傳None, 使依賴具名狀態"灼燒"
+    # 的機制(含本批新增dot_burn_penalty)對郝昭自己的攻擊一律偵測不到。
+    "金城湯池": "灼燒",
 }
 
 
@@ -4542,7 +4568,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # everyRound block 效果會在 prep 呼叫被 skip_when_effects 閘門提前 continue 掉,
         # 導致 locked_scale_of 從未在 prep 階段被呼叫過、鎖定值錯誤地延後到未來真正命中的
         # 那一回合才用當時(可能已變動)的即時智力算定, 違反「準備階段鎖定」語意本身。
-        if k == "block" and e.get("scale"):
+        # 批119工單C(對稱engine.js同名段落, 批118診斷產物3(a)節): 帶scaleAtPrep:true的block
+        # 效果(現行全庫僅機鑑先識×2筆)不再由本行提前鎖(prep掃描「進行中」的部分狀態), 改完全
+        # 交給warm_prep_scale_locks(prep掃描「完全結束後」統一鎖定, 對齊其餘52筆的統一時機,
+        # 見其定義處docstring)。未帶scaleAtPrep的block效果(現行全庫僅以逸待勞×3筆, type
+        # =="active", 批113/114的scaleAtPrep範圍本不涵蓋非command型戰法, warm_prep_scale_locks
+        # 本身也只掃u["tactics"]內type=="command"者)——本行維持原行為, 否則這3筆將永遠不會
+        # 被任何機制鎖定, 零回歸。
+        if k == "block" and e.get("scale") and not e.get("scaleAtPrep"):
             locked_scale_of(caster, e)
         # 時序一致化(2026-07 批次) A.3: heal_only 自本批起收斂為嚴格「指揮/被動逐回合只跑
         # 治療」語意(不再放行everyRound, 對稱own_turn參數docstring)——everyRound非heal效果
@@ -6003,6 +6036,27 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     pass
                 else:
                     u.push_add("mitig", _mv, e["dur"], dt_src, ud_flags, max_stack=e.get("maxStack"))
+                # 批119工單A: e["dotBurnPenalty"](mitig k專屬companion, 對稱engine.js同名分支)
+                # —— 藤甲兵灼燒懲罰: 掛在同一mitig效果物件上, 綁同一組dests, 對每個受益者u
+                # 標記u.dot_burn_penalty(dur比照本效果e["dur"]), 消費端見Unit.dot_settle()。
+                # 兀突骨統領值選: coefIfLeaderIs比對隊伍主將(allies[0])武將名, 於施加當下
+                # (prep)一次性決定, 不隨戰中重算(主將身分全戰恆定)。詳細理由見engine.js同名
+                # 分支docstring, tactics_parsed.json藤甲兵effects[0]._note。
+                if e.get("dotBurnPenalty"):
+                    bp = e["dotBurnPenalty"]
+                    bp_coef = bp.get("coef", 3.0)
+                    if bp.get("coefIfLeaderIs"):
+                        cil = bp["coefIfLeaderIs"]
+                        names = cil.get("names")
+                        names = names if isinstance(names, list) else [names]
+                        if allies and allies[0] and allies[0].g and allies[0].g.name in names:
+                            bp_coef = cil.get("coef", bp_coef)
+                    u.dot_burn_penalty = {
+                        "statusName": bp.get("statusName", "灼燒"),
+                        "coef": bp_coef,
+                        "kind": e.get("dmgType") or e.get("kind") or t.get("kind") or "phys",
+                        "dur": e.get("dur", 99),
+                    }
             # 批H: critUp(會心/奇謀機率, val加法累積) / critDmgUp(會心/奇謀傷害幅度, 疊在基礎
             # +100%之上) —— 走與amp/mitig相同的push_add加法疊加通道, 由 damage() 於傷害結算
             # 時讀 addbonus("critUp"/"critDmgUp", dmg_type, ...) 消費(見該函式對稱段落),
@@ -6868,6 +6922,18 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 略過標記 undispellable 的條目。
             elif k == "dispel":
                 dispel_unit(u, e.get("what", "debuffs"))
+                # 批119工單B: e["stats"](dispel k專屬companion, 對稱engine.js同名分支) ——
+                # 「單擲四效」重構: 扶危定傾單一dispel效果攜帶stats/statMult/statDur/
+                # statMaxStack companion, 共用dispel本身已通過的同一次rate/everyRound判定,
+                # 不另外擲骰。sv_mult()讀e["scale"]/e["scaleAtPrep"](本效果頂層, dispel本身
+                # 不使用scale, 借用零衝突)。statMaxStack取代舊push_mod同src「同來源刷新覆蓋」
+                # 語意, 使「可疊加」落地。詳細理由見engine.js同名分支docstring、
+                # tactics_parsed.json扶危定傾effects[2]._note。
+                if e.get("stats"):
+                    _mv = sv_mult(e.get("statMult", 1.0))
+                    _stat_dur = e["statDur"] if e.get("statDur") is not None else resolve_dur(e, caster, allies)
+                    for _st in e["stats"]:
+                        u.push_mod(resolve_stat_field(u, _st), _mv, _stat_dur, src, ud_flags, max_stack=e.get("statMaxStack"))
 
 
 def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, eqB=None,
@@ -13796,11 +13862,21 @@ def demo():
     # mitig+amp/深藏若虛mitig×2/威武並昭pierce, 皆補everyRound(取代準備階段套用一次殘留缺口)。
     sjyl234 = next(e for e in TACTICS["溯江搖櫓"]["effects"] if e["k"] == "dispel")
     assert sjyl234.get("everyRound"), "溯江搖櫓dispel應帶everyRound(每回合自參照時序修正批, 更正批30誤將本效果歸類為反應式的分類錯誤)"
+    # 批119工單B更新: 3個獨立stat效果已合併進dispel效果的stats companion(單擲四效重構,
+    # 見tactics_parsed.json扶危定傾effects[2]._note), 舊「len(fwdq234_stats)==3」結構性斷言
+    # 隨資料重構同步更新——不再有獨立k=="stat"效果, 改驗證合併後的單一dispel效果攜帶正確的
+    # stats/statMult/statDur/statMaxStack/scale/scaleAtPrep companion欄位。
     fwdq234_stats = [e for e in TACTICS["扶危定傾"]["effects"] if e["k"] == "stat"]
     fwdq234_dispel = next(e for e in TACTICS["扶危定傾"]["effects"] if e["k"] == "dispel")
-    assert len(fwdq234_stats) == 3 and all(e.get("everyRound") and abs(e.get("rate", 0) - 0.4) < 1e-9 for e in fwdq234_stats), \
-        "扶危定傾3個stat(武智統)應皆帶everyRound+rate:0.4(每回合自參照時序修正批, 與同句dispel同步機率/cadence)"
-    assert fwdq234_dispel.get("everyRound"), "扶危定傾dispel應帶everyRound"
+    assert len(fwdq234_stats) == 0, "扶危定傾批119工單B後不應再有獨立k==stat效果(已併入dispel的stats companion)"
+    assert fwdq234_dispel.get("everyRound") and abs(fwdq234_dispel.get("rate", 0) - 0.4) < 1e-9, \
+        "扶危定傾dispel應帶everyRound+rate:0.4(每回合自參照時序修正批)"
+    assert fwdq234_dispel.get("stats") == ["force", "intel", "command"], \
+        "扶危定傾dispel應帶stats:[force,intel,command] companion(批119工單B單擲四效重構)"
+    assert abs(fwdq234_dispel.get("statMult", 0) - 1.03) < 1e-9 and fwdq234_dispel.get("statDur") == 2, \
+        "扶危定傾dispel的statMult/statDur應為1.03/2(對應原文1.5→3%提升,持續2回合)"
+    assert fwdq234_dispel.get("statMaxStack") and fwdq234_dispel.get("scale") == "intel" and fwdq234_dispel.get("scaleAtPrep") is True, \
+        "扶危定傾dispel應帶statMaxStack(可疊加上限)+scale:intel+scaleAtPrep:true"
     rdzs234_mitig = next(e for e in TACTICS["仁德載世"]["effects"] if e["k"] == "mitig")
     rdzs234_amp = next(e for e in TACTICS["仁德載世"]["effects"] if e["k"] == "amp")
     assert rdzs234_mitig.get("everyRound") and rdzs234_mitig.get("dur") == 1, \
@@ -21947,8 +22023,13 @@ def demo():
         1 for _t396 in TACTICS.values() if _t396.get("type") == "command"
         for _e396b in (_t396.get("effects") or []) if _e396b.get("scaleAtPrep")
     )
-    assert _r39_tagged_count_396 >= 53, \
-        f"396c: 全庫應至少53筆scaleAtPrep:true標記(批113的1筆+批114的52筆), 實得{_r39_tagged_count_396}(若變少代表資料回歸)"
+    # 批119工單B: 門檻53→51——扶危定傾原3個獨立k=="stat"效果(各自scaleAtPrep:true, 計入本
+    # 統計)合併為單一k=="dispel"效果攜帶stats companion(該k本身不在_R39_APPLICABLE_KINDS_396
+    # 內, 不計入本統計, 但scaleAtPrep:true本身仍留在合併後的效果物件上, 供sv_mult()實際消費,
+    # 見k=="dispel"分支「批119工單B」註解), 淨減少2筆「計入本統計」的效果物件(51=53-2)——
+    # 這是合法的資料重構(單擲四效, 效果數量減少但scaleAtPrep語意覆蓋範圍不變), 非資料回歸。
+    assert _r39_tagged_count_396 >= 51, \
+        f"396c: 全庫應至少51筆scaleAtPrep:true標記(批113的1筆+批114的52筆-批119工單B合併扶危定傾3個stat效果的淨減2筆), 實得{_r39_tagged_count_396}(若變少代表資料回歸)"
 
     print(f"    [批114 396c] 全庫掃描不變式驗證: type==command戰法的增減益類k帶scale/rateScale者"
           f"全數已標scaleAtPrep(0缺口, 對稱lint_tactics.py R39), 現行{_r39_tagged_count_396}筆已標記"
@@ -22182,6 +22263,192 @@ def demo():
           "完全一致(單場對照)(a)/simulate()聚合公式(avgRemain→loss→exchange)合成2場已知損兵"
           "手算驗算exchange=4.0精確吻合, 含防除零場景exchange=500非Infinity/NaN(b)/殲滅場"
           "被殲滅邊remain精確歸零(c) 驗證通過")
+
+    # =====================================================================
+    # 批119工單A 斷言#400: 藤甲兵灼燒懲罰(批118診斷產物, user令2026-07-25) ——
+    # 本文完整句「我軍全體受到兵刃傷害降低12%→24%(受統率影響), 但處於灼燒狀態時每回合額外
+    # 損失兵力(傷害率300%);若兀突骨統領,則處於灼燒狀態時的損失兵力降低(傷害率250%)」灼燒
+    # 懲罰半句補建驗證(見tactics_parsed.json藤甲兵effects[0].dotBurnPenalty)。
+    # =====================================================================
+    print("\n--- 批119工單A 斷言#400: 藤甲兵灼燒懲罰驗證 ---")
+
+    tjb400_tac = TACTICS["藤甲兵"]
+    tjb400_e = tjb400_tac["effects"][0]
+    assert tjb400_e.get("k") == "mitig" and tjb400_e.get("dotBurnPenalty"), \
+        "400前置: 藤甲兵effects[0]應為mitig且帶dotBurnPenalty companion"
+
+    # (a) 「誰有藤甲兵減傷誰就有灼燒懲罰」: 施放後我軍全體(caster+ally, who:"ally"無e["n"]
+    # 限定)皆應標記dot_burn_penalty, 非兀突骨統領時coef=3.0(基礎值); mitig核心減傷本身
+    # 照常套用(companion不影響既有機制)。
+    tjb400_u = _b59_mk_unit("_b400_caster", 統率=200)
+    tjb400_ally = _b59_mk_unit("_b400_ally", 統率=150)
+    apply_effects(tjb400_u, None, {"effects": [tjb400_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [tjb400_u, tjb400_ally], [])
+    assert tjb400_u.dot_burn_penalty and abs(tjb400_u.dot_burn_penalty["coef"] - 3.0) < 1e-9, \
+        f"400a: 非兀突骨統領時caster應標記dot_burn_penalty.coef=3.0, 實得{tjb400_u.dot_burn_penalty}"
+    assert tjb400_ally.dot_burn_penalty and abs(tjb400_ally.dot_burn_penalty["coef"] - 3.0) < 1e-9, \
+        f"400a: 「誰有藤甲兵減傷誰就有灼燒懲罰」——ally同樣應標記dot_burn_penalty.coef=3.0, 實得{tjb400_ally.dot_burn_penalty}"
+    assert tjb400_u.dot_burn_penalty["statusName"] == "灼燒" and tjb400_u.dot_burn_penalty["kind"] == "phys", \
+        f"400a: dot_burn_penalty應為statusName=灼燒/kind=phys, 實得{tjb400_u.dot_burn_penalty}"
+    assert tjb400_u.addbonus("mitig", "phys") > 0.2, \
+        f"400a: mitig核心減傷應照常套用(不受dotBurnPenalty companion影響), 實得{tjb400_u.addbonus('mitig', 'phys'):.4f}"
+
+    # (b) 無灼燒零懲罰: caster.dots為空(未被施加灼燒), dot_settle()不應扣血。
+    _troop_before_400b = tjb400_u.troop
+    assert not tjb400_u.dots, "400b前置: caster不應帶任何dot(未被施加灼燒)"
+    tjb400_u.dot_settle()
+    assert tjb400_u.troop == _troop_before_400b, \
+        f"400b: 無灼燒狀態時dot_settle()不應扣血, 施加前{_troop_before_400b:.2f}/施加後{tjb400_u.troop:.2f}"
+
+    # (c) 有灼燒每回合額外損兵量對公式: ally手動施加灼燒狀態(dot本身傷害量設0隔離, 僅驗證
+    # 懲罰本身), dot_settle()應精確扣除damage(self,self,3.0,"phys")(比照selfDamage/苦肉計
+    # precedent310驗證手法: 分開呼叫damage()算期望值, 與dot_settle()內部實際扣血量比對)。
+    tjb400_ally.dots.append([0.0, 5, False, "灼燒"])
+    _troop_before_400c = tjb400_ally.troop
+    _expect_bp400c = damage(tjb400_ally, tjb400_ally, 3.0, "phys")
+    tjb400_ally.dot_settle()
+    _actual_bp400c = _troop_before_400c - tjb400_ally.troop
+    assert _expect_bp400c > 0, "400c前置: 灼燒懲罰期望傷害量應>0(coef=3.0非零)"
+    assert abs(_actual_bp400c - _expect_bp400c) < 1e-6, \
+        f"400c: 灼燒懲罰額外損兵應精確等於damage(self,self,3.0,'phys')={_expect_bp400c:.2f}, 實得{_actual_bp400c:.2f}"
+
+    # (d) 兀突骨統領時coef=2.5(取代3.0, 非疊加): 隊伍主將(allies[0])=兀突骨, 但實際施放/
+    # 持有藤甲兵者(caster)未必是主將(TROOP型戰法, 任何盾兵武將皆可持有)——驗證判斷式讀的是
+    # 「隊伍主將身分」而非「施放者身分」, 且我軍全體(非僅兀突骨本人)皆套用250%。
+    tjb400_leader = _b59_mk_unit("兀突骨", 統率=180)
+    tjb400_caster2 = _b59_mk_unit("_b400_wtg_caster", 統率=200)
+    tjb400_third = _b59_mk_unit("_b400_wtg_third", 統率=150)
+    apply_effects(tjb400_caster2, None, {"effects": [tjb400_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [tjb400_leader, tjb400_caster2, tjb400_third], [])
+    assert abs(tjb400_leader.dot_burn_penalty["coef"] - 2.5) < 1e-9, \
+        f"400d: 兀突骨統領時隊伍主將自身dot_burn_penalty.coef應為2.5, 實得{tjb400_leader.dot_burn_penalty['coef']}"
+    assert abs(tjb400_caster2.dot_burn_penalty["coef"] - 2.5) < 1e-9, \
+        f"400d: 兀突骨統領時實際施放者(非主將本人)亦應套用250%(我軍全體, 非僅主將), 實得{tjb400_caster2.dot_burn_penalty['coef']}"
+    assert abs(tjb400_third.dot_burn_penalty["coef"] - 2.5) < 1e-9, \
+        f"400d: 兀突骨統領時第三名隊友同樣應套用250%(取代300%基礎值, 非疊加), 實得{tjb400_third.dot_burn_penalty['coef']}"
+
+    print("    [批119工單A 400] 藤甲兵灼燒懲罰: 我軍全體(誰有減傷誰有懲罰)標記正確+mitig核心"
+          "減傷照常(a)/無灼燒零懲罰(b)/有灼燒額外損兵量精確對公式damage(self,self,coef,kind)"
+          "(c)/兀突骨統領時250%取代300%(判斷隊伍主將身分, 非施放者身分)(d) 驗證通過")
+
+    # =====================================================================
+    # 批119工單B 斷言#401: 扶危定傾三病修(批118診斷產物, user令2026-07-25) ——
+    # 單擲四效(淨化+武智統三維單一擲骨同發)/可疊加(dur:2窗內多層並存)/首回合窗(mitig dur:1
+    # 主將42%段僅R1生效, R2應歸零)三項行為級驗證。
+    # =====================================================================
+    print("\n--- 批119工單B 斷言#401: 扶危定傾三病修驗證 ---")
+
+    fwdq401_tac = TACTICS["扶危定傾"]
+    fwdq401_dispel_e = next(e for e in fwdq401_tac["effects"] if e["k"] == "dispel")
+    assert fwdq401_dispel_e.get("stats") == ["force", "intel", "command"], \
+        "401前置: 扶危定傾dispel應帶stats companion(見批119工單B)"
+
+    def _mk_fwdq401_leader():
+        _u = _b59_mk_unit("_b401_leader", 智力=150)
+        _u.push_add("amp", -0.1, 2, "測試debuff401")  # 人為負向amp(debuffs方向), 供偵測是否被淨化
+        return _u
+
+    # (a) 單擲四效: N次獨立trial(各自fresh unit+fresh debuff, 真實random非monkeypatch),
+    # 統計「debuff是否被淨化」與「force是否同步提升」兩事件應每次同步發生(單一擲骨過則
+    # 淨化+三維同發, 非4次獨立骰各自部分套用)。
+    _N401 = 400
+    _sync401 = 0
+    for _i401 in range(_N401):
+        _u401 = _mk_fwdq401_leader()
+        _f_before401 = _u401.eff("force")
+        apply_effects(_u401, None, {"effects": [fwdq401_dispel_e], "kind": "phys", "nameZh": "扶危定傾"},
+                      [_u401], [], own_turn=True)
+        _cleared401 = not any(a[0] == "amp" and a[1] < 0 for a in _u401.adds)
+        _boosted401 = _u401.eff("force") > _f_before401
+        if _cleared401 == _boosted401:
+            _sync401 += 1
+    assert _sync401 == _N401, \
+        (f"401a: 單擲四效——淨化(debuff清除)與三維提升(force)應每次同步發生(單一擲骨), "
+         f"{_N401}次trial中{_sync401}次同步(應為{_N401}/{_N401})")
+
+    # (b) 可疊加: 連續2次成功觸發(random.random monkeypatch恆<rate:0.4), 應累積2層force
+    # mod(statMaxStack:5容許多層並存), 而非同src「刷新覆蓋」成1層。
+    fwdq401_u_stack = _mk_fwdq401_leader()
+    _orig_rand401 = random.random
+    try:
+        random.random = lambda: 0.0  # 必然命中rate:0.4
+        apply_effects(fwdq401_u_stack, None, {"effects": [fwdq401_dispel_e], "kind": "phys", "nameZh": "扶危定傾"},
+                      [fwdq401_u_stack], [], own_turn=True)
+        apply_effects(fwdq401_u_stack, None, {"effects": [fwdq401_dispel_e], "kind": "phys", "nameZh": "扶危定傾"},
+                      [fwdq401_u_stack], [], own_turn=True)
+    finally:
+        random.random = _orig_rand401
+    _force_mods_401b = [m for m in fwdq401_u_stack.mods if m[0] == "force"]
+    assert len(_force_mods_401b) == 2, \
+        f"401b: 連續2次成功觸發應累積2層force mod(可疊加, 非同src刷新覆蓋成1層), 實得{len(_force_mods_401b)}"
+
+    # (c) 首回合窗核驗: mitig base(effects[0], dur:1)+ifLeader topup(effects[1], dur:1)
+    # 施放當下(R1)mitig應顯著>0(主將基礎值42%附近, 受maxStat縮放); dur:1到期後(模擬R1
+    # 行動後decay_durations()一次)應精確歸零(僅首回合語意, R2起不再生效)。
+    fwdq401_mitig_base = next(e for e in fwdq401_tac["effects"] if e["k"] == "mitig" and not e.get("ifLeader"))
+    fwdq401_mitig_topup = next(e for e in fwdq401_tac["effects"] if e["k"] == "mitig" and e.get("ifLeader"))
+    fwdq401_r1_leader = _b59_mk_unit("_b401_r1_leader", 武力=200, 智力=180, 統率=150, 速度=100)
+    fwdq401_r1_ally = _b59_mk_unit("_b401_r1_ally")
+    apply_effects(fwdq401_r1_leader, None,
+                  {"effects": [fwdq401_mitig_base, fwdq401_mitig_topup], "kind": "phys", "nameZh": "扶危定傾"},
+                  [fwdq401_r1_leader, fwdq401_r1_ally], [])
+    _r1_mitig401 = fwdq401_r1_ally.addbonus("mitig", "phys")
+    assert _r1_mitig401 > 0.30, f"401c: R1(施放當下)mitig應顯著>0(主將42%基礎值附近, 受maxStat縮放), 實得{_r1_mitig401:.4f}"
+    fwdq401_r1_ally.decay_durations()   # 模擬R1行動後dur遞減(dur:1 → 0 → 過期清除)
+    _r2_mitig401 = fwdq401_r1_ally.addbonus("mitig", "phys")
+    assert _r2_mitig401 == 0, f"401c: R2(dur:1到期後)mitig應精確歸零(僅首回合語意, 非全戰恆定), 實得{_r2_mitig401:.4f}"
+
+    print("    [批119工單B 401] 扶危定傾三病修: 單擲四效(淨化與三維提升N=400次trial全數同步,"
+          "非4次獨立骰)(a)/可疊加(連續2次觸發精確累積2層force mod, 非同src刷新覆蓋)(b)/"
+          "首回合窗(R1 mitig顯著>0, dur:1到期後R2精確歸零)(c) 驗證通過")
+
+    # =====================================================================
+    # 批119工單C 驗證: block鎖定時機對齊warmPrepScaleLocks統一時機(批118診斷3(a)節) ——
+    # 機鑑先識effects[1](block, 帶when:{until:3}+everyRound+scaleAtPrep:true)不再由函式
+    # 頂端的批35B early lock搶先鎖定(本批已補e["scaleAtPrep"]閘門排除), 完全依賴
+    # warm_prep_scale_locks(prep「完全結束後」統一鎖定)。對稱既有93/95號測試(那兩筆用「無
+    # scaleAtPrep」的合成戰法, 走的是本批未改動的舊分支——early lock仍需為其鎖定, 因為
+    # warm_prep_scale_locks只認type=="command"戰法且92/95的CUR_ROUND前提本就未使用真實
+    # scaleAtPrep旗標), 本驗證改用「有scaleAtPrep:true」的真實機鑑先識資料, 直接證明新分支
+    # (不靠early lock, 改靠warm_prep_scale_locks)鎖定值仍精確等於prep完成當下(非戰中變動後)
+    # 的intel 375曲線值——「零行為預期差」的直接驗證(而非僅憑全套件diff間接佐證)。
+    # =====================================================================
+    print("\n--- 批119工單C 驗證: block鎖定時機對齊(機鑑先識) ---")
+
+    jj119_tac_real = TACTICS["機鑑先識"]
+    jj119_e1 = next(e for e in jj119_tac_real["effects"] if e.get("k") == "block" and e.get("when"))
+    assert jj119_e1.get("scaleAtPrep") is True, "119c前置: 機鑑先識effects[1](when:{until:3}段)應帶scaleAtPrep:true"
+
+    jj119_wrap_tac = {"nameZh": "機鑑先識", "type": "command", "effects": [jj119_e1]}
+    jj119_caster = Unit(POOL["張飛"], "盾")
+    jj119_caster.intel = 439.38
+    jj119_dst = Unit(POOL["張飛"], "盾")
+    jj119_caster.tactics = [jj119_wrap_tac]  # 供warm_prep_scale_locks掃描u.tactics(type=="command")
+    globals()["CUR_ROUND"] = 0
+    apply_effects(jj119_caster, None, jj119_wrap_tac, [jj119_dst], [], no_heal=True, skip_when_effects=True)
+    # 工單C核心驗證點: 此刻scale_lock應仍為None——證明函式頂端early lock確實未對這個
+    # scaleAtPrep:true效果搶先鎖定(對比修法前, 這裡此時已會是{id(e1): 對應智力439.38的曲線值})。
+    assert jj119_caster.scale_lock is None or id(jj119_e1) not in jj119_caster.scale_lock, \
+        "119c: prep skip_when_effects呼叫後、warm_prep_scale_locks呼叫前, scaleAtPrep:true的block效果不應已被鎖定(工單C: early lock應已排除此效果, 改交由warm_prep_scale_locks統一處理)"
+    warm_prep_scale_locks(jj119_caster)
+    assert jj119_caster.scale_lock is not None and id(jj119_e1) in jj119_caster.scale_lock, \
+        "119c: warm_prep_scale_locks()呼叫後應已鎖定該效果(統一時機生效)"
+    assert not jj119_dst.block, "119c前置: prep skip_when_effects呼叫時everyRound+when效果本身不應套用block(僅鎖定值應已算好)"
+    jj119_caster.intel = 900.0        # 模擬戰鬥中智力大幅變動
+    jj119_caster.own_round = 1
+    apply_effects(jj119_caster, None, jj119_wrap_tac, [jj119_dst], [], own_turn=True)  # 模擬own_turn常駐通道(第1回合)
+    assert jj119_dst.block, "119c: everyRound效果應在own_turn常駐通道套用"
+    _expect119c = min(0.4 * (1 + (439.38 - 100) / 375), 0.8)
+    assert abs(jj119_dst.block[0]["val"] - _expect119c) < 0.0001, \
+        (f"119c: 即使戰中intel已變900, block scale值仍應沿用prep完成後(warm_prep_scale_locks)鎖定的"
+         f"intel=439.38曲線值{_expect119c * 100:.2f}%, 實得{jj119_dst.block[0]['val'] * 100:.2f}%"
+         "(工單C: 不再靠函式頂端early lock, 改由warm_prep_scale_locks統一鎖定, 驗證仍正確)")
+
+    print("    [批119工單C] block鎖定時機對齊: scaleAtPrep:true的機鑑先識effects[1]不再被函式"
+          "頂端early lock搶先鎖定(scale_lock於prep skip_when_effects呼叫後仍為空)(a)/"
+          "warm_prep_scale_locks()統一鎖定後值正確(b)/戰中intel暴漲後套用值仍精確沿用prep鎖定"
+          f"值{_expect119c * 100:.2f}%(對稱既有95號測試同款回歸驗證, 但改用真實scaleAtPrep:true"
+          "資料驗證新分支)(c) 驗證通過, 與批118診斷3(a)節指出的不一致已對齊")
 
     print("self-check OK")
 

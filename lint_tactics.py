@@ -811,10 +811,15 @@ PER_KIND_FIELDS = {
     # 批H: 會心/奇謀傷害幅度加成(疊在critUp觸發後的基礎+100%之上, 如「+20%會心傷害」使
     # 觸發倍率變成120%), 純幅度修飾語, 若持有者無對應dmgType的critUp來源則不生效(見華服/
     # 長慮「幅度類修飾語缺乏機率類觸發事件」下游消費端precedent)。
-    "mitig": {"val", "dmgType", "normalOnly", "stackKey", "perStack", "maxStacks"},
+    "mitig": {"val", "dmgType", "normalOnly", "stackKey", "perStack", "maxStacks", "dotBurnPenalty"},
     # 批K: mitig+stackKey(對稱既有amp+stackKey per-target疊層變體), 離月首次落地, 見上方
     # 別名「settle讀取指定疊層計數器」相鄰的stackKey家族說明(amp/mitig/critUp三者共用同一套
     # stackKey機制形狀, 僅消費端各自獨立)。
+    # 批119工單A: mitig+dotBurnPenalty({statusName,coef,coefIfLeaderIs:{names,coef}}) ——
+    # 「誰有藤甲兵減傷誰就有灼燒懲罰」companion欄位, 掛在同一mitig效果物件上(綁同一組dests,
+    # 不新增獨立effect), 施加時額外標記受益者u.dotBurnPenalty(dur比照本效果), dotSettle()/
+    # dot_settle()每回合消費(當下處於指定具名DoT狀態時額外自損, 公式比照k=="selfDamage"),
+    # 見engine.js/sgz.py k=="mitig"分支/dotSettle()「批119工單A」註解。藤甲兵首次落地。
     "stun": set(), "silence": set(), "disarm": set(),  # dmgType: 批24 D2, 兵刃/謀略傷害類型過濾; normalOnly: 批28 B3, 僅普攻傷害生效/受影響; activeOnly: 批31 A, 僅主動/突擊戰法傷害生效(amp限定)
     "chaos": set(), "ambush": set(), "insight": set(), "immune": {"types"}, "first": set(),
     "stat": {"stat", "add", "mult",
@@ -995,7 +1000,14 @@ PER_KIND_FIELDS = {
     # chargeup/amp/mitig等其他讀e.val的k, 見其定義處docstring技術理由——如需擴充應另行評估
     # 各k的dedup key機制是否相容, 非本批範圍)。
     "chargeup": {"val", "prepOnly", "nativeOnly", "leaderBonus"}, "healBoost": {"val"},
-    "healGiven": {"val"}, "fakeReport": set(), "dispel": {"what"}, "heal": {"coef", "once", "rate", "ofDamage",
+    "healGiven": {"val"}, "fakeReport": set(),
+    "dispel": {"what", "stats", "statMult", "statDur", "statMaxStack"},
+    # 批119工單B: dispel+stats/statMult/statDur/statMaxStack companion —— 「單擲四效」重構
+    # (扶危定傾原4個獨立rate:0.4+everyRound效果〔dispel+3個stat mult〕合併為單一dispel效果,
+    # 共用同一次擲骰), 對稱既有k=="stat"+e["stats"](批113, stackKey家族單擲雙漲)但這裡是
+    # 「dispel觸發同時驅動stat mult」跨k companion, 非同k內部欄位。見engine.js/sgz.py
+    # k=="dispel"分支「批119工單B」註解、tactics_parsed.json扶危定傾effects[2]._note。
+    "heal": {"coef", "once", "rate", "ofDamage",
                                                                               "all", "preferLowest", "sharedPool", "maxPerRound",
                                                                               "ofMissingTroop", "timesRandom", "stealFromHealed"},
     # 批112: stealFromHealed(truthy旗標, transfer轉移族) —— 「敵軍受到治療時...將其中X%轉移到
@@ -3579,6 +3591,20 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 描述會被誤稱「引擎不支援」, 比照actor/etype/stats等既有TRACE顯示用bookkeeping欄位慣例
     # 列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
     "stageName",
+    # 批119工單A: dotBurnPenalty(mitig k專屬companion, {statusName,coef,coefIfLeaderIs},
+    # 見PER_KIND_FIELDS["mitig"]已登記) —— 「誰有藤甲兵減傷誰就有灼燒懲罰」單一戰法(藤甲兵)
+    # 目前唯一使用案例的窄機制, 是「同一效果物件同步標記受益者+dotSettle()每回合條件式自損」
+    # 這類工程實作細節的內部companion欄位, 沒有「戰法撰寫者可能誤稱引擎不支援」的通用自然
+    # 語言對照措辭(不像normalOnly/ifLeader那樣是常見措辭), 比照stackTopup/lossScaleMax等
+    # 同類窄用欄位慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
+    "dotBurnPenalty",
+    # 批119工單B: dispel+statMult/statDur/statMaxStack(dispel k專屬companion, 見
+    # PER_KIND_FIELDS["dispel"]已登記; stats本身已隨批113的k=="stat"+e["stats"]登記, 不重複
+    # 列入) —— 「單擲四效」重構(扶危定傾原4個獨立effects合併為單一dispel效果共用同一次
+    # 擲骰)目前唯一使用案例的窄機制, 沒有自然語言對照描述會被誤稱「引擎不支援」, 比照
+    # viaMainFire/stackTopup等同類窄用架構性旗標慣例列入忽略清單而非登記進
+    # ENGINE_CAPABILITY_ALIASES。
+    "statMult", "statDur", "statMaxStack",
 }
 
 

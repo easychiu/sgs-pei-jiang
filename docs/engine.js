@@ -881,6 +881,10 @@
       // 戰鬥回合數。對稱 sgz.py own_round。
       this.ownRound = 0;
       this.stack = null; this.decay = null; this.swap = 0; this.dmgShare = null;
+      // 批119工單A: dotBurnPenalty(藤甲兵灼燒懲罰標記) —— 對稱既有dmgShare「持久旗標+dur
+      // 到期清除」慣例(見decayDurations()), 由k=="mitig"分支e.dotBurnPenalty companion施加
+      // (見其定義處), dotSettle()消費(每回合檢查是否處於指定具名DoT狀態, 命中則額外自損)。
+      this.dotBurnPenalty = null;
       // 批106: normalAtkRiders(k=="normalRider"註冊清單) —— 「普攻前」單體傷害rider(弓腰姬
       // 「發動普通攻擊前對敵軍單體造成兵刃傷害」首次落地), 見doNormalAttack()內
       // fireNormalAtkRiders()消費端詳細註解。buffCountArmed(k=="buffCountArm"註冊旗標) ——
@@ -1677,6 +1681,27 @@
         // 不計statFire(施放當下main coef段已計過一次「發動」, tick本身是延續結算非重新觸發)。
         if (d[5]) statDmg(d[5], d[6] || d[3] || "持續傷害", d[0]);
       }
+      // 批119工單A: 藤甲兵灼燒懲罰結算 —— dotBurnPenalty標記持有者(見k=="mitig"分支
+      // e.dotBurnPenalty companion施加端), 若當下處於指定具名DoT狀態(灼燒), 每回合額外
+      // 自損兵力。公式選型: 本文「傷害率300%/250%」無「受X影響」修飾語(對比灼燒本體dot段
+      // 恆帶「受智力影響」), 判定非k=="dot"族(該族的coef恆需scale消費, 見k=="dot"分支
+      // dotCoef計算式與其批68撤銷scale的docstring), 改比照k=="selfDamage"(苦肉計precedent,
+      // 本文「對自己造成兵刃傷害(傷害率40%)」同樣無scale修飾語, 見其分支docstring)的「無
+      // 對抗式自傷」damage(self,self,coef,kind)公式——用持有者自己的atk(依kind取
+      // force/intel)與自己的def(依kind取command/intel)代入標準傷害公式(src===dst時atk-def
+      // 項不為0, 除非兩值恰好相等), 非兩軍對抗但沿用同一套damage()數學(troop×係數+屬性差項),
+      // 與selfDamage完全同構。
+      // 即時結算(非批62 dotBurstNow/DoT本體「prep快照重播dots[0]」模式): 本懲罰是條件式
+      // (依賴當下是否處於灼燒, 非固定時程的DoT本體), 用this.dots.some(灼燒具名狀態)動態
+      // 判定(對稱targetHas()查詢邏輯), 每回合用damage()即時算, 貼合「每回合檢查當下狀態」
+      // 語意, 非prep一次性快照重播。
+      if (this.dotBurnPenalty && this.dots.some(d => d[3] === this.dotBurnPenalty.statusName)) {
+        const bp = this.dotBurnPenalty;
+        const bpDmg = damage(this, this, bp.coef, bp.kind);
+        this.troop -= bpDmg; this.wounded += bpDmg * woundedRate(CUR_R);
+        fireSelfReactive(this, "dmgThreshold", bumpDmgAccum(this, bpDmg));
+        if (TRACE) lg(`　▸ ${this.nm} 藤甲兵中【${bp.statusName}】狀態, 灼燒懲罰額外損兵 -${Math.round(bpDmg)}`, { etype: "dot", status: bp.statusName });
+      }
       // 禁近似令-批K: regens(engine_wiring_gaps_misc族) —— 對稱上方dots掉血, 逐回合按登記
       // 金額治療(受傷兵池/START_TROOP上限雙重夾住, 沿用heal效果既有相同clamp慣例)。
       if (this.regens.length) {
@@ -1803,6 +1828,7 @@
         this.lifesteals = this.lifesteals.filter(_l => _l.dur > 0);
       }
       if (this.dmgShare && --this.dmgShare.dur <= 0) this.dmgShare = null;  // 禁近似令-批K: dmgShare 到期清除(對稱counter既有慣例)
+      if (this.dotBurnPenalty && --this.dotBurnPenalty.dur <= 0) this.dotBurnPenalty = null;  // 批119工單A: dotBurnPenalty到期清除(對稱dmgShare既有慣例, 藤甲兵dur:99實務上恆定全戰鬥不會真正到期)
       this.hitFlags.clear();                           // 受擊觸發(when.on) 每回合各戰法重置一次觸發額度
       this.counterFireCount.clear();                   // 批58: counter maxPerRound 計數, 每回合(own_round週期)重置, 與 hitFlags 同cadence
       this.reactFireCount.clear();                      // 批64: 通用化maxPerRound計數(healedFor等), 每回合重置, 與 hitFlags/counterFireCount 同cadence
@@ -2517,6 +2543,17 @@
     "水淹七軍": "水攻", "興雲布雨": "水攻", "興雲佈雨": "水攻", "風聲鶴唳": "水攻",
     "呼風喚雨": "水攻", "飛沙走石": "沙暴", "天降火雨": "灼燒", "火熾原燎": "灼燒",
     "焰焚箕軫": "灼燒", "神火計": "灼燒", "火燒連營": "灼燒", "楚歌四起": "沙暴",
+    // 批119工單A驗收時發現的阻塞性登記缺口(非工單A/B/C本身範圍, 但直接阻擋驗收要求的
+    // 「郝昭系燒燙隊vs法官盾, 藤甲兵該被燒穿」對照能否觀測到效果): 金城湯池(郝昭自帶)的
+    // dot段(k==="dot", 本文「對敵軍群體造成兵刃傷害及灼燒狀態」)過去未登記進本表, 也無
+    // e.name/e.dotName, 使resolveDotName()回傳null, TRACE顯示退化成通用「持續傷害」而非
+    // 「灼燒」——導致任何依賴具名狀態"灼燒"的機制(ifTargetHas:"灼燒"/本批新增
+    // dotBurnPenalty等)對郝昭造成的dot一律偵測不到(郝昭自己的灼燒從未被任何消費端認得)。
+    // calibration_anchors.json haozhao_dot_20260714(user 2026-07-14戰報逐字記錄)本身即以
+    // 「灼燒」稱呼此傷害(user_quote「郝昭智力396.47...灼燒321」等5點), 佐證此具名狀態本應
+    // 是「灼燒」, 純粹是批52g建表時的登記遺漏(全庫掃描新發現, 非本次3工單既定範圍, 但屬於
+    // 阻擋驗收本身可觀測性的直接阻塞項, 一併修復)。
+    "金城湯池": "灼燒",
   };
   function resolveDotName(e, t) {
     return e.name || e.dotName || DOT_NAME_BY_TACTIC[t.nameZh || ""] || null;
@@ -4041,7 +4078,21 @@
       // everyRound block 效果會在 prep 呼叫被 skipWhenEffects 閘門提前 continue 掉,
       // 導致 lockedScaleOf 從未在 prep 階段被呼叫過、鎖定值錯誤地延後到未來真正命中
       // 的那一回合才用當時(可能已變動)的即時智力算定, 违反「準備階段鎖定」語意本身。
-      if (k === "block" && e.scale) lockedScaleOf(caster, e);
+      // 批119工單C(批118診斷產物3(a)節: block鎖定時機不一致): 本行是批35B遺留的「prep掃描
+      // 進行中就提前鎖」機制, 早於批113/114的warmPrepScaleLocks(u)(prep掃描「完全結束後」
+      // 才統一鎖定全部scaleAtPrep效果, 見其定義處docstring)——兩者鎖定的並非同一個時間點:
+      // 若某單位的block效果在較早的cat/較早的陣列位置被處理, 而同一輪prep內稍後另一單位的
+      // 效果本應調整前者的屬性, 本行的早鎖值會漏接這個調整, 其餘52筆scaleAtPrep效果(不經
+      // 本行, 只由warmPrepScaleLocks鎖定)不會漏接。補e.scaleAtPrep閘門: 帶scaleAtPrep:true
+      // 的block效果(現行全庫僅機鑑先識×2筆)不再由本行提前鎖, 改完全交給warmPrepScaleLocks
+      // (u.tactics全掃, 於fight()主迴圈prep「完全結束後」執行, 不受本函式skipWhenEffects
+      // 等continue閘門影響, 天然涵蓋原本要靠本行搶在skipWhenEffects之前鎖定的when.until
+      // 場景, 見該函式)對齊到與其餘52筆完全相同的統一時機。未帶scaleAtPrep(或顯式false)
+      // 的block效果(現行全庫僅以逸待勞×3筆, type:"active", 批113/114的scaleAtPrep範圍
+      // 本不涵蓋非command型戰法, warmPrepScaleLocks(u)本身也只掃u.tactics內type==="command"
+      // 者, 見其頂端閘門, 完全不會鎖到這3筆)——本行維持原行為(仍需要提前鎖, 否則這3筆將永遠
+      // 不會被任何機制鎖定), 零回歸。
+      if (k === "block" && e.scale && !e.scaleAtPrep) lockedScaleOf(caster, e);
       // 時序一致化(2026-07 批次) A.3: opt.healOnly 自本批起收斂為嚴格「指揮/被動逐回合只跑
       // 治療」語意(不再放行everyRound, 對稱opt.ownTurn文件註解)——everyRound非heal效果改由
       // 下面 opt.ownTurn 閘門專屬處理(該持有者自己行動輪cadence, 而非全局回合)。
@@ -5490,6 +5541,28 @@
           // 查核比照辦理。
           if (who === "enemy" && mv < 0 && u.gangyi > 0) { if (TRACE) lg(`　▸ ${u.nm} 由於【剛毅】的效果，「受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加」對其無效`); }
           else u.pushAdd("mitig", mv, e.dur, dtSrc, udFlags, e.maxStack);
+          // 批119工單A: e.dotBurnPenalty(mitig k專屬companion) —— 藤甲兵本文完整句「我軍全體
+          // 受到兵刃傷害降低...但處於灼燒狀態時每回合額外損失兵力(傷害率300%);若兀突骨統領,
+          // 則...降低(傷害率250%)」, 過去只落地前半句mitig減傷, 灼燒懲罰半句完全缺失(見
+          // tactics_parsed.json舊_todo「巧婦難為無米之炊」)。「誰有藤甲兵減傷誰就有灼燒懲罰」
+          // ——直接掛在同一mitig效果物件上, 綁同一組dests(不新增獨立effect/獨立dests解析),
+          // 對每個受益者u標記u.dotBurnPenalty(dur比照本效果e.dur, 藤甲兵為99=恆定全戰鬥),
+          // 消費端見dotSettle()。
+          // 兀突骨統領值選: e.dotBurnPenalty.coefIfLeaderIs比對隊伍主將(allies[0])武將名,
+          // 對稱既有e.ifLeaderIs(批44 A)判斷式, 但這裡是「取代懲罰係數」而非「整段效果生效
+          // 與否」的閘門(懲罰本身無條件存在, 只有量級250%/300%二選一)——不能借用頂層
+          // e.ifLeaderIs(那會連本效果核心減傷段也一併被擋下, 與原文「不論誰統領核心減傷皆
+          // 生效」矛盾), 故在此companion內部自行判斷, 於施加當下(prep, 主將身分全戰恆定)
+          // 一次性決定, 不隨戰中重算。
+          if (e.dotBurnPenalty) {
+            const bp = e.dotBurnPenalty;
+            let bpCoef = bp.coef;
+            if (bp.coefIfLeaderIs) {
+              const names = Array.isArray(bp.coefIfLeaderIs.names) ? bp.coefIfLeaderIs.names : [bp.coefIfLeaderIs.names];
+              if (allies && allies[0] && allies[0].g && names.includes(allies[0].g.name)) bpCoef = bp.coefIfLeaderIs.coef;
+            }
+            u.dotBurnPenalty = { statusName: bp.statusName || "灼燒", coef: bpCoef, kind: e.dmgType || e.kind || t.kind || "phys", dur: e.dur ?? 99 };
+          }
         }
         // 批H: critUp(會心/奇謀機率, val加法累積) / critDmgUp(會心/奇謀傷害幅度, 疊在基礎
         // +100%之上) —— 走與amp/mitig相同的pushAdd加法疊加通道, 由 damage() 於傷害結算時
@@ -6298,7 +6371,25 @@
         }
         // 批16: dispel(驅散/淨化) —— 移除目標 adds/mods/dots/控制欄位中對應方向(buffs/debuffs)的條目,
         // 略過標記 undispellable 的條目(adds/mods 第6欄, dots 第3欄)。
-        else if (k === "dispel") dispelUnit(u, e.what || "debuffs");
+        else if (k === "dispel") {
+          dispelUnit(u, e.what || "debuffs");
+          // 批119工單B: e.stats(dispel k專屬companion) —— 「單擲四效」重構: 扶危定傾本文
+          // 「自身每回合有20→40%概率...淨化我軍主將並使武智統提升1.5→3%」過去拆成4個獨立
+          // effects物件(dispel+3個stat mult), 各自獨立rate:0.4+everyRound擲骰, 使淨化與
+          // 武智統提升機率不同步(4次獨立骰而非1次)。合併為單一dispel效果攜帶e.stats
+          // companion, 共用dispel本身已通過的同一次eRate/rnd()判定(函式頂端通用閘門, 見
+          // applyEffects頂端), 不另外擲骰, 精確對應「單一擲骨,過則淨化+三維同發」。
+          // svMult()讀e.scale/e.scaleAtPrep(本效果頂層, 對應原文3個stat段共用的
+          // scale:"intel"/scaleAtPrep:true, dispel本身從不讀e.scale, 借用零衝突)。
+          // e.statMaxStack(取代舊pushMod同src「同來源刷新覆蓋」語意)使「可疊加」(user裁決:
+          // dur:2窗內多層並存)落地, 上限依合理界(見資料層_note)。
+          if (e.stats) {
+            const mv = svMult(e.statMult ?? 1);
+            const statDur = e.statDur ?? resolveDur(e, caster, allies);
+            for (const st of e.stats) u.pushMod(resolveStatField(u, st), mv, statDur, src, udFlags, e.statMaxStack);
+            if (TRACE) lg(`　▸ ${u.nm} 淨化同時 ${e.stats.map(s => STAT_ZH[s] || s).join("/")} ×${mv.toFixed(3)}〔可疊加, 上限${e.statMaxStack ?? "∞"}層〕`);
+          }
+        }
       }
     }
   }
