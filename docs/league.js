@@ -41,7 +41,7 @@
 //   批101新增, 供驗證/測試時導到 scratchpad/ 之類的路徑, 避免蓋掉正式產物。
 const fs = require("fs");
 const path = require("path");
-const { loadMetaT0Teams, loadAllFixedTeams } = require(path.join(__dirname, "..", "scratchpad", "meta_t0_teams.js"));  // 批116: 全套注入
+const { loadMetaT0Teams, loadAllFixedTeams, paramsForFixedTeam } = require(path.join(__dirname, "..", "scratchpad", "meta_t0_teams.js"));  // 批116: 全套注入; 批120: 固定隊實戰兵書
 
 // ---- 參數(可由 CLI 覆寫) ----
 const ARGS = process.argv.slice(2).reduce((a, s) => {
@@ -251,6 +251,37 @@ function injectFixedTeams(ctx, teamMap, perGeneralTeams) {
     log(`  [WARN] 三幻神權威配置讀取失敗(docs/app.js), 略過固定隊注入: ${e.message}`);
     return [];
   }
+
+  // 批120修正: teamKey(=姓名排序join)碰撞合併問題 —— 四幻神(皇馬槍/富貴騎/法官盾/拒馬弓)偶爾
+  // 與sgsdeck站版隊(T0·xxx)剛好是同一組3人(如皇馬槍/T0·皇馬槍site/T0·皇馬騎皆SP馬超+SP皇甫嵩+
+  // 許攸; 富貴騎/T0·富貴騎site/T0·飛熊魏法騎皆SP荀彧+SP郭嘉+賈詡)。批120前bs=defaultParamsFor
+  // 對這類碰撞完全無感(同名單必產生同一份預設bs, 誰蓋誰都一樣), 但批120起改用cfg.members[].bs
+  // 後, 不同cfg對同一組人可能給出「不同的自訂兵書」——實測發現原本「後處理者整包覆寫」的寫法會
+  // 讓「無兵書資料的T0·飛熊魏法騎(晚處理)」整個蓋掉「已解析好實戰兵書的富貴騎(早處理)」, 白做工。
+  // 修法: 先分組(依teamKey), 組內逐「成員姓名」merge bs(取該teamKey群組內第一個提供非null bs的
+  // cfg——四幻神原生cfg(key不含"T0·"前綴)在Object.entries順序上必然早於loadAllFixedTeams()後補
+  // 的站版cfg, 天然取得優先權；同時亦能讓「四幻神原生cfg沒給的成員」被其他站版變體的實測資料
+  // 補齊, 例如皇馬槍原生只給了SP皇甫嵩的書, 但T0·皇馬騎的許攸/SP馬超實戰配書可以順勢補上)。
+  // team/troop/inh/label等結構性欄位仍以該teamKey群組內「第一個四幻神原生cfg, 若無則最後處理
+  // 的站版cfg」為準(對稱既有「meta配置優先覆寫」慣例; 附帶修正一個潛在舊bug: 過去troop欄位也是
+  // 整包被最後處理者覆寫, 可能讓「皇馬槍」的troop被同名單但不同兵種的「皇馬騎」蓋成"騎", 本次
+  // 一併修正為固定用代表cfg自己的troop)。
+  const groups = new Map();   // teamKey -> { bsByName: Map(name->bs[3]), primaryKey }
+  for (const [key, cfg] of Object.entries(metaTeams)) {
+    const names = (cfg.members || []).map(m => m.name);
+    if (names.some(n => !POOL[n])) continue;   // 缺武將資料的下方主迴圈仍會記WARN, 這裡先跳過分組
+    const teamKey = names.slice().sort().join("|");
+    let g = groups.get(teamKey);
+    if (!g) { g = { bsByName: new Map(), primaryKey: key, hasCanonical: !key.startsWith("T0·") }; groups.set(teamKey, g); }
+    else if (!g.hasCanonical) {
+      g.primaryKey = key;                                        // 尚無原生代表時, 代表隨處理順序更新(維持舊行為)
+      if (!key.startsWith("T0·")) g.hasCanonical = true;          // 原生cfg一出現即鎖定為代表, 不再被後續站版cfg取代
+    }
+    for (const m of cfg.members) {
+      if (Array.isArray(m.bs) && m.bs.length === 3 && !g.bsByName.has(m.name)) g.bsByName.set(m.name, m.bs);
+    }
+  }
+
   const injected = [];
   for (const [key, cfg] of Object.entries(metaTeams)) {
     const names = (cfg.members || []).map(m => m.name);
@@ -259,13 +290,21 @@ function injectFixedTeams(ctx, teamMap, perGeneralTeams) {
       log(`  [WARN] 三幻神固定隊「${key}」缺武將資料: ${missing.join("、")}, 略過此隊注入`);
       continue;
     }
-    const inh = cfg.members.map(m => (m.inh || []).slice());
-    const params = Matchmaker.defaultParamsFor(POOL, names);   // bs/eq/ad 沿用隊池同一套預設, inh改用meta定稿(下方覆寫)
     const teamKey = names.slice().sort().join("|");
-    const prev = teamMap.get(teamKey);
+    const g = groups.get(teamKey);
     const label = `三幻神・${cfg.title || key}`;
+    if (key !== g.primaryKey) {
+      // 非代表cfg: 其bs已在上方分組階段貢獻進g.bsByName(若代表cfg缺這個成員的資料), 這裡只記錄
+      // 摘要供log可見, 不重複寫teamMap(代表cfg統一處理該teamKey, 見下方)。
+      injected.push({ key, label, team: names, troop: cfg.troop, teamKey, merged: true, mergedInto: g.primaryKey });
+      continue;
+    }
+    const inh = cfg.members.map(m => (m.inh || []).slice());
+    const base = Matchmaker.defaultParamsFor(POOL, names);       // eq/ad與缺資料成員的bs後備值
+    const bs = names.map((n, i) => g.bsByName.get(n) || base.bs[i]);
+    const prev = teamMap.get(teamKey);
     teamMap.set(teamKey, {
-      team: names, troop: cfg.troop, bs: params.bs, eq: names.map(() => []), inh, ad: params.ad,
+      team: names, troop: cfg.troop, bs, eq: names.map(() => []), inh, ad: base.ad,
       mmWin: prev ? prev.mmWin : null,
       sourceAnchors: prev ? prev.sourceAnchors.slice() : [],   // fixed優先覆寫配置, 但保留既有anchor歸屬(見上方註解)
       isGuestBuilt: prev ? !!prev.isGuestBuilt : false,
@@ -278,7 +317,7 @@ function injectFixedTeams(ctx, teamMap, perGeneralTeams) {
     injected.push({ key, label, team: names, troop: cfg.troop, teamKey, merged: !!prev });
   }
   log(`A3. 三幻神固定隊注入完成 — ${injected.length}/${Object.keys(metaTeams).length} 隊成功注入` +
-    `(${injected.map(x => `${x.key}${x.merged ? "(併入既有隊)" : "(新增)"}`).join("、")})`);
+    `(${injected.map(x => `${x.key}${x.mergedInto ? `(併入${x.mergedInto})` : x.merged ? "(併入既有隊)" : "(新增)"}`).join("、")})`);
   return injected;
 }
 
