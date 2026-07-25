@@ -1463,6 +1463,22 @@
     // buffedFor()(奉令平虜「延長1回合」)取得剛寫入的加成條目直接entry[2]+=1延長剩餘回合;
     // maxStack滿層refresh路徑回傳same[0](該來源第一層, 延長語意上任一層皆等價代表)。
     pushAdd(kind, val, dur, src, flags, maxStack) {
+      // 批121防線: Number.isFinite守衛 —— 國之楨榦valPerEnemyCmdPassive×批114 scaleAtPrep
+      // 互動追查(effDesc顯示層NaN, 見其修復處docstring)暴露「資料/計算式若疏漏可能讓NaN流入
+      // pushAdd」的風險面, 即使本次確認實際套用路徑(applyEffects k==="mitig"分支mv計算式)
+      // 本身正確、未受污染(sgz.py斷言#393c/d已驗證), 仍在this.adds寫入的唯一入口補通用防線:
+      // addbonus()逐條`s += a[1]`對NaN零抵抗——一旦寫入, 同kind(如全部mitig)全數永久NaN化,
+      // 且每回合重新套用同一效果亦不會自癒(NaN+任何數仍是NaN), 危害面遠大於單次顯示錯字。
+      // 非有限值(NaN/±Infinity/undefined轉數字後皆非finite)時不寫入this.adds(對戰鬥結果零
+      // 影響, 即完全攔截), 只留TRACE警告行(戰報可見, 非靜默吞錯, 供debug循線)。回傳與正常
+      // 路徑同形狀的entry(kind/val/dur/src/flags五元陣列, 但未實際push進this.adds的detached
+      // 物件)供既有呼叫端(如「連擊」/「破陣」buffedFor回呼直接entry[2]+=1)解構安全, 不因
+      // 回傳null/undefined引發連鎖TypeError(見docs/engine.js k==="extra"/"pierce"分支bEnt
+      // 用法, 對稱sgz.py push_add同批防線, 兩引擎一致)。
+      if (!Number.isFinite(val)) {
+        if (TRACE) lg(`　⚠ ${this.nm} pushAdd防線攔截: kind=${kind} src=${src || "?"} val=${val}(非有限值, 未寫入this.adds)`);
+        return [kind, val, dur, src, flags];
+      }
       if (src) {
         const same = this.adds.filter(a => a[0] === kind && a[3] === src);
         if (maxStack) {
@@ -3409,18 +3425,28 @@
   }
 
   const STAT_ZH = { force: "武力", intel: "智力", command: "統率", speed: "速度", all: "全屬性", charm: "魅力" };
-  function effDesc(k, e, caster) {                  // 把15原語效果翻成可讀中文(供日誌); caster 供 scale 縮放後實際值顯示
+  function effDesc(k, e, caster, enemies) {          // 把15原語效果翻成可讀中文(供日誌); caster 供 scale 縮放後實際值顯示; enemies(批121新增, 選填) 供 e.valPerEnemyCmdPassive 等「依敵軍現況計數」原語算真實基值(見下方baseVal)
     const p = v => Number.isFinite(v) ? Math.round(Math.abs(v) * 100) + "%" : "?%";   // 防 undefined/NaN(疊層型效果 val 不在此欄), 顯示層不崩
     const d = e.dur && e.dur < 90 ? `(${e.dur}回合)` : "";
     // 批35 B: k==="block" 顯示用 lockedScaleOf(準備階段鎖定值, 與實際套用時一致), 其餘 k 維持
     // scaleOf 即時值(現階段僅 block 有實測樣本佐證鎖定語意, 見 lockedScaleOf 註解)。
     const scOf = k === "block" ? lockedScaleOf : (c, ee) => scaleOf(c, ee.scale, ee.scaleDiv);
     const sfx = e.scale && caster ? `〔受${STAT_ZH[e.scale] || e.scale}影響, ×${scOf(caster, e).toFixed(2)}〕` : "";
+    // 批121修復: baseVal(取代下方直讀e.val) —— 國之楨榦mitig段帶e.valPerEnemyCmdPassive時本身
+    // 無e.val(真值=valPerEnemyCmdPassive×countEnemyCmdPassive(enemies), 見applyEffects
+    // k==="mitig"分支消費端mv計算式同款公式), 過去本行直接讀e.val(此效果為undefined)→
+    // undefined*scOf(...)=NaN→p(NaN)顯示"?%"、且case"mitig"的`val>=0`判斷式對NaN恆為false誤落
+    // "易傷+?%"分支(trace戰報實錘: 「SP盧植〔指揮〕國之楨榦 → 易傷+?%」, 本應為「減傷+X%」)。
+    // 純顯示層缺陷——applyEffects實際套用路徑的mv計算式(k==="mitig"分支)早已valPerEnemyCmdPassive
+    // 優先於e.val正確排序在scale/locked縮放之前, sgz.py斷言#393c/d已驗證實際套用值非NaN、按N
+    // 精確比例縮放, 未受污染; 但顯示錯誤仍會誤導user戰報判讀, 故仍需修。未帶
+    // valPerEnemyCmdPassive的既有全部效果(e.val正常有值)zero回歸(baseVal===e.val)。
+    const baseVal = e.valPerEnemyCmdPassive != null ? e.valPerEnemyCmdPassive * countEnemyCmdPassive(enemies) : e.val;
     // 批67: capValOf(e.capVal) —— TRACE顯示值過去未套用capVal(只有實際套用路徑svVal才clamp),
     // 摧鋒斷刃 capVal:0.5 上線後兩者會不一致(顯示46%但實際套用已被capVal夾到與46%相同不衝突,
     // 但force>330時顯示會超過50%而實際套用被夾在50%), 補上與svVal同款clamp使戰報文字與實際
     // 套用值一致(純顯示層修正, 不影響戰鬥數學本身, 見effects段k=="amp"分支svVal)。
-    const val = (e.scale && caster) ? capValOf(Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, e.val * scOf(caster, e))), e.capVal) : e.val;
+    const val = (e.scale && caster) ? capValOf(Math.max(-SCALE_CLAMP, Math.min(SCALE_CLAMP, baseVal * scOf(caster, e))), e.capVal) : baseVal;
     const mult = (e.scale && caster) ? 1 + ((e.mult ?? 1) - 1) * scOf(caster, e) : e.mult;
     switch (k) {
       case "amp": return (e.who === "enemy" && val > 0 ? `易傷+${p(val)}${d}` : (val >= 0 ? `增傷+${p(val)}${d}` : `減傷${p(val)}${d}`)) + sfx;
@@ -4176,7 +4202,7 @@
       // opt.rateChecked 的既有排除慣例, 對 e.everyRound 效果直接跳過此處擲骰, 把「擲骰」這件事
       // 完全交給批30分支自己處理(該分支的 evRate 已改讀這裡算好的 eRate, 見其定義處), 使每個
       // everyRound 效果全函式只擲一次骰(而非零次或兩次)。
-      if (!opt.rateChecked && !perTgtRate && !e.everyRound && eRate != null && rnd() >= eRate) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔${Math.round(eRate * 100)}%機率〕未觸發`); continue; }
+      if (!opt.rateChecked && !perTgtRate && !e.everyRound && eRate != null && rnd() >= eRate) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔${Math.round(eRate * 100)}%機率〕未觸發`); continue; }
       // 批52g: ifCasterNames —— 施放者武將名須在名單(太平道法黃巾主將含 SP)
       if (e.ifCasterNames) {
         const cn = Array.isArray(e.ifCasterNames) ? e.ifCasterNames : [e.ifCasterNames];
@@ -4186,14 +4212,14 @@
       // 主將時，額外XX」措辭(南蠻渠魁/江東小霸王/酒池肉林等), 過去無對應原語, 該效果段只能
       // 被迫「無條件對所有施放者套用」(高估非主將情形)或完全不建模。allies[0] 是隊伍主將慣例
       // (同 who==="leader" 分支既有假設), 只在 caster 就是 allies[0] 時才放行本效果段。
-      if (e.ifLeader && !(allies && allies[0] === caster)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限主將〕${caster.nm}非主將, 未觸發`); continue; }
+      if (e.ifLeader && !(allies && allies[0] === caster)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限主將〕${caster.nm}非主將, 未觸發`); continue; }
       // 批52: e.ifSub —— 施放者須為副將; e.ifGender —— Male/Female
-      if (e.ifSub && (!allies || allies[0] === caster)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限副將〕${caster.nm}為主將, 未觸發`); continue; }
+      if (e.ifSub && (!allies || allies[0] === caster)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限副將〕${caster.nm}為主將, 未觸發`); continue; }
       if (e.ifGender) {
         const gmap = { "男": "Male", "女": "Female", male: "Male", female: "Female", Male: "Male", Female: "Female" };
         const want = gmap[e.ifGender] || e.ifGender;
         const got = gmap[(caster.g && caster.g.gender) || ""] || ((caster.g && caster.g.gender) || "");
-        if (got !== want) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限${want}〕未觸發`); continue; }
+        if (got !== want) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限${want}〕未觸發`); continue; }
       }
       // 批44 A: e.ifLeaderIs —— 效果級「隊伍主將(allies[0])的武將名須匹配指定值」條件閘門,
       // 對稱既有 e.ifLeader(布林, 只判斷「是否為主將」)。原文常見TROOP兵種戰法「若XX統領,
@@ -4205,7 +4231,7 @@
       // 陣列(如虎衛軍「若典韋或許褚統領」, OR 語意: 名字在陣列內任一即符合)。與 ifLeader 是不同
       // 的判斷(ifLeaderIs 蘊含 ifLeader, 但額外要求身份匹配), 兩者不會同時出現在同一效果上,
       // 若同時存在則兩個條件皆需滿足(允許但無實際資料使用此組合)。
-      if (e.ifLeaderIs) { const names = Array.isArray(e.ifLeaderIs) ? e.ifLeaderIs : [e.ifLeaderIs]; if (!(allies && allies[0] === caster && caster.g && names.includes(caster.g.name))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限${names.join("/")}統領〕${caster.nm}非${names.join("/")}或非主將, 未觸發`); continue; } }
+      if (e.ifLeaderIs) { const names = Array.isArray(e.ifLeaderIs) ? e.ifLeaderIs : [e.ifLeaderIs]; if (!(allies && allies[0] === caster && caster.g && names.includes(caster.g.name))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限${names.join("/")}統領〕${caster.nm}非${names.join("/")}或非主將, 未觸發`); continue; } }
       // 批78: e.ifLeaderAptIs —— 效果級「隊伍主將(allies[0])對其當前兵種的適性字母」絕對值
       // 條件閘門, 對稱既有 e.ifLeaderIs(比對主將"武將名"), 這裡改比對主將"兵種適性等級"(虛實
       // 奇謀「若我軍主將當前兵種適應性為A, 則使其...；若為S則使其...」——與施放者(caster)本身
@@ -4220,7 +4246,7 @@
         const aptWant = Array.isArray(e.ifLeaderAptIs) ? e.ifLeaderAptIs : [e.ifLeaderAptIs];
         const ld = allies && allies[0];
         const aptGot = (ld && ld.alive && ld.g) ? (ld.g.apt || {})[ld.ttype] : null;
-        if (!(aptGot && aptWant.includes(aptGot))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限主將適性${aptWant.join("/")}〕主將適性為${aptGot || "?"}, 未觸發`); continue; }
+        if (!(aptGot && aptWant.includes(aptGot))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限主將適性${aptWant.join("/")}〕主將適性為${aptGot || "?"}, 未觸發`); continue; }
       }
       // 無雙CO批2新原語: e.ifSelfAllyRank / e.ifSelfAllyRankNot —— 見 selfAllyRankOk() 頂層
       // 定義處詳細docstring。caster自身條件(非per-target過濾), 故與ifLeaderIs同層級, 放在
@@ -4245,24 +4271,24 @@
       // 疊層機制)是不同的計數器, 兩者不衝突——ifStackMaxed 只是讀取既有 stack.n/stack.max
       // 狀態做條件判斷, 不修改/不新增計數邏輯本身, 成本低(對比批42 exploitLayers/批43 A
       // add型疊層需要新增整套計數/封頂/onMaxStacks原語, 本欄位只是既有stack狀態的讀取閘門)。
-      if (e.ifStackMaxed && !(caster.stack && caster.stack.n >= caster.stack.max)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限疊層已滿〕${caster.nm}尚未疊滿(${caster.stack ? caster.stack.n : 0}/${caster.stack ? caster.stack.max : "?"}), 未觸發`); continue; }
+      if (e.ifStackMaxed && !(caster.stack && caster.stack.n >= caster.stack.max)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限疊層已滿〕${caster.nm}尚未疊滿(${caster.stack ? caster.stack.n : 0}/${caster.stack ? caster.stack.max : "?"}), 未觸發`); continue; }
       // 禁近似令-批K: e.ifCasterStackAtLeast(數值) —— 對稱既有 e.ifStackMaxed(僅認「已疊滿」
       // 這個特例), 這裡是通用門檻「caster.stack.n 是否達到指定層數」(水淹七軍「第三次及之後
       // 施放」= stack.n>=2 才觸發settle式即時結算/「第四次施放後」= stack.n>=3 才觸發
       // extraHits, hit_count_stage_trigger族——stack.n 本身已由 stackPer:"cast" 於每次成功
       // 發動時遞增, 只是過去無「讀取層數作為另一段效果觸發條件」的原語)。
-      if (e.ifCasterStackAtLeast != null && !(caster.stack && caster.stack.n >= e.ifCasterStackAtLeast)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限疊層達${e.ifCasterStackAtLeast}〕${caster.nm}僅${caster.stack ? caster.stack.n : 0}層, 未觸發`); continue; }
+      if (e.ifCasterStackAtLeast != null && !(caster.stack && caster.stack.n >= e.ifCasterStackAtLeast)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限疊層達${e.ifCasterStackAtLeast}〕${caster.nm}僅${caster.stack ? caster.stack.n : 0}層, 未觸發`); continue; }
       // 禁近似令-批K: e.ifEnemyTroop(兵種字串, "騎"/"盾"/"弓"/"槍"/"器") —— 兵種由「隊伍」
       // 決定(非個別武將), enemies[0].ttype 即代表整支敵隊的兵種, 只在敵隊兵種恰好符合指定
       // 值時本效果才生效(左右開弓「如果目標為騎兵則額外造成潰逃狀態」, engine_wiring_gaps_misc
       // 族「依隊伍兵種類型」分支, 過去引擎完全無法區分兵種, 只能對全體目標近似套用)。
-      if (e.ifEnemyTroop && !(enemies && enemies.length && enemies[0].ttype === e.ifEnemyTroop)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限敵隊為${e.ifEnemyTroop}兵〕敵隊為${enemies && enemies[0] ? enemies[0].ttype : "?"}, 未觸發`); continue; }
+      if (e.ifEnemyTroop && !(enemies && enemies.length && enemies[0].ttype === e.ifEnemyTroop)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限敵隊為${e.ifEnemyTroop}兵〕敵隊為${enemies && enemies[0] ? enemies[0].ttype : "?"}, 未觸發`); continue; }
       // 無雙CO批3新原語: e.ifNoEnemyHasStatus —— caster視角「敵軍全體」聚合條件閘門(與既有
       // e.ifTargetHas「已選定的單一目標是否有該狀態」不同層級: 那是對「這個目標」查詢, 這裡是
       // 「整個敵方陣營裡, 有沒有任何一個存活的人」查詢), 只在敵軍全體皆不持有指定具名狀態時
       // 才放行本效果段(targetHas 對陣列引數天然支援OR語意, 見其定義)。坐釣鯨鰲(CO朱然)
       // 「每回合若沒有敵軍處於灼燒狀態, 則獲得1次抵禦」首次落地。
-      if (e.ifNoEnemyHasStatus && enemies && enemies.some(x => x.alive && targetHas(x, e.ifNoEnemyHasStatus))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔限敵軍皆無${e.ifNoEnemyHasStatus}〕敵軍已有人持有此狀態, 未觸發`); continue; }
+      if (e.ifNoEnemyHasStatus && enemies && enemies.some(x => x.alive && targetHas(x, e.ifNoEnemyHasStatus))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限敵軍皆無${e.ifNoEnemyHasStatus}〕敵軍已有人持有此狀態, 未觸發`); continue; }
       // 禁近似令-批K: e.once(通用版) —— 對稱既有 everyRound/onHit 等個別路徑各自的 e.once
       // 檢查(見 onHitFor 等), 這裡補上「不論從哪條路徑呼叫都成立」的通用一次性消耗閘門, 用
       // caster.whenFired(不隨回合重置的持久化去重狀態)以效果物件本身為鍵。淵然難測「首回合
@@ -4276,7 +4302,7 @@
       // 攻擊」——armConsume(who:self, 十二奇策成功發動當下套用)武裝一次性資格, strike(掛在
       // e.when.on:"activeFired",who:"ally", 監聽包含自己在內的我軍任一人下次成功發動主動
       // 戰法)命中時消耗掉這份資格並造成傷害, 不消耗則不觸發(未被武裝時視為條件不成立)。
-      if (e.ifArmed && !(caster.armedConsume && caster.armedConsume.active)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster)}〔待消耗武裝〕${caster.nm}尚未取得可消耗的觸發資格, 未觸發`); continue; }
+      if (e.ifArmed && !(caster.armedConsume && caster.armedConsume.active)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔待消耗武裝〕${caster.nm}尚未取得可消耗的觸發資格, 未觸發`); continue; }
       // 批30 A: 非heal效果的逐回合重擲通道(e.everyRound) —— 過去只有 k==="heal" 在
       // opt.healOnly(見 applyPassives 的逐回合呼叫)這條路徑下逐回合重新掃描/擲骰套用, 其餘
       // k(amp/mitig/block/stat/...)一旦在 prep 套用一次就不會再被重新判定, 導致「每回合X%
@@ -5343,7 +5369,7 @@
           return passed;
         });
       }
-      if (TRACE && dests.length) lg(`　▸ ${effDesc(k, e, caster)} → ${dests.map(u => u.nm).join("、")}`);
+      if (TRACE && dests.length) lg(`　▸ ${effDesc(k, e, caster, enemies)} → ${dests.map(u => u.nm).join("、")}`);
       // scale:"intel"|"force"|"command"|"speed"|"charm" 縮放(以施放者戰鬥內即時素質為準):
       // amp/mitig 的 val 直接乘 SCALE, clamp 到 ±SCALE_CLAMP 防止極端值; stat 的 mult 對
       // 1.0 的偏移量(增益/削弱幅度)乘 SCALE, 1.0 本身(無效果)不受縮放影響。

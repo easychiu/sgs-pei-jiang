@@ -12,6 +12,7 @@ import math
 import os
 import random
 import re
+import sys
 from itertools import combinations
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "data")  # docs/data 是雙引擎共用的現行資料
@@ -1903,7 +1904,19 @@ class Unit:
         批64: 回傳寫入的entry(過去無回傳值, 全部既有呼叫端皆不讀取回傳值, 零回歸)——供
         buffed_for()(奉令平虜「延長1回合」)取得剛寫入的加成條目直接entry[2]+=1延長剩餘回合;
         max_stack滿層refresh路徑回傳same[0](該來源第一層, 延長語意上任一層皆等價代表),
-        對稱engine.js pushAdd同批新增回傳值。"""
+        對稱engine.js pushAdd同批新增回傳值。
+
+        批121防線: math.isfinite()守衛(對稱engine.js pushAdd同批Number.isFinite守衛, 見其
+        docstring詳細理由) —— 國之楨榦valPerEnemyCmdPassive×批114 scaleAtPrep互動追查暴露
+        「資料/計算式若疏漏可能讓NaN流入push_add」的風險面(本次確認apply_effects k=="mitig"
+        分支_mv計算式本身正確、未受污染, 見斷言#393c/d), 仍在self.adds寫入的唯一入口補通用
+        防線: addbonus()逐條`s += a[1]`對NaN零抵抗, 一旦寫入會使同kind全數永久NaN化。非有限值
+        時不寫入self.adds(對戰鬥結果零影響), 只印警告行到stderr(sgz.py無TRACE戰報機制,
+        stderr不干擾stdout既有self-check輸出比對)。回傳與正常路徑同形狀的entry(detached,
+        未入self.adds)供既有呼叫端(buffed_for回呼entry[2]+=1)解構安全。"""
+        if not math.isfinite(val):
+            print(f"[push_add防線攔截] kind={kind} src={src or '?'} val={val}(非有限值, 未寫入self.adds)", file=sys.stderr)
+            return [kind, val, dur, src, flags]
         if src:
             same = [a for a in self.adds if a[0] == kind and a[3] == src]
             if max_stack:
