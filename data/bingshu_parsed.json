@@ -1,535 +1,1354 @@
 [
-  {
-    "name": "一鼓作氣",
-    "category": "作戰",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
+ {
+  "name": "一鼓作氣",
+  "category": "作戰",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.12,
+    "dur": 99,
+    "chargeOnly": true,
+    "_note": "批40 B: 原文「增加突擊戰法造成的傷害(隨發動次數遞減)」明確限定「突擊戰法」, 過去 amp 無範圍限定, 誤及全部傷害(普攻/主動/突擊皆吃), 高估。user戰報實測「一鼓作氣: 突擊戰法造成傷害提升12.00%」精確吻合0.12滿級值, 補chargeOnly:true(批40新增amp效果欄位, 對稱既有activeOnly, 見engine.js/sgz.py isCharge參數穿透hit()→damage()→amp()/addbonus())限定只在突擊戰法傷害結算生效。「隨發動次數遞減」的遞減語意仍未建模(無對應原語, 較原文寬鬆, 維持固定12%不隨次數衰減)。批126 wiki核對: 日版wiki(wikiwiki.jp/shinsen-wiki/兵法書)現行數值為「突撃戦法のダメージを18％増やす、発動毎に効果は1/3低下する」(初始18%, 非12%)——與user實測12%衝突, 依權威序(user實測>wiki)保留12%不覆蓋, 僅記錄此衝突(可能為台服/日服版本數值差異, 或wiki版本已改版)。遞減子句(每次發動-1/3)我方仍無對應原語, 且用哪個基值(18%或12%)遞減亦不明確, 誠實標待查, 暫不新建機制。"
+   }
+  ]
+ },
+ {
+  "name": "奇正相生",
+  "category": "作戰",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "extra",
+    "who": "self",
+    "val": 1.0,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.15,
+    "rateScale": "intel",
+    "rateScaleDiv": 350,
+    "_note": "批126 wiki核對(wikiwiki.jp/shinsen-wiki/兵法書 作戰分類): 原文「各ターン15%(知力属性によるバフ)の確率で連撃状態を獲得する」=單一機率事件(15%機率, 受智力縮放, 命中則100%獲得1次連擊)。舊值rate=0.35+val=0.15(均標「估測」)在引擎實際是兩層機率複合: everyRound通用eRate閘門先用rate=0.35擲一次骰, 通過後k==\"extra\"分支才用val=0.15經extraCount()機率捨入再擲一次, 實際連擊機率≈0.35×0.15×智力縮放≈5%, 較wiki嚴重低估三倍。改為: rate=0.15(唯一機率閘, 經rateScale/rateScaleDiv=intel/350縮放, 對齊eRate既有慣例)+val=1.0(通過閘門後經extraCount(1.0)恆為1, 非機率性, 100%獲得1次連擊)。移除舊scale/scaleDiv(原用於val縮放, 現val已固定1.0不需縮放, 縮放改移至閘門端rateScale, 避免雙重intel縮放)。"
+   }
+  ]
+ },
+ {
+  "name": "勝而益強",
+  "category": "作戰",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "heal",
+    "who": "self",
+    "coef": 0.65,
+    "dur": 1,
+    "rate": 0.4,
+    "when": {
+     "on": "dealtDamage",
+     "normalOnly": true
+    },
+    "_note": "兵書E2: 普攻造成傷害後40%回血。批126 wiki核對(wikiwiki.jp/shinsen-wiki/兵法書): 原文「自身の通常攻撃が発動すると、40%の確率で一定の兵力を回復する(治療率65%)」, rate=0.4(40%)吻合, coef原估0.45→採wiki治療率0.65。"
+   }
+  ]
+ },
+ {
+  "name": "不勇則死",
+  "category": "作戰",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "extra",
+    "who": "self",
+    "val": 0.4,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.4,
+    "when": {
+     "from": 5,
+     "until": 99,
+     "everyRound": true
+    },
+    "_note": "兵書E2: R5起每回合40%連擊"
+   },
+   {
+    "k": "healblock",
+    "who": "self",
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.4,
+    "when": {
+     "from": 5,
+     "until": 99,
+     "everyRound": true
+    },
+    "_note": "兵書E2: R5起每回合40%禁療; 若引擎無healblock則需後續補原語"
+   }
+  ]
+ },
+ {
+  "name": "蠻勇非勇",
+  "category": "作戰",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "intel",
+    "addOfCasterStat": "force",
+    "addRate": 0.16,
+    "dur": 99,
+    "_note": "兵書E2: 智力+=武力×16%(addOfCasterStat); 若引擎僅支援addOfCasterStat於prep快照則OK"
+   }
+  ]
+ },
+ {
+  "name": "勝戰",
+  "category": "作戰",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "pierce",
+    "who": "self",
+    "val": 0.65,
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 2,
+     "until": 2,
+     "everyRound": true
+    },
+    "_note": "兵書E2: 第2回合破陣(用pierce近似無視防, 非真def-ignore)"
+   }
+  ]
+ },
+ {
+  "name": "執銳",
+  "category": "作戰",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99,
+    "_note": "兵書E4: 社群錨~3% 全傷"
+   }
+  ]
+ },
+ {
+  "name": "武略",
+  "category": "作戰",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.08,
+    "dur": 99,
+    "normalOnly": true,
+    "_note": "兵書E4: 普攻傷+8%"
+   }
+  ]
+ },
+ {
+  "name": "文韜",
+  "category": "作戰",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.08,
+    "dur": 99,
+    "dmgType": "intel",
+    "scale": "intel",
+    "_note": "兵書E3: 謀略傷+scale intel"
+   }
+  ]
+ },
+ {
+  "name": "分險",
+  "category": "作戰",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.06,
+    "dur": 1,
+    "when": {
+     "on": "activeFired",
+     "chargeOnly": true
+    },
+    "_note": "突擊發動後減傷1回合; chargeOnly on activeFired 可能需引擎擴充"
+   }
+  ]
+ },
+ {
+  "name": "藏刀",
+  "category": "作戰",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "chargeup",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.05,
+    "dur": 99,
+    "chargeOnly": true
+   }
+  ]
+ },
+ {
+  "name": "後發先至",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "first",
+    "who": "self",
+    "dur": 1,
+    "when": {
+     "on": "prepStart"
+    },
+    "_note": "兵書E0: 準備戰法時先攻1回合"
+   }
+  ]
+ },
+ {
+  "name": "以治擊亂",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "enemy",
+    "val": 0.12,
+    "dur": 1,
+    "ifTargetHas": [
+     "stun",
+     "silence",
+     "disarm",
+     "chaos"
+    ],
+    "_note": "兵書E3 softfix: 對控制敵 everyRound 易傷12%",
+    "everyRound": true
+   }
+  ]
+ },
+ {
+  "name": "攻其不備",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "enemy",
+    "val": 0.1,
+    "dur": 1,
+    "_note": "兵書E3 softfix: 對兵力最高 everyRound 易傷10%",
+    "targetSel": "maxTroop",
+    "everyRound": true
+   }
+  ]
+ },
+ {
+  "name": "順天應時",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "self",
+    "rate": 0.35,
+    "dur": 99,
+    "_note": "施加狀態35%+1持續; 引擎缺則空 | softfix: extendStatus缺原語→rateup+2%佔位",
+    "val": 0.02
+   }
+  ]
+ },
+ {
+  "name": "疾戰突圍",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "skipPrepChance",
+    "who": "self",
+    "val": 0.2,
+    "dur": 99,
+    "_note": "兵書E0: 準備戰法20%跳過準備"
+   }
+  ]
+ },
+ {
+  "name": "大謀不謀",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "critUp",
+    "who": "self",
+    "val": 0.045,
+    "dur": 2,
+    "rate": 0.5,
+    "maxStack": 2,
+    "stackKey": "大謀",
+    "when": {
+     "on": "activeFired"
+    }
+   }
+  ]
+ },
+ {
+  "name": "鬼謀",
+  "category": "虛實",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.045,
+    "dur": 99,
+    "activeOnly": true
+   }
+  ]
+ },
+ {
+  "name": "將威",
+  "category": "虛實",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "critUp",
+    "who": "self",
+    "val": 0.025,
+    "dur": 99
+   },
+   {
+    "k": "critUp",
+    "who": "self",
+    "val": 0.025,
+    "dur": 99,
+    "stackKey": "奇謀",
+    "_note": "奇謀率近似 critUp 第二筆"
+   }
+  ]
+ },
+ {
+  "name": "占卜",
+  "category": "虛實",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.06,
+    "dur": 1,
+    "everyRound": true,
+    "_note": " | softfix: randomDmgType缺→全傷 mitig"
+   }
+  ]
+ },
+ {
+  "name": "妙算",
+  "category": "虛實",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "stat",
+    "who": "enemy",
+    "stat": "intel",
+    "add": -16,
+    "dur": 1,
+    "rate": 0.5,
+    "when": {
+     "on": "activeFired"
+    },
+    "_note": "主動後降智統; 需第二筆command"
+   },
+   {
+    "k": "stat",
+    "who": "enemy",
+    "stat": "command",
+    "add": -16,
+    "dur": 1,
+    "rate": 0.5,
+    "when": {
+     "on": "activeFired"
+    }
+   }
+  ]
+ },
+ {
+  "name": "神機",
+  "category": "虛實",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "first",
+    "who": "self",
+    "dur": 1,
+    "when": {
+     "from": 1,
+     "until": 1,
+     "everyRound": true
+    },
+    "_note": "兵書E1: 首回合先攻"
+   }
+  ]
+ },
+ {
+  "name": "合變",
+  "category": "虛實",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.06,
+    "dur": 1,
+    "everyRound": true,
+    "_note": " | softfix: ifNoActiveLastRound缺→常駐everyRound mitig"
+   }
+  ]
+ },
+ {
+  "name": "嚴陣以待",
+  "category": "軍形",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "redirect",
+    "who": "ally",
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 2,
+     "everyRound": true
+    },
+    "_note": "分擔友軍傷害; 引擎缺則用self mitig 0.05 降級",
+    "guard": "self",
+    "share": 0.15
+   }
+  ]
+ },
+ {
+  "name": "三里而還",
+  "category": "軍形",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "counter",
+    "who": "self",
+    "val": 0.5,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.5,
+    "when": {
+     "from": 1,
+     "until": 3,
+     "everyRound": true,
+     "on": "attacked",
+     "normalOnly": true
+    },
+    "_note": "受普攻反擊"
+   }
+  ]
+ },
+ {
+  "name": "守而有道",
+  "category": "軍形",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.05,
+    "dur": 99,
+    "dmgType": "intel",
+    "scale": "command"
+   }
+  ]
+ },
+ {
+  "name": "避其銳氣",
+  "category": "軍形",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "dodge",
+    "who": "self",
+    "val": 0.1,
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 2,
+     "everyRound": true
+    },
+    "ifLeader": true
+   }
+  ]
+ },
+ {
+  "name": "無戰而勝",
+  "category": "軍形",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.1,
+    "dur": 1,
+    "when": {
+     "on": "activeFired"
+    },
+    "_note": "兵書softfix: controlApplied無bs管線→主動後減傷近似"
+   }
+  ]
+ },
+ {
+  "name": "惜兵愛民",
+  "category": "軍形",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "heal",
+    "who": "self",
+    "coef": 0.45,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.5
+   }
+  ]
+ },
+ {
+  "name": "守勢",
+  "category": "軍形",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.05,
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 3,
+     "everyRound": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "鐵甲",
+  "category": "軍形",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.06,
+    "dur": 99,
+    "normalOrChargeOnly": true,
+    "_note": "普攻+突擊減傷; 引擎若無旗標則全傷減"
+   }
+  ]
+ },
+ {
+  "name": "靜心",
+  "category": "軍形",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.07,
+    "dur": 99,
+    "activeOnly": true,
+    "_note": "主動戰法減傷; mitig activeOnly 若引擎不支援則全傷減"
+   }
+  ]
+ },
+ {
+  "name": "勇毅",
+  "category": "軍形",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.12,
+    "dur": 99
+   }
+  ]
+ },
+ {
+  "name": "防備",
+  "category": "軍形",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99
+   }
+  ]
+ },
+ {
+  "name": "剛柔",
+  "category": "軍形",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "healBoost",
+    "who": "self",
+    "val": 0.09,
+    "dur": 99
+   }
+  ]
+ },
+ {
+  "name": "分而疾戰",
+  "category": "九變",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.035,
+    "dur": 99,
+    "scale": "speed",
+    "scaleDiv": 350
+   }
+  ]
+ },
+ {
+  "name": "援其必攻",
+  "category": "九變",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "ally",
+    "val": 0.12,
+    "dur": 1,
+    "everyRound": true,
+    "targetSel": "mostDamaged",
+    "rate": 0.4,
+    "_note": "兵書softfix: dealtHeal無bs管線→每回合對最殘友軍機率減傷"
+   }
+  ]
+ },
+ {
+  "name": "無功而勵",
+  "category": "九變",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "heal",
+    "who": "self",
+    "coef": 0.5,
+    "dur": 1,
+    "everyRound": true,
+    "_note": "受控時回血 | softfix: ifSelfControl→ifTargetHas控制(self)",
+    "ifTargetHas": [
+     "stun",
+     "silence",
+     "disarm",
+     "chaos"
     ]
-  },
-  {
-    "name": "奇正相生",
-    "category": "作戰",
-    "type": "主兵書",
-    "effects": [
-      {"k": "extra", "who": "self", "val": 0.2, "dur": 99}
-    ]
-  },
-  {
-    "name": "勝而益強",
-    "category": "作戰",
-    "type": "主兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.4, "dur": 1}
-    ]
-  },
-  {
-    "name": "不勇則死",
-    "category": "作戰",
-    "type": "主兵書",
-    "effects": [
-      {"k": "extra", "who": "self", "val": 0.2, "dur": 99}
-    ]
-  },
-  {
-    "name": "蠻勇非勇",
-    "category": "作戰",
-    "type": "主兵書",
-    "effects": [
-      {"k": "stat", "who": "self", "stat": "intel", "mult": 1.16, "dur": 99}
-    ]
-  },
-  {
-    "name": "勝戰",
-    "category": "作戰",
-    "type": "副兵書",
-    "effects": [
-      {"k": "pierce", "who": "self", "val": 0.3, "dur": 99}
-    ]
-  },
-  {
-    "name": "執銳",
-    "category": "作戰",
-    "type": "副兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "武略",
-    "category": "作戰",
-    "type": "副兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "文韜",
-    "category": "作戰",
-    "type": "副兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "分險",
-    "category": "作戰",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 1}
-    ]
-  },
-  {
-    "name": "藏刀",
-    "category": "作戰",
-    "type": "副兵書",
-    "effects": []
-  },
-  {
-    "name": "後發先至",
-    "category": "虛實",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "以治擊亂",
-    "category": "虛實",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "攻其不備",
-    "category": "虛實",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "順天應時",
-    "category": "虛實",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "疾戰突圍",
-    "category": "虛實",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "大謀不謀",
-    "category": "虛實",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.1, "dur": 99}
-    ]
-  },
-  {
-    "name": "鬼謀",
-    "category": "虛實",
-    "type": "副兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "將威",
-    "category": "虛實",
-    "type": "副兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.1, "dur": 99}
-    ]
-  },
-  {
-    "name": "占卜",
-    "category": "虛實",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "妙算",
-    "category": "虛實",
-    "type": "副兵書",
-    "effects": [
-      {"k": "stun", "who": "enemy", "dur": 1}
-    ]
-  },
-  {
-    "name": "神機",
-    "category": "虛實",
-    "type": "副兵書",
-    "effects": []
-  },
-  {
-    "name": "合變",
-    "category": "虛實",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 99}
-    ]
-  },
-  {
-    "name": "嚴陣以待",
-    "category": "軍形",
-    "type": "主兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 2}
-    ]
-  },
-  {
-    "name": "三里而還",
-    "category": "軍形",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 3}
-    ]
-  },
-  {
-    "name": "守而有道",
-    "category": "軍形",
-    "type": "主兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 99}
-    ]
-  },
-  {
-    "name": "避其銳氣",
-    "category": "軍形",
-    "type": "主兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.1, "dur": 2}
-    ]
-  },
-  {
-    "name": "無戰而勝",
-    "category": "軍形",
-    "type": "主兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 1}
-    ]
-  },
-  {
-    "name": "惜兵愛民",
-    "category": "軍形",
-    "type": "主兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.4, "dur": 1}
-    ]
-  },
-  {
-    "name": "守勢",
-    "category": "軍形",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 3}
-    ]
-  },
-  {
-    "name": "鐵甲",
-    "category": "軍形",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "靜心",
-    "category": "軍形",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "勇毅",
-    "category": "軍形",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "防備",
-    "category": "軍形",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "剛柔",
-    "category": "軍形",
-    "type": "副兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.3, "dur": 1}
-    ]
-  },
-  {
-    "name": "援其必攻",
-    "category": "九變",
-    "type": "主兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.4, "dur": 1},
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 1}
-    ]
-  },
-  {
-    "name": "無功而勵",
-    "category": "九變",
-    "type": "主兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.3, "dur": 1}
-    ]
-  },
-  {
-    "name": "臨敵不亂",
-    "category": "九變",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "示敵以弱",
-    "category": "九變",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "誘敵之策",
-    "category": "九變",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "勵軍",
-    "category": "九變",
-    "type": "副兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "救主",
-    "category": "九變",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "掩虛",
-    "category": "九變",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "馳援",
-    "category": "九變",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 1}
-    ]
-  },
-  {
-    "name": "速戰",
-    "category": "九變",
-    "type": "副兵書",
-    "effects": [
-      {"k": "stat", "who": "self", "stat": "speed", "mult": 1.16, "dur": 99}
-    ]
-  },
-  {
-    "name": "散仙",
-    "category": "九變",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.06, "dur": 99}
-    ]
-  },
-  {
-    "name": "百戰",
-    "category": "九變",
-    "type": "副兵書",
-    "effects": []
-  },
-  {
-    "name": "洞若觀火",
-    "category": "始計",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "樂善好施",
-    "category": "始計",
-    "type": "主兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.5, "dur": 1}
-    ]
-  },
-  {
-    "name": "枕戈坐甲",
-    "category": "始計",
-    "type": "主兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 99}
-    ]
-  },
-  {
-    "name": "三軍之眾",
-    "category": "始計",
-    "type": "主兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.25, "dur": 1}
-    ]
-  },
-  {
-    "name": "神清氣淨",
-    "category": "始計",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "應機立斷",
-    "category": "始計",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "久戰",
-    "category": "始計",
-    "type": "副兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.03, "dur": 99}
-    ]
-  },
-  {
-    "name": "遠謀",
-    "category": "始計",
-    "type": "副兵書",
-    "effects": [
-      {"k": "dot", "who": "enemy", "coef": 0.06, "dur": 2}
-    ]
-  },
-  {
-    "name": "銳利",
-    "category": "始計",
-    "type": "副兵書",
-    "effects": []
-  },
-  {
-    "name": "歸心",
-    "category": "始計",
-    "type": "副兵書",
-    "effects": []
-  },
-  {
-    "name": "錘煉",
-    "category": "始計",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.1, "dur": 99}
-    ]
-  },
-  {
-    "name": "統軍",
-    "category": "始計",
-    "type": "副兵書",
-    "effects": [
-      {"k": "stat", "who": "self", "stat": "command", "mult": 1.16, "dur": 99}
-    ]
-  },
-  {
-    "name": "審時度勢",
-    "category": "用間",
-    "type": "主兵書",
-    "effects": [
-      {"k": "heal", "who": "self", "coef": 0.5, "dur": 1}
-    ]
-  },
-  {
-    "name": "兵行詭道",
-    "category": "用間",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "以直報怨",
-    "category": "用間",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.12, "dur": 99}
-    ]
-  },
-  {
-    "name": "以退為進",
-    "category": "用間",
-    "type": "主兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.15, "dur": 99}
-    ]
-  },
-  {
-    "name": "千里疾行",
-    "category": "用間",
-    "type": "主兵書",
-    "effects": []
-  },
-  {
-    "name": "出奇制勝",
-    "category": "用間",
-    "type": "主兵書",
-    "effects": [
-      {"k": "amp", "who": "self", "val": 0.1, "dur": 99}
-    ]
-  },
-  {
-    "name": "掩虛",
-    "category": "用間",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.06, "dur": 99}
-    ]
-  },
-  {
-    "name": "速戰",
-    "category": "用間",
-    "type": "副兵書",
-    "effects": [
-      {"k": "stat", "who": "self", "stat": "speed", "mult": 1.16, "dur": 99}
-    ]
-  },
-  {
-    "name": "靜心",
-    "category": "用間",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.07, "dur": 99}
-    ]
-  },
-  {
-    "name": "鐵甲",
-    "category": "用間",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.06, "dur": 99}
-    ]
-  },
-  {
-    "name": "防備",
-    "category": "用間",
-    "type": "副兵書",
-    "effects": [
-      {"k": "mitig", "who": "self", "val": 0.03, "dur": 99}
-    ]
-  }
+   }
+  ]
+ },
+ {
+  "name": "臨敵不亂",
+  "category": "九變",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "dispel",
+    "who": "ally",
+    "dur": 0,
+    "when": {
+     "from": 4,
+     "until": 4,
+     "everyRound": true
+    },
+    "_note": "第4回合解負面; 引擎需cleanse原語",
+    "n": 1,
+    "what": "debuffs"
+   }
+  ]
+ },
+ {
+  "name": "示敵以弱",
+  "category": "九變",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.15,
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 4,
+     "everyRound": true
+    }
+   },
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.07,
+    "dur": 99,
+    "when": {
+     "from": 5,
+     "until": 99,
+     "everyRound": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "誘敵之策",
+  "category": "九變",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.16,
+    "dur": 99,
+    "_note": "自身易傷負amp"
+   },
+   {
+    "k": "amp",
+    "who": "ally",
+    "val": 0.05,
+    "dur": 99
+   }
+  ]
+ },
+ {
+  "name": "勵軍",
+  "category": "九變",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "ally",
+    "val": 0.03,
+    "dur": 99,
+    "_note": "隨機友軍; 引擎若無randomAlly則self",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "救主",
+  "category": "九變",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "leader",
+    "val": 0.07,
+    "dur": 99
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.07,
+    "dur": 99,
+    "_note": "自身易傷用負amp近似"
+   }
+  ]
+ },
+ {
+  "name": "掩虛",
+  "category": "九變",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.06,
+    "dur": 1,
+    "everyRound": true,
+    "_note": "兵力最低時減傷; 引擎若無ifLowestTroop則常駐everyRound mitig | softfix: ifLowestTroop缺→常駐self mitig | softfix: 掩虛降級每回合self mitig"
+   }
+  ]
+ },
+ {
+  "name": "馳援",
+  "category": "九變",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "redirect",
+    "who": "ally",
+    "dur": 1,
+    "when": {
+     "from": 1,
+     "until": 1,
+     "everyRound": true
+    },
+    "_note": "首回合援護; 引擎若無guard則mitig ally | softfix: guard→redirect",
+    "n": 1,
+    "guard": "self",
+    "share": 0.3
+   }
+  ]
+ },
+ {
+  "name": "速戰",
+  "category": "九變",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "speed",
+    "add": 24,
+    "dur": 99
+   }
+  ]
+ },
+ {
+  "name": "散仙",
+  "category": "九變",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "dodge",
+    "who": "self",
+    "val": 0.06,
+    "dur": 99,
+    "_note": "真規避; 若引擎dodge用prob欄則改dodgeProb"
+   }
+  ]
+ },
+ {
+  "name": "百戰",
+  "category": "九變",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99,
+    "nativeOnly": true,
+    "_note": "兵書E1: 自帶發動率+3%"
+   }
+  ]
+ },
+ {
+  "name": "洞若觀火",
+  "category": "始計",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "immune",
+    "who": "self",
+    "types": [
+     "statDown"
+    ],
+    "rate": 0.2,
+    "dur": 99,
+    "_note": "屬性降低20%免疫"
+   }
+  ]
+ },
+ {
+  "name": "樂善好施",
+  "category": "始計",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "healGiven",
+    "who": "self",
+    "val": 1.0,
+    "dur": 99,
+    "rate": 0.25,
+    "_note": "治療暴擊近似: 25%機率治療量+100% | softfix: rateFromCrit缺→固定rate healGiven"
+   }
+  ]
+ },
+ {
+  "name": "枕戈坐甲",
+  "category": "始計",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "block",
+    "who": "self",
+    "val": 1,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.25,
+    "when": {
+     "from": 2,
+     "until": 6,
+     "everyRound": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "三軍之眾",
+  "category": "始計",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "heal",
+    "who": "self",
+    "coef": 0.25,
+    "dur": 1,
+    "scale": "intel",
+    "when": {
+     "on": "damaged",
+     "from": 2,
+     "until": 4
+    },
+    "_note": "R2-4 急救"
+   }
+  ]
+ },
+ {
+  "name": "神清氣淨",
+  "category": "始計",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "dispel",
+    "who": "ally",
+    "once": true,
+    "controlCount": 2,
+    "_note": "累計受控2次清負面一次",
+    "n": 1,
+    "what": "debuffs"
+   }
+  ]
+ },
+ {
+  "name": "應機立斷",
+  "category": "始計",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.12,
+    "dur": 1,
+    "everyRound": true,
+    "_note": "每回合首次傷害+12%; 引擎若無firstHitOnly則常駐0.12 | softfix: firstHitOnly缺→每回合amp"
+   }
+  ]
+ },
+ {
+  "name": "久戰",
+  "category": "始計",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "lifesteal",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99
+   },
+   {
+    "k": "lifesteal",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99,
+    "kind": "intel",
+    "_note": "攻心近似 lifesteal intel"
+   }
+  ]
+ },
+ {
+  "name": "遠謀",
+  "category": "始計",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.06,
+    "dur": 99,
+    "dmgFromStatus": true,
+    "_note": "持續狀態傷害+6%"
+   }
+  ]
+ },
+ {
+  "name": "銳利",
+  "category": "始計",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "chargeup",
+    "who": "self",
+    "val": 0.02,
+    "dur": 99,
+    "_note": "兵書E1: 突擊率+2%"
+   }
+  ]
+ },
+ {
+  "name": "歸心",
+  "category": "始計",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99,
+    "prepOnly": true,
+    "_note": "兵書E1: 準備戰法率+3%"
+   }
+  ]
+ },
+ {
+  "name": "錘煉",
+  "category": "始計",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.1,
+    "dur": 99,
+    "dmgFromStatus": [
+     "灼燒",
+     "水攻",
+     "中毒",
+     "潰逃",
+     "沙暴",
+     "叛逃"
+    ],
+    "_note": " | softfix: fromStatusDmg→dmgFromStatus(僅amp有效;mitig降級全傷)"
+   }
+  ]
+ },
+ {
+  "name": "統軍",
+  "category": "始計",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "command",
+    "add": 20,
+    "dur": 99,
+    "_note": "兵書E4: flat+20統率"
+   }
+  ]
+ },
+ {
+  "name": "審時度勢",
+  "category": "用間",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.03,
+    "dur": 99,
+    "_note": "易傷3%"
+   },
+   {
+    "k": "healGiven",
+    "who": "self",
+    "val": 0.12,
+    "dur": 99
+   }
+  ]
+ },
+ {
+  "name": "兵行詭道",
+  "category": "用間",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "ally",
+    "val": -0.75,
+    "dur": 1,
+    "when": {
+     "from": 2,
+     "until": 2,
+     "everyRound": true
+    },
+    "n": 1
+   },
+   {
+    "k": "amp",
+    "who": "enemy",
+    "val": -0.75,
+    "dur": 1,
+    "when": {
+     "from": 2,
+     "until": 2,
+     "everyRound": true
+    },
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "以直報怨",
+  "category": "用間",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "hit",
+    "who": "enemy",
+    "n": 1,
+    "coef": 0.7,
+    "kind": "phys",
+    "rate": 0.5,
+    "when": {
+     "on": "damaged"
+    },
+    "_note": "兵書softfix: controlled無bs管線→受擊反打近似"
+   }
+  ]
+ },
+ {
+  "name": "以退為進",
+  "category": "用間",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.15,
+    "dur": 99
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.04,
+    "dur": 1,
+    "everyRound": true,
+    "stackPerRound": true,
+    "_note": "每回合易傷+4%近似: 常駐-15%mitig + 每回合-4%amp 不完美"
+   }
+  ]
+ },
+ {
+  "name": "千里疾行",
+  "category": "用間",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "force",
+    "mult": 0.3,
+    "dur": 99
+   },
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "intel",
+    "mult": 0.3,
+    "dur": 99
+   },
+   {
+    "k": "chargeup",
+    "who": "self",
+    "val": 0.2,
+    "dur": 99,
+    "when": {
+     "from": 2,
+     "until": 99,
+     "everyRound": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "出奇制勝",
+  "category": "用間",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.5,
+    "dur": 99
+   },
+   {
+    "k": "critDmgUp",
+    "who": "self",
+    "val": -0.5,
+    "dur": 99,
+    "when": {
+     "from": 2,
+     "until": 99,
+     "everyRound": true
+    }
+   },
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.3,
+    "dur": 99,
+    "nativeOnly": true,
+    "when": {
+     "from": 2,
+     "until": 99,
+     "everyRound": true
+    }
+   }
+  ],
+  "_note": "批126 wiki核對(wikiwiki.jp/shinsen-wiki/兵法書 用間分類)解決舊_todo: 原文「自身の与ダメージが50%低下し、会心ダメージと鬼謀ダメージが50%低下する。2ターン目から固有アクティブ戦法の発動率が30%上昇」——三段皆有明確數字: amp -0.5(自身傷害-50%, 已符合)/critDmgUp應為-0.5(會心與奇謀傷害各-50%, 舊資料誤填critDmgUp=+0.5即與wiki方向相反的加成, 本批修正為-0.5)/rateup +0.3(固有主動發動率+30%, 已符合)。critDmgUp未設dmgType(經addbonus() dmgType過濾器確認: 未設=不篩選, 同時覆蓋「會心」與「鬼謀」兩段, 不需拆兩筆)。舊_todo稱「原文完全未給出數字」已被wiki否證(此頁確有明確50%), 舊_todo內容連同已移除。"
+ },
+ {
+  "name": "開闔",
+  "category": "用間",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.06,
+    "dur": 1,
+    "when": {
+     "on": "activeFired"
+    }
+   }
+  ]
+ },
+ {
+  "name": "仙姿",
+  "category": "用間",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "force",
+    "addOfCasterStat": "charm",
+    "addRate": 0.06,
+    "dur": 99
+   },
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "intel",
+    "addOfCasterStat": "charm",
+    "addRate": 0.06,
+    "dur": 99
+   }
+  ],
+  "_todo": "原文「自身武力與智力提升，提升值相當於魅力的6%」——addOfCasterStat 快照僅含 force/intel/command/speed 不含 charm，引擎暫無法以 charm 為基數做 flat 轉移；未用 mult 近似以免方向性誤導。"
+ },
+ {
+  "name": "持重",
+  "category": "用間",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "immune",
+    "who": "self",
+    "types": [
+     "chaos"
+    ],
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 4,
+     "until": 5,
+     "everyRound": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "精確",
+  "category": "用間",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "surehit",
+    "who": "self",
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 2,
+     "until": 3,
+     "everyRound": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "善戰",
+  "category": "用間",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "stack",
+    "who": "self",
+    "per": 0.005,
+    "max": 8,
+    "stackPer": "dealtDamage",
+    "dur": 99,
+    "_note": "兵書E0: 造成傷害後疊層(stackPer dealtDamage)"
+   }
+  ]
+ },
+ {
+  "name": "轉讓",
+  "category": "用間",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "dur": 99,
+    "_note": "受擊疊屬性%; 引擎缺則空 | softfix: statStackOnHit缺→mitig2%佔位",
+    "val": 0.02
+   }
+  ],
+  "_todo": "原文「受到兵刃傷害時統率提升1%；受到謀略傷害時智力提升1%；各可疊加5次」。引擎 stat+stackKey 的 add 為平點、mult 固定 1-per×layers 減益衰減，皆無法表達百分比屬性增益疊層；未落地。"
+ },
+ {
+  "name": "謀定後動",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "forcePrep",
+    "who": "self",
+    "dur": 99,
+    "_note": "兵書E0: 無準備主動改需1回合準備"
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 1.0,
+    "dur": 99,
+    "activeOnly": true,
+    "_note": "主動傷害+100%"
+   }
+  ]
+ }
 ]

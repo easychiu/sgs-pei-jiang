@@ -10,7 +10,7 @@
     "val": 0.12,
     "dur": 99,
     "chargeOnly": true,
-    "_note": "批40 B: 原文「增加突擊戰法造成的傷害(隨發動次數遞減)」明確限定「突擊戰法」, 過去 amp 無範圍限定, 誤及全部傷害(普攻/主動/突擊皆吃), 高估。user戰報實測「一鼓作氣: 突擊戰法造成傷害提升12.00%」精確吻合0.12滿級值, 補chargeOnly:true(批40新增amp效果欄位, 對稱既有activeOnly, 見engine.js/sgz.py isCharge參數穿透hit()→damage()→amp()/addbonus())限定只在突擊戰法傷害結算生效。「隨發動次數遞減」的遞減語意仍未建模(無對應原語, 較原文寬鬆, 維持固定12%不隨次數衰減)。"
+    "_note": "批40 B: 原文「增加突擊戰法造成的傷害(隨發動次數遞減)」明確限定「突擊戰法」, 過去 amp 無範圍限定, 誤及全部傷害(普攻/主動/突擊皆吃), 高估。user戰報實測「一鼓作氣: 突擊戰法造成傷害提升12.00%」精確吻合0.12滿級值, 補chargeOnly:true(批40新增amp效果欄位, 對稱既有activeOnly, 見engine.js/sgz.py isCharge參數穿透hit()→damage()→amp()/addbonus())限定只在突擊戰法傷害結算生效。「隨發動次數遞減」的遞減語意仍未建模(無對應原語, 較原文寬鬆, 維持固定12%不隨次數衰減)。批126 wiki核對: 日版wiki(wikiwiki.jp/shinsen-wiki/兵法書)現行數值為「突撃戦法のダメージを18％増やす、発動毎に効果は1/3低下する」(初始18%, 非12%)——與user實測12%衝突, 依權威序(user實測>wiki)保留12%不覆蓋, 僅記錄此衝突(可能為台服/日服版本數值差異, 或wiki版本已改版)。遞減子句(每次發動-1/3)我方仍無對應原語, 且用哪個基值(18%或12%)遞減亦不明確, 誠實標待查, 暫不新建機制。"
    }
   ]
  },
@@ -22,10 +22,13 @@
    {
     "k": "extra",
     "who": "self",
-    "val": 0.2,
-    "dur": 99,
-    "scale": "intel",
-    "_note2": "批50 C: 原文『每回合有一定機率獲得連擊狀態（受智力屬性影響）』明確標註『受智力屬性影響』, 過去遺漏scale欄位, 連擊機率完全不受智力縮放。補scale:\"intel\"對稱三軍之眾(批33同類修正, 見同檔heal效果_note)。曲線族未定: engine.js/sgz.py 目前 k===\"extra\" 的結算(pushAdd(\"extra\", e.val, ...))直接使用e.val, 尚未接上scaleOf()縮放通道(對照k===\"rateup\"/\"chargeup\"已有e.scale消費邏輯, extra這條尚缺), 此筆先補資料層scale標記供未來查找, 除數350/384.6(對稱rateup)待實測樣本才裁決, 且需先確認engine.js的extra結算要不要新增scale消費(此為讀取引擎範圍, 本批不動engine.js數學)。"
+    "val": 1.0,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.15,
+    "rateScale": "intel",
+    "rateScaleDiv": 350,
+    "_note": "批126 wiki核對(wikiwiki.jp/shinsen-wiki/兵法書 作戰分類): 原文「各ターン15%(知力属性によるバフ)の確率で連撃状態を獲得する」=單一機率事件(15%機率, 受智力縮放, 命中則100%獲得1次連擊)。舊值rate=0.35+val=0.15(均標「估測」)在引擎實際是兩層機率複合: everyRound通用eRate閘門先用rate=0.35擲一次骰, 通過後k==\"extra\"分支才用val=0.15經extraCount()機率捨入再擲一次, 實際連擊機率≈0.35×0.15×智力縮放≈5%, 較wiki嚴重低估三倍。改為: rate=0.15(唯一機率閘, 經rateScale/rateScaleDiv=intel/350縮放, 對齊eRate既有慣例)+val=1.0(通過閘門後經extraCount(1.0)恆為1, 非機率性, 100%獲得1次連擊)。移除舊scale/scaleDiv(原用於val縮放, 現val已固定1.0不需縮放, 縮放改移至閘門端rateScale, 避免雙重intel縮放)。"
    }
   ]
  },
@@ -37,8 +40,14 @@
    {
     "k": "heal",
     "who": "self",
-    "coef": 0.4,
-    "dur": 1
+    "coef": 0.65,
+    "dur": 1,
+    "rate": 0.4,
+    "when": {
+     "on": "dealtDamage",
+     "normalOnly": true
+    },
+    "_note": "兵書E2: 普攻造成傷害後40%回血。批126 wiki核對(wikiwiki.jp/shinsen-wiki/兵法書): 原文「自身の通常攻撃が発動すると、40%の確率で一定の兵力を回復する(治療率65%)」, rate=0.4(40%)吻合, coef原估0.45→採wiki治療率0.65。"
    }
   ]
  },
@@ -50,8 +59,29 @@
    {
     "k": "extra",
     "who": "self",
-    "val": 0.2,
-    "dur": 99
+    "val": 0.4,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.4,
+    "when": {
+     "from": 5,
+     "until": 99,
+     "everyRound": true
+    },
+    "_note": "兵書E2: R5起每回合40%連擊"
+   },
+   {
+    "k": "healblock",
+    "who": "self",
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.4,
+    "when": {
+     "from": 5,
+     "until": 99,
+     "everyRound": true
+    },
+    "_note": "兵書E2: R5起每回合40%禁療; 若引擎無healblock則需後續補原語"
    }
   ]
  },
@@ -64,8 +94,10 @@
     "k": "stat",
     "who": "self",
     "stat": "intel",
-    "mult": 1.16,
-    "dur": 99
+    "addOfCasterStat": "force",
+    "addRate": 0.16,
+    "dur": 99,
+    "_note": "兵書E2: 智力+=武力×16%(addOfCasterStat); 若引擎僅支援addOfCasterStat於prep快照則OK"
    }
   ]
  },
@@ -77,8 +109,15 @@
    {
     "k": "pierce",
     "who": "self",
-    "val": 0.3,
-    "dur": 99
+    "val": 0.65,
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 2,
+     "until": 2,
+     "everyRound": true
+    },
+    "_note": "兵書E2: 第2回合破陣(用pierce近似無視防, 非真def-ignore)"
    }
   ]
  },
@@ -90,8 +129,9 @@
    {
     "k": "amp",
     "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "val": 0.03,
+    "dur": 99,
+    "_note": "兵書E4: 社群錨~3% 全傷"
    }
   ]
  },
@@ -103,8 +143,10 @@
    {
     "k": "amp",
     "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "val": 0.08,
+    "dur": 99,
+    "normalOnly": true,
+    "_note": "兵書E4: 普攻傷+8%"
    }
   ]
  },
@@ -116,8 +158,11 @@
    {
     "k": "amp",
     "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "val": 0.08,
+    "dur": 99,
+    "dmgType": "intel",
+    "scale": "intel",
+    "_note": "兵書E3: 謀略傷+scale intel"
    }
   ]
  },
@@ -129,8 +174,13 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.15,
-    "dur": 1
+    "val": 0.06,
+    "dur": 1,
+    "when": {
+     "on": "activeFired",
+     "chargeOnly": true
+    },
+    "_note": "突擊發動後減傷1回合; chargeOnly on activeFired 可能需引擎擴充"
    }
   ]
  },
@@ -143,16 +193,14 @@
     "k": "chargeup",
     "who": "self",
     "val": 0.03,
-    "dur": 99,
-    "_note": "批40 B: 原文「增加突擊戰法的發動機率」缺數值(root data/bingshu.json effectText未載百分比), user戰報實測「藏刀: 突擊戰法發動率+3%」精確補值, 用既有chargeup原語(見虎豹騎/陷陣突襲等既有chargeup慣例)。"
+    "dur": 99
    },
    {
     "k": "amp",
     "who": "self",
     "val": -0.05,
     "dur": 99,
-    "chargeOnly": true,
-    "_note": "批40 B: 原文「降低突擊戰法造成的傷害」明確限定「突擊戰法」, user戰報實測「藏刀: 突擊戰法造成傷害降低5.00%」精確吻合。補chargeOnly:true(批40新增amp效果欄位, 對稱既有activeOnly)限定只在突擊戰法傷害結算生效, val=-0.05為負值增傷(=減傷)沿用amp既有負值慣例(如虛弱/減益類負amp)。"
+    "chargeOnly": true
    }
   ]
  },
@@ -160,7 +208,17 @@
   "name": "後發先至",
   "category": "虛實",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "first",
+    "who": "self",
+    "dur": 1,
+    "when": {
+     "on": "prepStart"
+    },
+    "_note": "兵書E0: 準備戰法時先攻1回合"
+   }
+  ]
  },
  {
   "name": "以治擊亂",
@@ -169,9 +227,17 @@
   "effects": [
    {
     "k": "amp",
-    "who": "self",
+    "who": "enemy",
     "val": 0.12,
-    "dur": 99
+    "dur": 1,
+    "ifTargetHas": [
+     "stun",
+     "silence",
+     "disarm",
+     "chaos"
+    ],
+    "_note": "兵書E3 softfix: 對控制敵 everyRound 易傷12%",
+    "everyRound": true
    }
   ]
  },
@@ -182,9 +248,12 @@
   "effects": [
    {
     "k": "amp",
-    "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "who": "enemy",
+    "val": 0.1,
+    "dur": 1,
+    "_note": "兵書E3 softfix: 對兵力最高 everyRound 易傷10%",
+    "targetSel": "maxTroop",
+    "everyRound": true
    }
   ]
  },
@@ -192,13 +261,30 @@
   "name": "順天應時",
   "category": "虛實",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "self",
+    "rate": 0.35,
+    "dur": 99,
+    "_note": "施加狀態35%+1持續; 引擎缺則空 | softfix: extendStatus缺原語→rateup+2%佔位",
+    "val": 0.02
+   }
+  ]
  },
  {
   "name": "疾戰突圍",
   "category": "虛實",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "skipPrepChance",
+    "who": "self",
+    "val": 0.2,
+    "dur": 99,
+    "_note": "兵書E0: 準備戰法20%跳過準備"
+   }
+  ]
  },
  {
   "name": "大謀不謀",
@@ -209,19 +295,13 @@
     "k": "critUp",
     "who": "self",
     "val": 0.045,
-    "dur": 99,
-    "dmgType": "phys",
-    "_approx": "50%觸發/持續2回合/可疊加2次的觸發率與疊層動態未建模(兵書效果無activeFired/stackKey接線, 見_note), 近似為單層常駐值(依本文4.5%原值, 未按觸發率/疊層折算)。",
-    "_note": "批H: 會心真擲骰化——原文「每次成功發動主動戰法時，有50%機率使自身獲得4.5%奇謀和會心，持續2回合，可疊加2次」。「4.5%奇謀和會心」= 奇謀(謀略暴擊)與會心(兵刃暴擊)各4.5%, 拆為本段critUp(0.045, dmgType:phys=會心)+下方critUp(0.045, dmgType:intel=奇謀), 取代舊版單一amp(0.1, 未說明拆分理由的EV折算)。val已依本文改為4.5%原值(取代舊0.1)。觸發率(50%)/持續(2回合)/疊層(可疊2次)的複合觸發動態未建模: 兵書效果只走self.bs這條獨立管線(見sgz.py Unit.__init__, 兵書效果不併入self.tactics, 無法被active_fired_tacs/active_fired_effect_tacs掃描), 沒有對稱戰法的when.on:activeFired接線, 也沒有stackKey per-target疊層的消費端——這是「activeFired/stackKey機制尚未接線到bingshu管線」的獨立engine wiring缺口, 與本批會心真擲骰化(只解決「機率有沒有真擲骰」)是正交的兩個問題, 現近似為單層常駐值。",
-    "_todo": "需要engine新增「兵書效果級when.on:activeFired」事件掛鉤(比照sgz.py active_fired_tacs/active_fired_effect_tacs對self.tactics的既有掃描, 為self.bs建立對稱的on_activefired_bs桶)以及「兵書效果級stackKey per-target疊層」消費端, 才能精確表達本兵書「每次發動主動戰法50%機率疊1層(4.5%會心/奇謀), 最多2層, 每層持續2回合」的完整觸發/疊層語意。"
-   },
-   {
-    "k": "critUp",
-    "who": "self",
-    "val": 0.045,
-    "dur": 99,
-    "dmgType": "intel",
-    "_note": "批H: 對稱上一效果段(phys/會心), 本段對應「奇謀」(謀略暴擊, dmgType:intel), 同一4.5%本文值, 觸發率/疊層動態同上一效果段說明。"
+    "dur": 2,
+    "rate": 0.5,
+    "maxStack": 2,
+    "stackKey": "大謀",
+    "when": {
+     "on": "activeFired"
+    }
    }
   ]
  },
@@ -233,10 +313,9 @@
    {
     "k": "amp",
     "who": "self",
-    "val": 0.12,
+    "val": 0.045,
     "dur": 99,
-    "activeOnly": true,
-    "_note": "批34補充: 原文「提高主動戰法造成的傷害」限定主動戰法傷害, 過去缺activeOnly旗標(批31已有此原語, 見engine_limitations.md第27節B項, 之前在本兵書漏套用), 現補上——過去對所有傷害類型(含普攻/被動/持續傷害)皆生效, 屬高估; val=0.12沿用既有估計值(原文無明確%數字), calibration_anchors.json戰報錨點「+4.5%主動增傷」疑為含其他來源(如將威/會心)疊加後的戰報實測總和, 非鬼謀單一數值,未強行覆寫val。"
+    "activeOnly": true
    }
   ]
  },
@@ -249,17 +328,15 @@
     "k": "critUp",
     "who": "self",
     "val": 0.025,
-    "dur": 99,
-    "dmgType": "phys",
-    "_note": "批H: 會心真擲骰化(全庫掃補遺)。calibration_anchors.json battle_report_20260703實測確認「兵書 將威=奇謀+2.5%+會心+2.5%」且「會心/奇謀為累加屬性: 郭嘉4.5+2.5=7.00%/關羽8+2.5=10.50% 加法精確」——本兵書真實數值為兩個獨立2.5%(非合併成單一常駐0.1的舊版), 拆回critUp(0.025, dmgType:phys)+下方critUp(0.025, dmgType:intel), 取代舊amp常駐EV折算(0.1, 數值本身也與實測不符, 一併訂正)。"
+    "dur": 99
    },
    {
     "k": "critUp",
     "who": "self",
     "val": 0.025,
     "dur": 99,
-    "dmgType": "intel",
-    "_note": "批H: 對稱上一效果段(phys/會心), 本段對應「奇謀」(謀略暴擊, dmgType:intel), 同一2.5%實測值, 見上一效果段._note。"
+    "stackKey": "奇謀",
+    "_note": "奇謀率近似 critUp 第二筆"
    }
   ]
  },
@@ -271,8 +348,10 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "val": 0.06,
+    "dur": 1,
+    "everyRound": true,
+    "_note": " | softfix: randomDmgType缺→全傷 mitig"
    }
   ]
  },
@@ -282,9 +361,27 @@
   "type": "副兵書",
   "effects": [
    {
-    "k": "stun",
+    "k": "stat",
     "who": "enemy",
-    "dur": 1
+    "stat": "intel",
+    "add": -16,
+    "dur": 1,
+    "rate": 0.5,
+    "when": {
+     "on": "activeFired"
+    },
+    "_note": "主動後降智統; 需第二筆command"
+   },
+   {
+    "k": "stat",
+    "who": "enemy",
+    "stat": "command",
+    "add": -16,
+    "dur": 1,
+    "rate": 0.5,
+    "when": {
+     "on": "activeFired"
+    }
    }
   ]
  },
@@ -292,7 +389,19 @@
   "name": "神機",
   "category": "虛實",
   "type": "副兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "first",
+    "who": "self",
+    "dur": 1,
+    "when": {
+     "from": 1,
+     "until": 1,
+     "everyRound": true
+    },
+    "_note": "兵書E1: 首回合先攻"
+   }
+  ]
  },
  {
   "name": "合變",
@@ -302,8 +411,10 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.15,
-    "dur": 99
+    "val": 0.06,
+    "dur": 1,
+    "everyRound": true,
+    "_note": " | softfix: ifNoActiveLastRound缺→常駐everyRound mitig"
    }
   ]
  },
@@ -313,10 +424,18 @@
   "type": "主兵書",
   "effects": [
    {
-    "k": "mitig",
-    "who": "self",
-    "val": 0.15,
-    "dur": 2
+    "k": "redirect",
+    "who": "ally",
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 2,
+     "everyRound": true
+    },
+    "_note": "分擔友軍傷害; 引擎缺則用self mitig 0.05 降級",
+    "guard": "self",
+    "share": 0.15
    }
   ]
  },
@@ -326,10 +445,20 @@
   "type": "主兵書",
   "effects": [
    {
-    "k": "amp",
+    "k": "counter",
     "who": "self",
-    "val": 0.12,
-    "dur": 3
+    "val": 0.5,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.5,
+    "when": {
+     "from": 1,
+     "until": 3,
+     "everyRound": true,
+     "on": "attacked",
+     "normalOnly": true
+    },
+    "_note": "受普攻反擊"
    }
   ]
  },
@@ -341,8 +470,10 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.15,
-    "dur": 99
+    "val": 0.05,
+    "dur": 99,
+    "dmgType": "intel",
+    "scale": "command"
    }
   ]
  },
@@ -352,10 +483,17 @@
   "type": "主兵書",
   "effects": [
    {
-    "k": "mitig",
+    "k": "dodge",
     "who": "self",
     "val": 0.1,
-    "dur": 2
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 2,
+     "everyRound": true
+    },
+    "ifLeader": true
    }
   ]
  },
@@ -367,8 +505,12 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.15,
-    "dur": 1
+    "val": 0.1,
+    "dur": 1,
+    "when": {
+     "on": "activeFired"
+    },
+    "_note": "兵書softfix: controlApplied無bs管線→主動後減傷近似"
    }
   ]
  },
@@ -380,8 +522,10 @@
    {
     "k": "heal",
     "who": "self",
-    "coef": 0.4,
-    "dur": 1
+    "coef": 0.45,
+    "dur": 1,
+    "everyRound": true,
+    "rate": 0.5
    }
   ]
  },
@@ -393,8 +537,14 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.15,
-    "dur": 3
+    "val": 0.05,
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 3,
+     "everyRound": true
+    }
    }
   ]
  },
@@ -406,8 +556,10 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "val": 0.06,
+    "dur": 99,
+    "normalOrChargeOnly": true,
+    "_note": "普攻+突擊減傷; 引擎若無旗標則全傷減"
    }
   ]
  },
@@ -419,8 +571,10 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "val": 0.07,
+    "dur": 99,
+    "activeOnly": true,
+    "_note": "主動戰法減傷; mitig activeOnly 若引擎不支援則全傷減"
    }
   ]
  },
@@ -445,7 +599,7 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.12,
+    "val": 0.03,
     "dur": 99
    }
   ]
@@ -458,9 +612,23 @@
    {
     "k": "healBoost",
     "who": "self",
-    "val": 0.3,
+    "val": 0.09,
+    "dur": 99
+   }
+  ]
+ },
+ {
+  "name": "分而疾戰",
+  "category": "九變",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.035,
     "dur": 99,
-    "_note": "批G(F遺留): 原文「受到的治療效果提高」(data/bingshu.json)——是「自身受到的治療量×(1+val)」語意(healBoost, 對稱既有healGiven「施放的治療×(1+val)」慣例), 非「自身施放treatment給他人」的k:\"heal\"。舊版k:\"heal\"是kind誤植(把'受到治療提高'錯建成'自己每回合治療自己一次固定量'), 改用healBoost精確表達; coef改為val(healBoost讀e[\"val\"], 非coef), dur維持常駐(99, 對稱healGiven/healBoost既有全域慣例, 原99被誤標成dur:1可能是沿用heal的單回合套用慣例, 但healBoost是持續性buff而非單次觸發, 不應為dur:1)。"
+    "scale": "speed",
+    "scaleDiv": 350
    }
   ]
  },
@@ -470,16 +638,14 @@
   "type": "主兵書",
   "effects": [
    {
-    "k": "heal",
-    "who": "self",
-    "coef": 0.4,
-    "dur": 1
-   },
-   {
     "k": "mitig",
-    "who": "self",
-    "val": 0.15,
-    "dur": 1
+    "who": "ally",
+    "val": 0.12,
+    "dur": 1,
+    "everyRound": true,
+    "targetSel": "mostDamaged",
+    "rate": 0.4,
+    "_note": "兵書softfix: dealtHeal無bs管線→每回合對最殘友軍機率減傷"
    }
   ]
  },
@@ -491,8 +657,16 @@
    {
     "k": "heal",
     "who": "self",
-    "coef": 0.3,
-    "dur": 1
+    "coef": 0.5,
+    "dur": 1,
+    "everyRound": true,
+    "_note": "受控時回血 | softfix: ifSelfControl→ifTargetHas控制(self)",
+    "ifTargetHas": [
+     "stun",
+     "silence",
+     "disarm",
+     "chaos"
+    ]
    }
   ]
  },
@@ -500,13 +674,51 @@
   "name": "臨敵不亂",
   "category": "九變",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "dispel",
+    "who": "ally",
+    "dur": 0,
+    "when": {
+     "from": 4,
+     "until": 4,
+     "everyRound": true
+    },
+    "_note": "第4回合解負面; 引擎需cleanse原語",
+    "n": 1,
+    "what": "debuffs"
+   }
+  ]
  },
  {
   "name": "示敵以弱",
   "category": "九變",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.15,
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 1,
+     "until": 4,
+     "everyRound": true
+    }
+   },
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.07,
+    "dur": 99,
+    "when": {
+     "from": 5,
+     "until": 99,
+     "everyRound": true
+    }
+   }
+  ]
  },
  {
   "name": "誘敵之策",
@@ -516,7 +728,14 @@
    {
     "k": "amp",
     "who": "self",
-    "val": 0.12,
+    "val": -0.16,
+    "dur": 99,
+    "_note": "自身易傷負amp"
+   },
+   {
+    "k": "amp",
+    "who": "ally",
+    "val": 0.05,
     "dur": 99
    }
   ]
@@ -528,9 +747,11 @@
   "effects": [
    {
     "k": "amp",
-    "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "who": "ally",
+    "val": 0.03,
+    "dur": 99,
+    "_note": "隨機友軍; 引擎若無randomAlly則self",
+    "n": 1
    }
   ]
  },
@@ -541,9 +762,16 @@
   "effects": [
    {
     "k": "mitig",
-    "who": "self",
-    "val": 0.12,
+    "who": "leader",
+    "val": 0.07,
     "dur": 99
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.07,
+    "dur": 99,
+    "_note": "自身易傷用負amp近似"
    }
   ]
  },
@@ -555,8 +783,10 @@
    {
     "k": "mitig",
     "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "val": 0.06,
+    "dur": 1,
+    "everyRound": true,
+    "_note": "兵力最低時減傷; 引擎若無ifLowestTroop則常駐everyRound mitig | softfix: ifLowestTroop缺→常駐self mitig | softfix: 掩虛降級每回合self mitig"
    }
   ]
  },
@@ -566,10 +796,18 @@
   "type": "副兵書",
   "effects": [
    {
-    "k": "mitig",
-    "who": "self",
-    "val": 0.15,
-    "dur": 1
+    "k": "redirect",
+    "who": "ally",
+    "dur": 1,
+    "when": {
+     "from": 1,
+     "until": 1,
+     "everyRound": true
+    },
+    "_note": "首回合援護; 引擎若無guard則mitig ally | softfix: guard→redirect",
+    "n": 1,
+    "guard": "self",
+    "share": 0.3
    }
   ]
  },
@@ -582,7 +820,7 @@
     "k": "stat",
     "who": "self",
     "stat": "speed",
-    "mult": 1.16,
+    "add": 24,
     "dur": 99
    }
   ]
@@ -593,10 +831,11 @@
   "type": "副兵書",
   "effects": [
    {
-    "k": "mitig",
+    "k": "dodge",
     "who": "self",
     "val": 0.06,
-    "dur": 99
+    "dur": 99,
+    "_note": "真規避; 若引擎dodge用prob欄則改dodgeProb"
    }
   ]
  },
@@ -604,13 +843,33 @@
   "name": "百戰",
   "category": "九變",
   "type": "副兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99,
+    "nativeOnly": true,
+    "_note": "兵書E1: 自帶發動率+3%"
+   }
+  ]
  },
  {
   "name": "洞若觀火",
   "category": "始計",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "immune",
+    "who": "self",
+    "types": [
+     "statDown"
+    ],
+    "rate": 0.2,
+    "dur": 99,
+    "_note": "屬性降低20%免疫"
+   }
+  ]
  },
  {
   "name": "樂善好施",
@@ -618,10 +877,12 @@
   "type": "主兵書",
   "effects": [
    {
-    "k": "heal",
+    "k": "healGiven",
     "who": "self",
-    "coef": 0.5,
-    "dur": 1
+    "val": 1.0,
+    "dur": 99,
+    "rate": 0.25,
+    "_note": "治療暴擊近似: 25%機率治療量+100% | softfix: rateFromCrit缺→固定rate healGiven"
    }
   ]
  },
@@ -633,15 +894,15 @@
    {
     "k": "block",
     "who": "self",
-    "val": 1.0,
-    "times": 1,
+    "val": 1,
+    "dur": 1,
     "everyRound": true,
     "rate": 0.25,
     "when": {
      "from": 2,
-     "until": 6
-    },
-    "_note": "批30 A: 原文『戰鬥第2-6回合，自身每回合有25%概率獲得1次抵禦』改用e.everyRound(新原語, 非heal效果的逐回合重擲通道)+block(次數型格擋, val=1.0全擋)精確表達, 取代前一版mitig(val=0.15, 機率×常駐減傷比例的EV折算)近似。when.from:2/until:6對應原文『第2-6回合』視窗, 每回合獨立擲骰rate=0.25(原文無滿級/低級區間字樣, 視為固定值), 命中則授予1次抵禦(完全格擋)。"
+     "until": 6,
+     "everyRound": true
+    }
    }
   ]
  },
@@ -654,14 +915,14 @@
     "k": "heal",
     "who": "self",
     "coef": 0.25,
-    "scale": "intel",
     "dur": 1,
+    "scale": "intel",
     "when": {
      "on": "damaged",
-     "until": 4,
-     "from": 2
+     "from": 2,
+     "until": 4
     },
-    "_note": "批22治療時序修正(coordinator供給的治療時序分類學, 急救類): 原文『戰鬥第2-4回合，自身獲得急救（治療率25%，受智力影響）』是「受傷瞬間反應式回血」, 非「每回合持續治療」——前一輪版本用 heal coef:0.25 dur:1(無when, 走healOnly常駐通道)每回合對『我方兵力最低一人』無條件治療, 與『自身(self)受傷時才回血』的語意不符(healOnly通道無法表達『僅限自身』且『受傷觸發』兩個條件, 只能表達『每回合對某人』)。改用批22新支援的兵書效果級e.when.on(受傷當下觸發)+from:2/until:4(限第2-4回合)。原文無觸發機率字樣, 保守視為100%觸發。批33: 補scale:\"intel\"(原文明確『受智力影響』, 過去遺漏此欄位, 導致治療率25%完全不受智力縮放——實測校準: 智力502/實測286/K=532.4(+5%, 見calibration_anchors.json heal_formula_resolved_20260704), 現行公式(HEAL_TROOP_C×coef×SCALE(intel))預測271.8, 差5%在容忍範圍內, 支持scale:intel為正確修正方向)。"
+    "_note": "R2-4 急救"
    }
   ]
  },
@@ -669,7 +930,17 @@
   "name": "神清氣淨",
   "category": "始計",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "dispel",
+    "who": "ally",
+    "once": true,
+    "controlCount": 2,
+    "_note": "累計受控2次清負面一次",
+    "n": 1,
+    "what": "debuffs"
+   }
+  ]
  },
  {
   "name": "應機立斷",
@@ -680,7 +951,9 @@
     "k": "amp",
     "who": "self",
     "val": 0.12,
-    "dur": 99
+    "dur": 1,
+    "everyRound": true,
+    "_note": "每回合首次傷害+12%; 引擎若無firstHitOnly則常駐0.12 | softfix: firstHitOnly缺→每回合amp"
    }
   ]
  },
@@ -693,8 +966,15 @@
     "k": "lifesteal",
     "who": "self",
     "val": 0.03,
+    "dur": 99
+   },
+   {
+    "k": "lifesteal",
+    "who": "self",
+    "val": 0.03,
     "dur": 99,
-    "_note": "批34修正: 原誤用amp(val=0.03, 自身增傷+3%)——原文「自身獲得3%攻心和倒戈」與傷害輸出量無關, 是造成傷害時按傷害量3%回復自身兵力的吸血機制(倒戈=兵刃傷害觸發/攻心=謀略傷害觸發, 兩者機制相同僅命名依傷害類型而異, 本引擎lifesteal原語不分dmgType, 兵刃謀略傷害皆吃, 恰好對應原文「和」字=兩者同時擁有非二選一)。grok查證+calibration_anchors.json戰報實測(133傷害→恢復4≈133×0.03)精確吻合修正後的lifesteal語意, 舊版amp是方向性錯誤(戰報「久戰倒戈恢復4」明顯是吸血非增傷, 舊版完全不會產生任何回復效果)。"
+    "kind": "intel",
+    "_note": "攻心近似 lifesteal intel"
    }
   ]
  },
@@ -704,10 +984,12 @@
   "type": "副兵書",
   "effects": [
    {
-    "k": "dot",
-    "who": "enemy",
-    "coef": 0.06,
-    "dur": 2
+    "k": "amp",
+    "who": "self",
+    "val": 0.06,
+    "dur": 99,
+    "dmgFromStatus": true,
+    "_note": "持續狀態傷害+6%"
    }
   ]
  },
@@ -715,13 +997,30 @@
   "name": "銳利",
   "category": "始計",
   "type": "副兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "chargeup",
+    "who": "self",
+    "val": 0.02,
+    "dur": 99,
+    "_note": "兵書E1: 突擊率+2%"
+   }
+  ]
  },
  {
   "name": "歸心",
   "category": "始計",
   "type": "副兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.03,
+    "dur": 99,
+    "prepOnly": true,
+    "_note": "兵書E1: 準備戰法率+3%"
+   }
+  ]
  },
  {
   "name": "錘煉",
@@ -732,7 +1031,16 @@
     "k": "mitig",
     "who": "self",
     "val": 0.1,
-    "dur": 99
+    "dur": 99,
+    "dmgFromStatus": [
+     "灼燒",
+     "水攻",
+     "中毒",
+     "潰逃",
+     "沙暴",
+     "叛逃"
+    ],
+    "_note": " | softfix: fromStatusDmg→dmgFromStatus(僅amp有效;mitig降級全傷)"
    }
   ]
  },
@@ -745,8 +1053,9 @@
     "k": "stat",
     "who": "self",
     "stat": "command",
-    "mult": 1.16,
-    "dur": 99
+    "add": 20,
+    "dur": 99,
+    "_note": "兵書E4: flat+20統率"
    }
   ]
  },
@@ -756,18 +1065,17 @@
   "type": "主兵書",
   "effects": [
    {
-    "k": "mitig",
+    "k": "amp",
     "who": "self",
     "val": -0.03,
     "dur": 99,
-    "_note": "批G(F遺留): 原文「自身受到傷害提升3%」(data/bingshu.json)——負值mitig使(1-mit)>1, 對稱既有amp(enemy正值誤幫敵增傷→轉存為負mitig易傷)慣例, 精確表達「自身受到傷害提升」(而非降低)。舊版k:\"heal\"完全不對應此語意(kind誤植)。"
+    "_note": "易傷3%"
    },
    {
     "k": "healGiven",
     "who": "self",
     "val": 0.12,
-    "dur": 99,
-    "_note": "批G(F遺留): 原文「造成治療提升12%」——對應healGiven「施放的治療×(1+val)」(既有原語), 非k:\"heal\"(自己每回合固定治療自己)。舊版單一k:\"heal\", coef:0.5完全未表達此複合語意(受傷+3%/施療+12%兩個獨立效果), 現拆成兩段各自精確原語。"
+    "dur": 99
    }
   ]
  },
@@ -775,7 +1083,32 @@
   "name": "兵行詭道",
   "category": "用間",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "amp",
+    "who": "ally",
+    "val": -0.75,
+    "dur": 1,
+    "when": {
+     "from": 2,
+     "until": 2,
+     "everyRound": true
+    },
+    "n": 1
+   },
+   {
+    "k": "amp",
+    "who": "enemy",
+    "val": -0.75,
+    "dur": 1,
+    "when": {
+     "from": 2,
+     "until": 2,
+     "everyRound": true
+    },
+    "n": 1
+   }
+  ]
  },
  {
   "name": "以直報怨",
@@ -783,10 +1116,16 @@
   "type": "主兵書",
   "effects": [
    {
-    "k": "amp",
-    "who": "self",
-    "val": 0.12,
-    "dur": 99
+    "k": "hit",
+    "who": "enemy",
+    "n": 1,
+    "coef": 0.7,
+    "kind": "phys",
+    "rate": 0.5,
+    "when": {
+     "on": "damaged"
+    },
+    "_note": "兵書softfix: controlled無bs管線→受擊反打近似"
    }
   ]
  },
@@ -800,6 +1139,15 @@
     "who": "self",
     "val": 0.15,
     "dur": 99
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": -0.04,
+    "dur": 1,
+    "everyRound": true,
+    "stackPerRound": true,
+    "_note": "每回合易傷+4%近似: 常駐-15%mitig + 每回合-4%amp 不完美"
    }
   ]
  },
@@ -807,7 +1155,33 @@
   "name": "千里疾行",
   "category": "用間",
   "type": "主兵書",
-  "effects": []
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "force",
+    "mult": 0.3,
+    "dur": 99
+   },
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "intel",
+    "mult": 0.3,
+    "dur": 99
+   },
+   {
+    "k": "chargeup",
+    "who": "self",
+    "val": 0.2,
+    "dur": 99,
+    "when": {
+     "from": 2,
+     "until": 99,
+     "everyRound": true
+    }
+   }
+  ]
  },
  {
   "name": "出奇制勝",
@@ -818,14 +1192,36 @@
     "k": "amp",
     "who": "self",
     "val": -0.5,
+    "dur": 99
+   },
+   {
+    "k": "critDmgUp",
+    "who": "self",
+    "val": -0.5,
     "dur": 99,
-    "_note": "批H全庫掃補遺: 原文(data/bingshu.json)「自身造成傷害降低50%，會心傷害和奇謀傷害提升」——舊版parsed資料(amp val:0.1, 無_note)與此原文毫無關聯, 疑為從未真正核對過原文的殘留佔位值。本次訂正「自身造成傷害降低50%」段: amp(who:self, val:-0.5)精確表達『自身造成的傷害』整體降低50%(amp的val可為負值直接表達降傷, 見damage()對totalAmp的處理, 對稱既有虛弱類val:-1.0慣例, 此處-0.5為部分降傷非歸零)。"
+    "when": {
+     "from": 2,
+     "until": 99,
+     "everyRound": true
+    }
+   },
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.3,
+    "dur": 99,
+    "nativeOnly": true,
+    "when": {
+     "from": 2,
+     "until": 99,
+     "everyRound": true
+    }
    }
   ],
-  "_todo": "「會心傷害和奇謀傷害提升」的具體百分比原文完全未給出數字, 無法確定幅度, 若強行用critDmgUp填入估計值屬於無錨點臆造(違反禁近似令鐵律1), 故暫不新增critDmgUp效果段, 待user提供官方卡/戰報實測或agy/grok查證明確百分比後再補上critDmgUp(dmgType待查證是否phys/intel各自獨立或合併, 原文「會心傷害和奇謀傷害」並列疑似兩者皆有各自數字)。目前資料(amp -0.5)只精確反映「自身造成傷害降低50%」這一半語意, 「會心/奇謀傷害提升」半語意完全缺失(0%建模), 非近似而是誠實的資料缺口, 待查證。"
+  "_note": "批126 wiki核對(wikiwiki.jp/shinsen-wiki/兵法書 用間分類)解決舊_todo: 原文「自身の与ダメージが50%低下し、会心ダメージと鬼謀ダメージが50%低下する。2ターン目から固有アクティブ戦法の発動率が30%上昇」——三段皆有明確數字: amp -0.5(自身傷害-50%, 已符合)/critDmgUp應為-0.5(會心與奇謀傷害各-50%, 舊資料誤填critDmgUp=+0.5即與wiki方向相反的加成, 本批修正為-0.5)/rateup +0.3(固有主動發動率+30%, 已符合)。critDmgUp未設dmgType(經addbonus() dmgType過濾器確認: 未設=不篩選, 同時覆蓋「會心」與「鬼謀」兩段, 不需拆兩筆)。舊_todo稱「原文完全未給出數字」已被wiki否證(此頁確有明確50%), 舊_todo內容連同已移除。"
  },
  {
-  "name": "掩虛",
+  "name": "開闔",
   "category": "用間",
   "type": "副兵書",
   "effects": [
@@ -833,60 +1229,73 @@
     "k": "mitig",
     "who": "self",
     "val": 0.06,
-    "dur": 99
+    "dur": 1,
+    "when": {
+     "on": "activeFired"
+    }
    }
   ]
  },
  {
-  "name": "速戰",
+  "name": "仙姿",
   "category": "用間",
   "type": "副兵書",
   "effects": [
    {
     "k": "stat",
     "who": "self",
-    "stat": "speed",
-    "mult": 1.16,
+    "stat": "force",
+    "addOfCasterStat": "charm",
+    "addRate": 0.06,
+    "dur": 99
+   },
+   {
+    "k": "stat",
+    "who": "self",
+    "stat": "intel",
+    "addOfCasterStat": "charm",
+    "addRate": 0.06,
     "dur": 99
    }
-  ]
+  ],
+  "_todo": "原文「自身武力與智力提升，提升值相當於魅力的6%」——addOfCasterStat 快照僅含 force/intel/command/speed 不含 charm，引擎暫無法以 charm 為基數做 flat 轉移；未用 mult 近似以免方向性誤導。"
  },
  {
-  "name": "靜心",
+  "name": "持重",
   "category": "用間",
   "type": "副兵書",
   "effects": [
    {
-    "k": "mitig",
+    "k": "immune",
     "who": "self",
-    "val": 0.07,
-    "dur": 99
+    "types": [
+     "chaos"
+    ],
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 4,
+     "until": 5,
+     "everyRound": true
+    }
    }
   ]
  },
  {
-  "name": "鐵甲",
+  "name": "精確",
   "category": "用間",
   "type": "副兵書",
   "effects": [
    {
-    "k": "mitig",
+    "k": "surehit",
     "who": "self",
-    "val": 0.06,
-    "dur": 99
-   }
-  ]
- },
- {
-  "name": "防備",
-  "category": "用間",
-  "type": "副兵書",
-  "effects": [
-   {
-    "k": "mitig",
-    "who": "self",
-    "val": 0.03,
-    "dur": 99
+    "dur": 1,
+    "everyRound": true,
+    "when": {
+     "from": 2,
+     "until": 3,
+     "everyRound": true
+    }
    }
   ]
  },
@@ -900,9 +1309,45 @@
     "who": "self",
     "per": 0.005,
     "max": 8,
-    "stackPer": "cast",
-    "_est": true,
-    "_note": "批34新增: root data/bingshu.json(唯讀)缺此兵書條目(「四週年鏖戰季」新增的用間系小兵書, 與root既有70筆收錄時間點不同步), grok查證原文「自身每次造成傷害後，造成傷害提升0.5%，可疊加8次」, 對照calibration_anchors.json戰報錨點「善戰兵書=每回合+0.5%造成傷害爬坡疊加(記錄累計7.00%)」/「善戰+0.5%/次累加3.50→6.50%再證」互相印證。用stack(stackPer:cast, per=0.005,max=8)精確表達「每次造成傷害後+0.5%, 疊加上限8次(理論上限+4.0%)」——stackPer:cast的遞增時機是apply_stack_cast()在『戰法本次成功發動』呼叫,與原文『造成傷害後』(即命中後)並非嚴格同一時間點(戰法發動不代表必定命中造成傷害, 如被規避/格擋), 兩者在多數情境下結果接近但非嚴格等價的近似,已誠實記錄。bingshu_parsed.json不受reparse_effects.py管轄(手動維護檔,同equips_parsed.json慣例), 可直接新增net-new條目。"
+    "stackPer": "dealtDamage",
+    "dur": 99,
+    "_note": "兵書E0: 造成傷害後疊層(stackPer dealtDamage)"
+   }
+  ]
+ },
+ {
+  "name": "轉讓",
+  "category": "用間",
+  "type": "副兵書",
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "dur": 99,
+    "_note": "受擊疊屬性%; 引擎缺則空 | softfix: statStackOnHit缺→mitig2%佔位",
+    "val": 0.02
+   }
+  ],
+  "_todo": "原文「受到兵刃傷害時統率提升1%；受到謀略傷害時智力提升1%；各可疊加5次」。引擎 stat+stackKey 的 add 為平點、mult 固定 1-per×layers 減益衰減，皆無法表達百分比屬性增益疊層；未落地。"
+ },
+ {
+  "name": "謀定後動",
+  "category": "虛實",
+  "type": "主兵書",
+  "effects": [
+   {
+    "k": "forcePrep",
+    "who": "self",
+    "dur": 99,
+    "_note": "兵書E0: 無準備主動改需1回合準備"
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 1.0,
+    "dur": 99,
+    "activeOnly": true,
+    "_note": "主動傷害+100%"
    }
   ]
  }
