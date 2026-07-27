@@ -786,6 +786,20 @@ KNOWN_EFFECT_FIELDS = {
     # 戰報2026-07-22裁決: 「機率發動兵刃攻擊或轉化為治療效果」的「或」字為互斥語意, 2次
     # 「解煩[預備]」觸發皆為純治療無兵刃傷害, 取代舊有「攻擊必發+heal額外60%機率疊加」的
     # 雙獨立擲骰結構)首次落地。
+    # 批125新原語族(R9登記, 對稱6個新k分支同批診斷) ---------------------------------
+    "ifEnemyCountHas",  # 跨所有k種類通用條件閘門(k派發之前的共用前置檢查段, 與e.ifNoEnemyHasStatus
+    # 同層級但方向不同: 那是「敵軍全體皆不持有」, 這裡是「敵軍持有指定狀態的人數達門檻」)——
+    # {statuses:[...], min:N}, 敵軍存活者中持有任一指定具名狀態(OR語意, 見targetHas)的人數
+    # 須達min才放行本效果段。圍師必闕「敵軍群體2人處於潰逃/叛逃/dot」才壓制首次使用, 見
+    # engine.js/sgz.py applyEffects()/apply_effects()對e.ifEnemyCountHas的判斷式(此前JS
+    # 完全缺席, 只有sgz.py單邊實作, 批125補齊JS對稱)。
+    "hitIndex", "perHit",  # 跨所有k種類通用(k派發之前的共用前置檢查段, 對稱onlyKinds/
+    # onlyAlwaysOn/onlyViaMainFire同層級但這是資料端欄位而非呼叫端opt)——限定「hitsRepeat+
+    # effectsPerHit」逐hit套用時, 只有hitIndex恰好等於本次呼叫opt.onlyHitIndex/only_hit_index
+    # 的效果才生效。震駭四境「第1擊後易傷/第2擊後計窮」首次使用(過去兩效果無此過濾, 每次
+    # hitsRepeat迴圈呼叫都會把兩效果一併套用, 造成兩次hitsRepeat各自重複套用兩個debuff, 見
+    # applyEffects()/apply_effects()頂端新增filter+fireTacticExec()/_fire_tactic_exec()
+    # hitsRepeat迴圈呼叫端補傳onlyHitIndex/only_hit_index)。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -863,7 +877,9 @@ PER_KIND_FIELDS = {
     "extra": {"val"}, "splash": {"val", "valLeader"},  # 批K: splash; 批125: valLeader(槊血縱橫主將60%)
     # 消費於doNormalAttack/do_normal_attack(非damage()內), 瞋目橫矛/象兵/橫掃首次落地, 見上方
     # 別名「濺射」條目。
-    "stack": {"per", "max", "stackPer", "dmgType"},  # stackPer: 批26 B2, "round"預設/"cast"每次發動遞增
+    "stack": {"per", "max", "stackPer", "dmgType", "stackTo"},  # stackPer: 批26 B2, "round"預設/"cast"每次發動遞增
+    # 批125: stackTo(泛用重定向, 陷陣突襲「stack累積轉為chargeup而非傷害amp」首次使用)——
+    # 見amp()/addbonus_for()新增not stackTo判斷式+redirect段落, 兩引擎已對稱落地。
     # dmgType: 批76, 限定疊層增傷只對指定傷害類型(phys/intel)生效, 見engine.js/sgz.py
     # amp()/addbonus消費端(奮突「使自己造成兵刃傷害提高」, 過去stack無條件全額計入連謀略
     # 傷害也放大, 對稱既有amp加成的dmgType過濾補上)。
@@ -950,9 +966,17 @@ PER_KIND_FIELDS = {
     # 「guardFor反擊精確綁定同一人」條目。
     "taunt": {"tauntTarget"},  # 批K: tauntTarget(force_attack_reverse族) —— "leader"/"select",
     # 定謀貴決/武鋒陣首次落地, 見上方別名「反向taunt」條目。
-    "preDmgHook": {"hookKind", "val", "step", "max", "dmgType", "pct", "delayRounds", "reducePct"},
+    "preDmgHook": {"hookKind", "val", "step", "max", "dmgType", "pct", "delayRounds", "reducePct",
+                   "afterSteps"},
     # 批K: pre_damage_intercept族, 消費於damage()內, 見上方別名「傷害結算前攔截」條目。
-    "strike": {"sameTarget", "coef", "kind", "thenAmp"},  # 批K: once_consumable族消費端(十二
+    # 批125(R9登記, 資料端已用但引擎未消費, 誠實揭露非孤兒清除): afterSteps(捨身救主
+    # hookKind:"doubleTrigger"「降低5次後...35%機率將該次傷害視為2次」的門檻步數)——引擎
+    # 反應式事件廣播(onHit等)每次傷害固定觸發一次, 無「同一次傷害重複廣播兩次」的原語, 該
+    # 戰法_todo已詳細記錄此為結構性缺口(需要「事件重播」新機制), 禁近似令下不臆造。此處
+    # 登記純粹是「資料層已宣告此欄位(供未來若擴充該機制時直接讀取), 但目前無消費端」的
+    # 誠實狀態, 與同族stepMitig/probMitig/deferSettle(已消費)不同——若未來真正實作afterSteps
+    # 消費邏輯, 應同步移除本則註解, 改寫為與其餘hookKind一致的「已消費」描述。
+    "strike": {"sameTarget", "coef", "kind", "thenAmp", "ifProxyTargetIsLeader"},  # 批K: once_consumable族消費端(十二
     # 奇策)/engine_wiring_gaps_misc族(驍健神行沿用tgt同目標追加攻擊)——coef/kind為本k實際
     # 使用的傷害參數(對稱dot/counter等其他k各自登記coef/kind的既有慣例, 非全域欄位);
     # targetSel/ifTargetHas/ifArmed皆屬既有全域或已登記欄位, 這裡額外只需登記sameTarget
@@ -962,6 +986,15 @@ PER_KIND_FIELDS = {
     # apply_effects呼叫, sameTargets機制無法跨越銜接, 故不用另一個k=="amp"效果表達, 見k==
     # "strike"實作註解thenAmp區段), 純潔之花(CO小喬)「並使其造成的傷害降低30%」首次使用。
     # 本批同時修復strike隨機選標分支為filter-then-pick(見k=="strike"實作, 純bugfix非新欄位)。
+    # 批125(R9登記, 資料端已用但引擎未消費, 誠實揭露非孤兒清除): ifProxyTargetIsLeader
+    # (垂心萬物「proxyNormal命中敵主將後額外100%兵刃」)——proxyNormal(k=="proxyNormal")內部
+    # 直接呼叫doNormalAttack()代打完整普攻, 其實際選中的目標是doNormalAttack()內部
+    # pickTargetChaos()的私有變數, 不會透過_mainHitTgt/opt.evtTarget等既有機制曝露給同一
+    # 戰法內排在後面的strike(when.on:"proxyNormal")效果段——該戰法_todo已詳細記錄此為結構性
+    # 缺口(需擴充proxyNormal回傳其選中目標供後續效果鏈接), 禁近似令下不臆造。此處登記純粹是
+    # 「資料層已宣告此欄位, 但目前無消費端」的誠實狀態(when.on:"proxyNormal"本身也不是任何
+    # 反應式派發函式實際廣播的事件名, 純資料佔位)——若未來真正實作此鏈接機制, 應同步移除
+    # 本則註解。
     "shield": {"amt", "pct", "shieldCtrlImmune"}, "dodge": {"prob"}, "surehit": set(),
     # 無雙CO批5: shieldCtrlImmune({prob,scale,scaleDiv}) —— 護盾存在期間, 被施加控制狀態時
     # 以機率(可受scale縮放)完全免疫該次施加, 掛在shield物件本身(u.shield.ctrlImmune)隨護盾
@@ -1246,6 +1279,30 @@ PER_KIND_FIELDS = {
     # selfSpeedIfLeader/selfSpeedVal/selfSpeedDur——「若自身為主將,每次判定成功後提升自身X
     # 點速度,持續Y回合,可疊加」。rate(基礎機率, 全域欄位, 不重複列出)。見engine.js/sgz.py
     # k=="enemyLeaderStrike"資料/resolveEnemyLeaderAction()消費端。
+    # 批125新原語族(6個Python-only原語JS對稱補齊同批診斷)------------------------------
+    "lockFocus": {"ampVsLock"},  # 虎痴: 每回合鎖定一名敵軍為focusTarget(自身who:"enemy"/
+    # n:1/everyRound皆為既有全域欄位), 持有者對其攻擊額外增傷ampVsLock, 見damage()新增
+    # 判斷式(engine.js)/damage()同名段落(sgz.py)。
+    "duel": {"rounds", "first", "immune", "allowSplash", "allowCharge"},  # 天下無雙: 對敵軍
+    # 單體發起決鬥, 雙方各自輪流做一次真實普通攻擊, rounds次, 見k=="duel"消費端(呼叫
+    # doNormalAttack()/do_normal_attack())。immune(陣列, disarm/stun可選)——決鬥期間暫時清除
+    # 對應狀態。first("self"預設/"enemy")——批125補enemy分支真正讀值(取代先前寫死self先攻)。
+    # allowCharge——傳給doNormalAttack()的allowCharge參數。allowSplash——現無獨立閘門(
+    # doNormalAttack()本身若持有者帶splash加成即自動觸發, 不受此欄位開關, 現行資料唯一值
+    # true語意上已恆真, 非缺口, 見tactics_parsed.json天下無雙_todo誠實揭露)。
+    "armNormalFollow": {"coef", "kind", "onMaxStat", "onStackMax", "stackName"},  # 槍舞如風:
+    # 武裝「本回合普攻後追加一次攻擊+具名疊層」的一次性標記, 見doNormalAttack()/
+    # do_normal_attack()內!noBasicAttack區塊之後的消費段落。onMaxStat({stat,add,dur})——
+    # 具名疊層滿onStackMax時授予施放者的屬性獎勵。
+    "either": {"choices"},  # 鷹視狼顧: 二選一隨機執行choices陣列其中一個子效果(遞迴呼叫
+    # applyEffects/apply_effects, 沿用當次呼叫的rateChecked/reactive/evtTarget語意), 見
+    # k=="either"消費端。
+    "extendAllyAppliedDebuff": {"val"},  # 監統震軍: 對evt_target(when:{on:"debuffed",
+    # who:"enemy", byAlly:true}反應式派發的事件目標)身上既有CTRL類狀態(stun/silence/disarm/
+    # chaos/healblock)與dots持續回合數皆+val, 見k=="extendAllyAppliedDebuff"消費端。
+    "normalLock": {"target"},  # 陷陣突襲: 標記「普攻時以rate機率強制鎖定敵方主將」, 見
+    # doNormalAttack()/do_normal_attack()選標前的消費段落。target(現行資料唯一值
+    # "enemyLeader")批125已補真正讀值分支(取代先前無條件fo[0]的隱性假設)。
 }
 # 資料撰寫慣例裡與戰鬥語意無關的雜項欄位(揭露/註解/來源標記), 任何 k 都可能帶, 不算幽靈:
 MISC_DISCLOSURE_FIELDS = {"note", "name"}
@@ -3456,6 +3513,44 @@ ENGINE_CAPABILITY_ALIASES = {
                 "n名友軍急救窗(jiuJiUntil=ownRound+dur); 反應式heal僅當eventTarget在窗內"
                 "才ofDamage治療。見applyEffects k===\"jiuJi\"/requireJiuJi閘門。",
     "獲得急救": "jiuJi/requireJiuJi(同上)",
+    # 批125(R20-drift清零): 兵書批E0三新原語, 過去落地時忘記同步登記進本表(見check_r20_
+    # capability_drift()選--selftest既有偵測)。
+    "跨屬性平移比例": "addRate(addOfCasterStat 字串型來源屬性寫法的比例修飾, 兵書批E0新增)"
+                "——e.addOfCasterStat為字串(來源屬性名)時, 額外讀e.addRate(預設1.0)當比例"
+                "係數(蠻勇非勇「智力+=武力×16%」/仙姿「武智+=魅力×6%」), 見engine.js/sgz.py"
+                "k===\"stat\"分支e.addOfCasterStat消費端。",
+    "謀定後動": "forcePrep(k===\"forcePrep\", 兵書批E0新增)——無準備(prep:0)的主動戰法"
+                "改視同需要準備(等效prep:1), 讀u.forcePrepDur/u.force_prep_dur(持有者"
+                "身上的持續回合數旗標)。見fight()主迴圈_when_ok/_needs_prep判斷式。",
+    "疾戰突圍": "skipPrepChance(k===\"skipPrepChance\", 兵書批E0新增)——授予持有者一個"
+                "機率值(u.skipPrepChance/u.skip_prep_chance), 需要準備的主動戰法擲骰"
+                "命中則該次跳過準備直接發動。見fight()主迴圈_chance_skip判斷式。",
+    # 批125(R20-drift清零): 6個新原語(lockFocus/duel/armNormalFollow/either/
+    # extendAllyAppliedDebuff/normalLock)此前JS完全缺席, 對稱sgz.py補齊後R20-drift自動
+    # 偵測到engine.js新增的token尚未登記別名, 一併登記(含各自companion欄位, 使substring
+    # 檢查一併涵蓋ampVsLock/allowCharge/allowSplash/onMaxStat/onStackMax/stackName, 不需
+    # 各自獨立成一條目)。either本身因是既有eitherK(dynamic_coef_from_counter族)的子字串
+    # 已被涵蓋, 不需另外登記。
+    "鎖定敵軍單體增傷": "lockFocus(虎痴, 批125補JS對稱)——每回合鎖定一名敵軍為focusTarget,"
+                "持有者對其攻擊額外增傷ampVsLock, 見damage()/engine.js同名段落。",
+    "雙方輪流普攻決鬥": "duel(天下無雙, 批125補JS對稱)——對敵軍單體發起決鬥, 雙方各自輪流"
+                "做一次真實普通攻擊rounds次(呼叫doNormalAttack), immune(陣列)暫時清除"
+                "disarm/stun, first(\"self\"/\"enemy\")決定先攻方, allowCharge傳給"
+                "doNormalAttack的allowCharge參數, allowSplash見同戰法_todo揭露(現無獨立"
+                "閘門)。",
+    "普攻後追擊具名疊層": "armNormalFollow(槍舞如風, 批125補JS對稱)——武裝「本回合普攻後"
+                "追加一次攻擊+具名疊層(stackName)」的一次性標記, 疊層滿onStackMax時依"
+                "onMaxStat({stat,add,dur})授予施放者屬性獎勵, 見doNormalAttack()消費端。",
+    "延長友軍施加的負面狀態": "extendAllyAppliedDebuff(監統震軍, 批125補JS對稱)——對"
+                "evtTarget身上既有CTRL類狀態與dots持續回合數皆+val, 見k同名分支。",
+    "普攻鎖定敵方主將": "normalLock(陷陣突襲, 批125補JS對稱)——標記「普攻時以rate機率強制"
+                "鎖定敵方主將(target)」, 見doNormalAttack()選標前消費段落。",
+    "敵軍具名狀態人數門檻": "ifEnemyCountHas(圍師必闕, 批125補JS對稱)——{statuses,min}, 敵軍"
+                "存活者中持有任一指定具名狀態的人數須達min才放行本效果段, 見applyEffects"
+                "頂端新增判斷式(此前JS完全缺席, 只有sgz.py單邊實作)。",
+    "依第幾次命中分段套效果": "hitIndex+perHit(震駭四境, 批125新增)——hitsRepeat+"
+                "effectsPerHit逐hit套用時, 只有hitIndex恰好等於本次命中序號的效果才生效,"
+                "見applyEffects頂端新增filter+fireTacticExec()呼叫端補傳onlyHitIndex。",
 }
 
 # =============================================================================
@@ -3629,6 +3724,12 @@ CAPABILITY_INVENTORY_IGNORE = {
     # viaMainFire/stackTopup等同類窄用架構性旗標慣例列入忽略清單而非登記進
     # ENGINE_CAPABILITY_ALIASES。
     "statMult", "statDur", "statMaxStack",
+    # 批125: stackTo(陷陣突襲k=="stack"專屬companion, 見PER_KIND_FIELDS["stack"]已登記)——
+    # 「stack累積份額改重定向到指定加成種類(現行唯一用例chargeup)而非傷害amp」的內部路由
+    # 旗標, 沒有「戰法撰寫者可能誤稱引擎不支援」的通用自然語言對照措辭(不像normalOnly/
+    # ifLeader那樣是常見措辭), 比照stackTopup/dotBurnPenalty等同類窄用欄位慣例列入忽略
+    # 清單而非登記進ENGINE_CAPABILITY_ALIASES。
+    "stackTo",
 }
 
 
@@ -3950,7 +4051,20 @@ R24_WEAK_RE = re.compile(r"虛弱(?:（|\()\s*無法造成傷害\s*(?:）|\))|�
 # 承認「用了stun而非amp是錯誤機制替換」這件事(見仁德載世批28遺留案例, 本規則設計初衷)。
 # 只接受明確點出「stun/amp/全禁/震懾」等機制層級對比詞彙的揭露, 才算真正承認了問題所在。
 R24_TOPIC_KW = ("amp:-1", "amp(val:-1)", "非stun", "非全禁", "並非震懾", "不封鎖行動",
-                "stun過重", "stun過度", "误用stun", "誤用stun", "不應用stun", "應為amp")
+                "stun過重", "stun過度", "误用stun", "誤用stun", "不應用stun", "應為amp",
+                # 批125查證(南蠻渠魁): data/tactics.json的effectText是「多版本更新日誌串接
+                # 成單一字串」格式(如"2022→09→28 更新（增強）/ ... / 2021→04→28 更新（增強）
+                # / ... / 原始版本 / ..."), R24_WEAK_RE對全字串做子字串搜尋, 會命中任何一段
+                # (含已被較新版本取代的舊段落)裡出現的「虛弱(無法造成傷害)」措辭, 即使最新
+                # (字串最前面, 日期最大)那一段實際寫的是別的機制詞——南蠻渠魁即此類個案:
+                # 最新版(2022-09-28)明文「自身受到7次普攻後進入1回合震懾狀態」, 「虛弱(無法
+                # 造成傷害)」措辭只存在於被取代的2021/2020/原始版本段落。此為R24原始設計未
+                # 考慮到的假陽性類別(關鍵字命中的是「歷史上曾經如此, 但已被最新版本覆蓋」的
+                # 文字, 而非「現行文本」), 與R14的HISTORICAL_KW時序前後文判斷是同一類問題但
+                # 場景不同(R14認的是同一份文字內「原/舊/取代」等時態詞, 這裡認的是「多版本
+                # 日誌本身結構性地把舊版文字保留在較新版之後」)。新增此關鍵字供逐筆核實過
+                # 「現行(最新日期)版本用的就是這個機制, 不是舊版」的個案使用, 而非籠統豁免。
+                "最新版本震懾")
 
 
 def check_r24(p, txt):
@@ -4703,10 +4817,21 @@ _ACPA_SHARED = {
 }
 _ACPA_COEF_GATED = {"lockTarget", "targetSel"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
+# 批125(R32補登記+補實作, 對稱engine.js同批新增段落): 南蠻渠魁ratePity/江天長焰
+# rateBonusPerEnemyStatus/火神英風ratePerTarget+rateStatusBonus+targetSelIfLeader—— 逐一讀
+# 原始碼確認皆為_fire_tactic_exec()真實消費(非孤兒), 過去只是R32登記缺口(這3筆戰法在
+# engine.js/網頁與聯賽端因JS未實作而完全靜默失效, 批125已補JS對稱, 見applyEffects呼叫端
+# 附近fireTacticExec()新增段落)。ratePity/rateBonusPerEnemyStatus只在command/passive型
+# 「每回合以資料rate擲骰」的前置閘門讀取(_fire_tactic_exec()/fireTacticExec()頂端,
+# type=="active"的擲骰式不同, 不讀這兩個欄位, 故不列入_ACPA_SHARED); ratePerTarget/
+# rateStatusBonus/targetSelIfLeader則在主coef段目標選取(三型共用同一段_fire_tactic_exec()
+# 程式碼)讀取, active/command/passive皆可達, 列入_ACPA_SHARED。
+_ACPA_RATE_PITY_GROUP = {"ratePity", "rateBonusPerEnemyStatus"}
+_ACPA_SHARED = _ACPA_SHARED | {"ratePerTarget", "rateStatusBonus", "targetSelIfLeader"}
 PER_SHAPE_TOP_FIELDS = {
     "active": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR,
-    "command": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR,
-    "passive": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR,
+    "command": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR | _ACPA_RATE_PITY_GROUP,
+    "passive": _ACPA_SHARED | _ACPA_COEF_GATED | _ACPA_HITSREPEAT_PAIR | _ACPA_RATE_PITY_GROUP,
     # 批D(R32): do_normal_attack()/doNormalAttack() 的 charge 分支新增 n/nMax/hitsRepeat
     # 支援(cnt<=1 沿用原行為單體單次, 零回歸; hitsRepeat 時N次獨立選標可重複命中同一目標;
     # 否則 pick_targets 不重複群體/AoE), 見同批引擎註解。lockTarget/targetSel(頂層)對
@@ -5543,6 +5668,141 @@ def check_r39(p, txt):
     return violations
 
 
+# =============================================================================
+# R40(批125, 永久防線): 雙引擎k分支集合必須相等 ——「本次事故」的起源: 批122-124上線6個
+# 新原語(lockFocus/duel/either/armNormalFollow/extendAllyAppliedDebuff/normalLock)只補了
+# sgz.py(Python引擎, sgz.py test的權威實作), docs/engine.js(JS引擎, 驅動網頁app.js與聯賽
+# league.js的實際模擬)整整落後6個原語且無人察覺, 直到批125統籌實證診斷才發現(trace印出
+# 「▸ lockFocus → 李典」「▸ duel → 呂布、曹仁、于禁」這類generic fallback行——JS的
+# applyEffects從armConsume直接落到strike, 完全沒有這6個k的分支, 帶這些機制的戰法在網頁/
+# 聯賽端從未真正執行過, 只是靜默落到後面的通用dests描述行)。sgz.py斷言測試(#1-407)只驗
+# Python側, 從未驗到JS這半邊, 使這個「雙引擎有一側嚴重落後」的缺口潛伏了一整個批次周期
+# 才被抓到。本規則機械化防止此類事故再次發生, 對稱R36(具名狀態結構特徵掃描)「全域檢查+
+# 逐戰法歸因」的既有架構(見_named_status_conformance_gaps/_tactic_named_statuses/
+# check_r36三段式設計), 移植到「k分支集合」這個新維度。
+#
+# 掃描方法: 解析docs/engine.js與sgz.py原始碼裡「k變數(含e.k/t0.k等物件屬性存取形式)與
+# 字串字面值的(不)相等比較」全部token(R40_JS_K_TOKEN_RE/R40_PY_K_TOKEN_RE, 涵蓋正向
+# dispatch如`k === "duel"`與guard-clause如`e.k !== "extendBuff"`), 取兩側token集合的
+# 對稱差集(只在其中一側出現), 扣除R40_EXEMPT豁免清單後即為「雙引擎k分支不對稱」清單。
+# 刻意只鎖定「k」這個變數名(對稱task原文字面範圍「k === "x"」/「k == "x"」)——不含
+# hookKind/hk等二級dispatch變數(如probMitig/stepMitig/deferSettle三者是preDmgHook消費端
+# 內部依h.hookKind分派, 已由PER_KIND_FIELDS["preDmgHook"]管轄, 非本規則關切的一級
+# k-dispatch集合), 也不含戰法type(如"charge"型態本身)。
+#
+# 逐一判定「不同實作形狀但同語意, 非真缺口」的既有k(工單A殘餘查核, 皆已逐一讀原始碼核對,
+# 非臆測, 因兩側皆無「k===」/「k==」字面比較樣式而完全不進本規則的token集合, 不需要列入
+# R40_EXEMPT, 純供報告存證):
+#   - enemyLeaderStrike: 兩引擎皆改用when.on==="enemyLeaderAction"反應式掛鉤(見
+#     enemyLeaderActionEffectTacs/resolveEnemyLeaderAction()與sgz.py對應
+#     enemy_leader_action_effect_tacs/resolve_enemy_leader_action()), 非k派發, 威武並昭
+#     已實測正常運作(統籌批125前置實證)。
+#   - probMitig/stepMitig/deferSettle: 兩引擎皆是preDmgHook消費端內部依h.hookKind(非k)
+#     分派(見damage()/伤害結算前攔截段落), 對稱存在, PER_KIND_FIELDS["preDmgHook"]已登記。
+#   - charge: 戰法頂層type=="charge"型態的完整突擊/recast/teamMaxSpeed派發管線(非k值本身),
+#     見fireChargeOnce()/_fire_charge_once()兩引擎對稱實作(批124解煩衛驗收確認)。
+# =============================================================================
+R40_JS_K_TOKEN_RE = re.compile(r'\bk\s*[!=]==?\s*"([A-Za-z_][A-Za-z0-9_]*)"')
+R40_PY_K_TOKEN_RE = re.compile(r'\bk\s*[!=]=\s*"([A-Za-z_][A-Za-z0-9_]*)"')
+
+# 豁免清單: 每筆皆為查證後的個案理由, 非籠統放行(對稱R24_TOPIC_KW/R20-drift等既有規則的
+# 「登記即需附理由」慣例)。
+R40_EXEMPT = {
+    "extendBuff": (
+        "監統震軍/奉令平虜等使用的k值, 兩引擎皆真實支援, 純屬regex樣式差異的假性單邊落差:"
+        " sgz.py buffed_for()用「e.get(\"k\") not in (\"extendBuff\", \"statOnBuff\")」的"
+        "tuple成員判斷(guard clause), 對稱engine.js buffedFor()「e.k !== \"extendBuff\" && "
+        "e.k !== \"statOnBuff\"」的連續!==寫法, 兩者語意完全對稱只是Python慣用tuple、JS"
+        "慣用連續不等式——R40的正則鎖定「bare k與(不)相等運算子的逐一字面比較」樣式,"
+        "天生抓不到tuple-membership語法, 此為regex掃描法的已知局限, 非真缺口(sgz.py測試"
+        "292號「奉令平虜全戰法重建」已端到端驗證此機制運作正常)。",
+    ),
+    "rateScale": (
+        "regex假陽性, 非真實k-token——sgz.py測試輔助程式碼內多處用dict comprehension"
+        "「{k: v for k, v in x.items() if k != \"rateScale\"}」建立排除特定欄位的效果dict"
+        "副本(如319號測試grbj_imm_nosc319樁), 這裡的k是「dict.items()泛用鍵值對迭代變數」,"
+        "與「效果種類dispatch的k」是完全不相關的同名變數重用(合法但語意無關的Python變數名"
+        "巧合), 純屬本規則正則掃描範圍(整份sgz.py原始碼, 含測試區塊)過寬撞到的巧合。"
+        "rateScale本身是KNOWN_EFFECT_FIELDS已登記的全域已知效果欄位(非k值), 兩引擎皆支援"
+        "(applyEffects/apply_effects的eRate計算段落), 非缺口。",
+    ),
+    "when": (
+        "regex假陽性, 非真實k-token, 成因同rateScale——sgz.py測試輔助dict comprehension"
+        "「{k: v for k, v in _ls402.items() if k != \"when\"}」(402號測試樁)撞到同名泛用"
+        "迭代變數k, 與效果dispatch的k無關。when本身是KNOWN_EFFECT_FIELDS已登記的全域已知"
+        "效果欄位(反應式回合窗/事件閘門), 兩引擎皆支援, 非缺口。",
+    ),
+}
+
+
+def _r40_extract_tokens(src, pattern):
+    if src is None:
+        return None
+    return set(pattern.findall(src))
+
+
+def r40_k_token_diff(js_src=None, py_src=None):
+    """R40核心掃描: 回傳(diff, js_tokens, py_tokens)。diff=扣除R40_EXEMPT後仍不對稱的k
+    token集合。js_src/py_src可覆寫(供selftest傳入合成原始碼片段字串, 不觸碰真實檔案;
+    預設None時經_read_text_cached讀取真實docs/engine.js/sgz.py, 同一輪lint()呼叫內只讀
+    一次)。找不到檔案(理論上不應發生)回傳(set(), set(), set()), 呼叫端視為「無法核對」
+    而跳過, 不誤報。"""
+    if js_src is None:
+        js_src = _read_text_cached(ENGINE_JS_PATH)
+    if py_src is None:
+        py_src = _read_text_cached(SGZ_PY_PATH)
+    js_tokens = _r40_extract_tokens(js_src, R40_JS_K_TOKEN_RE)
+    py_tokens = _r40_extract_tokens(py_src, R40_PY_K_TOKEN_RE)
+    if js_tokens is None or py_tokens is None:
+        return set(), set(), set()
+    diff = (js_tokens ^ py_tokens) - set(R40_EXEMPT)
+    return diff, js_tokens, py_tokens
+
+
+def _tactic_k_tokens(p):
+    """掃描單一parsed戰法(含effects/extraHits/choices巢狀effects/choices分支自身choices)
+    用到的k值集合, 供R40逐戰法歸因——對稱R36 _tactic_named_statuses()的既有寫法。"""
+    tokens = set()
+
+    def walk(effs):
+        for e in (effs or []):
+            k = e.get("k")
+            if k:
+                tokens.add(k)
+            for ch in e.get("choices") or []:  # k=="either"的choices子效果陣列
+                if ch.get("k"):
+                    tokens.add(ch["k"])
+
+    walk(p.get("effects"))
+    for eh in p.get("extraHits", []) or []:
+        walk([eh])
+    for ch in p.get("choices", []) or []:
+        walk(ch.get("effects"))
+    return tokens
+
+
+def check_r40(p, txt, _diff=None):
+    """R40: 本戰法使用的k值若落在雙引擎不對稱集合(diff)內, 判定違規——精確指出「哪些戰法
+    會受到雙引擎落差影響」, 而非只有一句籠統的全域警告。_diff(可選, set)供selftest直接
+    傳入合成的不對稱token集合, 略過真實檔案掃描(對稱check_r36的_gaps參數設計); 預設None
+    時呼叫r40_k_token_diff()核對真實docs/engine.js/sgz.py。"""
+    diff = _diff if _diff is not None else r40_k_token_diff()[0]
+    if not diff:
+        return []
+    violations = []
+    used = _tactic_k_tokens(p) & diff
+    for tok in sorted(used):
+        violations.append({
+            "name": p["nameZh"], "rule": "R40",
+            "message": f"本戰法使用的k值 {tok!r} 在雙引擎(docs/engine.js vs sgz.py)間不對稱"
+                       "(其中一側缺少對應k分支, 且未列入R40_EXEMPT豁免清單)——本戰法的這段"
+                       "機制可能在缺少該分支的那個引擎上完全不執行(見批125批126 6原語JS"
+                       "缺席事故, r40_k_token_diff()節)",
+            "evidence": f"k={tok}",
+        })
+    return violations
+
+
 RULES = [
     ("R1", check_r1), ("R2", check_r2), ("R3", check_r3), ("R4", check_r4),
     ("R5", check_r5), ("R6", check_r6), ("R7", check_r7), ("R8", check_r8),
@@ -5554,7 +5814,7 @@ RULES = [
     ("R27", check_r27), ("R28", check_r28), ("R29", check_r29), ("R30", check_r30),
     ("R31", check_r31), ("R32", check_r32), ("R33", check_r33), ("R34", check_r34),
     ("R35", check_r35), ("R36", check_r36), ("R37", check_r37), ("R38", check_r38),
-    ("R39", check_r39),
+    ("R39", check_r39), ("R40", check_r40),
 ]
 
 
@@ -6343,6 +6603,19 @@ SELFTEST_CASES = {
                       effects=[{"k": "stat", "who": "self", "stat": "force", "add": 20, "dur": 99}]),
          "", False),
     ],
+    # R40基本樣例(2參數呼叫, 走真實r40_k_token_diff()——現行雙引擎應已對稱, diff為空,
+    # 故只能可靠測試「不應誤報」這一側; 「應抓到違規」的注入式陽性樣例需要_diff參數,
+    # 見_r40_selftest_extra()對稱R36的_gaps參數設計)。
+    "R40": [
+        ("正常戰法(k=amp, 現行雙引擎對稱)不應誤報",
+         _base_tactic(effects=[{"k": "amp", "who": "enemy", "val": 0.1, "dur": 1}]),
+         "", False),
+        ("本批6原語之一(k=lockFocus, 已對稱補齊)不應誤報",
+         _base_tactic(type="passive",
+                      effects=[{"k": "lockFocus", "who": "enemy", "n": 1, "everyRound": True, "ampVsLock": 0.33}]),
+         "", False),
+        ("無effects的空戰法不應誤報", _base_tactic(effects=[]), "", False),
+    ],
 }
 
 
@@ -6379,6 +6652,68 @@ def _r36_selftest_extra():
     gaps_bad = _named_status_conformance_gaps(sgz_src=bad_py_missing_list, js_src=good_js)
     check(gaps_good.get("反擊") is False, "合成的合格原始碼(counters清單+upsert)應判定反擊無缺陷")
     check(gaps_bad.get("反擊") is True, "合成的退化原始碼(缺counters清單宣告)應判定反擊有缺陷")
+
+    return n_pass, n_fail, details
+
+
+def _r40_selftest_extra():
+    """R40對抗性自我測試(對稱_r36_selftest_extra的既有掛載模式) —— 標準SELFTEST_CASES
+    只能用fn(p, txt)兩參數呼叫, 無法測試「_diff內帶真正落差時應正確歸因出violation」這條
+    路徑(需要第3參數_diff), 也無法測試「人為在一側加假k, r40_k_token_diff()本身的regex
+    比對邏輯是否真能抓到」這個更底層的問題(task批125明確要求: 「加selftest對抗樣例, 人為
+    在一側加假k驗證規則抓得到」)。這裡直接呼叫check_r40()/r40_k_token_diff()驗證:
+    (a) 合成_diff帶假k時, 使用該k的戰法應被抓到, 不使用的戰法不應被抓到(歸因精確,
+        對稱R36的三組counter/amp測試)。
+    (b) r40_k_token_diff()對合成的JS/Python原始碼字串片段應正確判斷: 只在一側出現的k
+        (真正的雙引擎落差, 對稱本次事故lockFocus等6原語JS單邊缺席的真實情境)應被抓到;
+        兩側皆出現的k(對稱, 非落差)不應被抓到; R40_EXEMPT清單內的k即使只在一側出現也
+        不應被抓到(豁免生效)。
+    回傳 (n_pass, n_fail, details)。"""
+    n_pass, n_fail, details = 0, 0, []
+
+    def check(cond, msg):
+        nonlocal n_pass, n_fail
+        if cond:
+            n_pass += 1
+        else:
+            n_fail += 1
+            details.append(f"[R40-extra] {msg}")
+
+    # (a) 逐戰法歸因精確性(對稱R36的counter/amp兩戰法測試)
+    fake_p = _base_tactic(effects=[{"k": "totallyFakeK125", "who": "self", "val": 1}])
+    amp_p = _base_tactic(effects=[{"k": "amp", "who": "enemy", "val": 0.1, "dur": 1}])
+    bad_diff = {"totallyFakeK125"}
+    check(bool(check_r40(fake_p, "", _diff=bad_diff)), "使用假k的戰法在_diff帶該k時應抓到違規")
+    check(not check_r40(fake_p, "", _diff=set()), "使用假k的戰法在_diff為空集合時不應誤報")
+    check(not check_r40(amp_p, "", _diff=bad_diff), "不使用假k的戰法即使_diff帶該k也不應被誤傷(歸因需精確)")
+
+    # (b) r40_k_token_diff()本身的regex比對邏輯(人為在一側加假k, 驗證規則抓得到; 對稱task
+    # 原文「加selftest對抗樣例(人為在一側加假k驗證規則抓得到)」的明確要求)。合成原始碼片段
+    # 刻意精簡, 只含regex需要匹配的最小樣式(k === "x" / k == "x"), 不依賴真實檔案。
+    js_only_src = 'if (k === "onlyOnJsSide125") { doSomething(); }\n'
+    py_only_src = 'x = 1  # no matching branch\n'
+    diff1, js_toks1, py_toks1 = r40_k_token_diff(js_src=js_only_src, py_src=py_only_src)
+    check("onlyOnJsSide125" in diff1, "人為只在JS側加假k, r40_k_token_diff()應抓到雙引擎不對稱")
+    check("onlyOnJsSide125" in js_toks1 and "onlyOnJsSide125" not in py_toks1,
+          "假k應正確歸類為「僅JS側」, 不應誤判成兩側皆有")
+
+    py_only_src2 = 'if k == "onlyOnPySide125":\n    do_something()\n'
+    js_only_src2 = 'let z = 1; // no matching branch\n'
+    diff2, _, _ = r40_k_token_diff(js_src=js_only_src2, py_src=py_only_src2)
+    check("onlyOnPySide125" in diff2, "人為只在Python側加假k, r40_k_token_diff()應抓到雙引擎不對稱(對稱方向)")
+
+    # 對照組: 兩側皆有同一個k(真正對稱, 如本批修復後的lockFocus等), 不應被誤判為落差。
+    both_js = 'if (k === "symmetricFakeK125") { x(); }\n'
+    both_py = 'if k == "symmetricFakeK125":\n    x()\n'
+    diff3, _, _ = r40_k_token_diff(js_src=both_js, py_src=both_py)
+    check("symmetricFakeK125" not in diff3, "兩側皆支援的k不應被誤判為雙引擎落差(對稱案例零回歸)")
+
+    # 豁免清單生效驗證: 即使某已知豁免k(如extendBuff)在合成樣例裡真的只在一側出現,
+    # 仍不應進入diff(豁免清單優先於「只在一側出現」的機械判定, 見R40_EXEMPT個案理由)。
+    exempt_only_js = 'if (k === "extendBuff") { y(); }\n'
+    exempt_only_py = 'z = 2\n'
+    diff4, _, _ = r40_k_token_diff(js_src=exempt_only_js, py_src=exempt_only_py)
+    check("extendBuff" not in diff4, "R40_EXEMPT清單內的k(extendBuff)即使合成樣例只在一側出現也不應進入diff(豁免生效)")
 
     return n_pass, n_fail, details
 
@@ -6444,6 +6779,27 @@ def run_selftest():
         fail_details.append(
             f"[R36-live] sgz.py/docs/engine.js 現況掃描發現具名狀態結構特徵缺失: {sorted(real_bad)}"
             "(見 NAMED_STATUS_CODE_SIGNATURES), 疑似regression"
+        )
+    else:
+        n_pass += 1
+
+    # R40進階自我測試(對稱上方R36/R20-drift特例掛載, 見_r40_selftest_extra()說明; task
+    # 批125明確要求「加selftest對抗樣例, 人為在一側加假k驗證規則抓得到」)。
+    r40_pass, r40_fail, r40_details = _r40_selftest_extra()
+    n_pass += r40_pass
+    n_fail += r40_fail
+    fail_details.extend(r40_details)
+
+    # R40: 對真實 docs/engine.js/sgz.py 現況做一次實際掃描(非合成樣例), 確認雙引擎現況
+    # k分支集合確實對稱(扣除R40_EXEMPT豁免)——這是「當下鎖定」的防線, 對稱上方R36-live
+    # 區塊: --selftest每次執行都用真實檔案重新核對一次, 若未來再有新原語落地時忘記雙引擎
+    # 同步補齊(本次事故的重演), 這裡會直接失敗, 不必等到下次盲測/統籌診斷才發現。
+    real_diff, real_js_tokens, real_py_tokens = r40_k_token_diff()
+    if real_diff:
+        n_fail += 1
+        fail_details.append(
+            f"[R40-live] docs/engine.js/sgz.py現況掃描發現k分支集合不對稱: {sorted(real_diff)}"
+            "(未列入R40_EXEMPT豁免清單), 疑似新原語只補了單邊引擎——見r40_k_token_diff()"
         )
     else:
         n_pass += 1

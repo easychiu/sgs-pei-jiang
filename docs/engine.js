@@ -809,7 +809,8 @@
       // 批22: 兵書效果級 e.when.on(急救類反應式治療, 如三軍之眾「戰鬥第2-4回合自身獲得急救」)
       // —— 與裝備 onHitEq 同慣例, 兵書效果本無獨立回合窗機制(applyPassives 只在 prep/healOnly
       // 套用整包 this.bs), 帶 e.when.on 的效果分離到此陣列, 於 onHit() 反應式事件點結算。
-      this.onHitBs = _bsAll.filter(e => e.when && e.when.on && e.when.on !== "activeFired");
+      // 兵書批E0: 排除 activeFired / prepStart / dealtDamage（各有專用管線）
+      this.onHitBs = _bsAll.filter(e => e.when && e.when.on && e.when.on !== "activeFired" && e.when.on !== "prepStart" && e.when.on !== "dealtDamage");
       // 禁近似令-批K: activeFiredBs(once_consumable/engine_wiring_gaps_misc族) —— 兵書效果
       // 走 self.bs 獨立管線, 過去只有 onHitBs(on:damaged/attacked方向)接線, 沒有對稱
       // activeFired(自身/我軍/敵軍成功發動主動戰法時)方向的消費端, 導致「每次成功發動主動
@@ -817,6 +818,10 @@
       // attacked/damaged, 從未真正檢查 on 值是否為 activeFired, 過去這類資料只是靜默無效)。
       // 從 onHitBs 中排除 activeFired 者, 另建此陣列, 於 activeFiredFor() 補上對稱消費端。
       this.activeFiredBs = _bsAll.filter(e => e.when && e.when.on === "activeFired");
+      // 兵書批E0: prepStartBs —— 進入準備時（後發先至「發動需準備戰法時獲先攻」）
+      this.prepStartBs = _bsAll.filter(e => e.when && e.when.on === "prepStart");
+      // 兵書批E0: onDealBs —— 造成傷害後（勝而益強「普攻成功後機率回血」）
+      this.onDealBs = _bsAll.filter(e => e.when && e.when.on === "dealtDamage");
       const _eq = Array.isArray(eqName) ? eqName : (eqName ? [eqName] : []);
       const _eqSeen = new Set();                      // 同名特技(跨type, 如四欄皆有的"無畏")遊戲規則只生效一件: 依基底名稱去重, 先出現者為準
       const _eqObjs = _eq.map(nm => EQUIPS[nm]).filter(Boolean).filter(e => !_eqSeen.has(e.name) && (_eqSeen.add(e.name), true));
@@ -1097,6 +1102,9 @@
       // skipPrepDur: 錦囊妙計「跳過1回合準備」——>0 時 prep 成功擲骰當回合直接結算並消耗。
       this.prepPending = new Map();
       this.skipPrepDur = 0;
+      // 兵書批E0: forcePrepDur —— 謀定後動「無準備主動改需1回合準備」；skipPrepChance —— 疾戰突圍 20% 跳過準備
+      this.forcePrepDur = 0;
+      this.skipPrepChance = 0;
       this.hitFlags = new Set();                    // 反應式觸發(when.on) 本回合已觸發的戰法, 每回合重置(防無限鏈)
       // 批58: counterFireCount —— counter(反擊)效果級「每回合最多觸發N次」上限(e.maxPerRound)
       // 的計數器, 鍵=counter效果物件本身(同hitFlags慣例, 用物件參考當鍵), 值=本回合(該持有者
@@ -1130,6 +1138,23 @@
       // 的no-op——故本欄位刻意設計為終身單調遞增、不隨own_round重置, 見fight()主迴圈
       // fire判定式消費端(baseRate -= rateDecayStep×count)與fire成功後遞增點。
       this.rateDecayCount = new Map();
+      // 批125(JS對稱補正, 對稱sgz.py Unit.__init__同批註解): 6個Python-only原語(lockFocus/
+      // duel/either/armNormalFollow/extendAllyAppliedDebuff/normalLock)所需的持有者狀態欄位,
+      // 過去JS完全缺席(applyEffects從armConsume直接落到strike, 無對應k分支, 見批125診斷)。
+      // ratePity: R32(南蠻渠魁ratePity)——鍵=tactic物件本身(對稱sgz.py id(tactic)整數鍵,
+      // JS Map原生支援物件鍵更直接), 值=miss時累加的機率補償(見fireTacticExec同批新增消費點)。
+      this.ratePity = new Map();
+      // focusTarget/ampVsLock: k==="lockFocus"(虎痴)——每回合鎖定一名敵軍, 持有者對其攻擊
+      // 額外增傷ampVsLock(見damage()內amp計算新增判斷式)。
+      this.focusTarget = null;
+      this.ampVsLock = 0.0;
+      // armNormalFollow: k==="armNormalFollow"(槍舞如風)——武裝「本回合普攻後追加一次攻擊+
+      // 具名疊層」的一次性標記, {coef,kind,stackName,onStackMax,onMaxStat}, 消費端見
+      // doNormalAttack()內!u.noBasicAttack區塊之後的新增段落。
+      this.armNormalFollow = null;
+      // normalLock: k==="normalLock"(陷陣突襲)——「普攻時以rate機率強制鎖定敵方主將」標記,
+      // {rate,target}, 消費端見doNormalAttack()選標之前的新增段落。
+      this.normalLock = null;
       // 批31 A 修復: 過去只檢查 t.when.on 是否為真(truthy), 未限定具體事件值, onHit() 內部
       // 迴圈也只用 t0.when.on==="attacked" 排除普攻限定的不符情形, 對其餘任何 on 值(包含
       // 批27新增的"dealtDamage"/本批"activeFired")一概放行當成"damaged"處理——潛伏bug,
@@ -1459,6 +1484,11 @@
         if (f && f.inheritedOnly && t.native) continue;
         s += a[1];
       }
+      // 批125: stack.stackTo(陷陣突襲「stack累積轉為chargeup, 非傷害amp」)——見k==="stack"
+      // 分支/amp()新增not stackTo判斷式。stackTo為泛用重定向(非寫死"chargeup"), 任何以
+      // addbonusFor(kind,...)讀取的加成種類(現行rateup/chargeup)皆可作為redirect目標, 對稱
+      // sgz.py addbonusFor同批新增段落。
+      if (this.stack && this.stack.stackTo === kind) s += this.stack.per * this.stack.n;
       return s;
     }
     // 同來源(戰法名)同種效果預設刷新而非疊加。批52 maxStack: 允許同 src 追加至多 N 層。
@@ -1684,7 +1714,10 @@
     // 維持無條件全額計入(零回歸既有全部stack用例)。
     amp(dmgType, isNormal, isActive, isCharge, dotStatus) {
       let a = this.addbonus("amp", dmgType, isNormal, isActive, isCharge, dotStatus);
-      if (this.stack && (!this.stack.dmgType || !dmgType || this.stack.dmgType === dmgType)) a += this.stack.per * this.stack.n;
+      // 批125: stack.stackTo(見k==="stack"分支/addbonusFor()新增段落)——陷陣突襲「stack累積
+      // 應轉為chargeup而非傷害amp」, 設stackTo時本stack份額改由addbonusFor(kind===stackTo)
+      // 讀取, 這裡不再重複計入amp(對稱sgz.py amp()同批新增的not stackTo判斷式)。
+      if (this.stack && !this.stack.stackTo && (!this.stack.dmgType || !dmgType || this.stack.dmgType === dmgType)) a += this.stack.per * this.stack.n;
       if (this.decay) a += this.decay.v0 * this.decay.left / this.decay.total;
       return a;
     }
@@ -1915,7 +1948,11 @@
         return 0;
       }
     }
-    const totalAmp = src.amp(kind, isNormal, isActive, isCharge, dotStatus);  // 禁近似令-批L: dotStatus(可選, 尾端新增, 向後相容既有全部呼叫點)—— 供k==="dot"分支傳入該次dot的具名狀態(才辯機捷 e.dmgFromStatus 過濾用)
+    let totalAmp = src.amp(kind, isNormal, isActive, isCharge, dotStatus);  // 禁近似令-批L: dotStatus(可選, 尾端新增, 向後相容既有全部呼叫點)—— 供k==="dot"分支傳入該次dot的具名狀態(才辯機捷 e.dmgFromStatus 過濾用)
+    // 批125: ampVsLock —— 虎痴(k==="lockFocus")僅對focusTarget額外增傷, 對稱sgz.py damage()
+    // 同批新增段落(刻意放在damage()而非amp()內: amp()有大量既有測試直接呼叫u.amp()單元測試,
+    // 不想讓那些呼叫牽扯dst語意; damage()本身已同時持有src/dst兩端, 是更自然的判斷點)。
+    if (src.ampVsLock && src.focusTarget === dst) totalAmp += src.ampVsLock;
     base *= totalAmp <= -1 ? 0 : 1 + Math.max(-0.9, totalAmp);
     // 禁近似令-批K: forcePierce(可選, 尾端新增, 向後相容既有全部呼叫點) —— dot 效果級 e.pierce:true
     // 專用(見 applyEffects k==="dot"分支), 強制本次結算完全無視 dst 的 mitig(無論 src 的
@@ -2436,6 +2473,8 @@
     if (type === "huchen" || type === "虎嗔") return !!u.huchen;
     if (type === "capture" || type === "捕獲" || type === "captured") return (u.captured || 0) > 0;
     if (type === "stun" || type === "silence" || type === "disarm" || type === "chaos" || type === "insight") return u[type] > 0;
+    // 兵書批E0: control/控制 —— 硬控任一(震懾/計窮/繳械/混亂), 供以治擊亂等 ifTargetHas
+    if (type === "control" || type === "控制") return targetHas(u, ["stun", "silence", "disarm", "chaos"]);
     if (type === "fear" || type === "恐懼") return (u.fearDur || 0) > 0;
     // 批I: weak/虛弱 —— 偵測「amp總和<=-1」(無法造成傷害的虛弱狀態, 挫志怒襲等戰法用amp
     // val:-1.0表達), 對稱既有extra/群攻用addbonus查詢的慣例。
@@ -3058,6 +3097,21 @@
     // 本不該被選中的人」更嚴重的失真)。
     const foFilt = fo.filter(x => !(x.alive && x.untargetableDur > 0));
     const foAtk = foFilt.some(x => x.alive) ? foFilt : fo;
+    // 批125: normalLock(陷陣突襲) —— 選標前可能強制敵主將, 對稱sgz.py doNormalAttack()同名
+    // 段落(此前JS完全缺席, 帶此k的效果只設定了旗標卻從未被消費, 見applyEffects新增
+    // k==="normalLock"分支)。
+    if (forcedTgt == null && u.normalLock && fo.length) {
+      const nl = u.normalLock;
+      if (rnd() < (nl.rate ?? 0.68)) {
+        // 批125(R9補實作): nl.target 真正讀值分支——取代無條件fo[0]的隱性假設(欄位存入卻
+        // 從未被讀取的孤兒狀態, 見lint R9)。現行全庫唯一值"enemyLeader"對應既有fo[0](隊伍
+        // 主將慣例), 零回歸; 未來若需其他鎖定準則可在此擴充新分支。
+        if ((nl.target || "enemyLeader") === "enemyLeader") {
+          const el = (fo[0] && fo[0].alive) ? fo[0] : null;
+          if (el) { forcedTgt = el; if (TRACE) lg(`　▸ ${u.nm} 普攻鎖定敵方主將 ${el.nm}`); }
+        }
+      }
+    }
     let tgt = (forcedTgt && forcedTgt.alive) ? forcedTgt : pickTargetChaos(u, al, foAtk);   // 批66: forcedTgt優先(見簽名註解)
     if (!tgt) return null;
     // 無雙CO批3新原語: noBasicAttack —— 「戰鬥中無法發動普通攻擊」(坐釣鯨鰲)消費端。true 時
@@ -3160,6 +3214,28 @@
       }
     }
     }  // 無雙CO批3: end if (!u.noBasicAttack)
+    // 批125: armNormalFollow(槍舞如風) —— 本回合普攻後追擊, 對稱sgz.py doNormalAttack()同名
+    // 段落(此前JS完全缺席)。與no_basic_attack guard同級(非其內部), 即使本回合因故未能完成
+    // 普攻本體, 只要tgt已解析且存活, 追擊仍會觸發(對稱sgz.py同段縮排關係)。
+    if (u.armNormalFollow && tgt && tgt.alive) {
+      const anf = u.armNormalFollow;
+      hit(u, tgt, anf.coef ?? 2.4, anf.kind || "phys", false, onHit, onDeal, undefined, undefined, undefined, "掠陣追擊");
+      // 批125(named_stacks鍵穩定性修正, 對稱sgz.py同批註解): 用stackName字串本身當鍵(而非
+      // 每次觸發都重新建立的anf物件參照)——物件參照恆相異, 逐次觸發永遠疊不到onStackMax
+      // 門檻, 改用「同名即同一疊層」的穩定語意。
+      const key = anf.stackName || "掠陣";
+      if (!tgt.namedStacks) tgt.namedStacks = {};
+      tgt.namedStacks[key] = (tgt.namedStacks[key] || 0) + 1;
+      if (tgt.namedStacks[key] >= (anf.onStackMax ?? 2)) {
+        tgt.namedStacks[key] = 0;
+        const oms = anf.onMaxStat || {};
+        if (oms && Object.keys(oms).length) {
+          u.pushStatAdd(oms.stat || "force", oms.add ?? 40, oms.dur ?? 99, "掠陣");
+          if (TRACE) lg(`　▸ ${tgt.nm}身上〔${key}〕疊滿, ${u.nm} 獲得 ${oms.stat || "force"}+${oms.add ?? 40}`);
+        }
+      }
+      u.armNormalFollow = null;  // 一次
+    }
     if (allowCharge !== false) {
       // 批124解煩: fireChargeOnce(caster, t) —— 抽出 caster 參數, 供 teamMaxSpeed 以 holder
       // 為施放者結算(觸發者可為隊內速度最快的友軍, 非持有者本人)。既有路徑 caster===u。
@@ -3582,6 +3658,17 @@
         const label = k === "rateup" ? "主動戰法發動機率" : "突擊發動機率";
         return `${label}+${p(rv)}${d}${rsfx}`;
       }
+      // 批125: 6個新原語顯示文案(取代先前完全缺席時落到下方default的raw k名, 見批125診斷
+      // trace「▸ lockFocus → 李典」「▸ duel → 呂布、曹仁、于禁」——那是舊fallback落到後方
+      // 通用dests描述行, 現行各k分支已有專屬TRACE行提前continue不再經過這裡; 本段補上的是
+      // 效果級e.rate(either/extendAllyAppliedDebuff/normalLock皆帶)未命中時, 函式頂端
+      // eRate-miss通用trace行仍會呼叫到effDesc(k,...), 需要有意義的文案而非raw k名)。
+      case "lockFocus": return `鎖定敵軍單體(對其攻擊${e.ampVsLock ? "+" + p(e.ampVsLock) : ""})${d}`;
+      case "duel": return `決鬥(輪流普攻${e.rounds ?? 3}次)`;
+      case "armNormalFollow": return `普攻後追擊+${e.stackName || "掠陣"}${e.coef ? "(" + p(e.coef) + ")" : ""}`;
+      case "either": return `二選一子效果(${(e.choices || []).length}選1)`;
+      case "extendAllyAppliedDebuff": return `延長友軍施加的負面狀態${e.val ?? 1}回合`;
+      case "normalLock": return `普攻鎖定敵方主將${e.rate != null ? p(e.rate) : ""}`;
       default: return k;
     }
   }
@@ -4155,6 +4242,14 @@
       // (若有)未標記viaMainFire的效果——本戰法effects[]目前僅此一段, 但保留過濾以防未來
       // 同戰法混掛非viaMainFire效果時被誤套。
       if (opt.onlyViaMainFire && !e.viaMainFire) continue;
+      // 批125(R9補實作, 對稱sgz.py同批段落): e.perHit + e.hitIndex —— 對稱onlyKinds/
+      // onlyAlwaysOn/onlyViaMainFire, 限定「hitsRepeat+effectsPerHit」逐hit套用時, 只有
+      // hitIndex恰好等於本次呼叫opt.onlyHitIndex的效果才生效(震駭四境「第1擊後易傷/第2擊
+      // 後計窮」——過去兩效果皆帶e.n:1但無hitIndex區分, 每次hitsRepeat迴圈呼叫都會把兩效果
+      // 一併套用, 造成兩次hitsRepeat各自重複套用兩個debuff, 高估成2次amp+2次silence)。未帶
+      // e.perHit的效果不受影響(opt.onlyHitIndex未傳入呼叫端時亦不影響任何既有戰法, 見
+      // fireTacticExec()新增的onlyHitIndex呼叫點)。
+      if (e.perHit && e.hitIndex != null && opt.onlyHitIndex !== e.hitIndex) continue;
       // 批35 B: block 的「準備階段鎖定」scale 值優先算定, 放在所有 continue 閘門(healOnly/
       // skipWhenEffects/when.on/rate/ifLeader/everyRound...)之前 —— 必須確保 prep 呼叫
       // (fight() 開場的 applyPassives({prep:true, skipWhenEffects:true}))第一次掃描到
@@ -4362,6 +4457,16 @@
       // e.when.on:"activeFired",who:"ally", 監聽包含自己在內的我軍任一人下次成功發動主動
       // 戰法)命中時消耗掉這份資格並造成傷害, 不消耗則不觸發(未被武裝時視為條件不成立)。
       if (e.ifArmed && !(caster.armedConsume && caster.armedConsume.active)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔待消耗武裝〕${caster.nm}尚未取得可消耗的觸發資格, 未觸發`); continue; }
+      // 批125(R32/R9補實作): e.ifEnemyCountHas —— 圍師必闕「敵軍群體2人處於潰逃/叛逃/dot」
+      // 才壓制, 對稱sgz.py applyEffects()同名段落(此前JS完全缺席, 圍師必闕的壓制效果在JS/
+      // 網頁與聯賽端靜默無條件套用, 未受此閘門節制)。{statuses:[...], min:N} —— 敵軍存活者中
+      // 持有任一具名狀態(OR語意, 見targetHas)的人數須達min才放行本效果段。
+      if (e.ifEnemyCountHas) {
+        const cfg = e.ifEnemyCountHas;
+        const sts = cfg.statuses || [];
+        const nHas = (enemies || []).filter(fo => fo.alive && sts.some(s => targetHas(fo, s))).length;
+        if (nHas < (cfg.min ?? 1)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限敵軍≥${cfg.min ?? 1}人持有${sts.join("/")}〕僅${nHas}人, 未觸發`); continue; }
+      }
       // 批30 A: 非heal效果的逐回合重擲通道(e.everyRound) —— 過去只有 k==="heal" 在
       // opt.healOnly(見 applyPassives 的逐回合呼叫)這條路徑下逐回合重新掃描/擲骰套用, 其餘
       // k(amp/mitig/block/stat/...)一旦在 prep 套用一次就不會再被重新判定, 導致「每回合X%
@@ -4996,6 +5101,107 @@
         for (const uu of destsAC) { uu.armedConsume = { active: true }; if (TRACE) lg(`　▸ ${uu.nm} 取得下次隊友發動主動戰法後的追加觸發資格`); }
         continue;
       }
+      // 批125新原語族(對稱sgz.py applyEffects()同名6分支, 逐行移植——此前JS完全缺席這6個k,
+      // applyEffects從armConsume直接落到strike, 帶這些k的效果在prep階段被無聲當成raw k名
+      // 顯示、實際機制從未執行, 見批125診斷trace「▸ lockFocus → 李典」「▸ duel → 呂布、
+      // 曹仁、于禁」這類generic fallback行)。
+      // lockFocus(虎痴): 每回合鎖定一名敵軍為focusTarget, 持有者對其造成的傷害額外增傷
+      // ampVsLock(見damage()內amp計算新增判斷式)。無e.who/e.n篩選(對稱sgz.py: 固定從全體
+      // 存活敵軍中隨機挑一人, 不讀e.who/e.n)。
+      if (k === "lockFocus") {
+        const pool = enemies.filter(x => x.alive);
+        if (pool.length) {
+          caster.focusTarget = pool[Math.floor(rnd() * pool.length)];
+          caster.ampVsLock = Number(e.ampVsLock) || 0;
+          if (TRACE) lg(`　▸ ${caster.nm} 鎖定 ${caster.focusTarget.nm}（對其攻擊額外增傷${Math.round(caster.ampVsLock * 100)}%）`);
+        }
+        continue;
+      }
+      // duel(天下無雙): 對敵軍單體發起決鬥, 雙方各自輪流做一次真實普通攻擊(do_normal_attack,
+      // 非重新選標的獨立傷害段), 決鬥期間雙方按e.immune清單暫時清除disarm/stun, 結束後還原
+      // (對稱sgz.py: 不強制雙方鎖定互打對方, 各自沿用do_normal_attack既有隨機選標, 見
+      // tactics_parsed.json天下無雙_todo誠實揭露的殘留近似)。e.first(可選, "self"預設/
+      // "enemy")決定每一輪誰先攻——現行全庫資料唯一值為"self", enemy分支為批125新增的真實
+      // 讀值分支(取代先前寫死self先攻), 零回歸。e.allowSplash無獨立閘門: doNormalAttack()
+      // 本身若持有者帶splash加成即自動觸發, 不受此欄位開關(現行資料唯一值true, 語意上已
+      // 恆真, 非缺口, 見tactics_parsed.json同戰法_todo揭露)。
+      if (k === "duel") {
+        const tgtD = (tgt && tgt.alive) ? tgt : (enemies.length ? pickTargets(enemies, 1)[0] : null);
+        if (tgtD) {
+          const rd = e.rounds ?? 3;
+          const saved = [];
+          for (const uu of [caster, tgtD]) {
+            saved.push([uu, uu.disarm, uu.stun]);
+            if ((e.immune || []).includes("disarm")) uu.disarm = 0;
+            if ((e.immune || []).includes("stun")) uu.stun = 0;
+          }
+          const firstEnemy = e.first === "enemy";  // 批125(R9補實作): 真正讀值, 取代先前寫死self先攻
+          for (let i = 0; i < rd; i++) {
+            if (!firstEnemy) {
+              if (caster.alive && tgtD.alive) doNormalAttack(caster, allies, enemies, undefined, undefined, undefined, true, !!e.allowCharge);
+              if (caster.alive && tgtD.alive) doNormalAttack(tgtD, enemies, allies, undefined, undefined, undefined, true, !!e.allowCharge);
+            } else {
+              if (caster.alive && tgtD.alive) doNormalAttack(tgtD, enemies, allies, undefined, undefined, undefined, true, !!e.allowCharge);
+              if (caster.alive && tgtD.alive) doNormalAttack(caster, allies, enemies, undefined, undefined, undefined, true, !!e.allowCharge);
+            }
+          }
+          for (const [uu, d, s] of saved) { uu.disarm = d; uu.stun = s; }
+        }
+        continue;
+      }
+      // armNormalFollow(槍舞如風): 武裝「本回合普攻後追加一次攻擊+具名疊層」的一次性標記,
+      // 消費端見doNormalAttack()內!u.noBasicAttack區塊之後的新增段落。
+      if (k === "armNormalFollow") {
+        caster.armNormalFollow = {
+          coef: e.coef ?? 2.4, kind: e.kind || "phys",
+          stackName: e.stackName || "掠陣", onStackMax: e.onStackMax ?? 2,
+          onMaxStat: e.onMaxStat || null,
+        };
+        if (TRACE) lg(`　▸ ${caster.nm} 取得本回合普攻後追加攻擊資格〔${caster.armNormalFollow.stackName}〕`);
+        continue;
+      }
+      // either(鷹視狼顧): 二選一隨機執行choices陣列其中一個子效果(對稱既有e.eitherK的k值
+      // 擇一, 但這裡是「整個子效果物件」擇一, 子效果可自帶val/dur/stackKey等, 遞迴呼叫
+      // applyEffects, 沿用本次呼叫的rateChecked語意——本k本身通常已被everyRound+e.rate的
+      // 外層擲骰放行過, 子效果不應再重複擲骰; 轉發opt.reactive/opt.evtTarget供子效果若帶
+      // e.when.on使用)。
+      if (k === "either") {
+        const ch = e.choices || [];
+        if (ch.length) {
+          const pick = ch[Math.floor(rnd() * ch.length)];
+          applyEffects(caster, tgt, { effects: [pick], kind: t.kind || "phys", nameZh: t.nameZh },
+            allies, enemies, { rateChecked: true, reactive: opt.reactive, evtTarget: opt.evtTarget });
+        }
+        continue;
+      }
+      // extendAllyAppliedDebuff(監統震軍): 對evt_target(本次「友軍施加負面」事件裡被施加負面
+      // 的那個敵人, 見when.on:"debuffed"反應式派發端補傳)身上所有CTRL/dot的剩餘回合數+val
+      // (簡化: 對稱sgz.py同名分支, 逐一延長CTRL欄位與dots陣列的dur, 非新建「debuff剩餘回合
+      // 延長」通用原語, 範圍收斂在本k專屬)。
+      if (k === "extendAllyAppliedDebuff") {
+        const evtT = opt.evtTarget;
+        if (evtT && evtT.alive) {
+          const addVal = Number(e.val) || 1;
+          for (const fld of ["stun", "silence", "disarm", "chaos", "healblock"]) {
+            if ((evtT[fld] || 0) > 0) evtT[fld] = evtT[fld] + addVal;
+          }
+          for (const d of evtT.dots) {
+            if (d.length > 1 && typeof d[1] === "number") d[1] = d[1] + addVal;
+          }
+          if (TRACE) lg(`　▸ ${caster.nm} 延長 ${evtT.nm} 身上負面狀態 ${addVal} 回合`);
+        }
+        continue;
+      }
+      // normalLock(陷陣突襲): 標記「普攻時以rate機率強制鎖定敵方主將」, 消費端見
+      // doNormalAttack()選標之前的新增段落。e.ifLeader(本k專屬手動檢查, 對稱sgz.py: ifLeader
+      // 為全域已知欄位但只在「dests泛化路徑」生效, early-continue的本k繞過該路徑, 需自行
+      // 檢查)——只有施放者恰為隊伍主將(allies[0])時才武裝此標記。
+      if (k === "normalLock") {
+        if (e.ifLeader && !(allies && allies[0] === caster)) { continue; }
+        caster.normalLock = { rate: e.rate ?? 0.68, target: e.target || "enemyLeader" };
+        if (TRACE) lg(`　▸ ${caster.nm} 普攻將有${Math.round((caster.normalLock.rate) * 100)}%機率鎖定敵方主將`);
+        continue;
+      }
       // 禁近似令-批K: strike(once_consumable族消費端) —— 由 e.ifArmed 頂層閘門(見上方)確保
       // 只有 caster.armedConsume.active 為真才會執行到這裡, 對敵軍(targetSel 準則或隨機單體)
       // 造成一次即時傷害後消耗掉這份資格(十二奇策「並使其下次發動主動戰法後,對敵軍單體造成
@@ -5560,8 +5766,9 @@
       // caster當下四維(此次施放前的即時值, 不受本次效果任何一次push影響), k=="stat"分支
       // 全部改讀此快照而非即時caster.eff(f)。對批106濟貧好施(單一外部recipient, 迴圈只跑
       // 一次, snapshot與即時值本就相等)零回歸。
+      // 兵書批E0: snap 含 charm(仙姿 charm→武/智); addOfCasterStat 可為數字(同屬性%)或字串(來源屬性+addRate)
       const casterStatSnap = e.addOfCasterStat != null
-        ? { force: caster.eff("force"), intel: caster.eff("intel"), command: caster.eff("command"), speed: caster.eff("speed") }
+        ? { force: caster.eff("force"), intel: caster.eff("intel"), command: caster.eff("command"), speed: caster.eff("speed"), charm: caster.charm || 0 }
         : null;
       for (const u of dests) {
         // 批A(11筆高嚴重重建): k==="amp"+e.stackKey —— 對稱既有k==="stat"+e.stackKey(批42/43,
@@ -5951,10 +6158,18 @@
           // 從未出現的「caster自己那筆push先發生, 污染後續友軍讀到的caster.eff(f)」順序依賴
           // 問題, snapshot使全部受益者(含caster自己)一致讀到「施放前那一刻」的基準值。
           if (e.addOfCasterStat != null) {
-            const fields = e.stat === "all" ? ["force", "intel", "command", "speed"] : [statField];
-            for (const f of fields) {
-              const amt = casterStatSnap[f] * e.addOfCasterStat;
-              u.pushStatAdd(f, amt, resolveDur(e, caster, allies), src, udFlags, ms);
+            // 兵書批E0: 字串=來源屬性名 + e.addRate(蠻勇非勇 智+=武×16% / 仙姿 武智+=魅力×6%)
+            if (typeof e.addOfCasterStat === "string") {
+              const srcStat = e.addOfCasterStat;
+              const rate = e.addRate != null ? e.addRate : 1;
+              const base = casterStatSnap[srcStat] != null ? casterStatSnap[srcStat] : 0;
+              u.pushStatAdd(statField, base * rate, resolveDur(e, caster, allies), src, udFlags, ms);
+            } else {
+              const fields = e.stat === "all" ? ["force", "intel", "command", "speed"] : [statField];
+              for (const f of fields) {
+                const amt = casterStatSnap[f] * e.addOfCasterStat;
+                u.pushStatAdd(f, amt, resolveDur(e, caster, allies), src, udFlags, ms);
+              }
             }
           }
           else if (e.addPerBuffType) {
@@ -6085,7 +6300,14 @@
         }
         // 批64: 連擊(extra)為具名功能性增益, 廣播on:"buffed"(奉令平虜); 延長閉包對pushAdd
         // 回傳的adds條目entry[2]+=1(僅在dur為有限數字時, 防undefined dur的NaN污染)。
-        else if (k === "extra") { const bEnt = u.pushAdd("extra", e.val, e.dur, src); buffedFor(u, allies, enemies, "連擊", by => { if (Number.isFinite(bEnt[2])) bEnt[2] += by; }, opt); }
+        // 兵書批E0: extra 接 scale/rateScale（奇正相生「受智力影響」）；曲線用 rateScaleOf（機率族）
+        else if (k === "extra") {
+          let _exVal = e.val;
+          if (e.scale) _exVal = e.val * (e.scaleAtPrep ? lockedRateScaleOf(caster, e, "scale", "scaleDiv") : rateScaleOf(caster, e.scale, e.scaleDiv));
+          else if (e.rateScale) _exVal = e.val * (e.scaleAtPrep ? lockedRateScaleOf(caster, e) : rateScaleOf(caster, e.rateScale, e.rateScaleDiv));
+          const bEnt = u.pushAdd("extra", _exVal, e.dur, src);
+          buffedFor(u, allies, enemies, "連擊", by => { if (Number.isFinite(bEnt[2])) bEnt[2] += by; }, opt);
+        }
         // 禁近似令-批K: splash(splash_aoe_primitive族) —— 「普攻命中目標時, 濺射傷害給目標
         // 同部隊其他武將」的真群攻, 取代extra(額外傷害輸出, 施放者視角常駐加成)近似(瞋目橫矛/
         // 象兵「群攻(普攻時對同部隊其他武將濺射70%/50%傷害)」)。val=濺射傷害率(相對於普攻本身
@@ -6126,11 +6348,14 @@
           // 兵刃傷害後」主語省略=持有者自己, 非我軍全體任一人)。stackPer:"dealtDamage"消費端
           // (dealtDamage()新增分支)以此欄位限定只有caster自己的傷害才能推進n。
           if (!(caster.stack && caster.stack.stackPer === sp)) {
-            caster.stack = { per: e.per ?? 0.1, max: e.max ?? 5, n: 0, stackPer: sp, dmgType: e.dmgType || null, driver: caster };
+            caster.stack = { per: e.per ?? 0.1, max: e.max ?? 5, n: 0, stackPer: sp, dmgType: e.dmgType || null, driver: caster, stackTo: e.stackTo || null };
           } else {
             caster.stack.per = e.per ?? caster.stack.per;
             caster.stack.max = e.max ?? caster.stack.max;
             if (e.dmgType) caster.stack.dmgType = e.dmgType;
+            // 批125: stackTo(見amp()/addbonusFor()新增段落)——陷陣突襲「stack累積轉為chargeup,
+            // 非傷害amp」, 對稱既有dmgType刷新慣例(只在本次e帶值時覆寫)。
+            if (e.stackTo) caster.stack.stackTo = e.stackTo;
           }
           u.stack = caster.stack;
         }
@@ -6456,6 +6681,16 @@
         else if (k === "skipPrep") {                     // 批83: 獨立原語——直接授予跳過準備狀態
           u.skipPrepDur = Math.max(u.skipPrepDur || 0, e.dur ?? 1);
           if (TRACE) lg(`　▸ ${u.nm} 獲得【跳過準備】(${u.skipPrepDur}回合)`);
+        }
+        // 兵書批E0: forcePrep —— 謀定後動「無需準備的主動改為需準備1回合」
+        else if (k === "forcePrep") {
+          u.forcePrepDur = Math.max(u.forcePrepDur || 0, e.dur ?? 99);
+          if (TRACE) lg(`　▸ ${u.nm} 獲得【強制準備】(${u.forcePrepDur}回合)`);
+        }
+        // 兵書批E0: skipPrepChance —— 疾戰突圍「準備戰法有機率跳過準備」
+        else if (k === "skipPrepChance") {
+          u.skipPrepChance = Math.max(u.skipPrepChance || 0, e.val ?? 0.2);
+          if (TRACE) lg(`　▸ ${u.nm} 獲得【跳過準備機率】${Math.round((u.skipPrepChance || 0) * 100)}%`);
         }
         else if (k === "chargeup") {                    // 提高(自身或對象)突擊戰法發動機率; 排除 t.proc===true 特技偽戰法見突擊擲骰處註解
           // chargeup 同樣支援 scale(未有實測前與 rateup 共用預設曲線, 假設同曲線, 見上方常數註解); e.scaleDiv 比照 rateup 透傳(批46 A, 目前 chargeup 尚無獨立實測需要非預設曲線的樣本, 保留擴充點)
@@ -6990,7 +7225,8 @@
         // (無戰法級onDealTacs/onDealEffectTacs)的持有者會在此處被提前擋掉, 永遠進不到下方
         // onDealEq迴圈(衝陣「首回合首次造成傷害時」若無其他戰法級dealtDamage反應式戰法陪同,
         // 會被此早退邏輯完全跳過)。
-        if (!holder.alive || (!holder.onDealTacs.length && !holder.onDealEffectTacs.length && !holder.onDealEq.length)) return;
+        // 兵書批E0: 早退含 onDealBs
+        if (!holder.alive || (!holder.onDealTacs.length && !holder.onDealEffectTacs.length && !holder.onDealEq.length && !(holder.onDealBs && holder.onDealBs.length))) return;
         if (holder.fakeReportDur) return;             // 批16: 偽報 —— 抑制反應式觸發(被動/指揮戰法失效), 與 onHit 同慣例
         const whoOk = w => (w && w.who) === wantWho || (!wantWho && !(w && w.who));
         const dmgTypeOk = dt => !dt || dt === kind;   // dmgType 過濾: 未指定視為兵刃/謀略皆可觸發(向後相容)
@@ -7091,6 +7327,23 @@
           // 傷害時附加一次額外兵刃傷害」需要此直接傷害輸出, 沿用觸發本次事件的同一目標dst。
           if (e.coef && holder === src && dst && dst.alive) hit(holder, dst, e.coef, e.kind || "phys", false, onHit, dealtDamage, undefined, undefined, undefined, e._eqNm || "裝備");
           applyEffects(holder, holder === src ? dst : null, { effects: [e], kind: "phys" }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true, dmg });
+        }
+        // 兵書批E0: onDealBs —— 造成傷害後（勝而益強等）
+        if (holder.onDealBs && holder.onDealBs.length) {
+          for (const e of holder.onDealBs) {
+            const ew = e.when || {};
+            if (!whoOk(ew)) continue;
+            if (ew.normalOnly && !isNormal) continue;
+            if (!dmgTypeOk(ew.dmgType)) continue;
+            if (!roundOk({ when: ew }, holder.ownRound)) continue;
+            if (holder.hitFlags.has(e)) continue;
+            let evRate = e.rate ?? 1;
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
+            if (rnd() >= evRate) continue;
+            holder.hitFlags.add(e);
+            if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書·${e._bsNm || "兵書"}〕（造成傷害觸發）`);
+            applyEffects(holder, holder === src ? dst : null, { effects: [e], kind: "phys" }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true, dmg });
+          }
         }
       };
       if (!src.alive) return;
@@ -7281,6 +7534,19 @@
       prepStartFor(u, u, undefined);                   // 既有語意: 持有者=事件單位自己(who未指定/"self")
       for (const holder of alliesOf(u)) prepStartFor(u, holder, "ally");
       for (const holder of foesOf(u)) prepStartFor(u, holder, "enemy");
+      // 兵書批E0: prepStartBs —— 持有者自身進入準備時結算（後發先至）
+      if (u.prepStartBs && u.prepStartBs.length) {
+        for (const e of u.prepStartBs) {
+          if (!roundOk({ when: e.when }, u.ownRound)) continue;
+          if (u.hitFlags.has(e)) continue;
+          let evRate = e.rate ?? 1;
+          if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(u, e) : rateScaleOf(u, e.rateScale, e.rateScaleDiv))));
+          if (rnd() >= evRate) continue;
+          u.hitFlags.add(e);
+          if (TRACE) lg(`【${u.side}】${u.nm}〔兵書·${e._bsNm || "兵書"}〕（準備發動觸發）`);
+          applyEffects(u, null, { effects: [e], kind: "phys" }, alliesOf(u), foesOf(u), { rateChecked: true, reactive: true, evtTarget: u });
+        }
+      }
     };
     // 批52i: proxyNormal 代打完整普攻用
     _FIGHT_CTX = { onHit, onDeal: dealtDamage, alliesOf, foesOf, activeFired };
@@ -7510,17 +7776,23 @@
           } else if (t0.type === "active" && (t0.coef || t0.effects.length || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length)) && whenOk(t0) && !onCd) {
             // rateup: 提高自身主動戰法發動機率(如白眉/錦囊); addbonusFor 依 t.prep/t.native 篩選
             if (rnd() < baseRate + u.addbonusFor("rateup", t0)) {
-              if (t0.prep && !(u.skipPrepDur > 0) && !selfSkipPrepFirst) {
+              // 兵書批E0: forcePrep —— 無準備主動視同 prep:1（謀定後動）
+              const needsPrep = !!(t0.prep || (u.forcePrepDur > 0 && !t0.prep));
+              // 兵書批E0: skipPrepChance —— 疾戰突圍等
+              const chanceSkip = needsPrep && u.skipPrepChance > 0 && rnd() < u.skipPrepChance;
+              if (needsPrep && !(u.skipPrepDur > 0) && !selfSkipPrepFirst && !chanceSkip) {
                 u.prepPending.set(t0, true);
-                if (t0.native) prepStart(u);           // 進入準備時廣播(千里走單騎)
+                if (t0.native || (u.forcePrepDur > 0 && !t0.prep)) prepStart(u);  // 強制準備也廣播 prepStart（後發先至）
                 if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】進入準備(下回合結算)`);
                 fire = false;
               } else {
-                if (t0.prep && u.skipPrepDur > 0) {
+                if (needsPrep && u.skipPrepDur > 0) {
                   u.skipPrepDur = 0;                   // 消耗「跳過準備」(錦囊授予)
                   if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】跳過準備，立即發動`);
-                } else if (t0.prep && selfSkipPrepFirst) {
+                } else if (needsPrep && selfSkipPrepFirst) {
                   if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】首回合發動，無需準備`);
+                } else if (needsPrep && chanceSkip) {
+                  if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】跳過準備（機率），立即發動`);
                 }
                 fire = true;
               }
@@ -7531,7 +7803,31 @@
           // command/passive coef派發模型。riderOnly:true(頂層旗標)讓本戰法完全跳過這條每回合
           // 一次的old dispatch(即使t0.coef維持1.22供app.js等既有UI「傷害率」顯示不受影響——
           // 兩者刻意解耦, coef純資訊性欄位, 實際觸發改由k=="normalRider"效果的e.coef驅動)。
-          else if ((t0.type === "command" || t0.type === "passive") && !t0.riderOnly && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) fire = rnd() < baseRate;  // 指揮/被動: 每回合以資料 rate 擲骰; 批52续: whenLeader + extraHits 亦可觸發; 批52i: proxyNormal
+          else if ((t0.type === "command" || t0.type === "passive") && !t0.riderOnly && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy || t0.ratePerTarget) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) {
+            // 批125(R32補實作, 對稱sgz.py _fire_tactic_exec()同批段落——此前JS完全缺席,
+            // 南蠻渠魁/江天長焰/火神英風三戰法的ratePity/rateBonusPerEnemyStatus/
+            // ratePerTarget/rateStatusBonus/targetSelIfLeader在網頁與聯賽端從未生效):
+            // ratePity(miss時累加的機率補償)/rateBonusPerEnemyStatus(依敵軍具名狀態人數
+            // 加成)疊到baseRate; t0.ratePerTarget戰法本身不在此處全域擲骰, 標記fire=true並
+            // 把算好的門檻值暫存, 稍後main coef段逐敵獨立擲骰時讀取(見fireTacticExec內新增
+            // 分支/t0._pendingRatePerTarget)。
+            let br = baseRate + (u.ratePity.get(t0) || 0);
+            if (t0.rateBonusPerEnemyStatus) {
+              const cfg = t0.rateBonusPerEnemyStatus;
+              const sts = cfg.statuses || [];
+              const cnt = foesOf(u).filter(fo => fo.alive && sts.some(s => targetHas(fo, s))).length;
+              br += (cfg.per || 0) * cnt;
+            }
+            br = Math.max(0, Math.min(1, br));
+            if (t0.ratePerTarget) {
+              fire = true;
+              t0._pendingRatePerTarget = br;
+            } else {
+              fire = rnd() < br;
+              if (!fire && t0.ratePity) u.ratePity.set(t0, (u.ratePity.get(t0) || 0) + t0.ratePity);
+              else if (fire && t0.ratePity) u.ratePity.set(t0, 0);
+            }
+          }  // 指揮/被動: 每回合以資料 rate 擲骰; 批52续: whenLeader + extraHits 亦可觸發; 批52i: proxyNormal
           // 批52g: ammo —— 主將每回合補箭, 耗盡不發射(高櫓連營)
           if (fire && t0.ammo != null && t0.nameZh) {
             if (u.ammo[t0.nameZh] == null) u.ammo[t0.nameZh] = t0.ammo | 0;
@@ -7637,7 +7933,31 @@
                 : t.kindByStat === "random5050" ? (rnd() < 0.5 ? "phys" : "intel") : t.kind;
               const fp = !!t.forcePierce;
               const effPerHit = !!t.effectsPerHit;
-              if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh); _mainHitTgt = v; } }
+              // 批125(R32補實作, 對稱sgz.py同批段落, 火神英風「分別有X%機率」+targetSelIfLeader
+              // 「自身為主將時鎖定兵力最低」此前JS完全缺席): ratePerTarget——不用單一全域擲骰,
+              // 對每個存活敵軍獨立擲骰(門檻=上方fire判定式暫存的t0._pendingRatePerTarget, 若
+              // 未暫存則退回t.rate; 主將時改用t.rateLeader), 命中的敵人各自造成coef傷害;
+              // rateStatusBonus依該敵是否持有具名狀態額外加成本次機率。優先權最高(高於
+              // targetSelIfLeader/targetSel/lockTarget/hitsRepeat)。
+              if (t.ratePerTarget && t.coef) {
+                let rBase = t._pendingRatePerTarget;
+                delete t._pendingRatePerTarget;
+                if (rBase == null) rBase = t.rate || 0;
+                if (isLeader && t.rateLeader != null) rBase = t.rateLeader;
+                const rsb = t.rateStatusBonus || {};
+                const sts = rsb.statuses || [];
+                const bon = Number(rsb.bonus) || 0;
+                for (const v of foesOf(u).filter(x => x.alive)) {
+                  let rr = rBase + (sts.some(s => targetHas(v, s)) ? bon : 0);
+                  rr = Math.max(0, Math.min(1, rr));
+                  if (rnd() < rr) {
+                    hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh);
+                    _mainHitTgt = v;
+                  }
+                }
+              }
+              else if (t.targetSelIfLeader && isLeader) { const v = pickByCriterion(foesOf(u), t.targetSelIfLeader); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh); _mainHitTgt = v; } }
+              else if (t.targetSel) { const v = pickByCriterion(foesOf(u), t.targetSel); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh); _mainHitTgt = v; } }
               else if (t.lockTarget && cnt <= 1 && !t.hitsRepeat) { const v = resolveLockedTarget(u, t0, foesOf(u)); if (v) { if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh); _mainHitTgt = v; } }  // lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新物件破壞跨回合鎖定
               else if (t.hitsRepeat) {
                 // 批76: 補齊 _mainHitTgts(群體版本)記錄——過去 hitsRepeat 只更新 _mainHitTgt
@@ -7655,7 +7975,9 @@
                     if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh);
                     _mainHitTgt = v;
                     _hitsRepeatTgts.push(v);
-                    if (effPerHit && t.type === "active") applyEffects(u, v, t, alliesOf(u), foesOf(u));
+                    // 批125(R9補實作): 傳入onlyHitIndex:i, 供e.perHit+e.hitIndex效果段精確
+                    // 綁定「這一次(第i次)命中」(見applyEffects頂端新增filter, 震駭四境首次使用)。
+                    if (effPerHit && t.type === "active") applyEffects(u, v, t, alliesOf(u), foesOf(u), { onlyHitIndex: i });
                   }
                 }
                 if (_hitsRepeatTgts.length) _mainHitTgts = _hitsRepeatTgts;
