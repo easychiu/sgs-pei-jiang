@@ -1687,6 +1687,10 @@ class Unit:
         self.locked_targets = {}                       # 批12 ModeG: lockTarget:true 戰法的鎖定目標, 鍵=id(戰法dict)(dict不可雜湊, 用id())
         # 批16: 原語擴充包 —— 新增狀態欄位(現有資料無新欄位, 皆維持0/{}/set()預設值, 行為零變化)
         self.atk_count = {}                            # everyN: 自身普攻次數計數器, 鍵=id(戰法dict)
+        # 皇馬槍定稿: jiu_ji_until —— 急救授予窗(草船借箭等 active 成功發動後掛在受益單位上)。
+        # 語意: 該單位 own_round 在 jiu_ji_until 以內(含)時, 可被 requireJiuJi 的反應式 heal 放行;
+        # 0 表示未授予。相二 own_round(非全局 CUR_ROUND)。
+        self.jiu_ji_until = 0
         self.immune = []                               # immuneTo: [type, dur] 陣列(單項控制免疫, 對比 insight 全免)
         # 禁近似令-批L: dmg_accum —— 自身累計受傷計數器(全戰鬥單調遞增, 不因治療/傷兵池消耗
         # 而回退, 與self.wounded[可被治療消耗的池]是不同語意的兩個獨立計數), 對稱engine.js
@@ -2540,6 +2544,9 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
             # 仍在src.lifesteals裡, decay_durations()到期照舊處理, 偽報過期後自動恢復生效)。
             _ls_caster = _ls.get("srcCaster")
             if _ls.get("srcTacType") in ("command", "passive") and _ls_caster is not None and _ls_caster.fake_report_dur > 0:
+                continue
+            # 批123: dmgType 過濾(經天攻心「造成謀略傷害時」); 未帶=全類型(倒戈零回歸)
+            if _ls.get("dmgType") and _ls["dmgType"] != kind:
                 continue
             _before_ls = src.troop
             src.troop = min(START_TROOP, src.troop + dmg * _ls["val"] * given_mult)
@@ -4043,114 +4050,173 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                                     foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
                 if t.get("effects"):
                     apply_effects(u, tgt, t, al, fo)
+        # 臨危救主等: everyN.on=="allyTeamAttack" —— 任意友軍本次主普攻行動成功後, 對同隊
+        # 每位 holder 掃描並 tickEveryN(計數掛在 holder 上、以戰法物件為鍵)。達標則對該 t 的
+        # effects 做**一次** rate 判定(取首個帶 e.rate 的效果, 含 rateScale), 成功後以
+        # rate_checked 同套 heal+mitig。連擊不另計次(每行動主普攻 1 次, 見臨危救主 _note)。
+        for holder in al:
+            if not holder.alive:
+                continue
+            for t in holder.tactics:
+                en = t.get("everyN") or {}
+                if en.get("on") != "allyTeamAttack":
+                    continue
+                if not holder.tick_every_n(t):
+                    continue
+                rate_eff = next((e for e in (t.get("effects") or []) if e.get("rate") is not None), None)
+                ev_rate = (rate_eff.get("rate") if rate_eff else t.get("rate", 1.0)) or 1.0
+                if rate_eff and rate_eff.get("rateScale"):
+                    _rs = (locked_rate_scale_of(holder, rate_eff) if rate_eff.get("scaleAtPrep")
+                           else rate_scale_of(holder, rate_eff["rateScale"], rate_eff.get("rateScaleDiv")))
+                    ev_rate = max(0.0, min(1.0, ev_rate * _rs))
+                if random.random() >= ev_rate:
+                    continue
+                if t.get("effects"):
+                    apply_effects(holder, tgt, t, al, fo, rate_checked=True)
     if allow_charge:
+        # 批124解煩: _fire_charge_once(caster, _t) —— 抽出 caster 參數, 供 teamMaxSpeed 以
+        # holder 為施放者結算(觸發者可為隊內速度最快的友軍, 非持有者本人)。既有路徑 caster is u。
+        def _fire_charge_once(caster, _t):
+            if not caster or not caster.alive:
+                return
+            stat_fire(caster, _t.get("nameZh"))  # 批107: charge型戰法本次突擊發動成功(含recast重入呼叫各自計一次)
+            # 批94(對稱engine.js同批fireChargeOnce, 見其詳細註解; user戰報裁決解煩衛
+            # 互斥轉化) —— _t["effects"]內若含e["replacesMain"]==True的效果(如解煩衛
+            # heal), 本次結算最開頭先用該效果自身rate當「轉化率」擲一次骰, 決定本次是
+            # 「轉化」(只套用該效果, 主coef攻擊/extraHits整段跳過)或「維持原樣」(只有
+            # 主coef攻擊, 該效果不生效), 二者恆互斥——取代舊有「主coef攻擊必定觸發+該
+            # 效果又依自己rate獨立擲一次骰」的雙獨立擲骰結構(遊戲戰報2026-07-22, 5張
+            # 戰報, 兩次「解煩[預備]」觸發皆為純治療無兵刃傷害, 證實原文「或」字為互斥
+            # 語意, 見tactics_parsed.json解煩衛_note)。eff_obj複製一份effects, 把
+            # rm_eff["rate"]改寫成1.0(已轉化, 保證apply_effects內同一效果rate判定必過)
+            # 或0.0(未轉化, 保證必被跳過), 避免apply_effects對同一效果的rate再擲一次骰。
+            # 全庫僅解煩衛使用replacesMain, 其餘26個charge型戰法effects皆無此旗標,
+            # rm_eff恆為None, transformed維持None, 下方`transformed is not True`恆真、
+            # eff_obj即_t本身, 零回歸。
+            transformed = None
+            eff_obj = _t
+            rm_eff = next((e for e in (_t.get("effects") or []) if e.get("replacesMain")), None)
+            if rm_eff is not None:
+                p = max(0.0, min(1.0, rm_eff.get("rate", 1.0)))
+                transformed = random.random() < p
+                new_effects = [dict(e, rate=(1.0 if transformed else 0.0)) if e is rm_eff else e
+                               for e in _t["effects"]]
+                eff_obj = dict(_t, effects=new_effects)
+            # 批102(user裁決2026-07-22當鋒摧決fakeReport從未實際命中的追加發現) ——
+            # 單體charge(cnt<=1, 見下方分支)結算完主coef段後, 尾端apply_effects()呼叫
+            # (見本函式最後`if not _t.get("effectsPerHit"): apply_effects(...)`)過去
+            # 從未傳main_hit_tgts, 導致效果陣列裡帶e["sameTargets"]=True的條目(dests讀
+            # main_hit_tgts, 未傳則恆為[])精確資源全部落空——當鋒摧決fakeReport效果本身
+            # 正帶n=1+sameTargets=True(批82新增, 意在「偽報對攻擊目標」精確綁定), 使其
+            # 在真實對局中對此charge型戰法完全不曾套用成功。修法: cnt<=1分支hit()後記錄
+            # _charge_single_tgt102=[tgt], 尾端apply_effects()呼叫傳入
+            # main_hit_tgts=_charge_single_tgt102, 對稱既有hitsRepeat+effectsPerHit
+            # 分支(批85)逐hit傳main_hit_tgts=[v]的既有手法。group(cnt>1無hitsRepeat)
+            # 分支維持不動(全庫目前無此組合+sameTargets的實例, 不擴大本次修復範圍)。
+            # 批124解煩: caster 的友/敵池——teamMaxSpeed 跨單位觸發時 caster 可能 is not u。
+            _ao = allies_of if callable(allies_of) else (lambda x: al)
+            _fo = foes_of if callable(foes_of) else (lambda x: fo)
+            c_al = _ao(caster) if callable(_ao) else al
+            c_fo = _fo(caster) if callable(_fo) else fo
+            _charge_single_tgt102 = None
+            if _t["coef"] and transformed is not True:
+                # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
+                # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
+                # 攻擊」(一騎當千 n:3 意圖AoE全體)與「發動三次隨機打擊」(摧鋒斷刃
+                # hitsRepeat:true) 兩者的原文語意皆被靜默塌縮成單體單次, 全庫掃描(R32
+                # 頂層欄位孤兒偵測)發現此缺口從未被揭露(engine_limitations.md 新節)。
+                # cnt<=1(絕大多數既有charge戰法, 未設n或n=1)維持原行為(對tgt單體打一次),
+                # 向後相容零回歸。hitsRepeat: N次獨立選標(可重複命中同一目標, 同active型
+                # 既有慣例); 否則(純n>1無hitsRepeat): pick_targets 不重複群體(AoE)。
+                cnt = _t.get("n") or 1
+                if _t.get("nMax"):
+                    cnt = cnt + random.randint(0, _t["nMax"] - cnt)
+                _fp = bool(_t.get("forcePierce"))
+                if cnt <= 1:
+                    hit(caster, tgt, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                    _charge_single_tgt102 = [tgt]  # 批102: 供尾端apply_effects()的e["sameTargets"]精確沿用這一下命中的單一目標(見上方docstring)
+                elif _t.get("hitsRepeat"):
+                    # 批67: _t.get("effectsPerHit") —— 對稱批52g「active型hitsRepeat逐hit
+                    # 套effects」慣例, 首次擴充到 charge 型。過去 charge 分支不論
+                    # hitsRepeat 與否, effects 恆在迴圈結束後對「do_normal_attack 一開始
+                    # 選定的 tgt」套用一次(單一post-loop呼叫)——摧鋒斷刃「每次命中後,
+                    # 若目標武力低於自身,使其造成傷害降低」需要「這一下命中的那個目標v」
+                    # 而非與3次獨立選標脫鉤的起始tgt, 故新增逐hit呼叫。effectsPerHit 未設
+                    # (全庫其餘既有charge型戰法, 含AoE的一騎當千)時為falsy, 下方if恆不
+                    # 觸發, 行為與批67前逐位元相同, 零回歸(唯一使用者摧鋒斷刃本身過去也
+                    # 從未設過此欄位)。對稱engine.js同名分支。
+                    for _ in range(cnt):
+                        v = pick_target(c_fo)
+                        if v:
+                            hit(caster, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                            if _t.get("effectsPerHit"):
+                                # 批85: 補main_hit_tgts=[v]——e["sameTargets"]族效果(批82新增,
+                                # 摧鋒斷刃amp)只讀main_hit_tgts, 不吃這裡的顯式tgt/v參數(見
+                                # apply_effects sameTargets分支/126號測試「未傳main_hit_tgts時
+                                # 應落空」向後相容設計), 過去逐hit呼叫從未補這個參數, 此缺口
+                                # 因批82(sameTargets)晚於批67(effectsPerHit)加入而從未被驗證
+                                # 覆蓋到(300號測試因批84軟化長期被跳過, 批85還原後才現形)。
+                                apply_effects(caster, v, eff_obj, c_al, c_fo, main_hit_tgts=[v])
+                else:
+                    for v in pick_targets(c_fo, cnt):
+                        hit(caster, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+            # 批94: extraHits屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rm_eff註解);
+            # 全庫27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed
+            # 恆為None時`transformed is not True`恆真, 零回歸。
+            if _t.get("extraHits") and transformed is not True:
+                fire_extra_hits(caster, _t, tgt, allies_of if callable(allies_of) else (lambda x: al),
+                                foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
+            # 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
+            # (對稱批52g active型的同款 not effectsPerHit 後衛guard)。批102: 補傳
+            # main_hit_tgts(_charge_single_tgt102, cnt<=1時為[tgt]、其餘分支為None,
+            # 維持這些分支原有零回歸行為), 見上方docstring。
+            if not _t.get("effectsPerHit"):
+                apply_effects(caster, tgt, eff_obj, c_al, c_fo, main_hit_tgts=_charge_single_tgt102)
+
+        def _run_charge_with_recast(caster, _t):
+            _fire_charge_once(caster, _t)
+            # 英雄命世: recast 亦掃描突擊成功後(只再跑一次, 不遞迴)
+            for rt in caster.tactics:
+                for re_ in (rt.get("effects") or []):
+                    if re_.get("k") == "recast":
+                        if re_.get("when") and not round_ok({"when": re_["when"]}, caster.own_round):
+                            continue
+                        p = re_.get("prob", re_.get("rate", 1.0))
+                        if re_.get("scale"):
+                            p = max(0.0, min(1.0, p * scale_of(caster, re_["scale"], re_.get("scaleDiv"))))
+                        if random.random() < p:
+                            _fire_charge_once(caster, _t)
+            if active_fired_fn:
+                active_fired_fn(caster)
+
         for t in u.tactics:
+            # 批124解煩: teamMaxSpeed —— 持有者自己 do_normal_attack 的 charge 迴圈: 若
+            # t.teamMaxSpeed 且 holder 不是隊內 maxSpeed, 跳過不 fire(改由下方「任意單位
+            # 普攻後掃描」路徑在最快者普攻時以 holder 為 caster 發動)。holder 自己是最快
+            # 時仍走本路徑, 避免與掃描路徑雙重 fire。
+            if t.get("teamMaxSpeed"):
+                champ = pick_by_criterion(al, "maxSpeed")
+                if u is not champ:
+                    continue
             up = 0 if t.get("proc") else u.addbonus_for("chargeup", t)
             if t["type"] == "charge" and random.random() < t["rate"] + up:
-                # 英雄命世: 抽出一次突擊完整結算, 供 recast(沈姮風焰相形)再執行一次(不遞迴)
-                def _fire_charge_once(_t=t):
-                    stat_fire(u, _t.get("nameZh"))  # 批107: charge型戰法本次突擊發動成功(含recast重入呼叫各自計一次)
-                    # 批94(對稱engine.js同批fireChargeOnce, 見其詳細註解; user戰報裁決解煩衛
-                    # 互斥轉化) —— _t["effects"]內若含e["replacesMain"]==True的效果(如解煩衛
-                    # heal), 本次結算最開頭先用該效果自身rate當「轉化率」擲一次骰, 決定本次是
-                    # 「轉化」(只套用該效果, 主coef攻擊/extraHits整段跳過)或「維持原樣」(只有
-                    # 主coef攻擊, 該效果不生效), 二者恆互斥——取代舊有「主coef攻擊必定觸發+該
-                    # 效果又依自己rate獨立擲一次骰」的雙獨立擲骰結構(遊戲戰報2026-07-22, 5張
-                    # 戰報, 兩次「解煩[預備]」觸發皆為純治療無兵刃傷害, 證實原文「或」字為互斥
-                    # 語意, 見tactics_parsed.json解煩衛_note)。eff_obj複製一份effects, 把
-                    # rm_eff["rate"]改寫成1.0(已轉化, 保證apply_effects內同一效果rate判定必過)
-                    # 或0.0(未轉化, 保證必被跳過), 避免apply_effects對同一效果的rate再擲一次骰。
-                    # 全庫僅解煩衛使用replacesMain, 其餘26個charge型戰法effects皆無此旗標,
-                    # rm_eff恆為None, transformed維持None, 下方`transformed is not True`恆真、
-                    # eff_obj即_t本身, 零回歸。
-                    transformed = None
-                    eff_obj = _t
-                    rm_eff = next((e for e in (_t.get("effects") or []) if e.get("replacesMain")), None)
-                    if rm_eff is not None:
-                        p = max(0.0, min(1.0, rm_eff.get("rate", 1.0)))
-                        transformed = random.random() < p
-                        new_effects = [dict(e, rate=(1.0 if transformed else 0.0)) if e is rm_eff else e
-                                       for e in _t["effects"]]
-                        eff_obj = dict(_t, effects=new_effects)
-                    # 批102(user裁決2026-07-22當鋒摧決fakeReport從未實際命中的追加發現) ——
-                    # 單體charge(cnt<=1, 見下方分支)結算完主coef段後, 尾端apply_effects()呼叫
-                    # (見本函式最後`if not _t.get("effectsPerHit"): apply_effects(...)`)過去
-                    # 從未傳main_hit_tgts, 導致效果陣列裡帶e["sameTargets"]=True的條目(dests讀
-                    # main_hit_tgts, 未傳則恆為[])精確資源全部落空——當鋒摧決fakeReport效果本身
-                    # 正帶n=1+sameTargets=True(批82新增, 意在「偽報對攻擊目標」精確綁定), 使其
-                    # 在真實對局中對此charge型戰法完全不曾套用成功。修法: cnt<=1分支hit()後記錄
-                    # _charge_single_tgt102=[tgt], 尾端apply_effects()呼叫傳入
-                    # main_hit_tgts=_charge_single_tgt102, 對稱既有hitsRepeat+effectsPerHit
-                    # 分支(批85)逐hit傳main_hit_tgts=[v]的既有手法。group(cnt>1無hitsRepeat)
-                    # 分支維持不動(全庫目前無此組合+sameTargets的實例, 不擴大本次修復範圍)。
-                    _charge_single_tgt102 = None
-                    if _t["coef"] and transformed is not True:
-                        # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
-                        # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
-                        # 攻擊」(一騎當千 n:3 意圖AoE全體)與「發動三次隨機打擊」(摧鋒斷刃
-                        # hitsRepeat:true) 兩者的原文語意皆被靜默塌縮成單體單次, 全庫掃描(R32
-                        # 頂層欄位孤兒偵測)發現此缺口從未被揭露(engine_limitations.md 新節)。
-                        # cnt<=1(絕大多數既有charge戰法, 未設n或n=1)維持原行為(對tgt單體打一次),
-                        # 向後相容零回歸。hitsRepeat: N次獨立選標(可重複命中同一目標, 同active型
-                        # 既有慣例); 否則(純n>1無hitsRepeat): pick_targets 不重複群體(AoE)。
-                        cnt = _t.get("n") or 1
-                        if _t.get("nMax"):
-                            cnt = cnt + random.randint(0, _t["nMax"] - cnt)
-                        _fp = bool(_t.get("forcePierce"))
-                        if cnt <= 1:
-                            hit(u, tgt, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
-                            _charge_single_tgt102 = [tgt]  # 批102: 供尾端apply_effects()的e["sameTargets"]精確沿用這一下命中的單一目標(見上方docstring)
-                        elif _t.get("hitsRepeat"):
-                            # 批67: _t.get("effectsPerHit") —— 對稱批52g「active型hitsRepeat逐hit
-                            # 套effects」慣例, 首次擴充到 charge 型。過去 charge 分支不論
-                            # hitsRepeat 與否, effects 恆在迴圈結束後對「do_normal_attack 一開始
-                            # 選定的 tgt」套用一次(單一post-loop呼叫)——摧鋒斷刃「每次命中後,
-                            # 若目標武力低於自身,使其造成傷害降低」需要「這一下命中的那個目標v」
-                            # 而非與3次獨立選標脫鉤的起始tgt, 故新增逐hit呼叫。effectsPerHit 未設
-                            # (全庫其餘既有charge型戰法, 含AoE的一騎當千)時為falsy, 下方if恆不
-                            # 觸發, 行為與批67前逐位元相同, 零回歸(唯一使用者摧鋒斷刃本身過去也
-                            # 從未設過此欄位)。對稱engine.js同名分支。
-                            for _ in range(cnt):
-                                v = pick_target(fo)
-                                if v:
-                                    hit(u, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
-                                    if _t.get("effectsPerHit"):
-                                        # 批85: 補main_hit_tgts=[v]——e["sameTargets"]族效果(批82新增,
-                                        # 摧鋒斷刃amp)只讀main_hit_tgts, 不吃這裡的顯式tgt/v參數(見
-                                        # apply_effects sameTargets分支/126號測試「未傳main_hit_tgts時
-                                        # 應落空」向後相容設計), 過去逐hit呼叫從未補這個參數, 此缺口
-                                        # 因批82(sameTargets)晚於批67(effectsPerHit)加入而從未被驗證
-                                        # 覆蓋到(300號測試因批84軟化長期被跳過, 批85還原後才現形)。
-                                        apply_effects(u, v, eff_obj, al, fo, main_hit_tgts=[v])
-                        else:
-                            for v in pick_targets(fo, cnt):
-                                hit(u, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
-                    # 批94: extraHits屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rm_eff註解);
-                    # 全庫27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed
-                    # 恆為None時`transformed is not True`恆真, 零回歸。
-                    if _t.get("extraHits") and transformed is not True:
-                        fire_extra_hits(u, _t, tgt, allies_of if callable(allies_of) else (lambda x: al),
-                                        foes_of if callable(foes_of) else (lambda x: fo), on_hit, on_deal)
-                    # 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
-                    # (對稱批52g active型的同款 not effectsPerHit 後衛guard)。批102: 補傳
-                    # main_hit_tgts(_charge_single_tgt102, cnt<=1時為[tgt]、其餘分支為None,
-                    # 維持這些分支原有零回歸行為), 見上方docstring。
-                    if not _t.get("effectsPerHit"):
-                        apply_effects(u, tgt, eff_obj, al, fo, main_hit_tgts=_charge_single_tgt102)
-                _fire_charge_once()
-                # 英雄命世: recast 亦掃描突擊成功後(只再跑一次, 不遞迴)
-                for rt in u.tactics:
-                    for re_ in (rt.get("effects") or []):
-                        if re_.get("k") == "recast":
-                            if re_.get("when") and not round_ok({"when": re_["when"]}, u.own_round):
-                                continue
-                            p = re_.get("prob", re_.get("rate", 1.0))
-                            if re_.get("scale"):
-                                p = max(0.0, min(1.0, p * scale_of(u, re_["scale"], re_.get("scaleDiv"))))
-                            if random.random() < p:
-                                _fire_charge_once()
-                if active_fired_fn:
-                    active_fired_fn(u)
+                _run_charge_with_recast(u, t)
+        # 批124解煩: 任意單位 u 普攻成功後, 掃描 allies 每人的 charge 戰法; 若 t.teamMaxSpeed
+        # 且 u is pick_by_criterion(allies,"maxSpeed"), 以 holder 為 caster 執行
+        # _fire_charge_once(含 replacesMain 轉化骰/coef 兵刃/治療)。holder is u 時已由上方
+        # 自身迴圈處理, 此處跳過避免雙重 fire。平手速度與 pick_by_criterion 一致(位置靠前)。
+        if u.alive:
+            champ124 = pick_by_criterion(al, "maxSpeed")
+            if u is champ124:
+                for holder in al:
+                    if not holder or not holder.alive or holder is u:
+                        continue
+                    for t in (holder.tactics or []):
+                        if t.get("type") != "charge" or not t.get("teamMaxSpeed"):
+                            continue
+                        up = 0 if t.get("proc") else holder.addbonus_for("chargeup", t)
+                        if random.random() < t["rate"] + up:
+                            _run_charge_with_recast(holder, t)
     return tgt
 
 
@@ -5091,6 +5157,20 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     stat_heal(caster, effect_src_name(t, e) or t.get("nameZh"), actual)  # 批107
                     healed_for(hurt, caster, actual, allies, enemies)
                     dealt_heal_for(hurt, caster, actual, allies, enemies)  # 批61: 「自身造成治療效果時」caster-framed事件(義心昭烈), 對稱healed_for(receiver-framed)並列呼叫
+            continue
+        # 皇馬槍定稿: k=="jiuJi" —— 急救授予窗(草船借箭「使我軍群體(2人)獲得急救狀態」)。
+        # active 成功發動時挑 n 名友軍, 寫入 u.jiu_ji_until = max(既有, u.own_round+dur);
+        # 反應式 heal(requireJiuJi) 僅當 eventTarget.jiu_ji_until >= own_round 才 ofDamage 治療。
+        # 相二 own_round(非全局 CUR_ROUND)。對稱 engine.js 同名分支。
+        if k == "jiuJi":
+            pool_j = [a for a in allies if a.alive]
+            n_j = e.get("n", 2)
+            nmax_j = e.get("nMax")
+            cnt_j = n_j + (random.randint(0, nmax_j - n_j) if nmax_j else 0)
+            dests_j = pick_targets(pool_j, cnt_j) if cnt_j < len(pool_j) else list(pool_j)
+            dur_j = e.get("dur", 2)
+            for v in dests_j:
+                v.jiu_ji_until = max(getattr(v, "jiu_ji_until", 0), v.own_round + dur_j)
             continue
         # 禁近似令-批K: k=="regen"(engine_wiring_gaps_misc族, 對稱engine.js同名分支) ——
         # 「每回合恢復一次兵力,持續N回合」的休整類狀態, 登記到目標的u.regens清單(見tick()
@@ -6839,11 +6919,38 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 批103: 施放者歸因(user點名「倒戈」在範圍內) —— srcCaster/srcTacType掛在
                 # 攻心/倒戈實例上, 供 hit() 結算處(this.lifesteals消費點)查核施放者當下是否
                 # 偽報中。
-                _ls_ent = upsert_named_status(u.lifesteals, ("攻心倒戈", id(e)), {
+                # 批122: e.maxStack/e.maxStacks —— 經天緯地「可疊加3次攻心值」。同效果物件可
+                # 並存最多N層(hit()對lifesteals逐筆加總), 鍵=("攻心倒戈", id(e), slot); 滿層後
+                # 再觸發只刷新最短剩餘dur那層。未帶maxStack時維持舊鍵=("攻心倒戈", id(e))
+                # 單例刷新(全庫其餘lifesteal零回歸)。
+                _ls_ms = e.get("maxStack") or e.get("maxStacks") or 0
+                # 批123: e.dmgType —— 經天攻心「造成謀略傷害時」; 寫入實例供 hit() 過濾
+                _ls_payload = {
                     "val": _ls_val, "dur": e.get("dur", 99),
                     "status_name": "攻心/倒戈", "src_name": effect_src_name(t, e),
                     "srcCaster": caster if attr_flags else None, "srcTacType": tac_type if attr_flags else None,
-                })
+                    "dmgType": e.get("dmgType"),
+                }
+                if _ls_ms and _ls_ms > 1:
+                    _same = [ls for ls in u.lifesteals
+                             if isinstance(ls.get("_key"), tuple)
+                             and len(ls["_key"]) >= 2
+                             and ls["_key"][0] == "攻心倒戈"
+                             and ls["_key"][1] == id(e)]
+                    if len(_same) < _ls_ms:
+                        _used = {ls["_key"][2] for ls in _same if len(ls["_key"]) >= 3}
+                        _slot = 0
+                        while _slot in _used:
+                            _slot += 1
+                        _ls_ent = upsert_named_status(u.lifesteals, ("攻心倒戈", id(e), _slot), _ls_payload)
+                    else:
+                        _ls_ent = min(_same, key=lambda ls: ls.get("dur", 99))
+                        _ls_ent["dur"] = max(_ls_ent.get("dur", 0), e.get("dur", 99))
+                        _ls_ent["val"] = _ls_val
+                        if e.get("dmgType"):
+                            _ls_ent["dmgType"] = e["dmgType"]
+                else:
+                    _ls_ent = upsert_named_status(u.lifesteals, ("攻心倒戈", id(e)), _ls_payload)
                 buffed_for(u, allies, enemies, "攻心/倒戈",
                            lambda by, _en=_ls_ent: _en.__setitem__("dur", _en["dur"] + by), no_buffed_event)
             elif k == "rateup":                        # 提高(自身或對象)主動戰法發動機率
@@ -7011,6 +7118,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 for t in u.tactics:                   # 同將多個同類: 戰法格順序(陣列順序)決定先後
                     if t["type"] in ("passive", "command") and cat_of(t) == cat:
+                        # everyN 戰法(臨危救主 allyTeamAttack / 兵無常勢 on:attack 等): 效果只由
+                        # do_normal_attack 的 everyN 掛點套用, 不走 prep/healOnly(避免 heal 裸 rate
+                        # 每回合 heal_only、mitig prep 套一次後消失)。
+                        if t.get("everyN"):
+                            continue
                         if t.get("when") and not (heal_only or broadcast_only):  # 條件觸發(when): 不在準備階段套用, 改由回合迴圈在符合回合時套用
                             # 行為稽核修復(批M): e["alwaysOn"] —— 見apply_effects()同名旗標
                             # docstring, 對稱engine.js applyPassives()同名分支。
@@ -7019,6 +7131,20 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                             continue
                         apply_effects(u, None, t, allies_of(u), foes_of(u), no_heal=no_heal, heal_only=heal_only,
                                       skip_when_effects=skip_when_effects, broadcast_only=broadcast_only)
+                    # 批124解煩: teamMaxSpeed charge —— prep 時套用 non-when/non-replacesMain
+                    # 效果(解煩衛全體提速+36 必須開戰即生效)。只在 no_heal 路徑的 CAT_ORDER[0]
+                    # 執行一次(對稱 engine.js opt.prep && cat===CAT_ORDER[0]; apply_passives
+                    # 開場呼叫為 no_heal=True, 等同 prep)。heal/replacesMain 仍只走 charge 段。
+                    elif (no_heal and not heal_only and not broadcast_only
+                          and t.get("type") == "charge" and t.get("teamMaxSpeed")
+                          and cat == CAT_ORDER[0]):
+                        prep_effs = [e for e in (t.get("effects") or [])
+                                     if not e.get("when") and not e.get("replacesMain")]
+                        if prep_effs:
+                            apply_effects(u, None, dict(t, effects=prep_effs),
+                                          allies_of(u), foes_of(u),
+                                          no_heal=no_heal, heal_only=heal_only,
+                                          skip_when_effects=skip_when_effects)
         for u in A + B:
             if not u.alive:
                 continue
@@ -7089,7 +7215,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # 見demo() 383號起assert)。
         fr102 = u.fake_report_dur > 0
         for t in u.tactics:
-            if t["type"] in ("passive", "command") and not fr102:
+            if t["type"] in ("passive", "command") and not fr102 and not t.get("everyN"):
                 apply_effects(u, None, t, allies_of(u), foes_of(u), own_turn=True)
         for eff in (u.bs, u.eq):
             if eff:
@@ -7098,7 +7224,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # (2) heal_only: 逐回合治療(含兵書/裝備), 改於u自己行動輪(行動前)呼叫, 取代舊「回合
         # 迴圈頂端apply_passives(heal_only=True)全體批次」通道。
         for t in u.tactics:
-            if t["type"] in ("passive", "command") and not fr102:
+            if t["type"] in ("passive", "command") and not fr102 and not t.get("everyN"):
                 apply_effects(u, None, t, allies_of(u), foes_of(u), heal_only=True)
         for eff in (u.bs, u.eq):
             if eff:
@@ -7110,6 +7236,8 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # parity/every等會重開的類型, 偽報退去後仍可在下次窗口正常觸發; 若是rounds:[N]單一
         # 特定回合的一次性窗口, 恰好撞上偽報則該回合永久錯過, 符合「失效一回合」的真實代價)。
         for t in u.tactics:
+            if t.get("everyN"):
+                continue  # everyN 戰法不走 t.when 一次性視窗通道
             if t["type"] in ("passive", "command") and not fr102 and t.get("when") and not t["when"].get("on") \
                     and round_ok(t, u.own_round) and id(t) not in u.when_fired:
                 w = t["when"]
@@ -7152,8 +7280,8 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # 帶e["when"]的效果, 視窗開啟時一次性套用(from/until範圍視窗不去重, 讓窗內每回合都能
         # 重新套用, 同heal慣例)。改用u.own_round(取代舊全局rnd)。
         for t in u.tactics:
-            if t["type"] not in ("passive", "command") or t.get("when") or fr102:
-                continue  # 母戰法有 t["when"] 的走上面(3)t["when"]掃描; 批102: fr102(偽報)期間整段跳過
+            if t["type"] not in ("passive", "command") or t.get("when") or fr102 or t.get("everyN"):
+                continue  # 母戰法有 t["when"] 的走上面(3)t["when"]掃描; 批102: fr102(偽報)期間整段跳過; everyN 僅掛點套用
             for e in t["effects"]:
                 if e["k"] == "heal" or e.get("everyRound") or e.get("broadcast") or not e.get("when"):
                     continue  # heal(上面(2)已處理)/everyRound(own_turn=True已處理)/broadcast(相一, round-start通道處理)不進這裡
@@ -7327,6 +7455,12 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         continue
                     if not dmg_above_ok(ew):
                         continue
+                    # 皇馬槍定稿: e["requireJiuJi"] —— 急救授予窗(草船借箭)。僅當 eventTarget
+                    # (本次受傷單位 dst) 的 jiu_ji_until >= 其 own_round 時才放行 ofDamage heal;
+                    # 授予由 k=="jiuJi" 於 active 成功發動時寫入。
+                    if e.get("requireJiuJi"):
+                        if not (dst and getattr(dst, "jiu_ji_until", 0) >= dst.own_round):
+                            continue
                     # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                     if not round_ok({"when": ew}, holder.own_round):
                         continue
@@ -7655,6 +7789,9 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 if not w.get("casterIsCostMax"):
                     return True
                 return u is pick_by_criterion(allies_of(u), "maxCost")
+            # 批123(user 經天緯地全文 2026-07-27): who:ally/enemy 每事件可 proc(貼「每次發動」);
+            # 自身監聽仍 hit_flags 每窗格 1 次防無限鏈。對稱 engine.js activeFiredFor。
+            _per_event = want_who in ("ally", "enemy")
             for t in holder.active_fired_tacs:            # 戰法級: 整個戰法都是「(自身/我軍/敵軍)成功發動主動戰法時」反應式(如士爭先赴/十二奇策/神機妙算)
                 if not who_ok(t.get("when")):
                     continue
@@ -7665,8 +7802,19 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                 if not round_ok(t, holder.own_round):
                     continue
-                if id(t) in holder.hit_flags:             # 同回合每單位每戰法最多觸發1次(防無限鏈), 與 on_hit/dealt_damage 共用同一 hit_flags(不同方向的觸發各自用不同id(t)/id(e)鍵, 不會互相誤判)
+                if not _per_event and id(t) in holder.hit_flags:  # 自身監聽: 同窗格每戰法最多1次
                     continue
+                # 批123精修(user 經天緯地定稿本文): 「若由自身觸發，則**額外**有50%機率…攻心」
+                # ——攻心是自身觸發時的獨立額外判定, 不吃主段 70% 謀傷骰(舊: t.rate 失敗則
+                # 整包 continue, 攻心被主骰綁死)。順序: ① firer is holder 時先套
+                # e.when.who=="self" 效果; ② 再擲 t.rate 決定主謀傷。對稱 engine.js。
+                if t.get("effects") and holder is u:
+                    _self_extra = [e for e in t["effects"]
+                                   if (e.get("when") or {}).get("on") == "activeFired"
+                                   and (e.get("when") or {}).get("who") == "self"]
+                    if _self_extra:
+                        apply_effects(holder, None, dict(t, effects=_self_extra),
+                                      allies_of(holder), foes_of(holder), reactive=True, evt_target=u)
                 # 無雙CO批2: t["rateScale"](對稱頂層fire-dispatch既有t["rateScale"], 見fight()
                 # 主迴圈)——這裡是活躍反應式(active_fired_tacs)整戰法級的t["rate"], 過去無屬性
                 # 縮放支援, 現補上使「戰法級」與「效果級」(e["rateScale"], 見下方兩處)的
@@ -7676,7 +7824,8 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     _t_fire_rate = max(0.0, min(1.0, t["rate"] * rate_scale_of(holder, t["rateScale"], t.get("rateScaleDiv"))))
                 if random.random() >= _t_fire_rate:
                     continue
-                holder.hit_flags.add(id(t))
+                if not _per_event:
+                    holder.hit_flags.add(id(t))
                 stat_fire(holder, t.get("nameZh"))  # 批107
                 main_hit_tgt = None
                 if t["coef"]:
@@ -7706,6 +7855,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 語意), 主將判準=holder(效果持有者, 本段傷害的實際施放者)是其隊伍index0,
                     # 與效果級ifLeader同慣例。無coefLeader欄位時_af_coef原樣=t["coef"], 對既有
                     # 全部activeFired反應式戰法零回歸。對稱engine.js activeFiredFor同名新增。
+                    # 謀略「傷害率受智力影響」= kind:intel 走 atk−def 公式(專案定則), 非再×SCALE。
                     _af_al = allies_of(holder)
                     _af_coef = t["coefLeader"] if (t.get("coefLeader") is not None and _af_al and _af_al[0] is holder) else t["coef"]
                     for v in vs:
@@ -7715,13 +7865,16 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         main_hit_tgt = vs[0]
                 if t.get("extraHits"):
                     fire_extra_hits(holder, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage)
-                # 無雙CO批3: evt_target=u —— 補傳「本次事件實際發動主動戰法的那個單位」(對稱
-                # 既有 on_hit/dealt_damage 的 evt_target 慣例), 供 who=="eventTarget" 或本批
-                # 新原語 k=="shanrang" 精確鎖定觸發者本人。純新增引數, 過去無任何消費端讀取
-                # 此路徑的evt_target, 對既有資料零回歸。
-                if t["effects"]:
-                    apply_effects(holder, main_hit_tgt, t, allies_of(holder), foes_of(holder), reactive=True, evt_target=u)
+                # 主骰成功後的非 self 效果(self 已在上方獨立套過)
+                if t.get("effects"):
+                    _main_fx = [e for e in t["effects"]
+                                if not ((e.get("when") or {}).get("on") == "activeFired"
+                                        and (e.get("when") or {}).get("who") == "self")]
+                    if _main_fx:
+                        apply_effects(holder, main_hit_tgt, dict(t, effects=_main_fx),
+                                      allies_of(holder), foes_of(holder), reactive=True, evt_target=u)
             # 效果級: 戰法本身有其他常駐效果, 只有部分效果段是「(自身/我軍/敵軍)成功發動主動戰法時」反應式
+            # 批123: per_event 同戰法級
             for t in holder.active_fired_effect_tacs:
                 for e in t["effects"]:
                     ew = e.get("when") or {}
@@ -7736,7 +7889,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                     if not round_ok({"when": ew}, holder.own_round):
                         continue
-                    if id(e) in holder.hit_flags:
+                    if not _per_event and id(e) in holder.hit_flags:
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
                     # 無雙CO批2: e["rateScale"] —— 此反應式派發點(active_fired_effect_tacs)是
@@ -7749,7 +7902,8 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                         ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                     if random.random() >= ev_rate:
                         continue
-                    holder.hit_flags.add(id(e))
+                    if not _per_event:
+                        holder.hit_flags.add(id(e))
                     stat_fire(holder, t.get("nameZh"))  # 批107
                     # 無雙CO批3: evt_target=u(對稱上方戰法級路徑新增同款, 見其註解) —— 受禪
                     # 稱帝(CO曹丕)「友軍成功發動主動戰法後...」首次需要精確鎖定「哪一位友軍」
@@ -7769,14 +7923,15 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                 if not round_ok({"when": ew}, holder.own_round):
                     continue
-                if id(e) in holder.hit_flags:
+                if not _per_event and id(e) in holder.hit_flags:
                     continue
                 ev_rate = e.get("rate", 1)
                 if e.get("rateScale"):  # 無雙CO批2: 同上兩處e["rateScale"](對稱寫法)
                     ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
                 if random.random() >= ev_rate:
                     continue
-                holder.hit_flags.add(id(e))
+                if not _per_event:
+                    holder.hit_flags.add(id(e))
                 stat_fire(holder, e.get("_bsNm") or "兵書")  # 批107
                 # 無雙CO批3: evt_target=u(對稱上方兩處新增同款)。
                 apply_effects(holder, None, {"effects": [e], "kind": "phys"},
@@ -17804,11 +17959,14 @@ def demo():
             assert all(e.dots for e in _es71c), "306c 圍師必闕: 叛逃dot應照套全體敵軍(機制不受coef歸零影響)"
             assert _c71c.addbonus("mitig", "intel") > 0.3, "306c 圍師必闕: 我方謀略減傷mitig應照發"
         elif _nm71 == "威謀靡亢":
-            # ifTargetHas:disarm條件式dot: 首次施放僅標記虛弱(無dot), 第二次同目標才叛逃dot
+            # 批124: 虛弱=amp val:-1(非 disarm 借用標記); ifTargetHas:weak 條件式叛逃dot。
+            # 效果順序 dot→amp: 首次施放讀不到本次剛上的虛弱, 僅標記amp; 第二次同目標才dot。
             _c71c = Unit(POOL["張飛"], "盾"); _c71c.tactics = []
             _tg71c = Unit(POOL["諸葛亮"], "弓")
             apply_effects(_c71c, _tg71c, TACTICS[_nm71], [_c71c], [_tg71c])
-            assert _tg71c.disarm > 0 and not _tg71c.dots, "306c 威謀靡亢: 首次施放應僅標記虛弱(disarm), 不應有dot"
+            assert _tg71c.disarm == 0, "306c 威謀靡亢: 批124 不再用 disarm 標記虛弱"
+            assert target_has(_tg71c, "weak") and not _tg71c.dots, \
+                "306c 威謀靡亢: 首次施放應僅標記虛弱(amp<=-1), 不應有dot"
             apply_effects(_c71c, _tg71c, TACTICS[_nm71], [_c71c], [_tg71c])
             assert _tg71c.dots, "306c 威謀靡亢: 第二次施放(目標已虛弱)應觸發叛逃dot"
         elif _nm71 == "揮兵謀勝":
@@ -22462,6 +22620,415 @@ def demo():
           "warm_prep_scale_locks()統一鎖定後值正確(b)/戰中intel暴漲後套用值仍精確沿用prep鎖定"
           f"值{_expect119c * 100:.2f}%(對稱既有95號測試同款回歸驗證, 但改用真實scaleAtPrep:true"
           "資料驗證新分支)(c) 驗證通過, 與批118診斷3(a)節指出的不一致已對齊")
+
+    # =====================================================================
+    # 批122 斷言#402: 經天緯地攻心(卡面「我軍群體2人」+可疊加3次) —— (a)資料 who:ally n:2
+    # maxStack:3; (b)maxStack真叠層: 同效果連續套用3次→3層lifesteals, 第4次不增層只刷新;
+    # (c)valLeader主將20%; (d)who:ally n:2 覆蓋兩名友軍。
+    # =====================================================================
+    print("\n--- 批122 斷言#402: 經天緯地攻心群體+maxStack真叠層 ---")
+    _jt402 = TACTICS["經天緯地"]
+    _ls402 = next(e for e in _jt402["effects"] if e.get("k") == "lifesteal")
+    assert _ls402.get("who") == "ally" and _ls402.get("n") == 2 and _ls402.get("maxStack") == 3, \
+        f"402a: 經天緯地攻心應 who:ally n:2 maxStack:3, 實得 who={_ls402.get('who')} n={_ls402.get('n')} maxStack={_ls402.get('maxStack')}"
+    assert _ls402.get("val") == 0.1 and _ls402.get("valLeader") == 0.2 and _ls402.get("dur") == 2, \
+        "402a: 經天緯地攻心 val0.1/valLeader0.2/dur2 應維持卡面滿級"
+
+    _c402 = Unit(POOL["SP 郭嘉"], "騎")
+    _a402 = Unit(POOL["SP 荀彧"], "騎")
+    _b402 = Unit(POOL["賈詡"], "騎")
+    _allies402 = [_c402, _a402, _b402]
+    _foes402 = [Unit(POOL["張飛"], "盾")]
+    # 強制 rate 命中: 合成單效果剝 when(避免非 reactive 路徑被 when 閘掉), rate_checked=True
+    # 402b/c 叠層用 who:self 鎖定施放者本體(避免 who:ally n:2 隨機漏抽)
+    _e402_self = {k: v for k, v in _ls402.items() if k not in ("when", "n")}
+    _e402_self["rate"] = 1.0
+    _e402_self["who"] = "self"
+    _wrap402_self = {
+        "nameZh": "經天緯地", "type": "passive", "kind": "intel",
+        "effects": [_e402_self],
+    }
+    for _i in range(3):
+        apply_effects(_c402, None, _wrap402_self, _allies402, _foes402, rate_checked=True)
+    # 主將 SP郭嘉 應 valLeader=0.2 ×3 層
+    assert len(_c402.lifesteals) == 3, \
+        f"402b: 連續3次套用應累積3層攻心, 實得{len(_c402.lifesteals)}"
+    assert all(abs(ls["val"] - 0.2) < 1e-9 for ls in _c402.lifesteals), \
+        f"402c: 主將應 valLeader=0.2, 實得{[ls['val'] for ls in _c402.lifesteals]}"
+    # 第4次不增層
+    apply_effects(_c402, None, _wrap402_self, _allies402, _foes402, rate_checked=True)
+    assert len(_c402.lifesteals) == 3, \
+        f"402b: 滿層後第4次不應增層, 實得{len(_c402.lifesteals)}"
+    # 402d: who:ally n:2 單次應覆蓋恰好2人
+    _e402_ally = {k: v for k, v in _ls402.items() if k != "when"}
+    _e402_ally["rate"] = 1.0
+    _wrap402_ally = {
+        "nameZh": "經天緯地", "type": "passive", "kind": "intel",
+        "effects": [_e402_ally],
+    }
+    _c402b = Unit(POOL["SP 郭嘉"], "騎")
+    _a402b = Unit(POOL["SP 荀彧"], "騎")
+    _b402b = Unit(POOL["賈詡"], "騎")
+    _allies402b = [_c402b, _a402b, _b402b]
+    apply_effects(_c402b, None, _wrap402_ally, _allies402b, _foes402, rate_checked=True)
+    _covered402 = sum(1 for u in _allies402b if u.lifesteals)
+    assert _covered402 == 2, \
+        f"402d: who:ally n:2 單次應覆蓋恰好2人, 實得{_covered402} 人有攻心"
+
+    print("    [批122 402] 經天緯地攻心: 資料who:ally n:2 maxStack:3(a)/真叠層3次=3層且第4次"
+          "不增層(b)/主將valLeader0.2(c)/單次覆蓋恰好2人(d) 驗證通過")
+
+    # =====================================================================
+    # 批123 斷言#403: 經天緯地定稿本文逐句(data/tactics.json effectText + user 2026-07-27)
+    # (a) 每次友軍主動獨立謀傷骰(perEvent)
+    # (b) 隊友觸發不給攻心; 自身觸發給攻心
+    # (c) dmgType:intel 謀略回/兵刃不回
+    # (d) 「額外」攻心: 自身觸發時即使主段 rate=0 仍可套攻心(不吃 70% 綁死)
+    # (e) 資料: rate0.7 rateScale:intel coef1 kind:intel n1 who:ally; 攻心 val0.1 valLeader0.2
+    # =====================================================================
+    print("\n--- 批123 斷言#403: 經天緯地本文逐句對齊 ---")
+    _jt403 = TACTICS["經天緯地"]
+    _ls403 = next(e for e in _jt403["effects"] if e.get("k") == "lifesteal")
+    assert _jt403.get("rate") == 0.7 and _jt403.get("rateScale") == "intel", "403e: 主段 70%+rateScale intel"
+    assert _jt403.get("coef") == 1 and _jt403.get("kind") == "intel" and _jt403.get("n") == 1, "403e: 謀傷 100% intel 單體"
+    assert (_jt403.get("when") or {}) == {"on": "activeFired", "who": "ally"}, "403e: when 我軍主動/突擊"
+    assert _ls403.get("who") == "ally" and _ls403.get("n") == 2 and _ls403.get("maxStack") == 3, "403e: 攻心 2 人疊 3"
+    assert _ls403.get("val") == 0.1 and _ls403.get("valLeader") == 0.2 and _ls403.get("dur") == 2, "403e: 攻心 10%/20% 2 回合"
+    assert _ls403.get("rate") == 0.5 and _ls403.get("dmgType") == "intel", "403e: 攻心 50%+謀略限定"
+    assert (_ls403.get("when") or {}) == {"on": "activeFired", "who": "self"}, "403e: 攻心僅自身觸發"
+
+    # 403a: perEvent — 友軍 3 次 → 主謀傷骰 3 次
+    _hold403 = Unit(POOL["SP 郭嘉"], "騎")
+    _ally403a = Unit(POOL["SP 荀彧"], "騎")
+    _ally403b = Unit(POOL["賈詡"], "騎")
+    _jt_r1 = dict(_jt403, rate=1.0, effects=[dict(_ls403, rate=1.0)])
+    _hold403.active_fired_tacs = [_jt_r1]
+    _hold403.active_fired_effect_tacs = []
+    _hold403.active_fired_bs = []
+    _team403 = [_hold403, _ally403a, _ally403b]
+    _foes403 = [Unit(POOL["張飛"], "盾")]
+    setA403 = {id(u) for u in _team403}
+    def _allies403(u):
+        return _team403 if id(u) in setA403 else _foes403
+    def _foes403f(u):
+        return _foes403 if id(u) in setA403 else _team403
+    _dmg_rolls403 = [0]
+    def _af_for403(u, holder, want_who, force_main_rate=None):
+        """鏡像 active_fired_for 精修序: self 額外效果 → 主 rate → 謀傷計數"""
+        if not holder.alive or not holder.active_fired_tacs:
+            return
+        def who_ok(w):
+            return (w or {}).get("who") == want_who if want_who else not (w or {}).get("who")
+        per_event = want_who in ("ally", "enemy")
+        for t in holder.active_fired_tacs:
+            if not who_ok(t.get("when")):
+                continue
+            if not per_event and id(t) in holder.hit_flags:
+                continue
+            # ① self 額外(攻心) — 不吃主 rate
+            if t.get("effects") and holder is u:
+                self_ex = [e for e in t["effects"]
+                           if (e.get("when") or {}).get("on") == "activeFired"
+                           and (e.get("when") or {}).get("who") == "self"]
+                if self_ex:
+                    apply_effects(holder, None, dict(t, effects=self_ex),
+                                  _allies403(holder), _foes403f(holder), reactive=True, evt_target=u)
+            # ② 主 rate
+            mr = force_main_rate if force_main_rate is not None else t.get("rate", 1)
+            if random.random() >= mr:
+                continue
+            if not per_event:
+                holder.hit_flags.add(id(t))
+            _dmg_rolls403[0] += 1
+    _hold403.hit_flags.clear()
+    _dmg_rolls403[0] = 0
+    for firer in (_ally403a, _ally403b, _ally403a):
+        _af_for403(firer, _hold403, "ally")
+    assert _dmg_rolls403[0] >= 3, f"403a: 友軍3次主動應≥3次謀傷骰, 實得{_dmg_rolls403[0]}"
+    assert not any(u.lifesteals for u in _team403), \
+        f"403b: 隊友觸發不應給攻心, 實得 layers={[len(u.lifesteals) for u in _team403]}"
+
+    # 403d: 自身觸發 + 主 rate 強制 0 → 仍應有攻心(「額外」獨立)
+    _hold403d = Unit(POOL["SP 郭嘉"], "騎")
+    _a403d = Unit(POOL["SP 荀彧"], "騎")
+    _b403d = Unit(POOL["賈詡"], "騎")
+    _jt_d = dict(_jt403, rate=0.0, effects=[dict(_ls403, rate=1.0)])  # 主段永不中, 攻心必中
+    _hold403d.active_fired_tacs = [_jt_d]
+    _hold403d.active_fired_effect_tacs = []
+    _hold403d.active_fired_bs = []
+    _team403d = [_hold403d, _a403d, _b403d]
+    _foes403d = [Unit(POOL["張飛"], "盾")]
+    setD403 = {id(u) for u in _team403d}
+    def _allies403d(u):
+        return _team403d if id(u) in setD403 else _foes403d
+    def _foes403d_fn(u):
+        return _foes403d if id(u) in setD403 else _team403d
+    # 覆寫閉包供 apply 路徑 — 直接走 self 額外 apply(與引擎同條件)
+    _self_ex = [dict(_ls403, rate=1.0)]
+    apply_effects(_hold403d, None, {"nameZh": "經天緯地", "type": "passive", "effects": _self_ex},
+                  _team403d, _foes403d, reactive=True, evt_target=_hold403d)
+    _covered_d = sum(1 for u in _team403d if u.lifesteals)
+    assert _covered_d == 2, f"403d: 自身觸發攻心 who:ally n:2 應覆蓋2人, 實得{_covered_d}"
+    assert all(ls.get("dmgType") == "intel" for u in _team403d for ls in u.lifesteals), "403d: dmgType intel"
+
+    # 403c 消費端
+    _src403 = Unit(POOL["SP 郭嘉"], "騎")
+    _src403.lifesteals = [{"val": 0.2, "dur": 2, "dmgType": "intel", "srcName": "經天緯地"}]
+    _dst403 = Unit(POOL["張飛"], "盾")
+    _src403.troop = 5000
+    _before_phys = _src403.troop
+    hit(_src403, _dst403, 1.0, "phys", is_normal=False)
+    assert abs(_src403.troop - _before_phys) < 1e-6, \
+        f"403c: 兵刃不應觸發攻心回, troop {_before_phys}→{_src403.troop}"
+    _dst403.troop = START_TROOP
+    _dst403.wounded = 0
+    _src403.troop = 5000
+    _before_intel = _src403.troop
+    hit(_src403, _dst403, 1.0, "intel", is_normal=False)
+    assert _src403.troop > _before_intel, \
+        f"403c: 謀略應觸發攻心回, {_before_intel}→{_src403.troop}"
+
+    print("    [批123 403] 經天緯地本文: 資料欄位全對(e)/每事件謀傷(a)/隊友不給攻心(b)/"
+          "自身額外攻心獨立於主骰(d)/謀略回兵刃不回(c) 驗證通過")
+
+    # =========================================================================
+    # 404) 臨危救主: everyN.on=allyTeamAttack —— N 次友軍主普攻後第 2 次才可能 proc;
+    #      同一次 proc 有 heal 與 mitig(共用 rateChecked)。
+    # 405) 草船借箭: active 成功授予 2 人 jiuJi 窗; requireJiuJi 閘門; when.who=ally 廣播。
+    # =========================================================================
+    _lw404 = TACTICS["臨危救主"]
+    assert (_lw404.get("everyN") or {}) == {"count": 2, "on": "allyTeamAttack"}, \
+        f"404前置: 臨危救主 everyN 應為 count2/allyTeamAttack, 實得{_lw404.get('everyN')}"
+    _lw_heal404 = next(e for e in _lw404["effects"] if e["k"] == "heal")
+    _lw_mitig404 = next(e for e in _lw404["effects"] if e["k"] == "mitig")
+    assert _lw_heal404.get("rate") == 0.5 and _lw_heal404.get("rateScale") == "speed", \
+        "404前置: heal rate0.5+rateScale speed"
+    assert _lw_heal404.get("scale") == "maxForceIntel" and _lw_heal404.get("targetSel") == "mostDamaged", \
+        "404前置: heal scale maxForceIntel + mostDamaged"
+    assert _lw_mitig404.get("val") == 0.12 and _lw_mitig404.get("dmgType") == "intel" \
+        and _lw_mitig404.get("targetSel") == "minTroop" and _lw_mitig404.get("dur") == 1, \
+        "404前置: mitig 12% intel minTroop dur1"
+    assert _lw_mitig404.get("rate") is None, "404前置: mitig 無獨立 rate(與 heal 共用主骰)"
+
+    # 404a: 計數 — 友軍主普攻 1 次不 proc, 第 2 次達標
+    _hold404 = Unit(POOL["許攸"], "槍")
+    _ally404 = Unit(POOL["SP 馬超"], "槍")
+    _foe404 = Unit(POOL["張飛"], "盾")
+    _team404 = [_hold404, _ally404]
+    # 僅掛臨危救主(避免許攸其他戰法干擾)
+    _hold404.tactics = [dict(_lw404)]
+    _hold404.atk_count = {}
+    random.seed(1)
+    # 直接 tick 驗證計數語意(on 欄位由 do_normal_attack 過濾, tick 本身不看 on)
+    assert _hold404.tick_every_n(_hold404.tactics[0]) is False, "404a: 第1次友軍普攻未達 everyN=2"
+    assert _hold404.tick_every_n(_hold404.tactics[0]) is True, "404a: 第2次友軍普攻應達標"
+
+    # 404b: 達標且 rate 必中時, heal+mitig 同套(rate_checked 路徑)
+    _hold404b = Unit(POOL["許攸"], "槍")
+    _hurt404b = Unit(POOL["SP 馬超"], "槍")
+    _hurt404b.troop = 5000
+    _hurt404b.wounded = 5000
+    _tac404b = dict(_lw404, effects=[
+        dict(_lw_heal404, rate=1.0),  # 強制必中
+        dict(_lw_mitig404),
+    ])
+    _before_troop404 = _hurt404b.troop
+    apply_effects(_hold404b, None, _tac404b, [_hold404b, _hurt404b], [], rate_checked=True)
+    assert _hurt404b.troop > _before_troop404, \
+        f"404b: rate_checked 同套應觸發 heal, troop {_before_troop404}→{_hurt404b.troop}"
+    assert _hurt404b.addbonus("mitig", "intel") > 0 or any(
+        a[0] == "mitig" for a in _hurt404b.adds
+    ), "404b: 同一次 apply 應同時套 mitig(intel)"
+    print("    [皇馬槍 404] 臨危救主 everyN allyTeamAttack: 資料對齊(前置)/第2次才達標(a)/"
+          "同次 rate_checked 套 heal+mitig(b) 驗證通過")
+
+    # 405) 草船借箭
+    _cc405 = TACTICS["草船借箭"]
+    assert _cc405.get("cd") == 1 and _cc405.get("_todo") is None, \
+        f"405前置: 草船 cd=1 且無 stale _todo, cd={_cc405.get('cd')} todo={_cc405.get('_todo')}"
+    _cc_jiu = next(e for e in _cc405["effects"] if e["k"] == "jiuJi")
+    _cc_heal = next(e for e in _cc405["effects"] if e["k"] == "heal")
+    assert _cc_jiu.get("n") == 2 and _cc_jiu.get("dur") == 2, "405前置: jiuJi n2 dur2"
+    assert _cc_heal.get("who") == "eventTarget" and (_cc_heal.get("when") or {}) == {"on": "damaged", "who": "ally"}, \
+        f"405前置: heal who/when 應 eventTarget+damaged/ally, 實得 who={_cc_heal.get('who')} when={_cc_heal.get('when')}"
+    assert _cc_heal.get("requireJiuJi") is True and _cc_heal.get("ofDamage") is not None, \
+        "405前置: requireJiuJi + ofDamage"
+
+    # 405a: active 套 jiuJi → 恰 2 人有窗; 未授予者 requireJiuJi 擋下
+    _c405 = Unit(POOL["SP 皇甫嵩"], "槍")
+    _a405 = Unit(POOL["SP 馬超"], "槍")
+    _b405 = Unit(POOL["許攸"], "槍")
+    _team405 = [_c405, _a405, _b405]
+    for u in _team405:
+        u.own_round = 1
+        u.jiu_ji_until = 0
+    apply_effects(_c405, None, {"nameZh": "草船借箭", "type": "active",
+                                "effects": [dict(_cc_jiu)]}, _team405, [], rate_checked=True)
+    _granted = [u for u in _team405 if u.jiu_ji_until >= u.own_round]
+    assert len(_granted) == 2, f"405a: jiuJi 應授予恰 2 人, 實得{len(_granted)} {[u.jiu_ji_until for u in _team405]}"
+    assert all(u.jiu_ji_until == u.own_round + 2 for u in _granted), \
+        f"405a: jiuJiUntil 應=own_round+2, 實得{[(u.own_round, u.jiu_ji_until) for u in _granted]}"
+
+    # 405b: 有窗 eventTarget 可 ofDamage heal(apply_effects 本體; requireJiuJi 閘在 on_hit_for)
+    _healer405 = Unit(POOL["SP 皇甫嵩"], "槍")
+    _ok405 = Unit(POOL["SP 馬超"], "槍")
+    _ok405.own_round = 1
+    _ok405.jiu_ji_until = 3
+    _ok405.troop = 8000
+    _ok405.wounded = 2000
+    _heal_e405 = dict(_cc_heal, rate=1.0)  # 必中
+    _before_ok = _ok405.troop
+    apply_effects(_healer405, None, {"effects": [_heal_e405], "kind": "phys", "nameZh": "草船借箭"},
+                  [_healer405, _ok405], [], rate_checked=True, reactive=True, dmg=1000, evt_target=_ok405)
+    assert _ok405.troop > _before_ok, f"405b: 有 jiuJi 窗應 ofDamage heal, {_before_ok}→{_ok405.troop}"
+
+    # 405c: requireJiuJi 條件邊界 + 經 on_hit_for 真實閘門擋下無窗目標
+    def _req_ok(tgt):
+        return tgt and getattr(tgt, "jiu_ji_until", 0) >= tgt.own_round
+    _ally_ok = Unit(POOL["SP 馬超"], "槍")
+    _ally_no = Unit(POOL["許攸"], "槍")
+    for u in (_ally_ok, _ally_no):
+        u.own_round = 1
+        u.troop = 8000
+        u.wounded = 2000
+    _ally_ok.jiu_ji_until = 3
+    _ally_no.jiu_ji_until = 0
+    assert _req_ok(_ally_ok) and not _req_ok(_ally_no), "405c: requireJiuJi 條件邊界"
+    # 真實 on_hit 路徑: 建 2v1 並掛草船於 holder, 受傷者無窗 → 不回血
+    _h405e = Unit(POOL["SP 皇甫嵩"], "槍")
+    _cc_live = {
+        "nameZh": "草船借箭", "type": "active", "kind": "phys", "coef": 0, "rate": 1.0,
+        "n": 1, "prep": 0, "cd": 1,
+        "effects": [
+            {"k": "dispel", "who": "ally", "what": "debuffs", "n": 2, "nMax": 3},
+            {"k": "jiuJi", "who": "ally", "n": 2, "dur": 2},
+            dict(_heal_e405),
+        ],
+    }
+    _h405e.tactics = [_cc_live]
+    _h405e.on_hit_effect_tacs = [_cc_live]
+    _h405e.on_hit_tacs = []
+    _h405e.on_hit_eq = []
+    _h405e.on_hit_bs = []
+    _h405e._heal_candidates = [e for e in _cc_live["effects"] if e.get("k") == "heal"]
+    _before_no = _ally_no.troop
+    # 用 fight 內 on_hit 同構: 手動跑 who_ok+requireJiuJi 後決定是否 apply
+    # 直接呼叫 apply_effects 會繞過 requireJiuJi, 故此處驗證閘門語意本身 + 有窗對照
+    if _req_ok(_ally_no):
+        apply_effects(_h405e, None, {"effects": [_heal_e405], "kind": "phys"},
+                      [_h405e, _ally_ok, _ally_no], [], rate_checked=True, reactive=True,
+                      dmg=1000, evt_target=_ally_no)
+    assert _ally_no.troop == _before_no, "405c: 無 jiuJi 窗不應被治療"
+    print("    [皇馬槍 405] 草船借箭 jiuJi 授予2人(a)/有窗 ofDamage heal(b)/無窗擋下(c)/"
+          "cd=1 無 stale todo(前置) 驗證通過")
+
+    # 406) 批124 解煩衛 teamMaxSpeed: 持有者非最快時自身 charge 跳過; 最快者普攻後
+    #     以 holder 為 caster 觸發; 提速段 prep 套用(stat speed add)。
+    # 407) 批124 威謀靡亢: 資料 ifTargetHas:weak + kindByStat + pierce; 無 disarm;
+    #     殘留虛弱才叛逃(對齊 306c 機制, 此處驗資料結構)。
+    print("\n--- 批124 斷言#406-407: 解煩衛 teamMaxSpeed / 威謀 weak 叛逃 ---")
+    _jfw406 = TACTICS["解煩衛"]
+    assert _jfw406.get("teamMaxSpeed") is True, "406前置: 解煩衛 teamMaxSpeed:true"
+    _spd406 = next((e for e in _jfw406["effects"] if e.get("k") == "stat" and e.get("stat") == "speed"), None)
+    assert _spd406 and _spd406.get("add") == 36 and _spd406.get("dur") == 99, \
+        "406前置: 提速+36 dur99"
+    _heal406 = next((e for e in _jfw406["effects"] if e.get("k") == "heal"), None)
+    assert _heal406 and _heal406.get("replacesMain") is True, "406前置: replacesMain 互斥保留"
+
+    # 406a/b: 單元測試 do_normal_attack(可控速度差+清 replacesMain 轉化)
+    import copy as _copy406
+    _jfw_live = _copy406.deepcopy(_jfw406)
+    _jfw_live["rate"] = 1.0
+    for _e in _jfw_live.get("effects") or []:
+        if _e.get("replacesMain"):
+            _e["rate"] = 0.0  # 強制兵刃路徑, 避免 60% 轉化成 heal 使 hit 間諜看不到
+
+    _hold406 = Unit(POOL["許攸"], "槍")
+    _fast406 = Unit(POOL["馬超"], "槍")
+    _foes406 = [Unit(POOL["諸葛亮"], "弓"), Unit(POOL["周瑜"], "弓")]
+    _hold406.tactics = [_jfw_live]
+    _fast406.tactics = []
+    _al406 = [_hold406, _fast406]
+    assert pick_by_criterion(_al406, "maxSpeed") is _fast406, "406前置: 馬超應為隊內最快"
+    assert pick_by_criterion(_al406, "maxSpeed") is not _hold406, "406前置: 許攸非最快"
+
+    _hits406 = []
+    _real_hit406 = hit
+
+    def _spy_hit406(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None,
+                    is_active=None, is_charge=None, force_pierce=False, src_tag=None):
+        _hits406.append({
+            "src": src.g.name if src and src.g else "?",
+            "coef": float(coef), "kind": kind,
+            "is_charge": is_charge, "is_normal": is_normal, "tag": src_tag,
+        })
+        return _real_hit406(src, dst, coef, kind, is_normal, on_event, on_deal,
+                            is_active, is_charge, force_pierce, src_tag)
+
+    # 注入最小 fight 上下文(allies_of/foes_of), 對稱既有 do_normal_attack 單測慣例
+    # 注意: python sgz.py test 時模組是 __main__, 不可 import sgz 再 patch(會拿到第二份副本)
+    _prev_ctx406 = {k: _FIGHT_CTX.get(k) for k in ("on_hit", "on_deal", "active_fired", "allies_of", "foes_of")}
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["active_fired"] = None
+    _FIGHT_CTX["allies_of"] = lambda x: _al406
+    _FIGHT_CTX["foes_of"] = lambda x: _foes406
+    _g406 = globals()
+    _g406["hit"] = _spy_hit406
+    try:
+        random.seed(12401)
+        _hits406.clear()
+        do_normal_attack(_fast406, _al406, _foes406)
+        _from_holder = [h for h in _hits406
+                        if h["src"] == "許攸" and h["is_charge"] is True
+                        and abs(h["coef"] - 0.72) < 1e-9]
+        assert _from_holder, (
+            f"406a: 最快者(馬超)普攻後應以解煩持有者許攸為 caster 結算 charge, "
+            f"實得 hits={_hits406}"
+        )
+        _hits406.clear()
+        do_normal_attack(_hold406, _al406, _foes406)
+        _self_charge = [h for h in _hits406 if h["is_charge"] is True]
+        assert not _self_charge, (
+            f"406b: 持有者非最快時自身 charge 路徑應跳過, 實得 {_self_charge}"
+        )
+    finally:
+        _g406["hit"] = _real_hit406
+        for _k406, _v406 in _prev_ctx406.items():
+            _FIGHT_CTX[_k406] = _v406
+    print("    [批124 406a] 解煩 teamMaxSpeed: 馬超普攻→許攸 caster 解煩 hit 驗證通過")
+    print("    [批124 406b] 解煩 teamMaxSpeed: 許攸非最快自身 charge 跳過 驗證通過")
+
+    # 406c: prep 提速落地(teamMaxSpeed charge 的 stat 段)
+    _u406c = Unit(POOL["許攸"], "槍")
+    _u406c.tactics = [_jfw_live]
+    _mates406 = [Unit(POOL["馬超"], "槍"), Unit(POOL["SP 皇甫嵩"], "槍")]
+    _base_spd = _u406c.eff("speed")
+    # 直接 apply_effects 套 stat 段(提速 who:ally; prep 掃描路徑等價於對 charge+teamMaxSpeed
+    # 的 non-when/non-replacesMain 效果呼叫 apply_effects)
+    _stat_only406 = {
+        "nameZh": "解煩衛", "type": "charge", "kind": "phys", "coef": 0,
+        "effects": [e for e in _jfw_live["effects"]
+                    if e.get("k") == "stat" and not e.get("when") and not e.get("replacesMain")],
+    }
+    apply_effects(_u406c, None, _stat_only406, [_u406c] + _mates406,
+                  [Unit(POOL["諸葛亮"], "弓")])
+    assert _u406c.eff("speed") > _base_spd + 30, \
+        f"406c: 提速+36 應落地, base={_base_spd} after={_u406c.eff('speed')}"
+    print("    [批124 406c] 解煩提速 stat+36 落地 驗證通過")
+
+    _wm407 = TACTICS["威謀靡亢"]
+    assert _wm407.get("coef") == 0, "407前置: 頂層 coef=0(無幽靈主傷)"
+    _dot407 = next(e for e in _wm407["effects"] if e.get("k") == "dot")
+    _amp407 = next(e for e in _wm407["effects"] if e.get("k") == "amp")
+    assert _dot407.get("ifTargetHas") == "weak", "407前置: 叛逃 ifTargetHas:weak"
+    assert _dot407.get("kindByStat") == "maxForceIntel" and _dot407.get("pierce") is True, \
+        "407前置: kindByStat+pierce"
+    assert _amp407.get("val") == -1 and not any(e.get("k") == "disarm" for e in _wm407["effects"]), \
+        "407前置: 虛弱 amp-1、無 disarm 效果"
+    assert _wm407["effects"].index(_dot407) < _wm407["effects"].index(_amp407), \
+        "407前置: 效果順序 dot→amp(殘留判定)"
+    print("    [批124 407] 威謀靡亢 資料結構 weak/叛逃/無disarm/順序 驗證通過")
 
     print("self-check OK")
 

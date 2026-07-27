@@ -978,13 +978,15 @@ PER_KIND_FIELDS = {
     # 額外專屬欄位)。u.untargetableDur/untargetable_dur剩餘回合數旗標, 消費端見
     # doNormalAttack()/do_normal_attack()「排除出普攻隨機目標池」過濾。純潔之花(CO小喬)
     # 「小喬將不會被選定為普通攻擊目標」首次落地。
-    "healblock": set(), "lifesteal": {"val", "valLeader"},
+    "healblock": set(), "lifesteal": {"val", "valLeader", "maxStack", "maxStacks", "dmgType"},
     "rateup": {"val", "prepOnly", "nativeOnly", "inheritedOnly", "valLeader",
                "skipPrep", "skipPrepDur", "skipPrepRate", "skipPrepRateLeader"},
     # 批84: lifesteal.valLeader —— 對賬時發現經天緯地資料已寫valLeader(「自身為主將時,攻心
     # 效果提高至10%→20%」)但引擎lifesteal分支從未讀取(rateup分支才有), 屬既R9登記缺口
     # 兼真缺口雙重問題, 已補上engine.js/sgz.py k=="lifesteal"消費端(見兩檔案「批84」註解),
     # 此處連帶登記, 使valLeader在lifesteal下不再是幽靈欄位。
+    # 批122: lifesteal.maxStack/maxStacks —— 經天緯地「可疊加3次攻心值」真叠層接線
+    # (engine.js/sgz.py k=="lifesteal" 以 slot 鍵並存最多N層; 滿層刷新最短dur), 補白名單。
     # 批84: rateup.skipPrep/skipPrepDur/skipPrepRate/skipPrepRateLeader —— 批83新增「跳過
     # 準備」原語家族(見engine.js/sgz.py「批83」註解, ENGINE_CAPABILITY_ALIASES「跳過準備」
     # 條目), 落地時登記進PER_KIND_FIELDS漏了本表, 純粹R9登記缺口(非真缺口, 消費端批83已
@@ -1009,7 +1011,13 @@ PER_KIND_FIELDS = {
     # k=="dispel"分支「批119工單B」註解、tactics_parsed.json扶危定傾effects[2]._note。
     "heal": {"coef", "once", "rate", "ofDamage",
                                                                               "all", "preferLowest", "sharedPool", "maxPerRound",
-                                                                              "ofMissingTroop", "timesRandom", "stealFromHealed"},
+                                                                              "ofMissingTroop", "timesRandom", "stealFromHealed",
+                                                                              # 皇馬槍定稿: requireJiuJi —— 急救授予窗閘門(草船借箭),
+                                                                              # 僅 eventTarget.jiuJiUntil>=ownRound 才 ofDamage 治療。
+                                                                              "requireJiuJi"},
+    # 皇馬槍定稿: k=="jiuJi" —— active 成功發動時授予 n 名友軍急救窗(jiuJiUntil),
+    # 供 heal.requireJiuJi 閘門消費。見 engine.js/sgz.py applyEffects k==="jiuJi"。
+    "jiuJi": {"n", "dur"},
     # 批112: stealFromHealed(truthy旗標, transfer轉移族) —— 「敵軍受到治療時...將其中X%轉移到
     # 自身」的「轉移」語意補全(權僭九鼎)。只能與e.ofDamage+when.on:"healed"組合使用(見engine.js/
     # sgz.py k=="heal"分支): holder(施放者)經由healedFor()/healed_for()實際獲得的這筆治療量
@@ -3432,6 +3440,22 @@ ENGINE_CAPABILITY_ALIASES = {
                 "或被動戰法, 我軍群體受到兵刃傷害降低3%(受統率影響)」首次落地, 取代舊"
                 "「conditional-count clause無DSL原語, 直接省略」的缺口, 見engine.js/sgz.py"
                 "applyEffects()/apply_effects()k==\"mitig\"分支。",
+    # 批122-124 / 皇馬槍定稿新原語登記(R20維護規約) ---------------------------------
+    "速度最快者普攻": "teamMaxSpeed(批124新增, charge頂層truthy旗標)——解煩衛「速度最快者"
+                "普通攻擊時」觸發突擊: 持有者非隊內maxSpeed則自身charge路徑跳過; 任意友軍"
+                "普攻成功後若其為pickByCriterion(allies,maxSpeed)則以holder為caster"
+                "fireChargeOnce。prep時套用non-when/non-replacesMain效果(提速段)。見"
+                "engine.js/sgz.py doNormalAttack/do_normal_attack + applyPassives prep"
+                "分支。",
+    "隊內速度最快": "teamMaxSpeed(同上)",
+    "我軍全體每普通攻擊": "everyN.on:allyTeamAttack(皇馬槍定稿, 臨危救主)——任意友軍本次"
+                "主普攻行動成功後對holder計次, 達標(count)後套用effects(rate_checked共用"
+                "同一次骰)。見doNormalAttack/do_normal_attack everyN掛點。"
+                "allyTeamAttack",
+    "急救狀態": "k:\"jiuJi\"+e.requireJiuJi(皇馬槍定稿, 草船借箭)——active成功發動時授予"
+                "n名友軍急救窗(jiuJiUntil=ownRound+dur); 反應式heal僅當eventTarget在窗內"
+                "才ofDamage治療。見applyEffects k===\"jiuJi\"/requireJiuJi閘門。",
+    "獲得急救": "jiuJi/requireJiuJi(同上)",
 }
 
 # =============================================================================
@@ -4688,7 +4712,9 @@ PER_SHAPE_TOP_FIELDS = {
     # 舊版單一post-loop呼叫沿用起始tgt、與獨立選標的真正命中目標脫鉤的隱藏缺口), 摧鋒斷刃
     # 「每次命中後,若目標武力低於自身,使其造成傷害降低」首次落地使用, 見同批引擎註解+
     # calibration_anchors.json cuifeng_curve_20260714。
-    "charge": {"hitsRepeat", "effectsPerHit"},
+    # 批124: teamMaxSpeed —— do_normal_attack()/doNormalAttack() charge 分支 + prep
+    # 掃描讀取 t.teamMaxSpeed(解煩衛「速度最快者普攻」), 見同批引擎註解。
+    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed"},
     # 反應式各 on 值分派到不同事件函式, 各自實作進度不同(逐一讀原始碼核對, 非通用假設):
     # on_hit_for(): 讀 rateLeader(批C新增, 對稱active型既有頂層rateLeader分派)/
     # rateScale+rateScaleIfGender(批52既有, 魅惑)。

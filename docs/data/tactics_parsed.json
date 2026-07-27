@@ -3114,29 +3114,25 @@
     "who": "enemy",
     "coef": 1.58,
     "dur": 2,
-    "ifTargetHas": "disarm",
-    "_note": "批19: 原文『如果目標已處於虛弱狀態則使其陷入叛逃狀態』, 改用批16 ifTargetHas:\"disarm\"精確條件判定(取代批17舊版的EV機率折算coef=0.632), 只有『已被本戰法上一次施放留下的虛弱標記』的目標才會結算此dot; 此效果段刻意排在同陣列disarm效果之前, 讓ifTargetHas讀到的是上一次施放殘留的狀態而非本次剛套用的disarm(engine effects陣列依序同步套用, 若排在disarm之後會讀到本次剛套用的標記, 變成每次必定觸發, 與原文『已處於』的時序不符); 『無視防禦』因dot傷害無獨立per-effect pierce欄位支援(pierce只加在施放者身上影響普攻/coef段全域減傷穿透), 保守不額外加self pierce(避免污染同單位其他攻擊段), 已標註揭露(dot本身是否無視mitig取決於engine damage()實作, 未特別處理無視防禦語意) 批81: 叛逃段對齊群體2人；補 n:2（仍 ifTargetHas disarm）。",
-    "n": 2
-   },
-   {
-    "k": "disarm",
-    "who": "enemy",
-    "dur": 2,
-    "_note": "批19: 額外疊加disarm純作為ifTargetHas可辨識的『虛弱』標記, 供下一次施放時上方dot效果判定(disarm本身另有『禁普攻』副作用, 與虛弱『無法造成傷害』方向一致但範圍更窄, 是可接受的副作用, 換取dot能用ifTargetHas精確條件式觸發而非機率折算); 這是本庫首次把disarm挪作跨次施放的狀態標記用途, 明確揭露此工程選擇; 效果陣列順序刻意排在dot之後(見上方dot效果的排序說明)"
+    "n": 2,
+    "ifTargetHas": "weak",
+    "kindByStat": "maxForceIntel",
+    "pierce": true,
+    "_note": "批124: 叛逃——ifTargetHas:weak(引擎 targetHas 對 amp 總和<=-1 即 weak) 取代舊 disarm 借用標記; kindByStat:maxForceIntel+pierce:true 對齊本文「受武力或智力最高一項影響, 無視防禦」; 排在 amp 虛弱之前, 讀的是施放當下既有殘留虛弱(不讀本次剛上的); n:2 群體。與下方 amp 各自 n:2 選標(filter-then-pick 於已虛弱池 vs 獨立隨機2人): 本文「若目標已處於虛弱」為殘留判定, 叛逃目標⊆當下已虛弱者。"
    },
    {
     "k": "amp",
     "who": "enemy",
     "val": -1,
     "dur": 2,
-    "_note": "批19(agy查證+db_issues item5結論): 虛弱(無法造成傷害)=目標傷害-100%全額歸零(較批17舊版-0.67的2/3人數折算更精確反映『無法造成傷害』的絕對語意, 代價是套用到全體敵軍而非原文2人, 沿用amp(enemy)無法限定人數子集的既有限制); 排列在陣列最後, 因amp不影響ifTargetHas判定, 順序與上方兩效果無關 批81: 虛弱應對群體2人；補 n:2（舊無 n=三人-100%輸出）。",
-    "n": 2
+    "n": 2,
+    "_note": "批124: 虛弱 amp val:-1(引擎 weak=amp<=-1); 刪除原 disarm 借用標記(禁普攻副作用過強, 多禁普攻非本文); n:2 敵軍群體2人; 排在叛逃 dot 之後, 使上方 ifTargetHas:weak 只見舊殘留。"
    }
   ],
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_note": "批19: agy查證確認觸發時序為『施放當下結算判定』(非同回合內部同時判定兩者), 用ifTargetHas精確建模取代批17的prob-ev折算, 是ifTargetHas原語的教科書應用案例; disarm雙重借用(真實禁普攻+虛弱標記)為工程近似, 已明確揭露; 首次(未曾被disarm過)施放時dot不會觸發(ifTargetHas檢查不到任何disarm標記), 精確對應原文『若目標已處於虛弱狀態』的條件語意, 為本batch實測(trace_batch19)驗證修正的關鍵排序bug(effects陣列同步套用同一目標時, dot若排在disarm之後會讀到本次剛套用的標記而非上次殘留, 導致每次都觸發, 已修正為dot在前)。 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。",
+  "_note": "批124(皇馬槍定稿): 虛弱=amp-1(非 disarm); 叛逃 ifTargetHas:weak + kindByStat:maxForceIntel + pierce:true; 刪 disarm; 效果順序 dot→amp 保證「已處於」不讀本次剛上的; rate0.4 prep1 n2 維持。 | 批19/81 舊 disarm 標記與三效不同目標問題已由本批收斂。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -3969,7 +3965,11 @@
     "what": "debuffs",
     "rate": 0.4,
     "everyRound": true,
-    "stats": ["force", "intel", "command"],
+    "stats": [
+     "force",
+     "intel",
+     "command"
+    ],
     "statMult": 1.03,
     "statDur": 2,
     "statMaxStack": 5,
@@ -5333,7 +5333,10 @@
    {
     "k": "stat",
     "who": "self",
-    "stats": ["command", "intel"],
+    "stats": [
+     "command",
+     "intel"
+    ],
     "add": true,
     "perStack": 5,
     "maxStacks": 99,
@@ -8275,24 +8278,25 @@
   "effects": [
    {
     "k": "lifesteal",
-    "who": "self",
+    "who": "ally",
+    "n": 2,
     "val": 0.1,
     "dur": 2,
     "maxStack": 3,
     "rate": 0.5,
+    "dmgType": "intel",
     "when": {
      "on": "activeFired",
      "who": "self"
     },
-    "_note": "批82: 自身發動主動/突擊觸發經天時 50% 獲 10% 攻心 2 回合(可疊 3 近似 maxStack)。主將 20% 用 valLeader。",
+    "_note": "批122(user卡面全文): 「若由自身觸發，則額外有50%機率使我軍群體（2人）獲得5%→10%攻心」——who:self→ally + n:2 精確表達群體2人(先前僅self個人); when.on:activeFired who:self 維持「自身觸發」; val/valLeader/dur/maxStack/rate不變。引擎端同步接線e.maxStack真叠層(批122)。批82舊: 自身50%獲10%攻心。主將20%用valLeader。",
     "valLeader": 0.2
    }
   ],
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_todo": "攻心應在經天謀傷命中後 ofDamage 回血且與主段 70% 同事件；現拆成自身 activeFired 50% 授 lifesteal, 屬近似, 與主段同事件的 ofDamage 回血機制未建模, 維持未解決。原文「使我軍群體（2人）獲得...攻心」的群體2人攻心亦未建模(現僅self個人吃到)。批84複核: 上述兩處缺口皆非本批範圍, 誠實維持。",
-  "_note": "批38 A: 引擎新增when.who(\"ally\"/\"enemy\")跨單位事件廣播(activeFired/onHit/dealtDamage三事件點皆支援), 本戰法「我軍全體發動主動/突擊戰法時」是清潔的1:1遷移案例——整個戰法本體就是這一個反應式監聽(無獨立的「自身主動施放」子機制需要並存, 對比十二奇策同時有「自己施放買buff」與「監聽隊友之後發動」兩個獨立事件, 無法用單一t.when精確表達, 見該筆_todo)。type由command改passive(不再走每回合常駐擲骰通道, 改由fight()主迴圈的active_fired()廣播事件點觸發, 見engine.js/sgz.py activeFiredTacs/active_fired_tacs), when:{on:\"activeFired\",who:\"ally\"}——holder(經天緯地持有者)監聽「我軍全體(含自己)任一人成功發動主動/突擊戰法」這個事件, 觸發時對敵軍單體造成謀略攻擊(coef維持1.0取100%上限, rate維持0.7取70%上限, 對稱既有數值), 精確取代舊版「每回合固定rate擲骰」近似(次數上大幅低估, 尤其多主動戰法隊伍—— 見舊_todo)。 | 批82: 經天攻心段用 self activeFired + lifesteal 近似落地。",
+  "_note": "批38 A: 引擎新增when.who(\"ally\"/\"enemy\")跨單位事件廣播(activeFired/onHit/dealtDamage三事件點皆支援), 本戰法「我軍全體發動主動/突擊戰法時」是清潔的1:1遷移案例——整個戰法本體就是這一個反應式監聽(無獨立的「自身主動施放」子機制需要並存, 對比十二奇策同時有「自己施放買buff」與「監聽隊友之後發動」兩個獨立事件, 無法用單一t.when精確表達, 見該筆_todo)。type由command改passive(不再走每回合常駐擲骰通道, 改由fight()主迴圈的active_fired()廣播事件點觸發, 見engine.js/sgz.py activeFiredTacs/active_fired_tacs), when:{on:\"activeFired\",who:\"ally\"}——holder(經天緯地持有者)監聽「我軍全體(含自己)任一人成功發動主動/突擊戰法」這個事件, 觸發時對敵軍單體造成謀略攻擊(coef維持1.0取100%上限, rate維持0.7取70%上限, 對稱既有數值), 精確取代舊版「每回合固定rate擲骰」近似(次數上大幅低估, 尤其多主動戰法隊伍—— 見舊_todo)。 | 批82: 經天攻心段用 self activeFired + lifesteal 近似落地。 | 批122: 攻心段修 who:ally n:2(卡面「我軍群體2人」)+maxStack真叠層引擎接線; 舊_todo「ofDamage同事件回血」判讀推翻——卡面語意是授予攻心buff, 非經天命中瞬間ofDamage。 | 批123(user全文2026-07-27): ①我軍每次主動/突擊→獨立70%(受智)謀傷100%; 引擎 activeFired who:ally/enemy 改每事件可proc(舊hitFlags整窗格1次低估)。②「若該次效果由自身觸發」→攻心 e.when.who:self 僅 firer===holder 才套; ③攻心「造成謀略傷害時」→dmgType:intel; ④可疊3/主將20%維持批122。",
   "when": {
    "on": "activeFired",
    "who": "ally"
@@ -8669,9 +8673,9 @@
     "who": "ally",
     "coef": 0.85,
     "dur": 1,
-    "scale": "intel",
+    "scale": "maxForceIntel",
     "rate": 0.5,
-    "_note": "批34修正: grok查證確認社群共識完整機制「我軍全體每普通攻擊2次，有25%→50%機率(受速度影響)治療我軍單體(治療率42.5%→85%，受武力或智力較高一項影響)，並使我軍兵力最低單體受到謀略傷害降低6%→12%(受速度影響)，可疊加，持續1回合」——取代批25R18的保守_est佔位值(原heal.coef=0.5/mitig.val=0.2)。coef改為0.85(滿級治療率),rate=0.5(滿級機率, 近似『每普攻2次判定一次』的頻率, 未精確表達計數觸發, 比照既有rate折算慣例); scale原為speed, 查證後發現觸發機率受速度影響, 但治療量本身受『武力或智力較高一項』影響(6.6節同類限制, 現無法動態判斷取何者較高, 改用intel近似, 因EVENT戰法常見配許攸/謀士型角色使用)。與user戰報實錄(許攸恢復208/謀略減傷18.68%)比對: 反推許攸(智力188.94)所需準備兵力僅約3252(implausibly low,正常配置應在6000~10000+量級), 顯示該筆實錄樣本本身可能非滿級戰法或戰內智力與裸面板不同, 樣本noisy不予採用校準heal公式, 改採信grok查證的官方社群數值(見docs/data/calibration_anchors.json battle_report_round_20260703「臨危救主實錄」)。 || 批F: 本文「恢復兵力最低者」→ targetSel:mostDamaged(與同戰法mitig段targetSel:minTroop選標準則一致, 原本漏加, 不一致)。",
+    "_note": "定稿: 每2次友軍主普攻後25%→50%機率(rateScale:speed)治療mostDamaged(coef0.85, scale:maxForceIntel)。與mitig共用同一次rate判定; 不走healOnly。",
     "targetSel": "mostDamaged",
     "rateScale": "speed"
    },
@@ -8685,20 +8689,24 @@
     "scaleAtPrep": true,
     "targetSel": "minTroop",
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
-    "_note": "批34修正: val改0.12(滿級12%, 取代原0.2估計值), scale=speed(原文明確『受速度影響』與heal段的scale屬性不同——這是同一戰法內兩個效果各自受不同屬性影響的情形, 引擎支援效果級各自獨立scale, 無衝突); targetSel:minTroop對應『我軍兵力最低單體』(新增, 原版本無targetSel, 減傷對象隨引擎預設隨機/群體選標, 現用targetSel精確表達選標準則); dur維持1(原文『持續1回合』, 原99改為1, 更貼合原文, 可疊加則由每次觸發各自重新計時, push_mod同src刷新慣例已隱含此語意, 非嚴格『疊加』但方向更正確)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
+    "_note": "定稿: 兵力最低單體謀略減傷6%→12%(scale:speed), dur1可疊加刷新。與heal共用everyN達標後同一次rate; 不再prep常駐套用。"
    }
   ],
   "quality": "S",
   "cat": "COMMAND",
   "src": "EVENT",
-  "_note": "批34: grok查證取得完整社群共識機制數值(見effects[0]_note), 取代批25 R18的保守估計值。原_est占位標記予以移除(已有具體查證來源, 非憑空估計), 但保留部分近似揭露(heal.scale取intel近似『武力或智力較高者』/heal.rate近似『每普攻2次判定』, 見各effects _note)。",
+  "_note": "皇馬槍定稿: 我軍全體每普通攻擊2次, 有25%→50%機率(受速度影響)治療我軍單體(治療率42.5%→85%, 受武力或智力較高一項影響), 並使我軍兵力最低單體受到謀略傷害降低6%→12%(受速度影響), 可疊加, 持續1回合。實作: everyN.count=2/on=allyTeamAttack(任意友軍主普攻成功後對holder計次; 連擊不另計次, 每行動主普攻1次), 達標後heal+mitig共用同一次rate骰(rateChecked)。不走prep/healOnly。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
    "BOW",
    "SPEAR",
    "SIEGE"
-  ]
+  ],
+  "everyN": {
+   "count": 2,
+   "on": "allyTeamAttack"
+  }
  },
  {
   "nameZh": "臨戰先登",
@@ -9080,26 +9088,34 @@
     "nMax": 3
    },
    {
+    "k": "jiuJi",
+    "who": "ally",
+    "n": 2,
+    "dur": 2,
+    "_note": "active成功發動時授予隨機2友軍急救窗(jiuJiUntil=own_round+dur), 供heal.requireJiuJi閘門。"
+   },
+   {
     "k": "heal",
     "who": "eventTarget",
     "dur": 2,
     "when": {
-     "on": "damaged"
+     "on": "damaged",
+     "who": "ally"
     },
     "rate": 0.8,
-    "_note": "批23: 原文「每次受到傷害時有40%→80%機率回復傷害量14%→28%」是反應式急救狀態(受傷當下觸發), 非常駐每回合治療——過去(0分)完全誤建模成active主動戰法的常駐heal(無when.on, 每次發動100%治療且不折算80%觸發率, 與戰法頂層發動率(0.65)混為一談)。改用批22已支援的效果級e.when.on(damaged)+e.rate=0.8(取滿級80%觸發率)。引擎端需放寬onHitEffectTacs的型別篩選(過去只認passive/command)以涵蓋此type:active戰法, 見批23引擎修改。heal對象仍是engine既有『我方兵力最低者』近似(非嚴格'2人群體')。批33: 原文『回復傷害量14%→28%』字面即為「受到的那次傷害金額的28%」, 屬傷害比例治療(非屬性公式)——先前誤用coef:0.28+scale:\"command\"(戰報只提『受統率影響』但user校準10張戰報後裁決此類措辭實為ofDamage語意, 見calibration_anchors.json heal_formula_resolved_20260704.side_findings.daoge『屬dealtDamage比例治療, 非屬性公式』的同族歸納), 改用e.ofDamage=0.28(=本次受到的傷害金額×28%, 與lifesteal「造成傷害」方向相反, 這裡是「受到傷害」方向, 透過on:\"damaged\"事件的dmg參數取值)。移除scale:\"command\"(ofDamage語意下不再有「受X影響」縮放, 傷害金額本身已隱含施加者的攻擊強度)。 批33再補: user第三批戰報(7樣本統率280下比例全等: 813→289/515→183/380→135等, 一致到0.1%)推翻先前ofDamage=0.28的假設——0.28是戰法本身「14%→28%」的滿級數值(戰法升級進度, 非統率縮放後的終值), 而『受統率影響』是在28%基礎上再縮放, 統率280時實測=35.5%, 與現行SCALE(v)=1+(v-100)/350(SCALE(280)=1.51, 0.28*1.51=42.4%)和RATE_SCALE_C(0.0026)兩條既有縮放曲線都對不上(單一樣本反推出的f(280)=1.268, 與兩者皆不一致)。因僅有單一統率取值(280)的樣本, 縮放曲線形狀待未來更多不同統率值樣本才能精確反解, 本批直接採用該統率值下的實測終值0.355作為ofDamage常數(而非嘗試套用現有兩條scale曲線硬湊), 誠實記錄「本值僅在統率≈280時驗證, 非通用曲線, 待更多樣本校準scale」。 批39.5(user對照實驗): 該場兩個草船攜帶者統率506.18/237.65, 兩側治療比例全部≈35.5%——治療比例(ofDamage 0.355)不受統率影響已成定論; 卡面「受統率影響」作用於急救觸發機率(rate), 觸發率統率曲線待成功/失敗計數樣本(現行rate 0.8為原文基值)。 批40 A: user補測兩張白字標統率戰報(統率506.18: 643→442/905→621/123→83/365→250=67.5~68.7%; 統率237.65: 595→245/609→251=41.2%), 推翻批39.5的『比例不受統率影響』結論——批39.5樣本經覆核為戰報無法回查來源不明的舊場資料, 已作廢不採用(user裁決: 兩點定案, 舊場樣本作廢不採用)。改用引擎新支援的e.ofDamage+e.scale+e.scaleDiv(批40 A新原語, 見engine.js/sgz.py heal分支的of_damage_scale_mult/lockedScaleOf): ofDamage基礎值改回0.2716(戰法『14%→28%』滿級值28%經統率縮放反解的基準值, 非直接採用28%), scale:\"command\"+scaleDiv:266.3, 比例=0.2716×(1+(統率-100)/266.3)。兩點擬合: 統率506.18→0.2716×(1+406.18/266.3)=0.2716×2.525=68.6%(實測67.5~68.7%中值68.6%, 命中); 統率237.65→0.2716×(1+137.65/266.3)=0.2716×1.517=41.2%(實測41.2%, 精確命中)。候選取整27%/263互斥曲線族(與350/375兩條既有曲線各自獨立, 見calibration_anchors.json caochuan_command_experiment: 350與375曲線雙雙排除, 這是第三條獨立曲線, D≈266)。 || 批F: 本文「每次受到傷害時有40%→80%機率回復一定兵力」是反應式急救(when.on:damaged), 受益對象應為『受傷的那個單位本人』→ who:eventTarget(取代who:ally+隱含min-troop)。「群體2人」語意在eventTarget下自然滿足(誰受傷就治誰, 不需要額外n)。",
+    "_note": "定稿: 使我軍群體(2人)獲得急救2回合; 受傷時80%機率回復傷害量ofDamage(受統率scale)。when.who:ally廣播+who:eventTarget治受傷者; requireJiuJi要求eventTarget在授予窗內(k:jiuJi於active成功發動時挑2友軍設jiuJiUntil=ownRound+2)。",
     "ofDamage": 0.2716,
     "scale": "command",
-    "scaleDiv": 266.3
+    "scaleDiv": 266.3,
+    "requireJiuJi": true
    }
   ],
   "quality": "S",
   "cat": "ACTIVE",
   "src": "EVENT",
-  "_todo": "1回合冷卻(cooldown)無對應原語(見engine_limitations.md#2)。t.rate=0.65維持作為戰法整體發動率(觸發「移除負面+獲得急救狀態」這個開場動作本身)的近似, 不代表冷卻; 冷卻的『稀釋』效果暫未疊加進t.rate, 略高估發動頻率。",
   "cd": 1,
   "troopLimit": [],
-  "_note": "批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。"
+  "_note": "定稿: 移除我軍群體(2-3)負面+使我軍群體(2人)急救2回合(受傷80%回傷害量28%級ofDamage受統率), 發動後cd:1。急救授予走k:jiuJi+requireJiuJi, 非開戰即掛反應。"
  },
  {
   "nameZh": "萬箭齊發",
@@ -9454,7 +9470,12 @@
     "dotBurnPenalty": {
      "statusName": "灼燒",
      "coef": 3.0,
-     "coefIfLeaderIs": { "names": ["兀突骨"], "coef": 2.5 }
+     "coefIfLeaderIs": {
+      "names": [
+       "兀突骨"
+      ],
+      "coef": 2.5
+     }
     },
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
     "_note": "批25 R19: 原文「我軍全體受到兵刃傷害降低12%→24%」為單一傷害類型措辭, 補dmgType:\"phys\"(批24新增原語, 精確限定只對兵刃傷害生效, 不再誤及謀略傷害)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"mitig\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。 批119工單A(批118診斷產物, user令2026-07-25): 補建dotBurnPenalty companion——原文完整句「...但處於灼燒狀態時每回合額外損失兵力(傷害率300%);若兀突骨統領,則...降低(傷害率250%)」的灼燒懲罰半句(見下方頂層_note「嚴重誤植修正」/_todo「巧婦難為無米之炊」)過去完全缺失, 只落地前半句核心mitig減傷。掛在同一mitig效果物件上(綁同一組dests, 「誰有藤甲兵減傷誰就有灼燒懲罰」), 由applyEffects k==\"mitig\"分支消費, 對每個受益者標記u.dotBurnPenalty(dur比照本效果dur:99恆定全戰鬥), dotSettle()每回合結算(見engine.js/sgz.py該函式\"批119工單A\"註解)。公式選型: 300%/250%無「受X影響」修飾語(與同戰法mitig段的「受統率影響」/與dot族恆帶的「受智力影響」等形成對比), 比照k==\"selfDamage\"(苦肉計precedent, 同樣無scale修飾語的「無對抗式自傷」)的damage(self,self,coef,kind)公式, 非k==\"dot\"族(該族coef恆搭配scale消費)。dmgType沿用本效果既有\"phys\"(原文未明示灼燒懲罰的傷害類型, 沿用整段兵刃語境的既有假設, 供未來實測樣本覆核)。兀突骨統領值選: coefIfLeaderIs比對隊伍主將(allies[0])武將名, 對稱既有ifLeaderIs(批44 A)但作用是「取代懲罰係數」而非「整段效果生效閘門」(核心減傷不因主將是誰而失效, 故不借用頂層ifLeaderIs)。"
@@ -9916,7 +9937,8 @@
     "who": "ally",
     "stat": "speed",
     "add": 36,
-    "dur": 99
+    "dur": 99,
+    "_note": "批124: 全體提速+36 於 prep 套用(teamMaxSpeed charge 的 non-when/non-replacesMain 效果在 applyPassives prep 掃描時落地), 非等到 charge 發動才提速; dur:99 戰鬥全程。"
    },
    {
     "k": "heal",
@@ -9933,10 +9955,11 @@
   "quality": "S",
   "cat": "TROOP",
   "src": "EVENT",
-  "_note": "批20任務點名修正: n由3(誤用effectTarget「我軍群體3人」描述的速度buff受眾人數)改為1(傷害段「對敵軍單體造成一次兵刃傷害」明確為單一敵方目標, 與速度/治療的buff受眾人數是兩個不同語意)。 || 批K(A): prob-ev拆回真rate:0.6+coef:0.72(60%機率×72%治療率), 取代EV折算0.432。 || 批91(chunk10存疑, 只記錄不修): effectText「速度最快者普攻時機率發動兵刃攻擊或轉化為治療效果」的「或」字暗示兵刃攻擊/治療應為互斥擇一分支(類似其他戰法慣用的choices/eitherK機制), 但現行資料結構是頂層coef(兵刃攻擊, rate恆定觸發)與heal效果(獨立60%機率)兩段完全獨立擲骰, 並非「60%機率轉化成治療、40%機率維持兵刃攻擊」的互斥語意——若原意確為互斥, 現行實作會讓兵刃輸出被系統性高估(應為40%機率才對敵造成傷害, 現行卻是100%必定攻擊+60%額外治療疊加)。因缺乏戰報樣本可裁決孰是孰非(此戰法corrections._evidence為更早版本文字, 未含「或轉化」子句, 無法判斷此「或」字何時加入、原意為何), 本批僅記錄此存疑, 不擅自變更現行雙獨立擲骰結構, 待未來專批以戰報樣本裁決。 || 批94(user戰報裁決, 具體證據見effects[1].heal._note): 戰報樣本到齊, 裁決批91存疑為真——原文「或」字確為互斥語意, 現行雙獨立擲骰結構(攻擊必發+heal額外機率疊加)已改為replacesMain互斥轉化(見effects[1])。",
+  "_note": "批20任務點名修正: n由3(誤用effectTarget「我軍群體3人」描述的速度buff受眾人數)改為1(傷害段「對敵軍單體造成一次兵刃傷害」明確為單一敵方目標, 與速度/治療的buff受眾人數是兩個不同語意)。 || 批K(A): prob-ev拆回真rate:0.6+coef:0.72(60%機率×72%治療率), 取代EV折算0.432。 || 批91(chunk10存疑, 只記錄不修): effectText「速度最快者普攻時機率發動兵刃攻擊或轉化為治療效果」的「或」字暗示兵刃攻擊/治療應為互斥擇一分支(類似其他戰法慣用的choices/eitherK機制), 但現行資料結構是頂層coef(兵刃攻擊, rate恆定觸發)與heal效果(獨立60%機率)兩段完全獨立擲骰, 並非「60%機率轉化成治療、40%機率維持兵刃攻擊」的互斥語意——若原意確為互斥, 現行實作會讓兵刃輸出被系統性高估(應為40%機率才對敵造成傷害, 現行卻是100%必定攻擊+60%額外治療疊加)。因缺乏戰報樣本可裁決孰是孰非(此戰法corrections._evidence為更早版本文字, 未含「或轉化」子句, 無法判斷此「或」字何時加入、原意為何), 本批僅記錄此存疑, 不擅自變更現行雙獨立擲骰結構, 待未來專批以戰報樣本裁決。 || 批94(user戰報裁決, 具體證據見effects[1].heal._note): 戰報樣本到齊, 裁決批91存疑為真——原文「或」字確為互斥語意, 現行雙獨立擲骰結構(攻擊必發+heal額外機率疊加)已改為replacesMain互斥轉化(見effects[1])。 || 批124(皇馬槍定稿): 頂層 teamMaxSpeed:true——「速度最快者普攻時」觸發突擊(持有者非隊內最快則自身 charge 路徑跳過; 任意友軍普攻成功後若其為 pickByCriterion(allies,maxSpeed) 則以 holder 為 caster fireChargeOnce)。replacesMain 互斥轉化保留。提速段 prep 套用。平手速度與 pickByCriterion 一致(位置靠前)。",
   "troopLimit": [
    "SPEAR"
-  ]
+  ],
+  "teamMaxSpeed": true
  },
  {
   "nameZh": "計定謀決",

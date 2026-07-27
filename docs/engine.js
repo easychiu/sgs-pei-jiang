@@ -1324,6 +1324,10 @@
       this.lockedTargets = new Map();               // 批12 ModeG: lockTarget:true 戰法的鎖定目標, 鍵=戰法物件本身(同一戰法物件跨回合重用同一 Map)
       // 批16: 原語擴充包 —— 新增狀態欄位(現有資料無新欄位, 皆維持0/null預設值, 行為零變化)
       this.atkCount = new Map();                     // everyN: 自身普攻次數計數器, 鍵=戰法物件本身(同一戰法物件跨回合重用同一 Map)
+      // 皇馬槍定稿: jiuJiUntil —— 急救授予窗(草船借箭等 active 成功發動後掛在受益單位上)。
+      // 語意: 該單位 ownRound 在 jiuJiUntil 以內(含)時, 可被 requireJiuJi 的反應式 heal 放行;
+      // 0 表示未授予。相二 ownRound(非全局 CUR_R)。
+      this.jiuJiUntil = 0;
       this.immune = [];                              // immuneTo: [type, dur] 陣列(單項控制免疫, 對比 insight 全免); O(小陣列)線性掃描, 資料上每單位條數<5
       // 禁近似令-批L: dmgAccum —— 自身累計受傷計數器(全戰鬥單調遞增, 不因治療/傷兵池消耗
       // 而回退, 與this.wounded[可被治療消耗的池]是不同語意的兩個獨立計數)。一身是膽「每次
@@ -2165,6 +2169,8 @@
         // 施放者(可能是隊友, 非src本人)當下偽報中時, 本回合暫停生效(暫停非移除, 條目仍在
         // src.lifesteals裡, decayDurations()到期照舊處理, 偽報過期後自動恢復生效)。
         if ((_ls.srcTacType === "command" || _ls.srcTacType === "passive") && _ls.srcCaster && _ls.srcCaster.fakeReportDur > 0) continue;
+        // 批123: dmgType 過濾(經天攻心「造成謀略傷害時」); 未帶=全類型(倒戈零回歸)
+        if (_ls.dmgType && _ls.dmgType !== kind) continue;
         const before = src.troop;
         src.troop = Math.min(START_TROOP, src.troop + dmg * _ls.val * givenMult);
         statHeal(src, _ls.srcName || "攻心/倒戈", src.troop - before);  // 批107
@@ -3133,116 +3139,169 @@
         if (t.effects && t.effects.length) applyEffects(u, tgt, t, al, fo);
       }
     }
+    // 臨危救主等: everyN.on=="allyTeamAttack" —— 任意友軍本次主普攻行動成功後, 對同隊
+    // 每位 holder 掃描並 tickEveryN(計數掛在 holder 上、以戰法物件為鍵)。達標則對該 t 的
+    // effects 做**一次** rate 判定(取首個帶 e.rate 的效果, 含 rateScale), 成功後以
+    // rateChecked 同套 heal+mitig。連擊不另計次(每行動主普攻 1 次, 見臨危救主 _note)。
+    for (const holder of al) {
+      if (!holder.alive) continue;
+      for (const t of holder.tactics) {
+        const en = t.everyN;
+        if (!en || en.on !== "allyTeamAttack") continue;
+        if (!holder.tickEveryN || !holder.tickEveryN(t)) continue;
+        const rateEff = (t.effects || []).find(e => e.rate != null);
+        let evRate = rateEff ? (rateEff.rate ?? 1) : (t.rate ?? 1);
+        if (rateEff && rateEff.rateScale) {
+          const rs = rateEff.scaleAtPrep ? lockedRateScaleOf(holder, rateEff) : rateScaleOf(holder, rateEff.rateScale, rateEff.rateScaleDiv);
+          evRate = Math.max(0, Math.min(1, evRate * rs));
+        }
+        if (rnd() >= evRate) continue;
+        if (t.effects && t.effects.length) applyEffects(holder, tgt, t, al, fo, { rateChecked: true });
+      }
+    }
     }  // 無雙CO批3: end if (!u.noBasicAttack)
     if (allowCharge !== false) {
+      // 批124解煩: fireChargeOnce(caster, t) —— 抽出 caster 參數, 供 teamMaxSpeed 以 holder
+      // 為施放者結算(觸發者可為隊內速度最快的友軍, 非持有者本人)。既有路徑 caster===u。
+      const fireChargeOnce = (caster, t) => {
+        if (!caster || !caster.alive) return;
+        statFire(caster, t.nameZh);  // 批107: charge型戰法本次突擊發動成功(含recast重入呼叫各自計一次), +1發動
+        // 批94(user戰報裁決, 解煩衛互斥轉化) —— t.effects 內若含 e.replacesMain:true 的
+        // 效果(如解煩衛heal), 本次結算最開頭先用該效果自身 e.rate 當「轉化率」擲一次骰,
+        // 決定本次是「轉化」(只套用該效果, 主coef攻擊/extraHits整段跳過)或「維持原樣」
+        // (只有主coef攻擊, 該效果不生效), 二者恆互斥——取代舊有「主coef攻擊必定觸發(頂層
+        // t.rate已在外層判定過本次要突擊) + 該效果又依自己的e.rate獨立擲一次骰」的雙獨立
+        // 擲骰結構(舊結構下, 攻擊100%觸發、heal額外60%機率疊加, 而非文字「或」字暗示的互斥
+        // 擇一)。實測依據: 遊戲戰報(2026-07-22, 5張戰報)兩次「解煩[預備]」觸發皆為純治療
+        // (無兵刃傷害), 證實原文「機率發動兵刃攻擊或轉化為治療效果」的「或」字是互斥語意
+        // (見tactics_parsed.json解煩衛_note)。effObj複製一份effects, 把rmEff.rate改寫成
+        // 1(已轉化, 保證applyEffects內對同一效果的e.rate判定必過)或0(未轉化, 保證必被跳過),
+        // 避免applyEffects對同一效果的rate再擲一次骰(骰兩次會使機率被錯誤地二次篩選)。全庫
+        // 僅解煩衛使用replacesMain, 其餘26個charge型戰法(一騎當千/摧鋒斷刃等)effects皆無
+        // 此旗標, rmEff恆為undefined, transformed維持null, 下方`transformed !== true`恆真、
+        // effObj===t, 零回歸。
+        let transformed = null;
+        let effObj = t;
+        const rmEff = (t.effects || []).find(e => e.replacesMain);
+        if (rmEff) {
+          const p = Math.max(0, Math.min(1, rmEff.rate ?? 1));
+          transformed = rnd() < p;
+          effObj = Object.assign({}, t, { effects: t.effects.map(e => e === rmEff ? Object.assign({}, e, { rate: transformed ? 1 : 0 }) : e) });
+          if (TRACE) lg(`　▸ ${caster.nm}〔${t.nameZh}〕轉化骰(${Math.round(p * 100)}%)：${transformed ? "轉化為治療效果" : "維持兵刃攻擊"}`);
+        }
+        // 批102(user裁決2026-07-22當鋒摧決fakeReport從未實際命中的追加發現) —— 單體charge
+        // (cnt<=1, 見下方分支)結算完主coef段後, 尾端applyEffects()呼叫(見本函式最後
+        // `if (!t.effectsPerHit) applyEffects(...)`)過去從未傳opt.mainHitTgts, 導致效果
+        // 陣列裡帶e.sameTargets:true的條目(見上方sameTargets分支docstring: dests讀
+        // opt.mainHitTgts, 未傳則恆為[])精確資源全部落空——當鋒摧決fakeReport效果本身正
+        // 帶n:1+sameTargets:true(批82新增, 意在「偽報對攻擊目標」精確綁定), 使其在真實
+        // 對局中對此charge型戰法完全不曾套用成功(TRACE只會看到「發動突擊」與損兵行, 卻
+        // 從未出現「陷入偽報」行), 是本批(102)診斷對照跑出「修前後勝率逐位元不變」時
+        // 額外揪出的獨立缺口(與applyOwnTurnEffects()本身的fr102閘門修復彼此獨立, 但唯有
+        // 一併修好, 批102主線修復才有機會在真實對局中被觀測到)。修法: cnt<=1分支hit()後
+        // 記錄_chargeSingleTgt102=[tgt](這一下命中的單一目標), 尾端applyEffects()呼叫傳入
+        // {mainHitTgts:_chargeSingleTgt102}, 對稱既有hitsRepeat+effectsPerHit分支(批85)
+        // 逐hit傳mainHitTgts:[v]的既有手法。group(cnt>1無hitsRepeat)分支維持不動(全庫目前
+        // 無此組合+sameTargets的實例, 不擴大本次修復範圍)。
+        // 批124解煩: caster 的友/敵池——teamMaxSpeed 跨單位觸發時 caster 可能≠u, 需用
+        // alliesOf/foesOf(caster)(fallback 到本次普攻 al/fo, 孤立測試無 _FIGHT_CTX 時)。
+        const cAl = (typeof alliesOf === "function" ? alliesOf(caster) : null) || al;
+        const cFo = (typeof foesOf === "function" ? foesOf(caster) : null) || fo;
+        let _chargeSingleTgt102 = null;
+        if (t.coef && transformed !== true) {
+          // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
+          // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
+          // 「發動三次隨機打擊」(摧鋒斷刃 hitsRepeat)皆被靜默塌縮成單體單次。cnt<=1 維持
+          // 原行為零回歸。
+          let cnt = t.n || 1;
+          if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
+          if (cnt <= 1) {
+            hit(caster, tgt, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            _chargeSingleTgt102 = [tgt];  // 批102: 供尾端applyEffects()的e.sameTargets精確沿用這一下命中的單一目標(見上方docstring)
+          } else if (t.hitsRepeat) {
+            // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
+            // (見上方 !u.noBasicAttack 區塊/fight()主迴圈同名旗標), 首次擴充到 charge 型。
+            // 過去 charge 分支不論 hitsRepeat 與否, effects 恆在迴圈結束後對「doNormalAttack
+            // 一開始選定的 tgt」套用一次(單一post-loop呼叫)——摧鋒斷刃「每次命中後,若目標
+            // 武力低於自身,使其造成傷害降低」需要「這一下命中的那個目標v」而非與3次獨立
+            // 選標脫鉤的起始tgt, 故新增逐hit呼叫。effectsPerHit 未設(全庫其餘既有charge型
+            // 戰法, 含AoE的一騎當千)時 t.effectsPerHit 為 falsy, 下方 if 恆不觸發, 行為與
+            // 批67前逐位元相同, 零回歸(唯一使用者摧鋒斷刃本身過去也從未設過此欄位)。
+            for (let i = 0; i < cnt; i++) {
+              const v = pickTarget(cFo);
+              if (v) {
+                hit(caster, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+                // 批85: 補 opt.mainHitTgts:[v] —— e.sameTargets 族效果(批82新增, 摧鋒斷刃amp)
+                // 只讀 opt.mainHitTgts, 不吃這裡的顯式 tgt/v 參數(見 applyEffects sameTargets
+                // 分支/126號測試「未傳 mainHitTgts 時應落空」向後相容設計), 過去逐hit呼叫從未
+                // 補這個參數, 此缺口因批82(sameTargets)晚於批67(effectsPerHit)加入而從未被
+                // 驗證覆蓋到(對稱 sgz.py 同批修正)。
+                if (t.effectsPerHit) applyEffects(caster, v, effObj, cAl, cFo, { mainHitTgts: [v] });
+              }
+            }
+          } else {
+            for (const v of pickTargets(cFo, cnt)) hit(caster, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+          }
+        }
+        // 批94: extraHits 屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rmEff註解); 全庫
+        // 27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed恆為null時
+        // `transformed !== true`恆真, 零回歸。
+        if (t.extraHits && transformed !== true) fireExtraHits(caster, t, tgt, alliesOf, foesOf, onHit, onDeal);
+        // 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
+        // (對稱批52g active型的同款 !t.effectsPerHit 後衛guard)。批102: 補傳
+        // opt.mainHitTgts(_chargeSingleTgt102, cnt<=1時為[tgt]、其餘分支為null→不傳,
+        // 維持這些分支原有零回歸行為), 見上方docstring。
+        if (!t.effectsPerHit) applyEffects(caster, tgt, effObj, cAl, cFo, _chargeSingleTgt102 ? { mainHitTgts: _chargeSingleTgt102 } : undefined);
+      };
+      // 英雄命世: 跑一次 charge + recast 掃描(caster 可能為 holder≠u)
+      const runChargeWithRecast = (caster, t) => {
+        if (TRACE) lg(`【${caster.side}】${caster.nm} 發動突擊【${t.nameZh}】`);
+        fireChargeOnce(caster, t);
+        for (const rt of caster.tactics) {
+          for (const re of (rt.effects || [])) {
+            if (re.k === "recast") {
+              if (re.when && !roundOk({ when: re.when }, caster.ownRound)) continue;
+              let p = re.prob ?? re.rate ?? 1;
+              if (re.scale) p = Math.max(0, Math.min(1, p * scaleOf(caster, re.scale, re.scaleDiv)));
+              if (rnd() < p) {
+                if (TRACE) lg(`　▸ ${caster.nm}〔${rt.nameZh}〕觸發recast機率(${Math.round(p * 100)}%)，再次發動突擊【${t.nameZh}】`);
+                fireChargeOnce(caster, t);
+              }
+            }
+          }
+        }
+        if (activeFiredFn) activeFiredFn(caster);
+      };
       for (const t of u.tactics) {
+        // 批124解煩: teamMaxSpeed —— 持有者自己 doNormalAttack 的 charge 迴圈: 若 t.teamMaxSpeed
+        // 且 holder 不是隊內 maxSpeed, 跳過不 fire(改由下方「任意單位普攻後掃描」路徑在最快者
+        // 普攻時以 holder 為 caster 發動)。holder 自己是最快時仍走本路徑, 避免與掃描路徑雙重 fire。
+        if (t.teamMaxSpeed) {
+          const champ = pickByCriterion(al, "maxSpeed");
+          if (u !== champ) continue;
+        }
         const up = t.proc ? 0 : u.addbonusFor("chargeup", t);
         if (t.type === "charge" && rnd() < t.rate + up) {
           // 批66: 突擊proc過去完全不記名(傷害行與普攻無法區分), 戰報比對時被誤判「0次發動」
           // ——遊戲戰報有顯示突擊發動, 補齊(純TRACE顯示, 不影響戰鬥數學; sgz.py無TRACE機制免對稱)。
-          if (TRACE) lg(`【${u.side}】${u.nm} 發動突擊【${t.nameZh}】`);
-          // 英雄命世: 抽出一次突擊完整結算, 供 recast(沈姮風焰相形)再執行一次(不遞迴、不重播activeFired)
-          const fireChargeOnce = () => {
-            statFire(u, t.nameZh);  // 批107: charge型戰法本次突擊發動成功(含recast重入呼叫各自計一次), +1發動
-            // 批94(user戰報裁決, 解煩衛互斥轉化) —— t.effects 內若含 e.replacesMain:true 的
-            // 效果(如解煩衛heal), 本次結算最開頭先用該效果自身 e.rate 當「轉化率」擲一次骰,
-            // 決定本次是「轉化」(只套用該效果, 主coef攻擊/extraHits整段跳過)或「維持原樣」
-            // (只有主coef攻擊, 該效果不生效), 二者恆互斥——取代舊有「主coef攻擊必定觸發(頂層
-            // t.rate已在外層判定過本次要突擊) + 該效果又依自己的e.rate獨立擲一次骰」的雙獨立
-            // 擲骰結構(舊結構下, 攻擊100%觸發、heal額外60%機率疊加, 而非文字「或」字暗示的互斥
-            // 擇一)。實測依據: 遊戲戰報(2026-07-22, 5張戰報)兩次「解煩[預備]」觸發皆為純治療
-            // (無兵刃傷害), 證實原文「機率發動兵刃攻擊或轉化為治療效果」的「或」字是互斥語意
-            // (見tactics_parsed.json解煩衛_note)。effObj複製一份effects, 把rmEff.rate改寫成
-            // 1(已轉化, 保證applyEffects內對同一效果的e.rate判定必過)或0(未轉化, 保證必被跳過),
-            // 避免applyEffects對同一效果的rate再擲一次骰(骰兩次會使機率被錯誤地二次篩選)。全庫
-            // 僅解煩衛使用replacesMain, 其餘26個charge型戰法(一騎當千/摧鋒斷刃等)effects皆無
-            // 此旗標, rmEff恆為undefined, transformed維持null, 下方`transformed !== true`恆真、
-            // effObj===t, 零回歸。
-            let transformed = null;
-            let effObj = t;
-            const rmEff = (t.effects || []).find(e => e.replacesMain);
-            if (rmEff) {
-              const p = Math.max(0, Math.min(1, rmEff.rate ?? 1));
-              transformed = rnd() < p;
-              effObj = Object.assign({}, t, { effects: t.effects.map(e => e === rmEff ? Object.assign({}, e, { rate: transformed ? 1 : 0 }) : e) });
-              if (TRACE) lg(`　▸ ${u.nm}〔${t.nameZh}〕轉化骰(${Math.round(p * 100)}%)：${transformed ? "轉化為治療效果" : "維持兵刃攻擊"}`);
-            }
-            // 批102(user裁決2026-07-22當鋒摧決fakeReport從未實際命中的追加發現) —— 單體charge
-            // (cnt<=1, 見下方分支)結算完主coef段後, 尾端applyEffects()呼叫(見本函式最後
-            // `if (!t.effectsPerHit) applyEffects(...)`)過去從未傳opt.mainHitTgts, 導致效果
-            // 陣列裡帶e.sameTargets:true的條目(見上方sameTargets分支docstring: dests讀
-            // opt.mainHitTgts, 未傳則恆為[])精確資源全部落空——當鋒摧決fakeReport效果本身正
-            // 帶n:1+sameTargets:true(批82新增, 意在「偽報對攻擊目標」精確綁定), 使其在真實
-            // 對局中對此charge型戰法完全不曾套用成功(TRACE只會看到「發動突擊」與損兵行, 卻
-            // 從未出現「陷入偽報」行), 是本批(102)診斷對照跑出「修前後勝率逐位元不變」時
-            // 額外揪出的獨立缺口(與applyOwnTurnEffects()本身的fr102閘門修復彼此獨立, 但唯有
-            // 一併修好, 批102主線修復才有機會在真實對局中被觀測到)。修法: cnt<=1分支hit()後
-            // 記錄_chargeSingleTgt102=[tgt](這一下命中的單一目標), 尾端applyEffects()呼叫傳入
-            // {mainHitTgts:_chargeSingleTgt102}, 對稱既有hitsRepeat+effectsPerHit分支(批85)
-            // 逐hit傳mainHitTgts:[v]的既有手法。group(cnt>1無hitsRepeat)分支維持不動(全庫目前
-            // 無此組合+sameTargets的實例, 不擴大本次修復範圍)。
-            let _chargeSingleTgt102 = null;
-            if (t.coef && transformed !== true) {
-              // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
-              // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
-              // 「發動三次隨機打擊」(摧鋒斷刃 hitsRepeat)皆被靜默塌縮成單體單次。cnt<=1 維持
-              // 原行為零回歸。
-              let cnt = t.n || 1;
-              if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
-              if (cnt <= 1) {
-                hit(u, tgt, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
-                _chargeSingleTgt102 = [tgt];  // 批102: 供尾端applyEffects()的e.sameTargets精確沿用這一下命中的單一目標(見上方docstring)
-              } else if (t.hitsRepeat) {
-                // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
-                // (見上方 !u.noBasicAttack 區塊/fight()主迴圈同名旗標), 首次擴充到 charge 型。
-                // 過去 charge 分支不論 hitsRepeat 與否, effects 恆在迴圈結束後對「doNormalAttack
-                // 一開始選定的 tgt」套用一次(單一post-loop呼叫)——摧鋒斷刃「每次命中後,若目標
-                // 武力低於自身,使其造成傷害降低」需要「這一下命中的那個目標v」而非與3次獨立
-                // 選標脫鉤的起始tgt, 故新增逐hit呼叫。effectsPerHit 未設(全庫其餘既有charge型
-                // 戰法, 含AoE的一騎當千)時 t.effectsPerHit 為 falsy, 下方 if 恆不觸發, 行為與
-                // 批67前逐位元相同, 零回歸(唯一使用者摧鋒斷刃本身過去也從未設過此欄位)。
-                for (let i = 0; i < cnt; i++) {
-                  const v = pickTarget(fo);
-                  if (v) {
-                    hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
-                    // 批85: 補 opt.mainHitTgts:[v] —— e.sameTargets 族效果(批82新增, 摧鋒斷刃amp)
-                    // 只讀 opt.mainHitTgts, 不吃這裡的顯式 tgt/v 參數(見 applyEffects sameTargets
-                    // 分支/126號測試「未傳 mainHitTgts 時應落空」向後相容設計), 過去逐hit呼叫從未
-                    // 補這個參數, 此缺口因批82(sameTargets)晚於批67(effectsPerHit)加入而從未被
-                    // 驗證覆蓋到(對稱 sgz.py 同批修正)。
-                    if (t.effectsPerHit) applyEffects(u, v, effObj, al, fo, { mainHitTgts: [v] });
-                  }
-                }
-              } else {
-                for (const v of pickTargets(fo, cnt)) hit(u, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
-              }
-            }
-            // 批94: extraHits 屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rmEff註解); 全庫
-            // 27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed恆為null時
-            // `transformed !== true`恆真, 零回歸。
-            if (t.extraHits && transformed !== true) fireExtraHits(u, t, tgt, alliesOf, foesOf, onHit, onDeal);
-            // 批67: effectsPerHit 時已逐 hit 套過(見上方), 此處跳過避免對 tgt 二次套用
-            // (對稱批52g active型的同款 !t.effectsPerHit 後衛guard)。批102: 補傳
-            // opt.mainHitTgts(_chargeSingleTgt102, cnt<=1時為[tgt]、其餘分支為null→不傳,
-            // 維持這些分支原有零回歸行為), 見上方docstring。
-            if (!t.effectsPerHit) applyEffects(u, tgt, effObj, al, fo, _chargeSingleTgt102 ? { mainHitTgts: _chargeSingleTgt102 } : undefined);
-          };
-          fireChargeOnce();
-          // 英雄命世: recast 亦掃描突擊成功後(與主動 fireTacticExec 後同機率語意, 只再跑一次)
-          for (const rt of u.tactics) {
-            for (const re of (rt.effects || [])) {
-              if (re.k === "recast") {
-                if (re.when && !roundOk({ when: re.when }, u.ownRound)) continue;
-                let p = re.prob ?? re.rate ?? 1;
-                if (re.scale) p = Math.max(0, Math.min(1, p * scaleOf(u, re.scale, re.scaleDiv)));
-                if (rnd() < p) {
-                  if (TRACE) lg(`　▸ ${u.nm}〔${rt.nameZh}〕觸發recast機率(${Math.round(p * 100)}%)，再次發動突擊【${t.nameZh}】`);
-                  fireChargeOnce();
-                }
-              }
+          runChargeWithRecast(u, t);
+        }
+      }
+      // 批124解煩: 任意單位 u 普攻成功後, 掃描 alliesOf(u) 每人的 charge 戰法; 若 t.teamMaxSpeed
+      // 且 u === pickByCriterion(allies,"maxSpeed"), 以 holder 為 caster 執行 fireChargeOnce
+      // (含 replacesMain 轉化骰/coef 兵刃/治療)。holder===u 時已由上方自身迴圈處理, 此處跳過
+      // 避免雙重 fire。平手速度與 pickByCriterion 一致(位置靠前)。
+      if (u.alive) {
+        const champ124 = pickByCriterion(al, "maxSpeed");
+        if (u === champ124) {
+          for (const holder of al) {
+            if (!holder || !holder.alive || holder === u) continue;
+            for (const t of (holder.tactics || [])) {
+              if (t.type !== "charge" || !t.teamMaxSpeed) continue;
+              const up = t.proc ? 0 : holder.addbonusFor("chargeup", t);
+              if (rnd() < t.rate + up) runChargeWithRecast(holder, t);
             }
           }
-          if (activeFiredFn) activeFiredFn(u);
         }
       }
     }
@@ -4615,6 +4674,20 @@
           dealtHealFor(hurt, caster, hurt.troop - before, allies, enemies);  // 批61: 「自身造成治療效果時」caster-framed事件(義心昭烈), 對稱healedFor(receiver-framed)並列呼叫
         }
         }  // 批89: end for(_healRep) timesRandom重複迴圈
+        continue;
+      }
+      // 皇馬槍定稿: k==="jiuJi" —— 急救授予窗(草船借箭「使我軍群體(2人)獲得急救狀態」)。
+      // active 成功發動時挑 n 名友軍, 寫入 u.jiuJiUntil = max(既有, u.ownRound+dur);
+      // 反應式 heal(requireJiuJi) 僅當 eventTarget.jiuJiUntil >= ownRound 才 ofDamage 治療。
+      // 相二 ownRound(非全局 CUR_R)。對稱 sgz.py 同名分支。
+      if (k === "jiuJi") {
+        const poolJ = allies.filter(a => a.alive);
+        const nJ = e.n ?? 2;
+        const nMaxJ = e.nMax;
+        const cntJ = nMaxJ != null ? nJ + Math.floor(rnd() * (nMaxJ - nJ + 1)) : nJ;
+        const destsJ = pickTargets(poolJ, cntJ);
+        const durJ = e.dur ?? 2;
+        for (const v of destsJ) v.jiuJiUntil = Math.max(v.jiuJiUntil || 0, v.ownRound + durJ);
         continue;
       }
       // 禁近似令-批K: k==="regen"(engine_wiring_gaps_misc族) —— 「每回合恢復一次兵力,持續N
@@ -6293,10 +6366,34 @@
           const lsVal = svVal((e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val);
           // 批103: 施放者歸因(user點名「倒戈」在範圍內) —— srcCaster/srcTacType掛在攻心/倒戈
           // 實例上, 供 hit() 結算處(this.lifesteals消費點)查核施放者當下是否偽報中。
-          const lsEnt = upsertNamedStatus(u.lifesteals, ["攻心倒戈", e], {
+          // 批122: e.maxStack/e.maxStacks —— 經天緯地「可疊加3次攻心值」。同效果物件可並存
+          // 最多N層(hit()對lifesteals逐筆加總, 多層=多份val), 鍵=["攻心倒戈",e,slot]; 滿層後
+          // 再觸發只刷新最短剩餘dur那層(不無限疊)。未帶maxStack時維持舊鍵=["攻心倒戈",e]
+          // 單例刷新(全庫其餘lifesteal零回歸)。
+          const lsMs = e.maxStack || e.maxStacks || 0;
+          // 批123(user 經天緯地全文): e.dmgType —— 「造成謀略傷害時」回復; 寫入實例供 hit()
+          // 消費端過濾(kind 不符跳過該層)。未帶 dmgType 的倒戈/攻心(全庫多數)零回歸=全類型。
+          const lsPayload = {
             val: lsVal, dur: e.dur ?? 99, statusName: "攻心/倒戈", srcName: effectSrcName(t, e),
             srcCaster: attrFlags ? caster : undefined, srcTacType: attrFlags ? tacType : undefined,
-          });
+            dmgType: e.dmgType || null,
+          };
+          let lsEnt;
+          if (lsMs > 1) {
+            const same = u.lifesteals.filter(ls => Array.isArray(ls._key) && ls._key[0] === "攻心倒戈" && ls._key[1] === e);
+            if (same.length < lsMs) {
+              const used = new Set(same.map(ls => ls._key[2]));
+              let slot = 0; while (used.has(slot)) slot++;
+              lsEnt = upsertNamedStatus(u.lifesteals, ["攻心倒戈", e, slot], lsPayload);
+            } else {
+              lsEnt = same.reduce((a, b) => (a.dur <= b.dur ? a : b));
+              lsEnt.dur = Math.max(lsEnt.dur, e.dur ?? 99);
+              lsEnt.val = lsVal;
+              if (e.dmgType) lsEnt.dmgType = e.dmgType;
+            }
+          } else {
+            lsEnt = upsertNamedStatus(u.lifesteals, ["攻心倒戈", e], lsPayload);
+          }
           buffedFor(u, allies, enemies, "攻心/倒戈", by => { lsEnt.dur += by; }, opt);
         }
         else if (k === "rateup") {                       // 提高(自身或對象)主動戰法發動機率
@@ -6462,8 +6559,12 @@
       for (const cat of CAT_ORDER)
         for (const u of [...A, ...B]) {
           if (!u.alive) continue;
-          for (const t of u.tactics)            // 同將多個同類: 戰法格順序(陣列順序)決定先後
+          for (const t of u.tactics) {           // 同將多個同類: 戰法格順序(陣列順序)決定先後
             if ((t.type === "passive" || t.type === "command") && catOf(t) === cat) {
+              // everyN 戰法(臨危救主 allyTeamAttack / 兵無常勢 on:attack 等): 效果只由
+              // doNormalAttack 的 everyN 掛點套用, 不走 prep/healOnly(避免 heal 裸 rate
+              // 每回合 healOnly、mitig prep 套一次後消失)。
+              if (t.everyN) continue;
               if (t.when && !(opt.healOnly || opt.broadcastOnly)) {
                 // 行為稽核修復(批M): e.alwaysOn —— 戰法整體帶t.when(反應式閘門)時, prep階段
                 // 原本整段跳過(含所有effects[]), 但少數戰法把「無條件常駐子句」與「反應式子句」
@@ -6479,6 +6580,18 @@
               if (TRACE && opt.prep) lg(`【${u.side}】${u.nm}〔${CAT_LABEL[cat]}〕${t.nameZh}`);
               applyEffects(u, null, t, alliesOf(u), foesOf(u), opt);
             }
+            // 批124解煩: teamMaxSpeed charge —— prep 時套用 non-when/non-replacesMain 效果
+            // (解煩衛全體提速+36 必須開戰即生效, 不能只在 charge fire 時才套)。只在 opt.prep
+            // 路徑處理; heal/replacesMain 等戰鬥觸發效果仍只走 doNormalAttack charge 段。
+            // 掛在 CAT_ORDER 首個 cat 時執行一次即可(用 cat===CAT_ORDER[0] 避免每 cat 重套)。
+            else if (opt.prep && t.type === "charge" && t.teamMaxSpeed && cat === CAT_ORDER[0]) {
+              const prepEffs = (t.effects || []).filter(e => !e.when && !e.replacesMain);
+              if (prepEffs.length) {
+                if (TRACE) lg(`【${u.side}】${u.nm}〔charge·prep〕${t.nameZh}`);
+                applyEffects(u, null, Object.assign({}, t, { effects: prepEffs }), alliesOf(u), foesOf(u), opt);
+              }
+            }
+          }
         }
       for (const u of [...A, ...B]) {
         if (!u.alive) continue;
@@ -6543,7 +6656,7 @@
       const fr102 = u.fakeReportDur > 0;
       if (fr102 && TRACE && u.tactics.some(t => t.type === "passive" || t.type === "command")) lg(`〔偽報〕${u.nm}的指揮/被動失效`);
       for (const t of u.tactics) {
-        if ((t.type === "passive" || t.type === "command") && !fr102) applyEffects(u, null, t, alliesOf(u), foesOf(u), { ownTurn: true });
+        if ((t.type === "passive" || t.type === "command") && !fr102 && !t.everyN) applyEffects(u, null, t, alliesOf(u), foesOf(u), { ownTurn: true });
       }
       if (u.bs.length) applyEffects(u, null, pt(u.bs), alliesOf(u), foesOf(u), { ownTurn: true });
       if (u.eq.length) applyEffects(u, null, pt(u.eq), alliesOf(u), foesOf(u), { ownTurn: true });
@@ -6551,7 +6664,7 @@
       // (2) healOnly: 逐回合治療(含兵書/裝備), 改於u自己行動輪(行動前)呼叫, 取代舊「回合
       // 迴圈頂端applyPassives({healOnly:true})全體批次」通道。
       for (const t of u.tactics) {
-        if ((t.type === "passive" || t.type === "command") && !fr102) applyEffects(u, null, t, alliesOf(u), foesOf(u), { healOnly: true });
+        if ((t.type === "passive" || t.type === "command") && !fr102 && !t.everyN) applyEffects(u, null, t, alliesOf(u), foesOf(u), { healOnly: true });
       }
       if (u.bs.length) applyEffects(u, null, pt(u.bs), alliesOf(u), foesOf(u), { healOnly: true });
       if (u.eq.length) applyEffects(u, null, pt(u.eq), alliesOf(u), foesOf(u), { healOnly: true });
@@ -6562,6 +6675,7 @@
       // parity/every等會重開的類型, 偽報退去後仍可在下次窗口正常觸發; 若是rounds:[N]單一
       // 特定回合的一次性窗口, 恰好撞上偽報則該回合永久錯過, 符合「失效一回合」的真實代價)。
       for (const t of u.tactics) {
+        if (t.everyN) continue;  // everyN 戰法不走 t.when 一次性視窗通道
         if ((t.type === "passive" || t.type === "command") && !fr102 && t.when && !t.when.on
             && roundOk(t, u.ownRound) && !u.whenFired.has(t)) {
           const w = t.when;
@@ -6601,7 +6715,7 @@
       // 帶e.when的效果, 視窗開啟時一次性套用(from/until範圍視窗不去重, 讓窗內每回合都能重新
       // 套用, 同heal慣例)。改用u.ownRound(取代舊全局rnd)。
       for (const t of u.tactics) {
-        if (!(t.type === "passive" || t.type === "command") || t.when || fr102) continue;  // 母戰法有 t.when 的走上面(3)t.when掃描; 批102: fr102(偽報)期間整段跳過
+        if (!(t.type === "passive" || t.type === "command") || t.when || fr102 || t.everyN) continue;  // 母戰法有 t.when 的走上面(3)t.when掃描; 批102: fr102(偽報)期間整段跳過; everyN 僅掛點套用
         for (const e of t.effects) {
           if (e.k === "heal" || e.everyRound || e.broadcast || !e.when) continue;  // heal(上面(2)已處理)/everyRound(ownTurn:true已處理)/broadcast(相一, round-start通道處理)不進這裡
           if (u.whenFired.has(e)) continue;
@@ -6760,6 +6874,12 @@
             if (e.when.on === "attacked" && !isNormal) continue;
             if (!dmgTypeOk(e.when.dmgType)) continue;  // 批39 C: 效果級when.dmgType過濾
             if (!dmgAboveOk(e.when)) continue;
+            // 皇馬槍定稿: e.requireJiuJi —— 急救授予窗(草船借箭)。僅當 eventTarget
+            // (本次受傷單位 dst) 的 jiuJiUntil >= 其 ownRound 時才放行 ofDamage heal;
+            // 授予由 k:"jiuJi" 於 active 成功發動時寫入。
+            if (e.requireJiuJi) {
+              if (!(dst && (dst.jiuJiUntil || 0) >= dst.ownRound)) continue;
+            }
             // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
             if (holder.hitFlags.has(e)) continue;
@@ -6996,14 +7116,32 @@
           if (!casterIsCostMaxOk(t.when)) continue;
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk(t, holder.ownRound)) continue;
-          if (holder.hitFlags.has(t)) continue;        // 同回合每單位每戰法最多觸發1次(防無限鏈), 與 onHit/dealtDamage 共用同一 hitFlags
+          // 批123(user 經天緯地全文 2026-07-27): 「當我軍全體發動主動/突擊戰法時…有機率對敵
+          // 單體謀略攻擊」= **每次**友軍成功發動皆獨立擲骰。舊 hitFlags 把跨單位監聽
+          // (who:ally/enemy)鎖成 holder 整個 own_round 窗格最多 1 次, 多主動隊(富貴騎)輸出
+          // 腰斬。修法: wantWho 為 ally/enemy 時改「每事件可 proc」(perEvent); 自身監聽
+          // (wantWho 未指定/self)仍用 hitFlags 每窗格 1 次防無限鏈(經天只 hit 不發 active,
+          // 本隊無鏈; 自觸發族維持舊節流)。對稱 sgz.py active_fired_for。
+          const perEvent = (wantWho === "ally" || wantWho === "enemy");
+          if (!perEvent && holder.hitFlags.has(t)) continue;        // 自身監聽: 同窗格每戰法最多1次
+          // 批123精修(user 經天緯地定稿本文): 「若由自身觸發，則**額外**有50%機率…攻心」——
+          // 攻心是自身觸發時的**獨立額外判定**, 不吃主段 70% 謀傷骰(舊: t.rate 失敗則整包
+          // continue, 攻心被主骰綁死, 與「額外」不符)。順序: ① firer===holder 時先套
+          // e.when.who:"self" 效果(各效果自帶 e.rate); ② 再擲 t.rate 決定主謀傷/extraHits/
+          // 其餘非 self 效果。友軍觸發: ①跳過, 只走 ②。
+          if (t.effects && t.effects.length && holder === u) {
+            const selfExtra = t.effects.filter(e => e.when && e.when.on === "activeFired" && e.when.who === "self");
+            if (selfExtra.length) {
+              applyEffects(holder, null, Object.assign({}, t, { effects: selfExtra }), alliesOf(holder), foesOf(holder), { reactive: true, evtTarget: u });
+            }
+          }
           // 無雙CO批2: t.rateScale(對稱頂層fire-dispatch既有t.rateScale, 見fight()主迴圈)——
           // 這裡是活躍反應式(activeFiredTacs)整戰法級的t.rate, 過去無屬性縮放支援, 現補上
           // 使「戰法級」與「效果級」(e.rateScale, 見下方兩處)的rateScale語意一致(同名欄位
           // 在不同層級皆生效, 不因掛在戰法或效果而異)。
           const tFireRate = t.rateScale ? Math.max(0, Math.min(1, t.rate * rateScaleOf(holder, t.rateScale, t.rateScaleDiv))) : t.rate;
           if (rnd() >= tFireRate) continue;
-          holder.hitFlags.add(t);
+          if (!perEvent) holder.hitFlags.add(t);
           if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
           statFire(holder, t.nameZh);  // 批107
           let mainHitTgt = null;
@@ -7026,6 +7164,7 @@
             // holder(效果持有者, 本段傷害的實際施放者)是其隊伍index0, 與效果級ifLeader同慣例。
             // 無coefLeader欄位時afCoef原樣=t.coef, 對既有全部activeFired反應式戰法零回歸。
             // 對稱sgz.py active_fired_for()同名新增。
+            // 謀略「傷害率受智力影響」= kind:intel 走 atk−def 公式(專案定則), 非再×SCALE。
             const afAl = alliesOf(holder);
             const afCoef = (t.coefLeader != null && afAl && afAl[0] === holder) ? t.coefLeader : t.coef;
             for (const v of vs) {
@@ -7035,14 +7174,15 @@
             if (vs.length === 1) mainHitTgt = vs[0];
           }
           if (t.extraHits) fireExtraHits(holder, t, mainHitTgt, alliesOf, foesOf, onHit, dealtDamage);
-          // 無雙CO批3: evtTarget:u —— 補傳「本次事件實際發動主動戰法的那個單位」(對稱既有
-          // onHit/dealtDamage 的 opt.evtTarget 慣例), 供 who:"eventTarget" 或本批新原語
-          // k=="shanrang" 精確鎖定觸發者本人(而非泛用敵軍/我軍全體/隨機選標)。純新增欄位,
-          // 過去無任何消費端讀取此路徑的 evtTarget, 對既有資料零回歸。
-          // 英雄命世: effects 可缺省(僅 extraHits 的戰法如技高一籌)
-          if (t.effects && t.effects.length) applyEffects(holder, mainHitTgt, t, alliesOf(holder), foesOf(holder), { reactive: true, evtTarget: u });
+          // 無雙CO批3: evtTarget:u。主骰成功後的非 self 效果(self 已在上方獨立套過, 不重套)
+          if (t.effects && t.effects.length) {
+            const mainFx = t.effects.filter(e => !(e.when && e.when.on === "activeFired" && e.when.who === "self"));
+            if (mainFx.length) applyEffects(holder, mainHitTgt, Object.assign({}, t, { effects: mainFx }), alliesOf(holder), foesOf(holder), { reactive: true, evtTarget: u });
+          }
         }
         // 效果級: 戰法本身有其他常駐效果, 只有部分效果段是「(自身/我軍/敵軍)成功發動主動戰法時」反應式
+        // 批123: perEvent 同戰法級(who:ally/enemy 每事件可 proc; self 仍 hitFlags 節流)
+        const perEventFx = (wantWho === "ally" || wantWho === "enemy");
         for (const t of holder.activeFiredEffectTacs) {
           for (const e of t.effects) {
             if (!e.when || e.when.on !== "activeFired") continue;
@@ -7051,7 +7191,7 @@
             if (!casterIsCostMaxOk(e.when)) continue;
             // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
-            if (holder.hitFlags.has(e)) continue;
+            if (!perEventFx && holder.hitFlags.has(e)) continue;
             let evRate = e.rate ?? t.rate ?? 1;
             // 無雙CO批2: e.rateScale —— 此反應式派發點(activeFiredEffectTacs)是獨立於
             // applyEffects()通用eRate前置區塊的另一條rate判定路徑(見函式docstring「已擲過
@@ -7061,7 +7201,7 @@
             // 影響)對...造成兵刃傷害」首次使用。
             if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
             if (rnd() >= evRate) continue;
-            holder.hitFlags.add(e);
+            if (!perEventFx) holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
             statFire(holder, t.nameZh);  // 批107
             // 無雙CO批3: evtTarget:u(對稱上方戰法級路徑新增同款, 見其註解) —— 受禪稱帝
@@ -7071,17 +7211,18 @@
         }
         // 禁近似令-批K: 兵書效果級 e.when.on==="activeFired"(見 activeFiredBs 註解) —— 同上,
         // 用合成單效果戰法呼叫 applyEffects, 對稱 onHitBs(受擊方向)的既有兵書級消費端。
+        // 批123: perEvent 同戰法級(大謀不謀等「每次主動」兵書應每事件可 proc)
         for (const e of holder.activeFiredBs) {
           if (!whoOk(e.when)) continue;
           if (!casterIsLeaderOk(e.when)) continue;
           if (!casterIsCostMaxOk(e.when)) continue;
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk({ when: e.when }, holder.ownRound)) continue;
-          if (holder.hitFlags.has(e)) continue;
+          if (!perEventFx && holder.hitFlags.has(e)) continue;
           let evRate = e.rate ?? 1;
           if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));  // 無雙CO批2: 同上兩處e.rateScale(對稱寫法)
           if (rnd() >= evRate) continue;
-          holder.hitFlags.add(e);
+          if (!perEventFx) holder.hitFlags.add(e);
           if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書〕（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
           statFire(holder, e._bsNm || "兵書");  // 批107
           // 無雙CO批3: evtTarget:u(對稱上方兩處新增同款)。
