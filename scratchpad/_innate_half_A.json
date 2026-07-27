@@ -1,0 +1,2059 @@
+[
+ {
+  "nameZh": "一身是膽",
+  "holders": [
+   "趙雲"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "戰鬥中，自身獲得洞察狀態（免疫所有控制效果），並使自身武力、智力、速度、統率提升 20→40 點；且每次免疫控制狀態後或每次累計受最大兵力 7% 傷害後，有 20%→40% 機率（受會心機率影響，自身為主將時，基礎觸發機率提升至 35%→70%）獲得 3.5%→7% 會心，持續到戰鬥結束，最多觸發 7 次 ；主將觸發 7 次後新增「七進七出」全新機制。",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 99,
+    "stat": "all"
+   },
+   {
+    "k": "insight",
+    "who": "self",
+    "dur": 99
+   },
+   {
+    "k": "critUp",
+    "who": "self",
+    "dur": 99,
+    "rate": 0.4,
+    "when": {
+     "on": [
+      "dmgThreshold",
+      "ctrlImmune"
+     ]
+    },
+    "dmgType": "phys"
+   }
+  ],
+  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正(stat/insight兩效果不動)。批L: 見effects[2]._note(critUp+雙事件stackKey重建)。",
+  "_todo": "批L殘留(誠實揭露, 非本批可解): 「受會心機率影響」——20%→40%基礎觸發機率本身應再受caster當下已累積的會心/兵刃暴擊機率總值加成放大, 但scale原語讀取的是caster.eff(武力/智力/統率/速度等基礎屬性), 不是「已累積的critUp加成總值」這種由本戰法自己動態疊加產生的衍生量, 無法表達「機率被自己另一項機率加成自我參照式放大」, 與西涼鐵騎「會心機率受速度影響」同族未解決缺口(engine_limitations.md第42節8筆TROOP家族表格)。現觸發機率不建模此加成維度, 直接取20%→40%/35%→70%兩檔滿級值(rate:0.4/rateLeader:0.7)。「主將觸發7次後新增『七進七出』全新機制」——本文僅命名此機制之名稱, 完全未描述其具體規則/數值/持續時間等任何操作性內容(無傷害/治療/控制/屬性等描述可供對照), 屬於本文資料本身的資訊缺口(而非引擎表達力缺口, 無從判斷「架構上是否可能」, 因為根本不知道要表達什麼), 禁止臆造行為內容, 待未來若查得官方戰報/說明書等權威來源補齊操作定義才可評估建模, 現完全不建模。"
+ },
+ {
+  "nameZh": "亂世奸雄",
+  "holders": [
+   "曹操"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中，使友軍群體（2 人）造成的兵刃傷害和謀略傷害提高 8%→16%（受智力影響），自己受到的兵刃傷害和謀略傷害降低 9%→18%（受智力影響），如果自己為主將，副將造成傷害時，會為主將恢復其傷害量 10% 的兵力",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "ally",
+    "n": 2,
+    "val": 0.16,
+    "dur": 99,
+    "scale": "intel"
+   },
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.18,
+    "dur": 99,
+    "scale": "intel"
+   },
+   {
+    "k": "heal",
+    "who": "self",
+    "dur": 99,
+    "coef": 0.1
+   }
+  ],
+  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=amp] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。",
+  "_todo": null
+ },
+ {
+  "nameZh": "五雷轟頂",
+  "holders": [
+   "張角"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "準備1回合，對敵軍隨機單體造成謀略攻擊（傷害率68%→136%，受智力影響），共觸發5次，每次獨立選擇目標；自身為主將時（首位或淺龍陣二三號位），若目標處於水攻狀態、沙暴狀態，則每多一種狀態使自身提高20%震懾機率，使其進入震懾狀態（無法行動），持續1回合，基礎機率30%。（採信user實測: db_issues_for_gemini.md item 1，取代raw內混雜的『2020-11-04更新/原始版本』雙版本文案；30%為基礎機率，非raw另一版本描述的50%）",
+  "rate": 0.45,
+  "coef": 1.36,
+  "kind": "intel",
+  "n": 5,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "stun",
+    "who": "enemy",
+    "n": 1,
+    "dur": 1,
+    "rate": 0.3
+   }
+  ],
+  "_note": "批52g user確認: 30+20+20上限; effectsPerHit 逐擊判定。批B: 「自身為主將時」的震懾機率加成條件已用effects[0].rateStatusBonus.ifLeader精確實作(非無條件, 見sgz.py/engine.js對b.ifLeader的判斷: 僅主將持有時, 命中目標的水攻/沙暴狀態數才會疊加+20%/種上限+40%;非主將持有時維持基礎30%不受狀",
+  "_todo": null
+ },
+ {
+  "nameZh": "仁德載世",
+  "holders": [
+   "劉備"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "每回合治療我軍群體（2-3 人，治療率 34%→68%，受智力影響），並使其受到傷害降低 4%（受智力影響），持續 1 回合，且有 5%→10% 機率對敵軍單體施加虛弱（無法造成傷害）狀態，持續 1 回合，自身為主將時，施加虛弱狀態的機率提高至 12.5%→25%",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "heal",
+    "who": "ally",
+    "n": 2,
+    "dur": 1,
+    "coef": 0.68,
+    "scale": "intel"
+   },
+   {
+    "k": "mitig",
+    "who": "ally",
+    "n": 2,
+    "val": 0.04,
+    "dur": 1,
+    "scale": "intel"
+   },
+   {
+    "k": "amp",
+    "who": "enemy",
+    "n": 1,
+    "val": -1,
+    "dur": 1,
+    "rate": 0.1
+   }
+  ],
+  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=mitig] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。批C: amp段補rateLeader(見effects[2]._note)。 || 每回合自參照時序修正批: mitig(effects[1])改dur:99→1+補everyRound(取代舊「偽裝常駐」權宜作法), amp(effects[2",
+  "_todo": null
+ },
+ {
+  "nameZh": "以逸待勞",
+  "holders": [
+   "法正"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "2020→12→16 更新（增強） / 治療我軍群體（2 人，治療率 77%→154%，受智力影響），並使其下 3 次受到傷害分別降低（25%→50%、18.8%→37.5%、12.5%→25%，受智力影響），且下次受到控制狀態時有25%→40%（受智力影響）機率免疫 /  / 原始版本 / 治療我軍群體（2 人，治療率 54%→108%，受智力影響，並使其在受到下 2 次傷害時有 25%→40% 機率抵禦，可免疫傷害",
+  "rate": 0.35,
+  "coef": 0,
+  "kind": "intel",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "heal",
+    "who": "ally",
+    "n": 2,
+    "dur": 1,
+    "coef": 1.54,
+    "scale": "intel"
+   },
+   {
+    "k": "block",
+    "who": "ally",
+    "n": 1,
+    "val": 0.5,
+    "scale": "intel"
+   },
+   {
+    "k": "block",
+    "who": "ally",
+    "n": 1,
+    "val": 0.375,
+    "scale": "intel"
+   },
+   {
+    "k": "block",
+    "who": "ally",
+    "n": 1,
+    "val": 0.25,
+    "scale": "intel"
+   },
+   {
+    "k": "ctrlImmuneChance",
+    "who": "ally",
+    "n": 1,
+    "scale": "intel"
+   }
+  ],
+  "_note": " || 批K(A): 「下3次受到傷害分別降低50%/37.5%/25%」原用decay-avg取均值37.5%常駐折算, 改用3個block(次數型格擋)精確表達——block消耗順序=陣列順序,第1次受擊消耗50%那筆, 第2次消耗37.5%那筆, 第3次消耗25%那筆, 恰好對應原文「下3次分別」語意, 且block無時間到期(用光即止, 較原文更貼合「下3次」非回合限定的語意)。「下次受到",
+  "_todo": "「下次受控有25%→40%機率完全免疫」未建模: insight原語是binary全免疫(dur回合內100%免控)，與「單次事件X%機率」語意不同，EV折算dur會嚴重失真(不是縮短受控時間而是有機率不受控)，引擎無per-instance機率原語可精確表達，保守不硬湊，誠實揭露待未來擴充機率型insight原語。"
+ },
+ {
+  "nameZh": "傲睨王侯",
+  "holders": [
+   "許攸"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中發現15個敵軍破綻分布全體敵軍,敵軍目標受普攻時觸發1個破綻,使該目標武智統速降低3%(受智力影響)可疊加。單個目標的所有破綻被觸發後,該目標進入虛弱狀態,持續1回合,並使其受到的傷害提高15%(受智力影響),持續2回合。當場上所有破綻均被觸發後,敵軍群體2人的武智統速降低20%(受智力影響)。",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "eventTarget",
+    "dur": 99,
+    "stat": "all",
+    "when": {
+     "on": "attacked",
+     "who": "enemy"
+    },
+    "scale": "intel"
+   }
+  ],
+  "_note": "",
+  "_todo": "maxStacks:5為15個破綻均攤3人隊(每敵5個)的近似值, 官方未明說破綻在敵軍間的確切分配規則(是否固定5/5/5或依某種權重分配), 若隊伍非3人或有陣亡/中途加入等邊界情形, 精確分配未知, 保守假設每敵固定5個上限。onMaxStacks(虛弱+受傷提高15%)與globalEffects(-20%)兩段的intel scale曲線族(350 vs 375)未經實測樣本裁決, 現沿用全域預設350, 待未來實測樣本才能確認是否也該用385或其他獨立曲線(不同於主效果段已確認的385)。"
+ },
+ {
+  "nameZh": "刀出如霆",
+  "holders": [
+   "關興"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "準備1回合，對敵軍造成兵刃傷害（傷害率180%）及掠陣狀態，重複3次；同時使自身及友軍單體獲得30%倒戈，持續2回合。掠陣狀態疊加2次時，移除該狀態並使目標受到兵刃傷害提高30%（可疊加）。若與張苞同時出戰，友軍單體必定選擇張苞。（本戰法於2025年7月進行過平衡性調整，變更為3次多段判定，無「受X影響」描述）",
+  "rate": 0.4,
+  "coef": 1.8,
+  "kind": "phys",
+  "n": 3,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "enemy",
+    "n": 1,
+    "val": 0.3,
+    "dur": 99,
+    "dmgType": "phys"
+   },
+   {
+    "k": "lifesteal",
+    "who": "self",
+    "val": 0.2857,
+    "dur": 2
+   },
+   {
+    "k": "lifesteal",
+    "who": "ally",
+    "n": 1,
+    "val": 0.2857,
+    "dur": 2
+   }
+  ],
+  "_note": "批27 D: 清除stale頂層_src/_real/_conf——這三個欄位是更早批次(rederive_b1之前)對「傷害率300%由敵軍全體平分」舊版官方文字的手工推導殘留(當時_real欄位描述的正是舊版平分機制與300%數值), 2025年7月官方已將此戰法改版為「180%×重複3次, 可集中打同一目標」(見docs/data/tactics_overrides.json的\"刀出如霆\"o",
+  "_todo": "批87評估: 「掠陣狀態疊加2次時,移除該狀態並使目標受到兵刃傷害提高30%(可疊加)」——評估engine.js批62既有k:\"stackCounter\"原語(per-target累積計數+滿層觸發onMaxStacks)能否精確重建。技術結論: 不建, 原因如下。stackCounter要求逐次觸發時呼叫applyEffects(u=目標,...)才能對「這一次被打中的目標」累積計數, 本戰法唯一能提供「逐次命中目標」的機制是hitsRepeat(n=3次獨立選標)+t.effectsPerHit(批52g/67, 每次hitsRepeat後立即對該次命中目標v套用整個effects[]陣列)。但t.effectsPerHit是「整個戰法」層級的旗標(all-or-nothing), 一旦設true, 會讓本戰法effects[]內的另外兩段lifesteal(自身/友軍單體各28.57%倒戈, 語意是「本次戰法活化」授予一次, 非「每次命中」授予)也跟著逐次(3次)重複套用, 且t.effectsPerHit=true時, doNormalAttack()原本「hitsRepeat迴圈結束後對單一目標套用一次effects[]」的路徑(engine.js L2811 `if (!t.effectsPerHit) applyEffects(...)`)會被跳過, 導致lifesteal兩段從「戰法活化時套用一次」變成「完全消失或3次重複套用」, 兩者都與原文「同時使自身及友軍單體獲得30%倒戈」(單次語意)不符。若要精確重建, 需要新增「per-effect」而非「per-tactic」的hitsRepeat套用粒度旗標(如e.perHit, 僅stackCounter效果段逐hit套用、lifesteal兩段維持戰法活化時套用一次), 這是effectsPerHit機制目前完全不支援的新架構維度, 需要在engine.js/sgz.py新增分流邏輯並對全庫既有effectsPerHit使用者(唯一使用者摧鋒斷刃)做回歸驗證, 超出本批「小幅精確化既有缺口」範圍, 風險/範圍不對稱, 予以保留現行近似(單一隨機目標常駐+30%,無2層計數門檻), 已誠實揭露具體技術阻塞點供未來若有專案批次要新增per-effect hitsRepeat粒度時參考。"
+ },
+ {
+  "nameZh": "剛烈不屈",
+  "holders": [
+   "夏侯惇"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "戰鬥中，使自己統率提升19 → 38點，受到兵刃傷害時有40%幾率對敵軍群體（2人）造成兵刃傷害（傷害率42% → 84%）",
+  "rate": 0.4,
+  "coef": 0,
+  "kind": "phys",
+  "n": 2,
+  "prep": 0,
+  "when": {
+   "on": "damaged",
+   "dmgType": "phys"
+  },
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 99,
+    "stat": "command"
+   }
+  ],
+  "_note": "批13: extraHits補建40%機率觸發的2人群體84%兵刃傷害段(原coef=0.84誤合併成單體反擊, 實際為when.on=damaged觸發後對敵軍群體造成傷害, 非反擊src本身); 主段coef改0避免on_hit路徑重複結算(該路徑本身已用t.rate=0.4擲骰決定是否觸發, 觸發後應是「dst對src所在隊伍2人造成傷害」而非「dst對src單體造成coef傷害」, 故原c",
+  "_todo": null
+ },
+ {
+  "nameZh": "勇冠三軍",
+  "holders": [
+   "顏良"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "charge",
+  "effectText": "2023→10→11 更新（增強） / 普通攻擊之後，對攻擊目標再次發起猛攻（傷害率 90%→180%），並使其進入震懾狀態（無法活動），持續 1 回合 / 註：發動機率由 30% 調整為 35% /  / 原始版本 / 普通攻擊之後，對攻擊目標再次發起猛攻（傷害率 90%→180%），並使其進入震懾狀態（無法活動），持續 1 回合 / （發動機率 30%）",
+  "rate": 0.35,
+  "coef": 1.8,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stun",
+    "who": "enemy",
+    "dur": 1
+   }
+  ],
+  "_note": "",
+  "_todo": null
+ },
+ {
+  "nameZh": "勇烈持重",
+  "holders": [
+   "程普"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "2020→12→02 更新（削弱） / 受到傷害時，有 20%→35% 機率淨化自己負面效果，同時使隨機敵軍單體進入震懾（無法行動）狀態，持續 1 回合，該效果每回合最多觸發一次 /  / 2020→01→08 更新（增強） / 受到傷害時，有 20%→35% 機率淨化自己負面效果，同時使隨機敵軍單體進入震懾（無法行動）狀態，持續 1 回合 /  / 原始版本 / 受到傷害時，有 15%→30% 機率淨化自己負面效果，同時使隨機敵軍單體進入震懾（無法行動）狀態，持續 1 回合",
+  "rate": 0.35,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": {
+   "on": "damaged"
+  },
+  "effects": [
+   {
+    "k": "dispel",
+    "who": "self",
+    "dur": 1
+   },
+   {
+    "k": "stun",
+    "who": "enemy",
+    "dur": 1
+   }
+  ],
+  "_note": "批17修正既有bug: 原correction(_bucket:rederive_b1+3)的_note聲稱「受傷觸發×rate0.35擲骰」, 但set只給了when未給rate, 導致p.rate實際維持raw activationRate=1(100%觸發), 與note聲稱的0.35擲骰矛盾(說明與實際落地不符, 較原文放大約3倍)。本次補上set.rate=0.35(取滿級值)修正此差異",
+  "_todo": null
+ },
+ {
+  "nameZh": "十二奇策",
+  "holders": [
+   "荀攸"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "2022→07→13 更新（增強） / 移除敵軍群體（1→2 人）增益狀態，提高我軍全體 1 回合 3%→6% 主動戰法發動機率（受智力影響）並使其下次發動主動戰法後，對敵軍單體造成謀略攻擊（傷害率 51%→102%，受智力影響） /  / 原始版本 / 移除敵軍群體（1→2 人）增益狀態，提高我軍全體 1 回合 2.5%→5% 主動戰法發動機率（受智力影響）並使其下次發動主動戰法後，對敵軍單體造成謀略攻擊（傷害率 51%→102%，受智力影響）",
+  "rate": 0.45,
+  "coef": 1.02,
+  "kind": "intel",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "ally",
+    "val": 0.06,
+    "dur": 1,
+    "scale": "intel"
+   },
+   {
+    "k": "dispel",
+    "who": "enemy",
+    "n": 1
+   }
+  ],
+  "_note": "批20 lint R2修正: n由3(誤用effectTarget「我軍群體3人」描述的rateup受眾人數)改為1(傷害段「對敵軍單體」明確為單一目標)。批46 A: rateup段scaleDiv:335落地(見effects[0]._note)。",
+  "_todo": "見set._todo(批46 B複核)。"
+ },
+ {
+  "nameZh": "十勝十敗",
+  "holders": [
+   "郭嘉"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥前2回合，使我軍主將獲得洞察狀態（免疫所有控制效果），受到的傷害降低50%（減傷為固定值）。若我軍主將發動主動或突擊戰法時，自身有30%概率治療我軍單體（治療率50%，受智力影響）。（注：治療效果為2025年4月新增）",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 1,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "leader",
+    "val": 0.5,
+    "dur": 2
+   },
+   {
+    "k": "insight",
+    "who": "leader",
+    "dur": 2
+   },
+   {
+    "k": "heal",
+    "who": "ally",
+    "n": 1,
+    "rate": 0.3,
+    "coef": 0.5,
+    "when": {
+     "on": "activeFired",
+     "who": "ally",
+     "casterIsLeader": true
+    },
+    "scale": "intel"
+   }
+  ],
+  "_note": "批A: 補建heal段(見effects[2]_note), 落地新原語when.casterIsLeader(activeFired反應式的效果級旗標, 限定觸發事件的發動者u本身須為其隊伍主將, 見docs/engine.js activeFiredFor()/sgz.py active_fired_for()的caster_is_leader_ok()判斷式)。取代批31 A的完全空白_to",
+  "_todo": null
+ },
+ {
+  "nameZh": "十面埋伏",
+  "holders": [
+   "程昱"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "2024→06→25 更新（增強） / 對敵軍群體（2 人）施加 2 回合禁療及叛逃狀態（傷害率 37%→74%，受武力或智力最高一項影響，無視防禦），隨後對有負面狀態的敵軍造成謀略傷害（傷害率 48%→96%，受智力影響） /  / 原始版本 / 對有負面狀態的敵軍造成謀略傷害（傷害率 48%→96%，受智力影響），隨後對敵軍群體（2 人）施加禁療及叛逃狀態（傷害率 37%→74%，受武力或智力最高一項影響，無視防禦），持續 2 回合",
+  "rate": 0.4,
+  "coef": 0.96,
+  "kind": "intel",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "dot",
+    "who": "enemy",
+    "n": 2,
+    "dur": 2,
+    "coef": 0.74
+   },
+   {
+    "k": "healblock",
+    "who": "enemy",
+    "n": 2,
+    "dur": 2
+   }
+  ],
+  "_note": "批23 R13: dot/healblock補e.n=2(原文「敵軍群體2人」, 對齊t.n=2; 過去無e.n時兩者皆套用到全體敵軍, 高估覆蓋人數)。 | 批45 A: 補e['sameTargets']=True——原文效果段以「其/使其」回指主coef段命中的同一批敵軍群體, 過去coef段(pick_targets)與本效果段(who=enemy+e.n, 各自獨立pick_target",
+  "_todo": null
+ },
+ {
+  "nameZh": "南蠻渠魁",
+  "holders": [
+   "孟獲"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "2022→09→28 更新（增強） / 戰鬥中，每回合有 24.5%→49% 機率對敵軍全體造成兵刃傷害（傷害率 53%→106%），若未生效則提升 7% 機率，自身受到 7 次普攻後進入 1 回合震懾狀態。自身為主將時，每回合有 15%（部隊每多一名蠻族武將額外提高 15%）機率使全體蠻族造成傷害提高 15%（受自身損失兵力影響，最多 80%），持續 1 回合 /  / 2021→04→28 更新（增強） / 戰鬥中，每回合行動時有 14%→28% 機率對敵軍全體造成兵刃傷害（傷害率 53%→106%），若未生效則提高 12% 發動機率，自身受到 7 次普通攻擊後會進入 1 回合虛弱（無法造成傷害）狀態並且使發動機率重設，自身為主將時，每回合有 15%（部隊每多 1 名蠻族武將額外提高 15%）機率使全體蠻族造成傷害提高 10%（受自身損失兵力影響，最多 75%），持續 1 回合 /  / 2020→04→01 更新（增強） / 戰鬥中，每回合行動時有 14%→28% 機率對敵軍全體造成兵刃傷害（傷害率 53%→106%），若未生效則提高 10% 發動機率，自身受到 7 次普通攻擊後會進入 1 回合虛弱（無法造成傷害）狀態並且使發動機率重設，自身為主將時，初始發動機率提高至 17.5%→35% / 註：初始發動率由 15%→20% 調整為 14%→28%，身為主將時的基礎發動率為 17.5%→35% /  / 原始版本 / 戰鬥中，每回合行動時有 15%→20% 機率對敵軍全體造成兵刃傷害（傷害率 53%→106%），若未生效則提高 10% 發動機率，自身受到 7 次普通攻擊後會進入 1 回合虛弱（無法造成傷害）狀態並且使發動機率重設，自身為主將時，初始發動機率提高至 17.5%→35%",
+  "rate": 0.49,
+  "coef": 1.06,
+  "kind": "phys",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "ally",
+    "val": 0.15,
+    "dur": 1,
+    "rate": 0.15
+   }
+  ],
+  "_note": "原文為每回合判定的效果, 指揮效果僅準備階段套用一次, 原dur:1=僅首回合生效, 改dur:99常駐期望; 自身受7次普攻後進入1回合震懾(負面)未建模。批26: amp效果補ifLeader(見效果_note), 取代舊版prob-ev折算。批30 A: 進一步改用e.everyRound精確表達逐回合重新判定(取代批26遺留的「開局擲一次骰」近似, 見效果_note)。",
+  "_todo": "批17核對everyN(批16新原語)是否可表達「自身受到7次普攻後進入1回合震懾」: 不適用——everyN.on目前僅支援\"attack\"(自身主動發起的普通攻擊次數計數), 本條款是「被攻擊次數」(受到7次敵方普攻)計數, 方向相反, engine的atkCount/tickEveryN只在自身普攻命中後遞增(見engine.js: for (const t of u.tactics) if (t.everyN...) 掛在u自身普攻成功之後), 無「被攻擊次數」計數器。維持未建模, 已明確揭露排除原因(先前僅說'未建模'未說明為何everyN不適用)。"
+ },
+ {
+  "nameZh": "古之惡來",
+  "holders": [
+   "典韋"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "我軍主將即將受到普通攻擊時，自身會對攻擊者進行一次猛擊（傷害率 40%→80%）並使其造成兵刃傷害降低 9%→18%，持續 1 回合，隨後為我軍主將承擔此次普通攻擊",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "counter",
+    "who": "self",
+    "coef": 0.8
+   },
+   {
+    "k": "amp",
+    "who": "enemy",
+    "n": 1,
+    "val": -0.18,
+    "dur": 1,
+    "dmgType": "phys"
+   },
+   {
+    "k": "redirect"
+   }
+  ],
+  "_note": "批23: redirect補normalOnly(僅普攻)+dur=1(僅此次, 非常駐), 修正過去把'單次代承'誤變成'全程恆定代承所有傷害'的高估。amp段已於前批補e.n=1(見批23 A1)。",
+  "_todo": null
+ },
+ {
+  "nameZh": "固若金湯",
+  "holders": [
+   "曹仁"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "使自己獲得洞察狀態（免疫所有控制效果）並嘲諷敵軍全體（強迫目標普通攻擊自己），同時提高自身 75→150 統率，持續 2 回合。",
+  "rate": 0.45,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 2,
+    "stat": "command"
+   },
+   {
+    "k": "insight",
+    "who": "self",
+    "dur": 2
+   },
+   {
+    "k": "taunt",
+    "who": "enemy",
+    "dur": 2
+   }
+  ],
+  "_note": "",
+  "_todo": null
+ },
+ {
+  "nameZh": "國之楨榦",
+  "holders": [
+   "SP 盧植"
+  ],
+  "inRaw": false,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "ally",
+    "dur": 99,
+    "stat": "command"
+   },
+   {
+    "k": "lifesteal",
+    "who": "ally",
+    "val": 0.1,
+    "dur": 99,
+    "scale": "command"
+   },
+   {
+    "k": "mitig",
+    "who": "ally",
+    "n": 2,
+    "dur": 99,
+    "scale": "command",
+    "dmgType": "phys"
+   }
+  ],
+  "_note": "批95: 幽靈條目排除——user遊戲內搜尋查無此戰法(2026-07-22裁決), 且全庫無任何武將自帶引用、data/tactics.json自始無源文條目; 依type:none慣例(七步成詩等51筆)退出戰鬥庫與傳承池(matchmaker.js L571過濾)。若日後遊戲更新出現同名戰法, 依user截圖重建。 | 批109: 幽靈判決更正(user截圖2026-07-23)——非幽靈,",
+  "_todo": null
+ },
+ {
+  "nameZh": "國士將風",
+  "holders": [
+   "凌統"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥前 3 回合，使自己及友軍單體獲得先攻（優先行動）和必中（無視規避和抵禦狀態命中目標）狀態，造成的兵刃傷害和謀略傷害提高 10%→20%（受速度影響）",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 2,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.2,
+    "dur": 3,
+    "scale": "speed"
+   },
+   {
+    "k": "first",
+    "who": "self",
+    "dur": 3
+   },
+   {
+    "k": "surehit",
+    "who": "self",
+    "dur": 3
+   },
+   {
+    "k": "amp",
+    "who": "ally",
+    "n": 1,
+    "val": 0.2,
+    "dur": 3,
+    "scale": "speed"
+   },
+   {
+    "k": "first",
+    "who": "ally",
+    "n": 1,
+    "dur": 3
+   },
+   {
+    "k": "surehit",
+    "who": "ally",
+    "n": 1,
+    "dur": 3
+   }
+  ],
+  "_note": "批23 A1核對: 原文「使自己及友軍單體獲得...」= 自己+1名友軍 = 最多2人; 先前三效果皆who:self(僅自己), 遺漏「1名友軍」那份(與兵鋒同類缺口)。批C: 已補上三個who:ally,n:1的對應效果段(見effects[3][4][5]), 自己與友軍各自獨立判定/選標(友軍段隨機挑1名可能與自己重複判定同一輪次, 但目標池本身互斥self/ally不會選中同一人)。",
+  "_todo": "遺漏「友軍單體」份額(3個效果各自需要一份who:ally,n:1版本), 待後續批次評估是否新增。"
+ },
+ {
+  "nameZh": "圍師必闕",
+  "holders": [
+   "SP 朱儁"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中，當敵軍群體（2人）處於潰逃或叛逃狀態時壓制敵軍，使敵軍造成的謀略傷害降低19.5% → 39%（受統率影響，觸發後每回合遞減1/3），戰鬥第2回合，使敵軍全體進入叛逃狀態（傷害率60% → 120%，受武力或智力最高一項影響，無視防禦），持續2回合；自身為主將時，謀略傷害降低值提升至22.5% → 45%",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "ally",
+    "val": 0.39,
+    "dur": 2,
+    "scale": "command",
+    "dmgType": "intel"
+   },
+   {
+    "k": "mitig",
+    "who": "ally",
+    "val": 0.06,
+    "dur": 2,
+    "dmgType": "intel"
+   },
+   {
+    "k": "dot",
+    "who": "enemy",
+    "dur": 2,
+    "coef": 1.2
+   }
+  ],
+  "_note": "the dot effect (\"第2回合起，敵軍全體進入叛逃狀態...持續2回合\") should only start firing from round 2, but for command-type tactics non-heal effects apply once at prep (round 0) - roughly 2 rounds too early. A when:{from",
+  "_todo": "the dot effect (\"第2回合起，敵軍全體進入叛逃狀態...持續2回合\") should only start firing from round 2, but for command-type tactics non-heal effects apply once at prep (round 0) - roughly 2 rounds too early. A when:{from:2} at the tactic level would also incorrectly delay the mitig clause (which is meant to be persistent/ongoing, not round-2-gated). DSL has no per-effect when window for tactics (only equipment effects support effect-level when), so the two clauses' differing timing cannot be cleanly split. Left unfixed, flagged for visibility."
+ },
+ {
+  "nameZh": "坐斷東南",
+  "holders": [
+   "孫權"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "2024→07→03 更新（增強） / 戰鬥中，自身及友軍單體成功發動普通攻擊後，自身有 37.5%→75% 機率隨機獲得連擊、洞察、先攻、必中、破陣狀態的 1 種，優先獲得不同的狀態，持續 2 回合，自身為主將時，首回合行動前自身有 37.5%→75% 機率隨機獲得連擊、洞察、必中狀態的一種，持續 1 回合 /  / 2020→01→08 更新（增強） / 戰鬥中，自身及友軍單體成功發動普通攻擊後，自身有 37.5%→75% 機率隨機獲得連擊、洞察、先攻、必中、破陣狀態的一種，持續 2 回合，自身為主將時，優先獲得不同的狀態 /  / 原始版本 / 戰鬥中，自身及友軍單體成功發動普通攻擊後，自身有 33%→66% 機率隨機獲得連擊、洞察、先攻、必中、破陣狀態的一種，持續 2 回合，自身為主將時，優先獲得不同的狀態",
+  "rate": 0.75,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": {
+   "on": "dealtDamage",
+   "who": "ally"
+  },
+  "effects": [
+   {
+    "k": "insight",
+    "who": "self",
+    "dur": 1,
+    "rate": 0.75,
+    "when": {
+     "rounds": [
+      1
+     ]
+    }
+   }
+  ],
+  "_note": "批A(11筆高嚴重重建): 本文「自身及友軍單體成功發動普通攻擊後,75%機率隨機獲得連擊/洞察/先攻/必中/破陣其中一種,持續2回合」→ when:{on:\"dealtDamage\",who:\"ally\"}(監聽自身+友軍任一人造成傷害)觸發5-way choices[](extra=連擊近似/insight=洞察/first=先攻/surehit=必中/pierce=破陣近似, 各weight",
+  "_todo": "批26 B1全庫掃描: 「自身為主將時，首回合行動前自身有37.5%→75%機率隨機獲得連擊/洞察/必中的一種，持續1回合」——這是主將限定的獨立第二次觸發(不同時機/不同機率/不同狀態候選池, 首回合行動前而非普攻後), 現有ifLeader(批26新增)只能閘控effects[]常駐效果段本身是否生效, 無法表達「主將時多一次獨立時機/獨立機率的觸發判定」這種複合語意(需要額外的when+ifLeader組合再疊加一次獨立rate判定, 現有單一insight效果段無法承載兩種不同時機/機率的觸發規則於同一效果物件)。且本戰法核心的「5選1隨機狀態」機制本身已是既有已知限制(見_diff), 主將加成分支疊加在這個本就未完整建模的機制之上, 維持未建模, 誠實揭露。"
+ },
+ {
+  "nameZh": "垂心萬物",
+  "holders": [
+   "王元姬"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中，奇數回合有35% → 70%概率（受智力影響）使我軍武力最高的武將對敵軍單體發動一次普通攻擊（若目標為敵軍主將則額外造成一次兵刃傷害，傷害率100%），若未成功發動則為我軍兵力最低的武將恢復兵力（治療率128% → 256%，受智力影響）奇偶數回合有不同效果。",
+  "rate": 0.7,
+  "coef": 0,
+  "kind": "phys",
+  "n": 2,
+  "prep": 0,
+  "when": {
+   "parity": "odd"
+  },
+  "effects": [
+   {
+    "k": "amp",
+    "who": "ally",
+    "n": 1,
+    "val": 0.2,
+    "dur": 1,
+    "scale": "intel",
+    "dmgType": "phys",
+    "targetSel": "maxForce"
+   },
+   {
+    "k": "proxyNormal"
+   },
+   {
+    "k": "proxyHit",
+    "n": 1,
+    "coef": 0.9
+   },
+   {
+    "k": "heal",
+    "who": "ally",
+    "n": 1,
+    "dur": 1,
+    "rate": 0.7,
+    "coef": 0.94,
+    "when": {
+     "parity": "even"
+    },
+    "scale": "intel",
+    "targetSel": "minTroop"
+   }
+  ],
+  "_note": "批52i: proxyNormal完整普攻含突擊; 非連擊/連擊分支",
+  "_todo": " || 批76誠實揭露: 「若目標為敵軍主將則額外造成一次兵刃傷害(傷害率100%)」完全未建模。proxyNormal(k=\"proxyNormal\")內部直接呼叫doNormalAttack()代打完整普攻, 其實際選中的敵方目標是doNormalAttack()內部pickTargetChaos()的私有變數, 不會透過_mainHitTgt/_mainHitTgts/opt.evtTarget等既有機制曝露給同一戰法內排在後面的extraHits/strike(sameTarget)效果段——換言之, 沒有任何既有掛鉤點能讓「proxyNormal選中的目標是否為敵軍主將」這個條件被外部效果讀取到。需擴充proxyNormal回傳(或以callback方式曝露)其選中的目標供後續效果鏈接, 屬結構性缺口, 禁近似令下不臆造, 誠實揭露。"
+ },
+ {
+  "nameZh": "天下無雙",
+  "holders": [
+   "呂布"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "對敵軍單體發起決鬥，決鬥雙方輪流向對方普通攻擊 3 次，自己率先出手。決鬥途中，雙方不受繳械和震懾狀態影響，並且可以觸發群攻狀態和突擊戰法；自身為主將時，決鬥前使自身受到傷害降低 3.5%→7%（受武力影響），持續 2 回合（發動機率 25%→35%）",
+  "rate": 0.35,
+  "coef": 3,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.07,
+    "dur": 2,
+    "scale": "force"
+   }
+  ],
+  "_note": "批26 B1 全庫掃描補漏: 原資料(_src=xiaomi viewpoint整批重解)的mitig效果對「自身為主將時」條件完全未揭露也未建模(無條件套用), 補ifLeader精確表達(見effects[0]_note)。",
+  "_todo": "批C複核發現的既有未揭露近似(非新缺口, 但先前從未在_note/_todo提及): 原文「決鬥雙方輪流向對方普通攻擊3次，自己率先出手」描述的是雙向互攻(施放者與目標各自用自身武力/普攻邏輯輪流打對方3輪), 現行coef=3(300%單次結算)只建模了「施放者對目標打出相當於3次攻擊量的單向傷害」, 目標完全不會反打施放者——engine無「強制單位U對單位V連續發動N次普通攻擊(使用U自身屬性/裝備/戰法觸發鏈, 非本戰法的coef承載)」的原語(普通攻擊由fight()主迴圈的行動順序驅動, 不支援在戰法內部插入「額外的、由目標發動的普攻」子迴圈), 若要精確建模需要新的「子迴圈強制對戰」機制。現況near-1-sided近似對呂布(通常武力遠高於對手)有利(呂布單方面輸出300%, 對手完全不還手), 已誠實揭露此殘留近似, 供未來若新增「強制對戰子迴圈」原語時升級。「決鬥途中不受繳械/震懾影響, 可觸發群攻/突擊戰法」亦未建模(需要「本次攻擊豁免特定debuff+額外觸發權限」的複合語意, 同樣待新原語)。"
+ },
+ {
+  "nameZh": "奇兵間道",
+  "holders": [
+   "魏延"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "戰鬥中，自身發動需要準備的主動戰法時，有75%幾率（受武力影響）減少1回合準備時間；戰鬥前4回合，自身主動戰法造成的傷害提高30%（受武力影響）；第5回合時，若自身兵力低於50%，獲得45%倒戈，直到戰鬥結束；否則自身主動戰法發動率提升6%，直到戰鬥結束。（注：否則效果為2023年10月新增）",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "skipPrep",
+    "who": "self",
+    "dur": 1,
+    "rate": 0.75
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.3,
+    "dur": 4,
+    "scale": "force"
+   },
+   {
+    "k": "lifesteal",
+    "who": "self",
+    "val": 0.45,
+    "dur": 99,
+    "when": {
+     "from": 5,
+     "hpBelow": 0.5
+    }
+   },
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.06,
+    "dur": 99,
+    "when": {
+     "from": 5,
+     "hpAbove": 0.5
+    }
+   }
+  ],
+  "_note": "批A: 把lifesteal/rateup兩效果從prob-ev折算(戰法級when會連帶鎖住前4回合amp的舊限制)升級為真條件分支(見兩效果各自_note, 新原語e.when.hpBelow/hpAbove)。原資料lifesteal 0.45自首回合常駐=高估(真實第5回合起且限低兵力分支)已修正; 2023-10新增的else分支rateup亦已補上真條件(不再是EV折算)。 || 批K",
+  "_todo": null
+ },
+ {
+  "nameZh": "奉令平虜",
+  "holders": [
+   "SP 孫堅"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中，友軍獲得功能性增益時有17.5%→35%機率(受統率影響，自身為主將時基礎值提升至20%→40%)延長1回合:此效果每觸發3次，治療友軍單體(治療率20%→40%，受已損兵力影響)且若友軍智力高於武力則獲得5% →10%攻心，否則獲得5%→10%倒戈，持續1回合",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "extendBuff",
+    "rate": 0.35,
+    "when": {
+     "on": "buffed",
+     "who": "ally"
+    }
+   }
+  ],
+  "_note": "批64建(user全建令): 全戰法重建, 見effects[0]._note逐缺口說明——舊_todo四缺口(buffed事件/延長操作/觸發計數/屬性互比)已全數落地或判定作廢((4)ifStatCompare早已存在且本戰法實不需要), effects=[]全空白狀態(46筆稽核B5「實作完成度全庫最低」)結束。歷史記錄保留: 批23移除批10版heal(coef=0.07)EV瞎猜改為誠實",
+  "_todo": null
+ },
+ {
+  "nameZh": "奮矛英姿",
+  "holders": [
+   "張姬"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "charge",
+  "effectText": "戰鬥中，每次普通攻擊後，降低敵方15點統率，並將其轉化為自身的武力，直到戰鬥結束；每第4次普通攻擊時，傷害提高100%，並對敵軍全體造成傷害。（注：降低統率、提升傷害均為固定數值，無「受X影響」字樣）",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "enemy",
+    "n": 1,
+    "dur": 99,
+    "stat": "command",
+    "when": {
+     "on": "dealtDamage",
+     "normalOnly": true
+    }
+   },
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 99,
+    "stat": "force",
+    "when": {
+     "on": "dealtDamage",
+     "normalOnly": true
+    }
+   }
+  ],
+  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正(批26: 補完effects[0]敵方統率降幅段同一修正, 先前只修了effects[1]自身武力段, 敵方段遺漏mult未修, 見批26 lint R21)。批17新增everyN(count:4,on:attack)+extraHits落地「每4次普攻」AoE段, 移除舊版effects[2]的",
+  "_todo": null
+ },
+ {
+  "nameZh": "威武並昭",
+  "holders": [
+   "SP 馬超"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "戰鬥中，自身每回合獲得33%看破（受速度影響，持續1回合，造成傷害時無視目標一定比例的受到傷害降低效果）；敵軍主將每回合行動前，自身有33%概率（受雙方速度差影響）對敵軍速度低於自身的武將發動1次普通攻擊（每回合最多判定3次）；若自身為主將，每次判定成功後提升自身9點速度（受雙方速度差影響，可疊加）。",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "pierce",
+    "who": "self",
+    "val": 0.33,
+    "dur": 1,
+    "scale": "speed"
+   },
+   {
+    "k": "enemyLeaderStrike",
+    "rate": 0.33,
+    "coef": 1.0,
+    "when": {
+     "on": "enemyLeaderAction"
+    }
+   }
+  ],
+  "_note": "批62建(圖文不符稽核第一級真錯第二組, C3): 「敵軍主將行動前33%機率追加普攻」整段重建(見effects[1]._note逐項語意判讀), 取代舊版extra近似; 「自身每回合33%看破」段(effects[0])維持既有everyRound精確表達不變。",
+  "_todo": null
+ },
+ {
+  "nameZh": "威震華夏",
+  "holders": [
+   "關羽"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "2020→08→26 更新 / 準備 1 回合，對敵軍全體進行猛攻（傷害率 73%→146%，使其有 50% 機率進入繳械（無法進行普通攻擊）、計窮（無法發動主動戰法）狀態，獨立判定，持續 1 回合，並使自己造成的兵刃傷害提升 18%→36%，持續 2 回合；自身為主將時，造成控制效果的機率提高為 65% /  / 原始版本 / 準備 1 回合，對敵軍全體進行猛攻（傷害率 73%→146%，並使其隨機進入繳械（無法進行普通攻擊）或計窮（無法發動主動戰法）狀態，持續 1 回合，自身為主將時，額外使自己造成的兵刃傷害提升 18%→36%，持續 2 回合",
+  "rate": 0.35,
+  "coef": 1.46,
+  "kind": "phys",
+  "n": 3,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "disarm",
+    "who": "enemy",
+    "dur": 1,
+    "rate": 0.5
+   },
+   {
+    "k": "silence",
+    "who": "enemy",
+    "dur": 1,
+    "rate": 0.5
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.36,
+    "dur": 2,
+    "dmgType": "phys"
+   }
+  ],
+  "_note": "批80(補批78落地): 稽核/引擎/demo 早已就緒，本次寫入 corrections→reparse。 威震華夏 rateLeader。",
+  "_todo": null
+ },
+ {
+  "nameZh": "定軍斬將",
+  "holders": [
+   "SP 黃忠",
+   "黃忠"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "準備1回合，對敵軍全體造成兵刃傷害(傷害率98%→196%)兵使其造成傷害降低16%→32%(受武力影響)，持續2回合，隨後使我軍全體2回合內免疫技窮。",
+  "rate": 0.35,
+  "coef": 1.96,
+  "kind": "phys",
+  "n": 3,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "enemy",
+    "val": -0.32,
+    "dur": 2,
+    "scale": "force"
+   },
+   {
+    "k": "immune",
+    "who": "ally",
+    "dur": 2
+   }
+  ],
+  "_note": "批17: 用批16新原語immune(單項控制免疫)落地先前_todo的「免疫計窮完全未建模」缺口(舊_todo: 僅insight可全免控制, 範圍過寬故省略——現用immuneTo精確限定僅免疫silence)。 批25 R20: 清除stale頂層_todo(該欄位早年寫下的舊斷言早已被本節說明的immune落地取代, 但欄位本身從未同步移除, 讓維護者誤以為此缺口仍然存在)。",
+  "_todo": null
+ },
+ {
+  "nameZh": "密計誅逆",
+  "holders": [
+   "馬岱"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "主將造成傷害後機率降敵傷害，6回合後對敵單體造成斬殺傷害(依降傷次數增幅)。",
+  "rate": 0.125,
+  "coef": 0.25,
+  "kind": "phys",
+  "n": 3,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "enemy",
+    "n": 1,
+    "val": -0.15,
+    "dur": 2,
+    "rate": 0.5,
+    "when": {
+     "on": "dealtDamage",
+     "who": "ally",
+     "casterIsLeader": true,
+     "dmgAbove": 300
+    },
+    "scale": "command"
+   },
+   {
+    "k": "settle",
+    "who": "enemy",
+    "n": 1,
+    "dur": 2,
+    "when": {
+     "rounds": [
+      6
+     ]
+    }
+   }
+  ],
+  "_note": "批A: 補建首段觸發+可疊層降傷機制(見effects[0]_note), 落地新原語when.dmgAbove(反應式傷害量閾值閘門)+k:\"amp\"+e.stackKey(amp的per-target疊層變體)。取代批43 B的完全空白_todo(見下方_history)。批15的舊註記(kind修正/rate EV折算/n=1)維持有效不動: kind由intel(謀略)修正為phys(兵刃",
+  "_todo": "第6回合斬殺傷害「傷害率100%+25%×最終降傷施加次數」的傷害量, 仍未能依「本場已觸發降傷次數」動態縮放coef(維持固定100%, 未計入25%×施加次數的加成)——這是「動態coef」缺口: 現有amp_layers/ampLayers是per-target(掛在被降傷的敵方目標身上)計數, 而settle結算時需要的是「本場累計觸發次數」(可能是跨目標加總, 也可能是「最終那一個目標身上的層數」, 原文「最終降傷施加次數」語意本身有歧義未能100%確定是哪一種), 現有settle原語的base/per是靜態值, 無法讀取另一個效果物件的amp_layers計數並代入coef公式, 需要新增「settle讀取指定amp_layers計數器」的耦合機制(e.g. e.perStackFrom引用另一效果的疊層數)——範圍評估後認定與批A新增的dmgAbove/amp-stackKey屬不同性質的缺口(前者是「事件觸發判斷」, 這裡是「傷害量計算讀取跨效果狀態」), 誠實維持第6回合固定100%不動, 供未來批次評估是否值得為此新增settle的動態coef讀取機制。"
+ },
+ {
+  "nameZh": "將行其疾",
+  "holders": [
+   "夏侯淵"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "charge",
+  "effectText": "普通攻擊後，對隨機敵軍單體發動一次兵刃攻擊（傷害率 158%）；若命中敵軍主將，則使其進入計窮（無法發動主動戰法）狀態，持續 2 回合（發動機率 30%→60%）",
+  "rate": 0.6,
+  "coef": 1.58,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [],
+  "_note": "source: silence only applies 「若命中敵軍主將」(conditional on hit landing on enemy leader). Current applies silence unconditionally to whichever random enemy the charge-hit lands on (charge target is not guar",
+  "_todo": null
+ },
+ {
+  "nameZh": "將門虎女",
+  "holders": [
+   "關銀屏"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "對敵軍群體（2人）造成兵刃傷害（傷害率64%→128%），及虎嗔效果：下回合受到額外兵刃傷害（傷害率10%→20%，目標每次受到傷害時，傷害率提高15%→30%，最多疊加3次）；若目標在虎嗔效果期間受到3次傷害，立即結算虎嗔效果並額外造成1回合震懾，並使自己造成的兵刃傷害提升4%→8%（可疊加）。",
+  "rate": 0.6,
+  "coef": 1.28,
+  "kind": "phys",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "huchen",
+    "who": "enemy",
+    "n": 2,
+    "dur": 1
+   }
+  ],
+  "_note": "批B(崩潰修復, sgz.py demo()斷言149期望): 遷移至k=\"huchen\"(批52d新增, 專為本戰法建置的虎嗔原語), 取代舊版dot+stun+amp三效果近似拆分, 精確表達「虎嗔DoT期間受3次傷害才提前結算震懾」的條件鏈, 不再是舊版「stun無條件套用, 顯著高估」的已知overshoot。",
+  "_todo": null
+ },
+ {
+  "nameZh": "工神",
+  "holders": [
+   "黃月英"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥前3回合，使我軍全體獲得先攻（優先行動）狀態，我軍主將造成傷害提升15% → 30%，我軍副將造成傷害提升7.5% → 15%；第四回合開始，我軍全體造成傷害降低15%，持續2回合",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "leader",
+    "val": 0.3,
+    "dur": 3
+   },
+   {
+    "k": "amp",
+    "who": "subs",
+    "val": 0.15,
+    "dur": 3
+   },
+   {
+    "k": "amp",
+    "who": "ally",
+    "val": -0.15,
+    "dur": 2,
+    "when": {
+     "from": 4
+    }
+   },
+   {
+    "k": "first",
+    "who": "ally",
+    "dur": 3
+   }
+  ],
+  "_note": "批24 A: stale揭露清剿: 清除stale _todo(engine.js/sgz.py 批18已支援非heal效果級e.when通用掃描, 見effects[2]._note), 資料本身(when:{from:4})無需變動, 現在會被正確執行。批C: (1)修正_evidence欄位為現行本文精確全文(見effects[2]._note說明舊_evidence的方向性錯誤); (2)",
+  "_todo": null
+ },
+ {
+  "nameZh": "弓腰姬",
+  "holders": [
+   "孫尚香"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "普攻前造成單體兵刃傷害；依自身擁有的功能性增益數量額外提傷並疊加武力。",
+  "rate": 1,
+  "coef": 1.22,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "normalRider",
+    "rate": 1,
+    "coef": 1.22
+   },
+   {
+    "k": "buffCountArm",
+    "who": "self"
+   },
+   {
+    "k": "statOnBuff",
+    "who": "self",
+    "dur": 99,
+    "stat": "force",
+    "when": {
+     "on": "buffed"
+    }
+   }
+  ],
+  "_note": "批23: 補上原文遺漏的武力增益段。 || 批K(A): effects[1]改e.fromStack動態同步。type由charge改為passive——原「發動普通攻擊前」語意近似(見批106_note進一步重建)。 || 批106(coordinator追加user 3張戰報裁決2026-07-23, 推翻批106初版工單「同普攻目標」與「stackPer:buffCount即時計數快照」兩",
+  "_todo": null
+ },
+ {
+  "nameZh": "才辯機捷",
+  "holders": [
+   "伊籍"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "戰鬥中，自身施加的灼燒、水攻、中毒、潰逃、沙暴、叛逃狀態造成的傷害提升90%；自身施加的休整、急救狀態恢復兵力時，恢復量提升30%。（注：傷害與治療量提升比例均為固定值，此戰法本身無「受X影響」描述）",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.9,
+    "dur": 99
+   },
+   {
+    "k": "healGiven",
+    "who": "self",
+    "val": 0.3,
+    "dur": 99
+   }
+  ],
+  "_note": "批17: 新增healGiven(批16原語)精確落地先前_todo的「治療效果量+30%」缺口(舊_todo: 'heal原語僅支援直接治療非修飾其他治療,已移除誤用的heal效果'——現用healGiven解決,不再是_todo)。批L: 見effects[0]._note(dmgFromStatus跨戰法橫切限定範圍重建)。",
+  "_todo": null
+ },
+ {
+  "nameZh": "扶危定傾",
+  "holders": [
+   "SP 皇甫嵩"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥首回合，使我軍全體受到的傷害降低19.5→39%(受自身最高屬性影響)，自身為主將時基礎值提升至21→42%。自身每回合有20→40%概率(受統率影響)淨化我軍主將並使武智統提升1.5→3%(受智力影響。可疊加，持續2回合)",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "mitig",
+    "who": "ally",
+    "val": 0.39,
+    "dur": 1,
+    "scale": "maxStat"
+   },
+   {
+    "k": "mitig",
+    "who": "ally",
+    "val": 0.03,
+    "dur": 1
+   },
+   {
+    "k": "dispel",
+    "who": "leader",
+    "rate": 0.4,
+    "scale": "intel"
+   }
+  ],
+  "_note": "批20 lint R1修正: 3個stat(武智統提升)效果補scale=intel(原文明寫「受智力影響」, 整批重解時遺漏)。首段mitig(戰鬥首回合全體減傷19.5→39%)維持不變: 原文為「受自身最高屬性影響」(依施放者當下武/智/統/速/魅最高一項動態決定, 15原語的scale僅支援單一固定屬性, 無法表達「取最高者」, 依既有慣例保守不加scale, 見reparse_effec",
+  "_todo": null
+ },
+ {
+  "nameZh": "抬棺決戰",
+  "holders": [
+   "龐德"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "2024→07→31 更新（增強） / 準備 1 回合，移除敵軍群體（2-3 人）的增益效果，並對其造成兵刃傷害（傷害率 127.5%→255%） /  / 原始版本 / 準備 1 回合，移除敵軍群體（2 人）的增益效果，並對其造成兵刃傷害（傷害率 127.5%→255%） / （發動機率 30%）",
+  "rate": 0.5,
+  "coef": 2.55,
+  "kind": "phys",
+  "n": 2,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "dispel",
+    "who": "enemy",
+    "n": 2,
+    "dur": 1
+   }
+  ],
+  "_note": "批17: 用批16新原語dispel落地先前v5盲測score:1的「移除增益效果整段完全未建模」缺口。 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。",
+  "_todo": null
+ },
+ {
+  "nameZh": "持軍毅重",
+  "holders": [
+   "于禁"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "提高自身28→56點武力，持續3回合，並對敵軍群體造成猛烈一擊（傷害率92%→184%）。",
+  "rate": 0.35,
+  "coef": 1.84,
+  "kind": "phys",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 3,
+    "stat": "force"
+   }
+  ],
+  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正",
+  "_todo": null
+ },
+ {
+  "nameZh": "振軍擊營",
+  "holders": [
+   "高覽"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "對敵軍單體造成兵刃傷害（傷害率117.5% → 235%）及禁療（無法恢復兵力）狀態，持續3回合，並使有負面狀態的友軍單體自帶戰法發動幾率提高5% → 10%，持續1回合",
+  "rate": 0.35,
+  "coef": 2.35,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "healblock",
+    "who": "enemy",
+    "n": 1,
+    "dur": 3
+   },
+   {
+    "k": "rateup",
+    "who": "ally",
+    "n": 1,
+    "val": 0.1,
+    "dur": 1
+   }
+  ],
+  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=healblock] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。",
+  "_todo": null
+ },
+ {
+  "nameZh": "捨身救主",
+  "holders": [
+   "SP 典韋"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "戰鬥中，自身受到傷害降低90%，每次受到傷害後，該減傷效果降低3%（上限為降低30次）。該效果降低5次後，自身受到傷害時有35%概率（受統率影響）將該次傷害視為2次（傷害數值不變），以額外觸發反擊、急救等效果。",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "preDmgHook",
+    "who": "self",
+    "val": 0.9,
+    "dur": 99
+   }
+  ],
+  "_note": "批12 ModeE: decay-avg主效果維持不動, 補充説明次要clause未編碼原因 | 批28 A2: lint R1新現形——「該效果降低5次後...受統率影響」的「降低」指的是「(反擊次數判定的)計數降低」, 與mitig(90%→0%線性遞減減傷)的「降低」語意完全無關(mitig的90%遞減是_note已述的90%→0%固定曲線, 不受統率影響); 此整句描述的35%機率視為2次",
+  "_todo": "「降低5次後17.5%→35%機率視為2次傷害(觸發反擊/急救等被動的次數判定)」為條件+機率+連鎖觸發的複合機制, 引擎無「傷害次數計數」類原語, 未編碼(主減傷decay-avg已編碼於effects[0]) 「降低5次後,35%機率將該次傷害視為2次以觸發反擊/急救等效果」: engine反應式事件廣播(on_hit等)每次傷害固定觸發一次, 無「同一次傷害重複廣播兩次」的原語, 需新增「事件重播」機制才能表達, 維持未建模。"
+ },
+ {
+  "nameZh": "揮兵謀勝",
+  "holders": [
+   "諸葛恪"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "前3回合機率賦予分隊抵禦；抵禦消耗或結束時轉化為治療或一次隨機兵刃反擊。",
+  "rate": 0.7,
+  "coef": 0,
+  "kind": "phys",
+  "n": 3,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "block",
+    "who": "ally",
+    "n": 2,
+    "val": 1,
+    "rate": 0.7,
+    "when": {
+     "until": 3
+    }
+   },
+   {
+    "k": "heal",
+    "who": "ally",
+    "n": 1,
+    "dur": 1,
+    "coef": 0.94,
+    "scale": "intel"
+   },
+   {
+    "k": "counter",
+    "who": "ally",
+    "coef": 0.94,
+    "targetSel": "maxForce"
+   }
+  ],
+  "_note": "批22: 本戰法為「每回合35%→70%機率(受智力影響)獲得1次抵禦」的持續性機率補充(非準備階段一次性固定授予), 當時引擎常駐通道(applyPassives healOnly)只支援heal種類逐回合重新擲骰, 維持mitig EV折算近似。批30 A: 新增e.everyRound通用逐回合重擲通道後, 改用block+everyRound精確表達(見effects[0]_note), ",
+  "_todo": null
+ },
+ {
+  "nameZh": "搦戰群雄",
+  "holders": [
+   "華雄"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "準備1回合，對敵軍群體（2人）造成一次兵刃攻擊（傷害率100%→200%，每目標各100%），隨後使自己造成兵刃傷害提高12.5%→25%，並使自己受到兵刃傷害降低（12.5%→25%，受武力影響），持續2回合。（原raw「20%→40%減傷」查無官方/主流來源支持，經grok第二輪查證: 巴哈姆特戰法一覽/陸服官方攻略站/台版官方戰略家營地三方來源一致確認滿級為『25%兵刃增傷+25%兵刃減傷(受武力影響)』，取代舊版20%→40%數字）",
+  "rate": 0.35,
+  "coef": 2,
+  "kind": "phys",
+  "n": 2,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "self",
+    "val": 0.25,
+    "dur": 2,
+    "dmgType": "phys"
+   },
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.25,
+    "dur": 2,
+    "scale": "force",
+    "dmgType": "phys"
+   }
+  ],
+  "_note": "批19: grok第二輪查證彙整(散落於grok_errata2.md多個##段落+來源連結段)確認滿級為『兵刃增傷25%+兵刃減傷25%(受武力影響)』同時存在, 而非舊資料僅有的單一減傷20%→40%段; coef同步更新為2.0(100%→200%=每目標100%×2人)",
+  "_todo": null
+ },
+ {
+  "nameZh": "暗渡陳倉",
+  "holders": [
+   "鄧艾"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "準備1回合。對敵單體造成極高謀略傷害並震懾2回合。",
+  "rate": 0.5,
+  "coef": 2.6,
+  "kind": "intel",
+  "n": 1,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "stun",
+    "who": "enemy",
+    "dur": 2
+   }
+  ],
+  "_note": "",
+  "_todo": null
+ },
+ {
+  "nameZh": "暗箭難防",
+  "holders": [
+   "馬忠"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "準備1回合，對敵軍群體（2人）發動一次兵刃攻擊（傷害率260%）；並有60%概率（受速度影響）捕獲敵軍單體武將（捕獲效果無法被淨化），使其無法行動和造成傷害、禁用指揮和被動戰法、進入禁療狀態，且無法被其友方武將選中，持續2回合；同時最多捕獲一名武將，若施放時已有敵軍武將被捕獲，則轉而對其造成兵刃傷害（傷害率530%）。",
+  "rate": 0.35,
+  "coef": 2.6,
+  "kind": "phys",
+  "n": 2,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "capture",
+    "who": "enemy",
+    "n": 1,
+    "dur": 2,
+    "rate": 0.6,
+    "scale": "speed"
+   }
+  ],
+  "_note": "批52j: 全文庫同步user版; capture獨立狀態 | 批B(R12): 本文「捕獲效果無法被淨化」為防禦性宣告(本捕獲狀態刻意設計成不可被淨化/清除移除, 而非「本戰法需要施放淨化」), 引擎dispel_unit()已刻意排除u.captured於清除範圍外(見sgz.py 1169行「批52j: captured 刻意不清除 —— 捕獲「無法被淨化」」與對稱的engine.js實作)",
+  "_todo": "「若敵軍主將被捕獲，其陣營所有非主將武將施放的任何戰法有15%→30%機率失敗」為條件觸發的跨單位debuff(需先判定被捕獲者是否為主將, 再對其隊友施加「戰法失敗率」機制), 引擎無對應原語(無「戰法施放失敗率」概念, 亦無「條件式跨單位」觸發), 未編碼。"
+ },
+ {
+  "nameZh": "校勝帷幄",
+  "holders": [
+   "陸抗"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中，提高己方主將14%奇謀機率（受智力影響，觸發時謀略傷害提高100%）及20%奇謀傷害，並使其獲得14%攻心效果（受智力影響，造成謀略傷害時恢復自身等同於傷害量一定比例的兵力）；同時為己方主將分擔30%傷害（自身為主將時分擔效果無效）。（注：攻心效果為2023年7月新增）",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "redirect",
+    "who": "leader"
+   },
+   {
+    "k": "critUp",
+    "who": "leader",
+    "val": 0.14,
+    "dur": 99,
+    "scale": "intel",
+    "dmgType": "intel"
+   },
+   {
+    "k": "critDmgUp",
+    "who": "leader",
+    "val": 0.2,
+    "dur": 99,
+    "dmgType": "intel"
+   },
+   {
+    "k": "lifesteal",
+    "who": "leader",
+    "val": 0.14,
+    "dur": 99
+   }
+  ],
+  "_note": "批23: 移除lifesteal(who:leader,val:0.14)——原文完全無「倒戈」字樣, 過去把「14%攻心(奇謀)機率」重複借用成lifesteal觸發比例是無原文依據的臆造效果(奇謀=暴擊, 不等於倒戈回血, 兩者是不同機制)。mitig(分擔傷害)改用redirect, 見effects[0]._note。 | 批H: 會心真擲骰化, amp(0.168, crit-ev折算)",
+  "_todo": null
+ },
+ {
+  "nameZh": "槊血縱橫",
+  "holders": [
+   "馬超"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "charge",
+  "effectText": "戰鬥中，使自身獲得34點武力，並獲得群攻效果（普通攻擊時對目標同部隊其他武將造成傷害），群攻傷害率為54%；自身為主將時，群攻傷害率提升至60%。（注：無「受X影響」字樣，此數值均為固定值）",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 99,
+    "stat": "force"
+   },
+   {
+    "k": "splash",
+    "who": "self",
+    "val": 0.6,
+    "dur": 99
+   }
+  ],
+  "_note": "(bucket6原標記tactic-level _est: 部分數值為估計,詳見_diff/effects內個別_est/_note) || 批89(全庫重查chunk05 finding-05-03, 本chunk最高嚴重度): 「群攻(普通攻擊時對目標同部隊其他武將造成傷害)」過去誤用type:\"charge\"+coef:0.6實作成「再打同一目標一次」(doNormalAttack()/do",
+  "_todo": "批17核對: 原coef=0.6(本批89已改為splash.val=0.6, 見上方_note)取用「主將時60%」的較高值(非主將時應為54%), 略高估非主將持有情境; 「自身為主將時」的caster-is-leader條件判定同奮矛英姿/鬼神霆威缺口同源, 現有when/ifTargetHas/hpBelow/immune/dispel/choices/fakeReport/healBoost/healGiven/everyN/parity等新舊原語皆無「隊伍主將身份」通用判定機制, 維持近似取單一值(60%), 已明確揭露而非沉默高估。 批23核對: 已評估extraHits能否精確表達「主目標+濺射到目標同部隊其他武將」——結論不可行:extraHits的who欄位只支援sameTarget(沿用主段目標本身,即再打一次同一人,非隊友)/enemyLeader(固定index0,非'目標的隊友'這種相對關係)/未指定(pickTargets隨機選敵方N人,不排除已被主段命中的目標, 可能重複打中同一人而非其隊友)三種, 皆無法表達「排除主目標後從其餘敵方單位中選」的相對關係。維持現行type:charge(單體隨機再打1下, 非嚴格排除主目標)近似, 已明確評估並排除extraHits方案, 非未查證的沉默近似。 || 批89: 上述extraHits評估的「不可行」結論仍然有效且已記錄在案; 本批改採splash原語(splash_aoe_primitive族, 晚於批17/23的原始評估時間點誕生)精確落地「濺射到目標同部隊其他武將」語意, 取代先前type:charge對tgt本人的重複攻擊近似, 見上方_note。"
+ },
+ {
+  "nameZh": "槍舞如風",
+  "holders": [
+   "張苞"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "使自身及友軍單體（2-3人）獲得2次抵禦，持續1回合；並使自身本回合普通攻擊後，對目標造成一次兵刃傷害（傷害率240%）及施加掠陣狀態；掠陣狀態疊加2次時，移除該狀態並使自身提高40點武力（可疊加）。若與關興同時出戰，則友軍單體必定選擇關興。（raw effectText不可全信，採信user實測: db_issues_for_gemini.md item 3；本戰法已於2025-10-22進行過平衡調整，本次查證的35%發動率/群體2-3人/240%/掠陣機制與user 2025-10-22實測描述一致）",
+  "rate": 0.35,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "block",
+    "who": "self",
+    "val": 1
+   },
+   {
+    "k": "block",
+    "who": "ally",
+    "n": 1,
+    "val": 1
+   },
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 99,
+    "stat": "force"
+   }
+  ],
+  "_note": "批22: 沿用批19採信的user實測描述(掠陣/240%追擊/self+40武力), 僅將抵禦段從dodge近似改用block精確原語。 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。 || 批89(全庫重查chunk05 finding-05-04): 兩段block(2次抵禦)過去皆缺e.expireRounds, 依pushBlock()/",
+  "_todo": "掠陣2層集滿觸發/可疊加為引擎缺乏的『附加於目標身上計次器, 集滿轉換為施放者增益』原語, 現用『每次都視為已集滿』的靜態近似替代, 略高估。 此『附加計次器集滿轉增益』機制本身未建模, 現況以靜態近似替代。"
+ },
+ {
+  "nameZh": "機鑑先識",
+  "holders": [
+   "SP 荀彧"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "準備回合使我軍群體(2-3人)獲得2次警戒，隨後每回合有21%→42%機率(受智力影響)使我軍群體(2-3人)獲得1次警戒(持續3回合，可重複獲得4次)；受到的傷害超過自身可攜帶最大兵力的6%時(最低100兵力)，使該次傷害降低20%→40%(受智力影響)並消耗一次警戒；自身為主將時，戰鬥前2回合，使我軍全體受到繳械、技窮、混亂、震懾狀態時，有37.5%→75%機率同時施加給敵軍單體，每回合每人最多生效一次",
+  "rate": 1,
+  "coef": 0,
+  "kind": "intel",
+  "n": 2,
+  "prep": 1,
+  "when": null,
+  "effects": [
+   {
+    "k": "block",
+    "who": "ally",
+    "n": 2,
+    "val": 0.4,
+    "scale": "intel"
+   },
+   {
+    "k": "block",
+    "who": "ally",
+    "n": 2,
+    "val": 0.4,
+    "rate": 0.42,
+    "when": {
+     "until": 3
+    },
+    "scale": "intel"
+   },
+   {
+    "k": "amp",
+    "who": "self",
+    "n": 1,
+    "val": 0,
+    "dur": 0,
+    "rate": 0.75,
+    "when": {
+     "on": "controlled",
+     "who": "ally",
+     "from": 1,
+     "until": 2
+    }
+   }
+  ],
+  "_note": "批52h user: 全控制; SP荀彧主將; 速度慢於持有者才有; 目標敵隨機 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。",
+  "_todo": "「自身為主將時,戰鬥前2回合,使我軍全體受到繳械/技窮/混亂/震懾狀態時,有37.5%→75%機率同時施加給敵軍單體」(主將轉移負面狀態給敵方)未建模: 引擎無「我方中招時反向施加同狀態給敵方」的原語(現有redirect是傷害轉移非狀態轉移), 且需要偵測4種不同控制狀態的施加事件, 超出現有when.on(attacked/damaged)的反應式觸發範圍。保守不硬湊, 待引擎擴充狀態鏡射原語(見engine_limitations.md第25節第1類「狀態鏡射/廣播事件」缺口)後補上。 批34補充: grok查證確認警戒消耗有門檻條件「受到的傷害超過自身可攜帶最大兵力的6%時(最低100兵力)」才消耗1次警戒並減傷, 現行block消耗邏輯(hit()787-792行)是『每次受擊必消耗』, 無門檻判斷——已在engine_limitations.md新增第30節記錄此缺口, 評估多數中高傷害場景下影響有限(現有校準錨點顯示常見單次傷害量遠超6%門檻), 批35已補上此門檻判斷(見hit()變更與engine_limitations.md第30節更新), 本_todo保留主將狀態鏡射部分未解。另: grok查證警戒減傷公式與疊次規則(準備2次+每回合21%→42%機率最多4次)與現行block+everyRound建模完全吻合, 且『-72.98%@荀彧456』懸案已釐清: 用40%×SCALE_375(456)=40%×(1+356/375)=78.0%, 用40%×SCALE_350(456)=80.7%, 兩者皆不是72.98%, 但反推施放者戰內即時智力約389(非卡面456)代入SCALE_375: 40%×(1+289/375)=70.8%亦不精確吻合——保留原批34判定(取樣智力來源不同, 非公式錯誤), 375曲線不改變此結論(量級一致, 差距同樣源於智力取值差異而非除數選擇)。【批38複核仍成立】引擎已於批38新增when.who(\"ally\"/\"enemy\")跨單位事件廣播(activeFired/onHit/dealtDamage三事件點), 但「我軍全體受到繳械/技窮/混亂/震懾狀態時,有機率同時施加給敵軍單體」需要的是「狀態施加」這個全新事件種類(CTRL_K效果實際套用到某單位的那一刻廣播), 與本批擴充的三個既有事件(受擊/造成傷害/發動主動戰法)是不同的觸發點——即使who:ally已支援「監聽隊友的受擊/造成傷害/發動主動戰法」, 仍無法監聽「隊友被施加了某個控制狀態」這件事本身(那是applyEffects內CTRL_K分派的副作用, 不是on_hit/dealt_damage/active_fired三個事件點之一)。見engine_limitations.md第25節第1類「狀態鏡射/廣播事件」缺口分類, 需要新增第四種事件(如when.on:\"statusApplied\")才能表達, 超出本批範圍, 停損決策維持。"
+ },
+ {
+  "nameZh": "權僭九鼎",
+  "holders": [
+   "SP 董卓"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中，敵軍受到治療時，有25%→50%機率(受統率影響)將其中6%→12%(受統率影響)轉移到自身；自身受到治療時，有25%→50%機率(受統率影響)提升2.5→5點統率和智力(受統率影響)，可疊加99次。",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "heal",
+    "who": "self",
+    "dur": 99,
+    "rate": 0.5,
+    "when": {
+     "on": "healed",
+     "who": "enemy"
+    },
+    "scale": "command"
+   },
+   {
+    "k": "stat",
+    "who": "self",
+    "dur": 99,
+    "rate": 0.5,
+    "when": {
+     "on": "healed",
+     "who": "self"
+    },
+    "scale": "command"
+   }
+  ],
+  "_note": "批43 B: 全庫兄弟遷移掃描候選——「自身受到治療時...可疊加99次」段(統率/智力)已用批43新增on:\"healed\"事件+add型stackKey疊層遷移完成(見effects[1]_note), 過去「無疊加計數器」限制已解決。批J(禁近似令-transfer轉移族): 「敵軍受到治療時...偷取其中12%轉移到自身」(effects[0], heal效果)先前(批43 B)聲稱「需要",
+  "_todo": null
+ },
+ {
+  "nameZh": "死戰不退",
+  "holders": [
+   "SP 龐德"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "戰鬥中，使自己免疫混亂；自身受到傷害時，有80%機率獲得一層蓄威效果，可累積20層；普攻後，有50%機率（受武力影響）消耗一層蓄威對敵軍單體造成一次兵刃傷害（傷害率65%→130%），觸發後可繼續判定，每次觸發後機率降低8%，每次普攻後最多觸發5次。",
+  "rate": 1,
+  "coef": 0,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "immune",
+    "who": "self",
+    "dur": 99
+   },
+   {
+    "k": "chargeAdd",
+    "who": "self",
+    "rate": 0.8,
+    "when": {
+     "on": "damaged"
+    }
+   },
+   {
+    "k": "chargeConsume",
+    "rate": 0.5,
+    "coef": 1.3,
+    "when": {
+     "on": "dealtDamage",
+     "normalOnly": true
+    },
+    "scale": "force"
+   }
+  ],
+  "_note": "批A: 補建核心「蓄威層+消耗連鎖」機制(見effects[1]/[2]_note), 新原語k:\"chargeAdd\"+k:\"chargeConsume\"(需要新的資源池狀態u.charge+遞迴鏈式判定迴圈, 這是全批唯一需要「新資源池概念」的原語, user brief已明確點名此筆要建, 並指出方向類比為counter型消耗疊層)。取代批16/21(rederive_b2桶)的完全空白_t",
+  "_todo": null
+ },
+ {
+  "nameZh": "毒泉拒蜀",
+  "holders": [
+   "朵思大王"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "對敵軍單體施加猛毒，疊滿或消失時爆發 150% 基礎全體傷害。",
+  "rate": 0.6,
+  "coef": 0,
+  "kind": "intel",
+  "n": 0,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "settle",
+    "who": "enemy",
+    "n": 1,
+    "dur": 2
+   }
+  ],
+  "_note": "settle原語(base1.5+per0.4×層數, 到期/滿層對全體結算)已完整承擔爆發傷害; 頂層coef2.7為settle原語引入前的舊近似殘留, 保留會使每次發動先造成一輪270%×n3直傷再掛settle(雙重計算, 總傷高估~2倍且違反『中毒期間不造傷』); n併同歸零(engine.js線638 `if(t.coef)`門檻已使coef:0時pickTargets整段跳過, n實",
+  "_todo": null
+ },
+ {
+  "nameZh": "水淹七軍",
+  "holders": [
+   "SP 關羽"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "對敵軍群體（2 人）施加水攻效果（傷害率 48%→96%，受武力影響，自身為主將時，傷害率提升至 54%→108%），持續 2 回合；第二次及之後施放前，使敵軍群體（2-3 人）受到兵刃傷害提升 10%→20%（受武力影響），持續 1 回合；第三次及之後施放時，有 40% 機率（受武力影響）立即結算敵軍全體的水攻傷害（不清除狀態）；第四次施放後，對有水攻狀態的敵軍造成兵刃傷害（傷害率 104%→208%）",
+  "rate": 0.5,
+  "coef": 0,
+  "kind": "phys",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "dot",
+    "who": "enemy",
+    "n": 2,
+    "dur": 2,
+    "coef": 0.96
+   },
+   {
+    "k": "amp",
+    "who": "enemy",
+    "n": 2,
+    "val": 0.2,
+    "dur": 1,
+    "scale": "force",
+    "dmgType": "phys"
+   },
+   {
+    "k": "stack",
+    "who": "self",
+    "dmgType": "phys"
+   },
+   {
+    "k": "dotBurstNow",
+    "who": "enemy",
+    "rate": 0.4
+   }
+  ],
+  "_note": "批26 B2: 新增stack(stackPer:'cast')段落地「每次發動遞增」語意(見stack效果_note), 取代舊_todo「皆待引擎新增戰法施放次數計數器」的部分缺口(此段已解決, 其餘段落仍缺, 見更新後_todo)。批64: 主將加成改用單一dot+coefLeader合併寫法(見effects[0]_note), 取代批37 B的雙dot top-up設計(批85依batc",
+  "_todo": "以下段落仍未建模(誠實揭露; 批37 B停損重審: 原項(1)主將加成已於批64改用coefLeader合併解決(見effects[0]), 其餘兩項複核仍成立): (2)「第三次及之後施放時40%機率立即結算水攻傷害(不清除狀態)」settle式即時結算, 需要「發動次數>=3」的條件判斷, 現有stack.n可提供這個計數(n>=2層時代表第3次+發動), 但settle觸發判斷目前無法讀取stack.n作為條件, 需要engine擴充; (3)「第四次施放後，對有水攻狀態的敵軍造成兵刃攻擊104%→208%」同理需要stack.n>=3的條件判斷觸發extraHits, 現有ifTargetHas只認目標身上的狀態(如'dot'), 不認施放者自身的stack層數, 需要新增「ifCasterStack」一類條件原語。批26已解決「每次發動遞增的漸增傷害本身」(見stack效果), 但「特定次數觸發額外結算/額外傷害」這種「跨越某個層數門檻才觸發全新效果」的複合語意仍需engine擴充讀取stack.n作為觸發條件(批37複核: ifCasterStack原語仍不存在, 此兩項停損仍成立)。"
+ },
+ {
+  "nameZh": "江天長焰",
+  "holders": [
+   "SP 周瑜"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "command",
+  "effectText": "戰鬥中，每回合使敵軍全體受到謀略傷害提高2%→4%（受智力影響，可疊加），並有25%→50%機率（每有1名敵軍處於灼燒或水攻狀態，提升2%→4%機率）對隨機敵軍單體造成一次謀略傷害（傷害率73%→146%，受智力影響）；自身為主將時，基礎機率提升至35%→70%，且該次謀略傷害將鎖定敵軍兵力最低武將。，易傷機制改為疊加「長焰」層數。",
+  "rate": 0.5,
+  "coef": 1.46,
+  "kind": "intel",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "amp",
+    "who": "enemy",
+    "dur": 99,
+    "rate": 1,
+    "scale": "intel",
+    "dmgType": "intel"
+   }
+  ],
+  "_note": " || 批K(A): amp單次滿值改k:\"amp\"+e.stackKey(既有per-target疊層原語, 批A)精確表達「可疊加(每回合+2%→4%,理論無上限)」的敵方逐回合疊加debuff, 省略maxStacks(=無上限, 對應「理論無上限」), 取代單次固定值的近似。本戰法為每回合擲骰的command/passive型, 每次成功發動即疊1層, 天然對應「每回合疊加」語意, 無需額",
+  "_todo": "批17核對: 除已知的「可疊加」遺失外, 原文另有數項rate/targetSel條件式調整——(1)「每有1名敵軍處於灼燒或水攻狀態(即dot),提升2%→4%機率」: 需要在頂層rate擲骰之前依「敵軍dot數量」動態調整rate, 現行rate為單一擲骰前靜態值(ratePerTarget/rateStatusBonus雖存在但那是逐目標擲骰模式, 非本戰法「先調整全域rate再統一擲骰」的語意, 不適用), 維持基礎機率近似。批C: (2)「自身為主將時,基礎機率提升至35%→70%」已用t.rateLeader(批52续, 見set.rateLeader)解決, 取代先前的完全未建模。 批28 A2: (3)「自身為主將時...該次謀略傷害將鎖定敵軍兵力最低武將」的targetSel選標仍是「僅主將身份時」的條件式選標切換(現行頂層coef段對隨機敵軍單體無條件生效, 非主將時也一樣是隨機, 未區分主將/非主將的選標差異)——現有targetSel欄位是戰法級靜態設定, 無法表達「僅主將身份時才啟用targetSel:minTroop, 非主將時維持隨機」的條件式選標, 非rateLeader可涵蓋範圍(rateLeader只解決機率數值本身, 不解決選標邏輯切換), 維持現狀近似(全程隨機選敵, 略高估非主將情形的精確打擊能力, 也略低估主將情形的精確打擊能力)。"
+ },
+ {
+  "nameZh": "江東小霸王",
+  "holders": [
+   "孫策"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "passive",
+  "effectText": "2024→07→17 更新（增強） / 戰鬥中，自身每回合有 25%→50% 機率（受武力影響）對敵軍單體造成兵刃傷害（傷害率 96%→192%）並治療我軍兵力最低的武將（治療率 28%→56%，受武力影響）；自身為主將時，戰鬥前 2 回合，使敵軍單體受到傷害提高 15%→30% /  / 原始版本 / 戰鬥中，普通攻擊後有 35% 機率對目標再次發起猛攻（傷害率 96%→192%）並為我軍單體恢復兵力（治療率 28%→56%，受武力影響）；自身為主將時，戰鬥前 2 回合，使敵軍單體首次受到傷害提高 15%→30%",
+  "rate": 0.5,
+  "coef": 1.92,
+  "kind": "phys",
+  "n": 1,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "heal",
+    "who": "ally",
+    "dur": 1,
+    "rate": 0.5,
+    "coef": 0.56,
+    "scale": "force",
+    "targetSel": "mostDamaged"
+   },
+   {
+    "k": "amp",
+    "who": "enemy",
+    "n": 1,
+    "val": 0.3,
+    "dur": 2
+   }
+  ],
+  "_note": "批23 A1: amp(who:enemy)段補e.n=1(原文「使敵軍單體受到傷害提高」對齊coef的單體目標, 過去無e.n套用到全體敵軍, 高估覆蓋人數)。heal維持既有'我方最殘一人'慣例不變。批26 B1: amp效果補ifLeader精確表達「自身為主將時」條件, 取代舊版prob-ev/scope折算(見effects[1]_note)。",
+  "_todo": null
+ },
+ {
+  "nameZh": "江東猛虎",
+  "holders": [
+   "孫堅"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "2024→07→03 更新（增強） / 對敵軍群體（2 人）造成 63%→126% 兵刃傷害，並嘲諷目標（強迫目標普通攻擊自己），持續 2 回合；自身為主將時，使自身受到普通攻擊傷害降低 10%→20%（受武力影響），持續 2 回合 /  / 原始版本 / 對敵軍群體（2 人）造成 63%→126% 兵刃傷害，並嘲諷（強迫目標普通攻擊自己），持續 2 回合",
+  "rate": 0.5,
+  "coef": 1.26,
+  "kind": "phys",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "taunt",
+    "who": "enemy",
+    "n": 2,
+    "dur": 2
+   },
+   {
+    "k": "mitig",
+    "who": "self",
+    "val": 0.2,
+    "dur": 2,
+    "scale": "force"
+   }
+  ],
+  "_note": "",
+  "_todo": null
+ },
+ {
+  "nameZh": "沉斷機謀",
+  "holders": [
+   "張春華"
+  ],
+  "inRaw": true,
+  "inParsed": true,
+  "src": "INNATE",
+  "type": "active",
+  "effectText": "使敵軍群體（2人）統率、智力降低30%，持續2回合，並造成謀略傷害（傷害率78%→156%，受智力影響）",
+  "rate": 0.4,
+  "coef": 1.56,
+  "kind": "intel",
+  "n": 2,
+  "prep": 0,
+  "when": null,
+  "effects": [
+   {
+    "k": "stat",
+    "who": "enemy",
+    "n": 2,
+    "dur": 2,
+    "stat": "command"
+   },
+   {
+    "k": "stat",
+    "who": "enemy",
+    "n": 2,
+    "dur": 2,
+    "stat": "intel"
+   }
+  ],
+  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=stat] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批45 A: 補e['sameTargets']=True——原文效果段以「其/使其」回指主coef段命中的同一批敵軍群體, 過去coef段(pick_targets)與本效果段(who=enemy+e.n, 各自獨立pick_targ",
+  "_todo": null
+ }
+]

@@ -860,7 +860,7 @@ PER_KIND_FIELDS = {
     # 影響」條目)。全庫dot段的scale/scaleDiv欄位批68已清空(tactics_parsed.json), 若未來有人
     # 誤把scale加回某個dot效果, R9不會攔下(全域欄位), 需仰賴人工複核比對本表註解與
     # calibration_anchors.json haozhao_dot_20260714。
-    "extra": {"val"}, "splash": {"val"},  # 批K: splash(splash_aoe_primitive族) —— 對稱既有extra,
+    "extra": {"val"}, "splash": {"val", "valLeader"},  # 批K: splash; 批125: valLeader(槊血縱橫主將60%)
     # 消費於doNormalAttack/do_normal_attack(非damage()內), 瞋目橫矛/象兵/橫掃首次落地, 見上方
     # 別名「濺射」條目。
     "stack": {"per", "max", "stackPer", "dmgType"},  # stackPer: 批26 B2, "round"預設/"cast"每次發動遞增
@@ -4168,10 +4168,13 @@ R27_TOPIC_KW = ("主將", "ifLeader", "leader", "leaderBonus")
 
 
 def _has_if_leader(p):
-    if p.get("ifLeader"):
+    # 批125: 頂層 rateLeader/coefLeader/coefWhenLeader/whenLeader 亦為「自身為主將時」已建模
+    # (火神英風 rateLeader、燕人咆哮 whenLeader+coefWhenLeader 等), 不應被 R26/R27 誤判沉默。
+    if p.get("ifLeader") or p.get("rateLeader") is not None or p.get("coefLeader") is not None \
+            or p.get("coefWhenLeader") is not None or p.get("whenLeader"):
         return True
     for e in p.get("effects") or []:
-        if e.get("ifLeader"):
+        if e.get("ifLeader") or e.get("rateLeader") is not None:
             return True
     for eh in p.get("extraHits") or []:
         if eh.get("ifLeader"):
@@ -4644,6 +4647,8 @@ R32_UNIVERSAL_TOP_FIELDS = {
 # pair-exception 條件, 沿用舊行為)。
 _ACPA_SHARED = {
     "cd", "rateLeader", "rateScale", "rateScaleDiv", "scaleDiv", "whenLeader",
+    # 批125: coefWhenLeader —— whenLeader 視窗專用 coef(燕人咆哮 R6 88%), fight() 主迴圈已讀
+    "coefWhenLeader", "coefLeader",
     "ammo", "ammoReloadLeader", "sameSrcCoef", "rateScaleIfGender",
     # 批62: rateDecayStep(頂層) —— 「該戰法每次發動後, 自身未來發動率永久降低X」的終身自我
     # 遞減欄位(同戰身先), 消費於 fight() 主迴圈 fire 判定式(baseRate -= rateDecayStep×

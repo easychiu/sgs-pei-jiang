@@ -5582,7 +5582,11 @@
             u.ampLayers.set(e, layers);
             const perStack = e.perStack ?? svVal(e.val);
             const totalVal = perStack * layers;
-            u.pushAdd("amp", totalVal, e.dur, dtSrc, udFlags);
+            // 批125: who==="enemy" 且正值 → 易傷(負 mitig), 對稱下方非 stackKey 分支;
+            // 淵然難測「傷害來源受到傷害提升」疊3 必須走 mitig。
+            if (who === "enemy" && perStack > 0 && u.gangyi > 0) { if (TRACE) lg(`　▸ ${u.nm} 由於【剛毅】的效果，易傷疊層對其無效`); }
+            else if (who === "enemy" && perStack > 0) u.pushAdd("mitig", -totalVal, e.dur, dtSrc, udFlags);
+            else u.pushAdd("amp", totalVal, e.dur, dtSrc, udFlags);
             // 禁近似令-批K: e.stackId(dynamic_coef_from_counter族) —— 同時把本次疊層數寫進
             // 字串鍵索引 u.ampLayersById[stackId], 供另一個獨立效果(k==="settle"+e.perStackFrom,
             // 見其消費端)跨效果讀取「這個目標身上, 這個具名疊層計數器目前疊了幾層」, 解決
@@ -6086,7 +6090,11 @@
         // 同部隊其他武將」的真群攻, 取代extra(額外傷害輸出, 施放者視角常駐加成)近似(瞋目橫矛/
         // 象兵「群攻(普攻時對同部隊其他武將濺射70%/50%傷害)」)。val=濺射傷害率(相對於普攻本身
         // 100%的比例), 累加式(pushAdd, 同extra/pierce既有慣例), 消費端見 doNormalAttack()。
-        else if (k === "splash") u.pushAdd("splash", e.val, e.dur, src);
+        else if (k === "splash") {
+          // 批125: e.valLeader —— 槊血縱橫「群攻54%/主將60%」; 對稱 rateup/lifesteal valLeader
+          const _spVal = (e.valLeader != null && allies[0] === caster) ? e.valLeader : e.val;
+          u.pushAdd("splash", _spVal, e.dur, src);
+        }
         // 批26 B2: e.stackPer(可選, "round"預設/"cast") —— 過去疊層只有「每回合+1層」(見下方
         // fight() 主迴圈 tick 遞增), 原文常見「每次發動後傷害率提升X」(如水淹七軍/陷陣突襲)是
         // 「本戰法每次成功發動」才+1層, 與回合數無關。"cast"模式改由 applyStackCast() 在戰法

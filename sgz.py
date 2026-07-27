@@ -6064,7 +6064,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # 無條件求值 e["val"]。
                     per_stack = e["perStack"] if "perStack" in e else sv_val(e.get("val", 0))
                     total_val = per_stack * layers
-                    u.push_add("amp", total_val, e["dur"], dt_src, ud_flags)
+                    # 批125: who=="enemy" and 正值 → 易傷(負 mitig), 對稱下方非 stackKey 分支;
+                    # 淵然難測「傷害來源受到傷害提升」疊3 必須走 mitig 通道, 否則 358a 失效。
+                    if who == "enemy" and per_stack > 0 and u.gangyi > 0:
+                        pass
+                    elif who == "enemy" and per_stack > 0:
+                        u.push_add("mitig", -total_val, e["dur"], dt_src, ud_flags)
+                    else:
+                        u.push_add("amp", total_val, e["dur"], dt_src, ud_flags)
                     # 禁近似令-批K: e["stackId"](dynamic_coef_from_counter族) —— 對稱 engine.js
                     # 同名分支, 見 Unit.__init__ amp_layers_by_id 註解(密計誅逆settle跨效果讀取)。
                     if e.get("stackId"):
@@ -6614,7 +6621,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                            lambda by, _en=_b_ent: _en.__setitem__(2, _en[2] + by) if isinstance(_en[2], (int, float)) else None,
                            no_buffed_event)
             elif k == "splash":                        # 禁近似令-批K: splash_aoe_primitive族, 對稱 engine.js 同名分支
-                u.push_add("splash", e["val"], e["dur"], src)
+                # 批125: e["valLeader"] —— 槊血縱橫「群攻54%/主將60%」; 對稱 rateup/lifesteal valLeader
+                _sp_val = e["valLeader"] if (e.get("valLeader") is not None and allies and allies[0] is caster) else e["val"]
+                u.push_add("splash", _sp_val, e["dur"], src)
             elif k == "preDmgHook":                    # 禁近似令-批K: pre_damage_intercept族, 對稱 engine.js 同名分支
                 u.pre_dmg_hooks.append({
                     "hook_kind": e.get("hookKind"), "val": e.get("val"), "step": e.get("step"),
@@ -10957,23 +10966,26 @@ def demo():
     print(f"    [批39] 象兵ifTargetHas自查+everyRound(108), R26統領揭露5筆(109), onHit dmgType過濾(110), 萬軍奪帥五態拆分(111)驗證通過")
 
     # --- 批41: 鷹視狼顧/錦帆軍0分修復 + R27 ifLeader top-up 尾碼去重修正 ---
-    # 112) 圍師必闕(真實資料): R27修復新增「基礎mitig(無條件0.39)+差額mitig(ifLeader:true,0.06)」
-    # 的 base+top-up 拆法(比照水淹七軍 dot 既有precedent)。dot 走 u.dots.append 不去重, 但
-    # amp/mitig 走 push_add(同kind+同src會互相覆蓋), 若不補尾碼區分dedup key, 兩條mitig(who
-    # 同ally, dmgType同intel)會共用同一個dt_src, 後套用的ifLeader top-up段會把先套用的基礎
-    # 段整個蓋掉。驗證: 非主將施放者只吃基礎0.39, 主將施放者應吃0.39+0.06=0.45(兩段並存疊加,
-    # 而非互相覆蓋只剩其中一段)。
+    # 112) 圍師必闕(真實資料): 批125 壓制改為「敵軍造成謀略傷害↓」= amp who:enemy 負值
+    # dmgType:intel(舊 mitig who:ally 誤語意)。base -0.39 + ifLeader top-up -0.06。
+    # 驗證: 主將施放時敵方 amp(intel) 比非主將施放多壓 0.06。
     wsbq112_tac = TACTICS["圍師必闕"]
+    wsbq112_foe_L = Unit(POOL["諸葛亮"], "弓")
     wsbq112_leader = Unit(POOL["張飛"], "槍")
-    wsbq112_other = Unit(POOL["張飛"], "槍")
-    apply_effects(wsbq112_leader, None, wsbq112_tac, [wsbq112_leader, wsbq112_other], [], no_heal=True)
-    wsbq112_leader_mitig = wsbq112_leader.addbonus("mitig", "intel")
+    apply_effects(wsbq112_leader, None, wsbq112_tac, [wsbq112_leader], [wsbq112_foe_L],
+                  no_heal=True, skip_when_effects=True)
+    wsbq112_leader_amp = wsbq112_foe_L.addbonus("amp", "intel")
+    wsbq112_foe_S = Unit(POOL["諸葛亮"], "弓")
     wsbq112_sub = Unit(POOL["張飛"], "槍")
-    wsbq112_leader2 = Unit(POOL["張飛"], "槍")
-    apply_effects(wsbq112_sub, None, wsbq112_tac, [wsbq112_leader2, wsbq112_sub], [], no_heal=True)
-    wsbq112_sub_mitig = wsbq112_sub.addbonus("mitig", "intel")
-    assert abs(wsbq112_leader_mitig - wsbq112_sub_mitig - 0.06) < 1e-6, \
-        f"圍師必闕: 主將施放者的mitig(intel)應比非主將多0.06(ifLeader top-up段疊加, 非覆蓋), 實得主將={wsbq112_leader_mitig}, 非主將={wsbq112_sub_mitig}, 差={wsbq112_leader_mitig - wsbq112_sub_mitig}"
+    wsbq112_leader2 = Unit(POOL["關羽"], "槍")
+    apply_effects(wsbq112_sub, None, wsbq112_tac, [wsbq112_leader2, wsbq112_sub], [wsbq112_foe_S],
+                  no_heal=True, skip_when_effects=True)
+    wsbq112_sub_amp = wsbq112_foe_S.addbonus("amp", "intel")
+    assert wsbq112_leader_amp < -0.4 and wsbq112_sub_amp < -0.3, \
+        f"圍師必闕: 敵方應被壓制 amp(intel)<0, 實得主將施放={wsbq112_leader_amp}, 非主將={wsbq112_sub_amp}"
+    # 主將多一段 ifLeader top-up -0.06(不帶 scale); 差應精確 -0.06
+    assert abs((wsbq112_leader_amp - wsbq112_sub_amp) - (-0.06)) < 1e-6, \
+        f"圍師必闕: 主將施放應比非主將多壓 0.06, 差={wsbq112_leader_amp - wsbq112_sub_amp}"
 
     # 113) 鷹視狼顧(真實資料, v18零分修復+批H會心真擲骰化): critUp(who:self,val:0.16,
     # dmgType:intel)補ifLeader後, 非主將施放者不應吃這16%奇謀機率, 主將施放者應吃到。
@@ -13505,14 +13517,18 @@ def demo():
     bc224_caster.own_round = 5                           # 刻意讓own_round命中5, 證明真正生效者是CUR_ROUND非own_round
     CUR_ROUND = 1                                        # 全局回合非5: broadcast_only應不觸發(即使own_round=5命中)
     apply_effects(bc224_caster, None, bc224_tac, [bc224_caster], [bc224_foe], broadcast_only=True)
-    assert abs(bc224_foe.addbonus("amp")) < 1e-9, f"224: broadcast_only應以CUR_ROUND({CUR_ROUND})為準非own_round({bc224_caster.own_round}), CUR_ROUND!=5時不應觸發"
+    # who:enemy 正 amp 轉譯為負 mitig(易傷); stackKey 批125 後同走 mitig 通道
+    assert abs(bc224_foe.addbonus("amp")) < 1e-9 and abs(bc224_foe.addbonus("mitig")) < 1e-9, \
+        f"224: broadcast_only應以CUR_ROUND({CUR_ROUND})為準非own_round({bc224_caster.own_round}), CUR_ROUND!=5時不應觸發"
     # own_turn=True(相二通道)不應放行broadcast標記的效果, 確認雙通道互斥(即使own_round=5命中when.rounds:[5])
     apply_effects(bc224_caster, None, bc224_tac, [bc224_caster], [bc224_foe], own_turn=True)
-    assert abs(bc224_foe.addbonus("amp")) < 1e-9, "224: own_turn(相二)通道不應放行e.broadcast=true的效果(應被broadcast_only專屬), 兩通道須互斥"
+    assert abs(bc224_foe.addbonus("amp")) < 1e-9 and abs(bc224_foe.addbonus("mitig")) < 1e-9, \
+        "224: own_turn(相二)通道不應放行e.broadcast=true的效果(應被broadcast_only專屬), 兩通道須互斥"
     bc224_caster.own_round = 1                           # 刻意讓own_round遠離5: 證明broadcast_only不受own_round影響, 只認CUR_ROUND
     CUR_ROUND = 5
     apply_effects(bc224_caster, None, bc224_tac, [bc224_caster], [bc224_foe], broadcast_only=True)
-    assert bc224_foe.addbonus("amp") > 0, f"224: broadcast_only通道應以全局CUR_ROUND({CUR_ROUND})=5觸發, 縱使caster.own_round({bc224_caster.own_round})與5無關——此為user權威規則唯一例外"
+    assert bc224_foe.addbonus("mitig") < 0, \
+        f"224: broadcast_only通道應以全局CUR_ROUND({CUR_ROUND})=5觸發(敵方易傷=負mitig), 縱使caster.own_round({bc224_caster.own_round})與5無關——此為user權威規則唯一例外"
     CUR_ROUND = 0
     print("    [時序徹底一致化 224] e.broadcast=true(相一全局round-start廣播, 高櫓連營/江天長焰類)"
           "仍用CUR_ROUND且與own_turn(相二)通道互斥驗證通過")
@@ -17952,12 +17968,19 @@ def demo():
             "——防線自驗失敗, 引擎dispatch可能已改動, 本防線需重新設計(見批71註解)"
         # 306c 逐筆正機制存活斷言 -----------------------------------------------
         if _nm71 == "圍師必闕":
-            # dot(叛逃)照套全體敵軍 + mitig(我方減傷)照發(prep階段通道, 與頂層coef無關)
+            # 批125: 壓制=敵方 amp intel 負值; 叛逃 dot 帶 e.when.from:2 → skip_when 時不套
             _c71c = Unit(POOL["張飛"], "盾"); _c71c.tactics = []
             _es71c = [Unit(POOL["諸葛亮"], "弓") for _ in range(3)]
             apply_effects(_c71c, None, TACTICS[_nm71], [_c71c], _es71c, no_heal=True, skip_when_effects=True)
-            assert all(e.dots for e in _es71c), "306c 圍師必闕: 叛逃dot應照套全體敵軍(機制不受coef歸零影響)"
-            assert _c71c.addbonus("mitig", "intel") > 0.3, "306c 圍師必闕: 我方謀略減傷mitig應照發"
+            assert all(e.addbonus("amp", "intel") < -0.3 for e in _es71c), \
+                "306c 圍師必闕: 敵方應被 amp(intel) 壓制(批125, 非舊 ally mitig)"
+            # 不 skip when: 模擬 own_round>=2 時套叛逃
+            _es71d = [Unit(POOL["諸葛亮"], "弓") for _ in range(3)]
+            for _e in _es71d:
+                _e.own_round = 2
+            _c71c.own_round = 2
+            apply_effects(_c71c, None, TACTICS[_nm71], [_c71c], _es71d, no_heal=True)
+            assert all(e.dots for e in _es71d), "306c 圍師必闕: own_round>=2 時叛逃dot應套全體"
         elif _nm71 == "威謀靡亢":
             # 批124: 虛弱=amp val:-1(非 disarm 借用標記); ifTargetHas:weak 條件式叛逃dot。
             # 效果順序 dot→amp: 首次施放讀不到本次剛上的虛弱, 僅標記amp; 第二次同目標才dot。

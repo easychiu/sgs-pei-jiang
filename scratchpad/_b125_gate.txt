@@ -1,0 +1,47 @@
+批125: 自帶戰法本文vs實作 雙代理審計 + 高確信修補
+日期: 2026-07-27
+
+================================================================================
+審計範圍
+================================================================================
+自帶戰法 = generals.tactic 唯一名 111 筆
+- 代理 A: scratchpad/_innate_half_A.json (55) → _innate_audit_A.md/json
+- 代理 B: scratchpad/_innate_half_B.json (56) → _innate_audit_B.md/json
+
+合計真錯標記 ~28(高6/中15/低7) + 存疑 ~21 + 源文缺口 ~8 + OK ~52
+
+================================================================================
+本批落地(高確信, 引擎已有原語或資料外科)
+================================================================================
+高:
+1. 十二奇策 — coef→0; armConsume+strike ifArmed+activeFired(延後102%謀傷)
+2. 江東小霸王 — heal 去獨立 rate + viaMainFire; rateScale:force
+3. 圍師必闕 — 叛逃 e.when.from:2; 壓制改敵方 amp intel -39%/-45%(舊 ally mitig 誤語意)
+4. 燕人咆哮 — whenLeader R6 + coefWhenLeader 0.88
+5. 火神英風 — prep:0; rateLeader:0.25(灼燒條件率仍待)
+6. 鎮扼防拒 — damaged→dispel what:buffs 攻擊者 rate0.4
+
+中/低:
+7. 十面埋伏 — 先 healblock+dot, 後 extraHits ifTargetHas:dot
+8. 淵然難測 — amp stackKey maxStacks:3(+引擎 stackKey 正值易傷轉 mitig)
+9. 高櫓連營 — amp stackKey maxStacks:2
+10. 槊血縱橫 — splash val0.54 valLeader0.6(+引擎 splash valLeader)
+11. 振軍擊營 — rateup ifTargetHas 負面閘
+12. 處茲不惑 — 三獨立 dot rate0.6
+
+引擎對稱: docs/engine.js + sgz.py (splash valLeader / amp+stackKey 易傷 / 斷言 112/224/306c)
+
+================================================================================
+門檻
+================================================================================
+[PASS] python sgz.py test → self-check OK
+[PASS] lint --selftest 179/0
+[PASS] lint full 總違規 0
+
+================================================================================
+未修(需新原語/戰報/架構, 見審計全文)
+================================================================================
+高殘餘: 南蠻 pity/7普攻; 天下無雙決鬥; 虎痴鎖定; 機鑑鏡射; 槍舞240%時機; 垂心主將補刀…
+中低: 火燒傳遞; 虎侯發動半邊; 淑懿狀態數; 監統延長; 鷹視 eitherK; 等
+
+源文缺口: 胡笳十八拍(空文); 國之楨榦 root 無條目(override 已對)…
