@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -5803,6 +5804,138 @@ def check_r40(p, txt, _diff=None):
     return violations
 
 
+# =============================================================================
+# R41(批127, 永久防線): 雙引擎「行為級」parity煙霧測試 —— R40只驗「k分支集合是否對稱存在」
+# (靜態文字掃描), 抓不到「兩側都有這個k分支, 但實際計算/gating行為不同」這一類更隱蔽的分歧
+# (本批事故實錘: sgz.py的apply_passives()緣分迴圈漏傳broadcast_only=broadcast_only給
+# apply_effects(), 使緣分stat/mitig效果隨每回合broadcastOnly廣播重複套用、8回合滾雪球疊到
+# ~2.77倍——docs/engine.js/sgz.py兩側「緣分」k分支集合(k=="stat"/"mitig")本身完全對稱,
+# R40抓不到, 只有實際跑一場對局比對雙方winA才會現形, 見同批「呂布/趙雲/關羽 vs 諸葛亮/周瑜/
+# 司馬懿」JS93.7% vs Python 19%事故。第二例: docs/engine.js的onHitTacs/onDealTacs用裸
+# `t.when.on === "attacked"`字面比較, 對when.on為陣列(虎侯批126改為when.on:["attacked",
+# "dealtDamage"]表達OR語意)恆假, 導致虎侯在JS端完全不觸發——這也是兩側「onHitTacs」機制
+# 本身都存在, R40抓不到的「同k不同行為」)。
+#
+# 設計: 固定5組小隊對局(R41_SMOKE_GROUPS, 涵蓋批125新補6原語duel/either/lockFocus/
+# armNormalFollow/extendAllyAppliedDebuff/normalLock, 以及本批發現的緣分/虎侯陣列on值
+# 場景), 各跑n=R41_SMOKE_N場, Python側直接import sgz呼叫simulate(), JS側用subprocess呼叫
+# node跑r41_parity_smoke.js(對稱同一份GROUPS清單, 手動雙寫維護, 見該檔頂端註解)。逐組計算
+# |winA_js - winA_py|(百分點), 超過R41_SMOKE_THRESHOLD_PP即判定失敗——閾值刻意抓得比
+# R40_EXEMPT/R36等「靜態」規則寬鬆許多(20pp, 對比n=100/組的統計雜訊實測通常<10pp, 而
+# 本批兩起真事故的Δ量級分別是73pp/36pp, 留有充分安全邊際, 見scratchpad/b127_*驗證腳本),
+# 避免n較小(為了selftest秒殺)帶來的抽樣雜訊誤報, 同時仍能穩定抓到「同k不同行為」級的真分歧。
+#
+# 只在 --selftest 執行(不進入lint()的逐檔案全庫掃描, 因為這條規則不是「掃描tactics_parsed.json
+# 找出某戰法的資料問題」, 而是「執行兩份引擎原始碼並比較行為」, 語意上更接近sgz.py demo()自我
+# 測試而非本檔案其餘R1-R40的靜態文字regex規則, 故沒有對應的check_r41(p, txt)逐戰法函式、
+# 不掛進RULES清單, 只在run_selftest()末尾以R41-live形式呼叫, 對稱R36-live/R40-live既有慣例)。
+# =============================================================================
+R41_SMOKE_N = 100          # 每組場數: 小到selftest能秒完, 但統計雜訊(見上方docstring)遠低於閾值
+R41_SMOKE_THRESHOLD_PP = 20  # 百分點——本批兩起真事故Δ分別是73pp/36pp, 20pp留有充分安全邊際
+R41_JS_HELPER = os.path.join(ROOT, "scratchpad", "r41_parity_smoke.js")
+R41_SMOKE_TIMEOUT_SEC = 60  # node子行程逾時保護(避免CI/selftest卡死), 5組×n=100正常應數秒內完成
+
+# 對稱 scratchpad/r41_parity_smoke.js 頂端 GROUPS 陣列, 逐字同一份清單(手動雙寫維護, 該檔
+# 有相同提醒註解)。id/teamA/teamB/troopA/troopB 五欄需與JS端完全一致, 否則雙邊比對的是
+# 不同對局, 比較就沒有意義。
+R41_SMOKE_GROUPS = [
+    {"id": "incident_duel_either_bond", "teamA": ["呂布", "趙雲", "關羽"], "teamB": ["諸葛亮", "周瑜", "司馬懿"], "troopA": "騎", "troopB": "弓"},
+    {"id": "huhou_array_on", "teamA": ["SP 許褚", "王異", "甄姬"], "teamB": ["SP 張梁", "于禁", "高順"], "troopA": "槍", "troopB": "槍"},
+    {"id": "lockfocus_armnormalfollow", "teamA": ["許褚", "張苞", "張飛"], "teamB": ["黃忠", "太史慈", "馬超"], "troopA": "盾", "troopB": "弓"},
+    {"id": "extenddebuff_normallock", "teamA": ["沮授", "張遼", "曹操"], "teamB": ["甘寧", "陸遜", "周泰"], "troopA": "槍", "troopB": "騎"},
+    {"id": "baseline_plain", "teamA": ["張飛", "馬超", "黃忠"], "teamB": ["周瑜", "陸遜", "甘寧"], "troopA": "盾", "troopB": "騎"},
+]
+
+
+def _r41_run_python_side():
+    """回傳(dict{group_id: winA或None}, error字串或None)。error非None時代表sgz.py整個
+    載入/執行失敗(如語法錯誤), 呼叫端應把這視為R41本身的failure(不應讓例外往上炸穿
+    --selftest, 對稱check_rX呼叫端既有try/except慣例)。"""
+    try:
+        import sgz  # 惰性匯入(對稱R40 _read_text_cached 只在真正呼叫時才讀檔): 一般
+        # lint_tactics.py靜態用法(無--selftest)不需要載入整個引擎(193武將+戰法資料),
+        # 避免拖慢最常見的用法。sgz.py載入時只做資料解析, 不會執行demo()自我測試本身
+        # (見其 if __name__=="__main__" 守衛), 匯入成本=一次性資料載入, 非N場模擬。
+    except Exception as exc:  # noqa: BLE001 -- 對稱既有R40等規則的寬例外捕捉慣例, 此處
+        # 尤其重要: sgz.py若因這次改動壞掉(語法錯誤/載入期例外), R41不應讓整個
+        # --selftest崩潰式中止(其餘規則的結果會一併遺失), 應歸類成R41自己的failure。
+        return {}, f"import sgz 失敗: {exc!r}"
+    out = {}
+    for g in R41_SMOKE_GROUPS:
+        try:
+            r = sgz.simulate(g["teamA"], g["teamB"], n=R41_SMOKE_N, troopA=g["troopA"], troopB=g["troopB"])
+            out[g["id"]] = r["A勝率"]
+        except Exception as exc:  # noqa: BLE001
+            out[g["id"]] = None
+            out[g["id"] + "_error"] = repr(exc)
+    return out, None
+
+
+def _r41_run_js_side():
+    """回傳(dict{group_id: winA或None}, error字串或None)。用subprocess呼叫node跑
+    scratchpad/r41_parity_smoke.js(對稱_r41_run_python_side的錯誤處理慣例:
+    node不存在/腳本壞掉/逾時皆歸類為R41自己的failure, 不讓例外炸穿selftest)。"""
+    if not os.path.exists(R41_JS_HELPER):
+        return {}, f"找不到 {R41_JS_HELPER}(R41 JS煙霧腳本遺失)"
+    try:
+        proc = subprocess.run(
+            ["node", R41_JS_HELPER, str(R41_SMOKE_N)],
+            capture_output=True, text=True, encoding="utf-8",
+            timeout=R41_SMOKE_TIMEOUT_SEC, cwd=ROOT,
+        )
+    except FileNotFoundError:
+        return {}, "找不到 node 執行檔(R41需要node跑JS側, 見PATH設定)"
+    except subprocess.TimeoutExpired:
+        return {}, f"node子行程逾時(>{R41_SMOKE_TIMEOUT_SEC}秒), 疑似engine.js死迴圈或效能劣化"
+    if proc.returncode != 0:
+        return {}, f"node子行程非0結束碼({proc.returncode}): stderr={proc.stderr[:500]!r}"
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        return {}, f"node子行程stdout非合法JSON: {exc!r}, stdout片段={proc.stdout[:300]!r}"
+    out = {}
+    for gid, row in data.items():
+        out[gid] = row.get("winA")
+        if row.get("error"):
+            out[gid + "_error"] = row["error"]
+    return out, None
+
+
+def check_r41_parity_smoke():
+    """R41核心: 回傳(fail_messages: list[str])。空清單=全數通過。每組獨立計算Δ, 任何一組
+    Δ>R41_SMOKE_THRESHOLD_PP或任一側該組執行失敗都算一筆failure訊息(供--selftest彙總印出,
+    對稱check_r40等規則violations清單的呼叫慣例, 只是這裡是「執行期比對」而非「靜態文字
+    比對」, 回傳形狀改用簡單字串清單, 不強行套用per-tactic violation dict形狀)。"""
+    py_results, py_err = _r41_run_python_side()
+    if py_err:
+        return [f"[R41] Python側執行失敗, 無法比對: {py_err}"]
+    js_results, js_err = _r41_run_js_side()
+    if js_err:
+        return [f"[R41] JS側執行失敗, 無法比對: {js_err}"]
+
+    messages = []
+    for g in R41_SMOKE_GROUPS:
+        gid = g["id"]
+        winA_py = py_results.get(gid)
+        winA_js = js_results.get(gid)
+        if winA_py is None or winA_js is None:
+            messages.append(
+                f"[R41] 組[{gid}]雙引擎其中一側執行失敗(py={py_results.get(gid + '_error')}, "
+                f"js={js_results.get(gid + '_error')}), 無法計算Δ"
+            )
+            continue
+        delta_pp = round(abs(winA_js - winA_py) * 100, 1)
+        if delta_pp > R41_SMOKE_THRESHOLD_PP:
+            messages.append(
+                f"[R41] 組[{gid}](A={'/'.join(g['teamA'])} vs B={'/'.join(g['teamB'])}, "
+                f"{g['troopA']}兵/{g['troopB']}兵)雙引擎行為分歧: JS winA={winA_js} vs "
+                f"Python winA={winA_py}, Δ={delta_pp}pp > 閾值{R41_SMOKE_THRESHOLD_PP}pp"
+                "(k分支集合可能對稱但實際行為不同, 見R41說明段落——本規則正是為了抓這類"
+                "R40抓不到的分歧而設)"
+            )
+    return messages
+
+
 RULES = [
     ("R1", check_r1), ("R2", check_r2), ("R3", check_r3), ("R4", check_r4),
     ("R5", check_r5), ("R6", check_r6), ("R7", check_r7), ("R8", check_r8),
@@ -6801,6 +6934,23 @@ def run_selftest():
             f"[R40-live] docs/engine.js/sgz.py現況掃描發現k分支集合不對稱: {sorted(real_diff)}"
             "(未列入R40_EXEMPT豁免清單), 疑似新原語只補了單邊引擎——見r40_k_token_diff()"
         )
+    else:
+        n_pass += 1
+
+    # R41(批127新規則): 行為級parity煙霧 —— 對真實 docs/engine.js/sgz.py 現況跑5組固定小隊
+    # 對局(各n=100), 比對雙引擎winA是否在容許誤差內。對稱上方R36-live/R40-live「當下鎖定」
+    # 慣例, 但這裡驗的是「執行結果」而非「原始碼靜態特徵」——R40驗k分支集合是否對稱存在,
+    # R41驗「即使k分支集合對稱, 兩側實際跑起來的行為是否一致」, 專門補R40這個已知盲區(見
+    # check_r41_parity_smoke()詳細docstring: 本批127事故的兩個真根因——緣分broadcast_only
+    # 漏傳/虎侯when.on陣列裸===比對——皆屬「k分支存在但行為不同」, R40對兩者皆無感, 只有
+    # R41這種實跑比對winA才抓得到)。每組5組×n=100場, 正常應在數秒到十餘秒內完成(JS側用
+    # subprocess跑node, Python側直接import sgz), 一筆failure訊息代表一組分歧超標(見
+    # R41_SMOKE_THRESHOLD_PP=20pp, 已用本批兩起真事故的73pp/36pp量級與n=100統計雜訊<10pp
+    # 兩端驗證過閾值合理性)。
+    r41_fails = check_r41_parity_smoke()
+    if r41_fails:
+        n_fail += 1
+        fail_details.extend(r41_fails)
     else:
         n_pass += 1
 

@@ -1161,7 +1161,25 @@
       // 全庫過去只有 attacked/damaged 兩種 t.when.on 值從未真正暴露, 本批新增 activeFired
       // 後士爭先赴首次踩中(除正確的「自身發動主動戰法觸發」外, 還被 onHit() 誤判成「受擊
       // 觸發」額外多發動一次)。收斂為明確白名單。
-      this.onHitTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && (t.when.on === "attacked" || t.when.on === "damaged"));  // 預篩: 絕大多數單位為空, hit 熱路徑 O(0)
+      // 批127根治(P0雙引擎數值分歧統籌事故追查, 第2筆): onValues(t)取代裸===比對 —— 舊寫法
+      // 「t.when.on === "attacked" || t.when.on === "damaged"」對 t.when.on 為陣列時(如虎侯
+      // 批126改成 when.on:["attacked","dealtDamage"]表達OR語意)恆假(陣列與字串===永不相等),
+      // 導致虎侯全庫唯一使用陣列on值的戰法從未進入onHitTacs、整個「友軍受普攻時...」機制
+      // 靜默失效(fires恆0, 見scratchpad/b127_huhou_js.json實測對照sgz.py on_hit_tacs的_on_in()
+      // 陣列感知寫法fires≈8/場)。上方3901行舊註解「全庫沒有任何資料把on寫成陣列」的假設已被
+      // 批126打破, onHitTacs卻沒跟著更新——對稱sgz.py on_hit_tacs用_on_in()輔助函式(見1520行)
+      // 的既有陣列感知寫法, 這裡改用同檔案既有的onValues(e)(見3902行, 因函式宣告會hoist,
+      // 提前於此呼叫合法, 對稱1348行selfReactEffectTacs既有呼叫先例)。
+      // 批127根治(P0雙引擎數值分歧統籌事故追查, 第2筆): onValues(t)取代裸===比對 —— 舊寫法
+      // 「t.when.on === "attacked" || t.when.on === "damaged"」對 t.when.on 為陣列時(如虎侯
+      // 批126改成 when.on:["attacked","dealtDamage"]表達OR語意)恆假(陣列與字串===永不相等),
+      // 導致虎侯全庫唯一使用陣列on值的戰法從未進入onHitTacs、整個「友軍受普攻時...」機制
+      // 靜默失效(fires恆0, 見scratchpad/b127_huhou_js.json實測對照sgz.py on_hit_tacs的_on_in()
+      // 陣列感知寫法fires≈8/場)。上方3901行舊註解「全庫沒有任何資料把on寫成陣列」的假設已被
+      // 批126打破, onHitTacs卻沒跟著更新——對稱sgz.py on_hit_tacs用_on_in()輔助函式(見1520行)
+      // 的既有陣列感知寫法, 這裡改用同檔案既有的onValues(e)(見3902行, 因函式宣告會hoist,
+      // 提前於此呼叫合法, 對稱1348行selfReactEffectTacs既有呼叫先例)。
+      this.onHitTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && onValues(t).some(v => v === "attacked" || v === "damaged"));  // 預篩: 絕大多數單位為空, hit 熱路徑 O(0)
       // 批22: 效果級 e.when.on(急救類反應式治療, 如陷陣營/長健/雲聚影從「受到傷害時XX%機率
       // 獲得治療」) —— 與上面 t.when.on(戰法級, 整個戰法都是反應式)不同: 這類戰法本身有其他
       // 常駐效果(如陷陣營的武力/統率平加)需要在 prep 階段就套用, 只有其中的 heal 效果段是
@@ -1242,7 +1260,10 @@
       // applyEffects(u,tgt,t,al,fo)——因無opt.reactive早已跳過帶e.when.on的效果段, 不會與
       // 廣播機制重複觸發)。全庫掃描僅奮矛英姿/引弦力戰兩筆charge型戰法帶此結構, 後者為同款
       // 死碼, 一併受益修復(結構相同, 未逐筆覆核其個別數值, 已於批87報告揭露)。
-      this.onDealTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && t.when.on === "dealtDamage");
+      // 批127根治(同上onHitTacs同款陣列盲點, 見其詳細註解): 虎侯 when.on 陣列同時含
+      // "dealtDamage"(對稱sgz.py on_deal_tacs 的 isinstance(...,(list,tuple)) 陣列感知寫法,
+      // 見1601行), 這裡同樣改用onValues(t)取代裸===比對。
+      this.onDealTacs = this.tactics.filter(t => (t.type === "passive" || t.type === "command") && t.when && onValues(t).some(v => v === "dealtDamage"));
       this.onDealEffectTacs = this.tactics.filter(t => !t.when && (t.type === "passive" || t.type === "command" || t.type === "active" || t.type === "charge") && (t.effects || []).some(e => e.when && e.when.on === "dealtDamage"));
       // 批31 A: on:"activeFired" —— 「自身成功發動主動(或突擊)戰法時/後」反應式掛鉤(對比
       // onDealTacs 的「造成傷害」視角, 這裡是「戰法本身成功擲骰命中fire」視角, 不要求真的造成
@@ -7054,7 +7075,17 @@
         for (const t0 of holder.onHitTacs) {
           if (!whoOk(t0.when)) continue;
           if (wantWho === "otherAlly" && !otherAllyOk()) continue;
-          if (t0.when.on === "attacked" && !isNormal) continue;   // attacked: 限普通攻擊觸發; damaged: 任意傷害都觸發
+          // 批127根治(同上onHitTacs/onDealTacs陣列盲點): 這裡是per-event gating(區分attacked
+          // 限普攻/damaged任意傷害皆觸發), 舊寫法對on為陣列(虎侯)一樣恆假、從未真正收斂為
+          // 「只認普攻」限制, 改用onValues(t0)陣列感知判斷, 對稱sgz.py on_hit_for()同名段落
+          // (_ton_list = ...; if "attacked" in _ton_list and "damaged" not in _ton_list and not
+          // is_normal: continue, 見7601行)。另補t0.when.normalOnly顯式旗標查核(虎侯資料本身
+          // 也帶normalOnly:true, 雙重保險, 對稱sgz.py同段落緊接著的normalOnly查核)。
+          {
+            const _onVals0 = onValues(t0);
+            if (_onVals0.includes("attacked") && !_onVals0.includes("damaged") && !isNormal) continue;
+            if (t0.when.normalOnly && !isNormal) continue;
+          }
           if (!dmgTypeOk(t0.when.dmgType)) continue;  // 批39 C: 戰法級when.dmgType過濾(如剛勇無前/剛烈不屈「受到兵刃傷害時」限定)
           if (!dmgAboveOk(t0.when)) continue;
           // 批22: when.on 反應式戰法過去完全不檢查 rounds/from/until/parity/every(只認 on 事件本身),
@@ -7114,7 +7145,9 @@
             if (!e.when || !e.when.on) continue;
             if (!whoOk(e.when)) continue;
             if (wantWho === "otherAlly" && !otherAllyOk()) continue;
-            if (e.when.on === "attacked" && !isNormal) continue;
+            // 批127根治(同上onHitTacs陣列盲點, 效果級版本): onValues(e)取代裸===比對。
+            if (onValues(e).includes("attacked") && !onValues(e).includes("damaged") && !isNormal) continue;
+            if (e.when.normalOnly && !isNormal) continue;
             if (!dmgTypeOk(e.when.dmgType)) continue;  // 批39 C: 效果級when.dmgType過濾
             if (!dmgAboveOk(e.when)) continue;
             // 皇馬槍定稿: e.requireJiuJi —— 急救授予窗(草船借箭)。僅當 eventTarget
@@ -7153,7 +7186,9 @@
           if (holder.suppressedNamedStatus.has(e)) continue;
           if (!whoOk(e.when)) continue;
           if (wantWho === "otherAlly" && !otherAllyOk()) continue;
-          if (e.when.on === "attacked" && !isNormal) continue;
+          // 批127根治(同上onHitTacs陣列盲點, 裝備效果級版本): onValues(e)取代裸===比對。
+          if (onValues(e).includes("attacked") && !onValues(e).includes("damaged") && !isNormal) continue;
+          if (e.when.normalOnly && !isNormal) continue;
           if (!dmgTypeOk(e.when.dmgType)) continue;  // 批39 C: 裝備效果級when.dmgType過濾
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk({ when: e.when }, holder.ownRound)) continue;

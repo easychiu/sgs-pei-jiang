@@ -7354,7 +7354,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     apply_effects(u, None, {"effects": eff, "kind": "phys"}, allies_of(u), foes_of(u),
                                   no_heal=no_heal, heal_only=heal_only, skip_when_effects=skip_when_effects,
                                   broadcast_only=broadcast_only)
-        for team in (A, B):                           # 緣分: 隊伍級(無everyRound/broadcast效果, broadcast_only無需傳遞)
+        for team in (A, B):                           # 緣分: 隊伍級(無everyRound/broadcast效果)
             if team:
                 for bd in bonds[id(team[0])]:
                     # 批107: _bondNm(緣分名, 對稱既有_bsNm/_eqNm每效果標名慣例) —— 每筆effect淺
@@ -7363,10 +7363,31 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # push_add/push_mod/push_stat_add的去重鍵src——緣分過去恆為None故「不去重」,
                     # 若改設t["nameZh"]會使緣分的amp/mitig/stat疊加意外變成「同名覆蓋」, 破壞
                     # 既有戰鬥數值。實測發現: 500場模擬殲滅率0.0異常, 見批107修復紀錄)。
+                    # 批127根治(P0雙引擎數值分歧統籌事故追查): broadcast_only=broadcast_only補
+                    # 傳漏——舊註解「broadcast_only無需傳遞」的推論方向錯誤: apply_effects()
+                    # 頂端閘門`if broadcast_only and not (e.everyRound and e.broadcast): continue`
+                    # 是「broadcast_only=True時, 沒有everyRound+broadcast雙旗標的效果一律跳過」
+                    # (見其定義處docstring), 目的是讓 apply_passives(broadcast_only=True)(fight()
+                    # 主迴圈回合頂端呼叫, 每回合1次)只放行少數相一全局廣播效果、不重放一般
+                    # prep效果。緣分效果(如國之楨榦「智力×1.12」)向來不帶everyRound/broadcast
+                    # 旗標, 本該被這道閘門擋下, 但舊碼沒把broadcast_only往下傳給apply_effects
+                    # (只轉發no_heal/heal_only/skip_when_effects三個, 漏了這個), 導致
+                    # apply_effects內broadcast_only恆為預設值False, 閘門形同虛設——緣分的
+                    # stat/mitig效果在prep(1次)之外, 又隨每回合的broadcast_only呼叫重複套用
+                    # (dur=99不到期, push_mod的src=None不去重, 見上方_bondNm註解), 8回合戰鬥
+                    # 疊加到約9層, 智力×1.12^9≈2.77倍(實測諸葛亮/司馬懿/周瑜三方陣營國之楨榦
+                    # 錨點: 司馬懿基礎智力252.8→實戰第8回合達701.1, 精確等於252.8×1.12^9)。
+                    # 對稱engine.js applyPassives()——JS版把整個opt原樣轉發給bond的applyEffects
+                    # 呼叫(`..., opt)`, 天生就含broadcastOnly, 從未有這個缺口, 是本次「JS
+                    # 93.7% vs Python 19%」雙引擎分歧事故的頭號根因(見scratchpad/b127_*
+                    # 診斷腳本逐步排除公式/target選擇/troop/crit rate等其餘可能性後鎖定於此)。
+                    # 修法: 補傳broadcast_only=broadcast_only, 使緣分效果與其餘prep效果同受
+                    # 這道閘門管轄, prep呼叫(broadcast_only=False預設)仍正常套用一次, 回合頂端
+                    # 廣播呼叫(broadcast_only=True)正確跳過(緣分無everyRound+broadcast旗標)。
                     _bond_effects = [dict(eff, _bondNm=bd.get("name")) for eff in bd["effects"]]
                     apply_effects(team[0], None, {"effects": _bond_effects, "kind": "phys"},
                                   team, foes_of(team[0]), no_heal=no_heal, heal_only=heal_only,
-                                  skip_when_effects=skip_when_effects)
+                                  skip_when_effects=skip_when_effects, broadcast_only=broadcast_only)
 
     # 時序一致化(2026-07 批次) A.2+A.3, 時序徹底一致化批(最終定案): 「該持有者自己的行動輪」
     # cadence 掃描 —— 取代舊「全局回合」cadence, 於 fight() 主迴圈逐單位處理輪到 u 時呼叫(見
@@ -9349,8 +9370,25 @@ def demo():
     assert sub1.addbonus("rateup") == 0 and sub2.addbonus("rateup") == 0, "who=leader 不應影響副將"
 
     # 37) 殲滅(kill) / 判定勝(剩餘兵力) 拆分: fight() 應回傳第三值 kill(bool), simulate() 統計應合理
-    #     (殲滅+判定勝 應等於總勝場, 8回合戰鬥多數會被殲滅, 故殲滅率理應顯著>0)
-    w37, r37, k37, remain_a37, remain_b37 = fight(["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"])
+    #     (殲滅+判定勝 應等於總勝場)
+    # 批127根治附帶修正(統籌2026-07-27複核抓到的迴歸, 附證據): 本測試原用「呂布/趙雲/關羽
+    # vs 諸葛亮/周瑜/司馬懿(裸預設, 無addA加點)」斷言殲滅率>0——這個「裸預設應顯著殲滅」的
+    # 前提其實建立在批127修復前的bug之上: 團隊B「國之棟才」緣分(智力×1.12+減傷5%)因
+    # apply_passives()呼叫apply_effects()時漏傳broadcast_only, 導致每回合開頭的broadcastOnly
+    # 廣播呼叫都重複套用一次緣分(dur=99不到期, push_mod的src=None不去重), 8回合戰鬥下來疊加
+    # 到約9層, 智力像滾雪球一樣長到基礎值的~2.77倍——團隊B的神機妙算/鷹視狼顧(皆為智力型
+    # 傷害)因此嚴重超模, 反而讓B方有5.8%機率(見批127 scratchpad/b127_*診斷腳本實測)在8回合內
+    # 殲滅A方。批127修掉這個漏傳(補broadcast_only=broadcast_only)後, 緣分正確地只在prep套用
+    # 一次, B方intel回到正常量級, 這組「裸預設、無傳承、無加點」的對局在8回合內已不足以打出
+    # 殲滅(A方以94%勝率穩定判定勝, 但雙方剩兵都未歸零, 見simulate()結果avgRemainB≈10000/
+    # 30000, 平均回合恆為8——bug修復前的「殲滅率>0」只是bug造成的副作用, 非本測試真正想驗證
+    # 的「kill/判定勝拆分機制本身是否正確」)。改用addA(force+150/amp+30%, 對稱app.js「加點+
+    # 進階」既有機制, 非憑空捏造的測試專用後門)明確給A方養成優勢, 使殲滅在統計上穩定可重現
+    # (實測93%+殲滅率), 讓本測試不再依賴任何特定戰法/兵書/緣分數值的微妙平衡結果, 純粹驗證
+    # kill(bool)/判定勝拆分/remain歸零這些機制本身。
+    _adv37 = [{"force": 150, "amp": 0.3}, {"force": 150, "amp": 0.3}, {"force": 150, "amp": 0.3}]
+    w37, r37, k37, remain_a37, remain_b37 = fight(["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"],
+                                                    troopA="騎", troopB="弓", addA=_adv37)
     assert isinstance(k37, bool), "fight() 第三個回傳值 kill 應為 bool"
     if k37:
         # 批12: 殲滅可能發生在最後一回合(r==ROUNDS)本身 —— fight() 在每回合 tick() 後立即檢查殲滅,
@@ -9358,11 +9396,12 @@ def demo():
         assert r37 <= ROUNDS, "殲滅(kill=True)應發生在 ROUNDS 回合或之前"
     else:
         assert r37 == ROUNDS, "判定勝(kill=False)應打滿 ROUNDS 回合"
-    res37 = simulate(["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"], n=500)
+    res37 = simulate(["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"], n=500,
+                      troopA="騎", troopB="弓", addA=_adv37)
     assert abs((res37["A殲滅"] + res37["B殲滅"]) - res37["殲滅率"]) < 1e-9, "A殲滅+B殲滅 應等於總殲滅率"
     assert abs((res37["A殲滅"] + res37["A判定勝"]) - res37["A勝率"]) < 1e-6, "A殲滅+A判定勝 應等於 A總勝率"
     assert abs((res37["B殲滅"] + res37["B判定勝"]) - res37["B勝率"]) < 1e-6, "B殲滅+B判定勝 應等於 B總勝率"
-    assert res37["殲滅率"] > 0, "500場模擬中應有相當比例在8回合內分出殲滅勝負"
+    assert res37["殲滅率"] > 0, "500場模擬中應有相當比例在8回合內分出殲滅勝負(見上方_adv37註解: 明確給A方force+150/amp+30%養成優勢以穩定重現殲滅, 不再依賴特定戰法/兵書/緣分數值平衡)"
 
     # --- 批12: chaos(混亂) + hitsRepeat + lockTarget ------------------------------
     # 38) chaos: 混亂單位的普攻/單體主動戰法目標應敵我不分(可能選中友軍)。用 pick_target_chaos
@@ -22742,14 +22781,21 @@ def demo():
     assert isinstance(_res399c["戰損比"], float) and _res399c["戰損比"] == _res399c["戰損比"], \
         "399b2: exchange應為有限實數(非NaN——NaN!=NaN, 此處自我比對驗證非NaN)"
 
-    # (c) 殲滅場剩兵歸零邊正確: 掃描若干seed直到出現至少1次殲滅(kill=True, 8回合戰鬥殲滅率
-    # 顯著>0, 見既有396/37號測試同款前提), 核對「被殲滅那一邊」的remain應精確=0(非約等於,
-    # remain_of()以max(0,troop)加總, 全員troop<=0時天然精確0)。
+    # (c) 殲滅場剩兵歸零邊正確: 掃描若干seed直到出現至少1次殲滅(kill=True), 核對「被殲滅
+    # 那一邊」的remain應精確=0(非約等於, remain_of()以max(0,troop)加總, 全員troop<=0時天然
+    # 精確0)。
+    # 批127根治附帶修正(對稱上方37號測試同款理由, 見其詳細註解): 裸預設「呂布/趙雲/關羽 vs
+    # 諸葛亮/周瑜/司馬懿」原本能在200個seed內找到殲滅, 是因為批127修復前國之棟才緣分
+    # broadcast_only漏傳導致B方智力逐回合滾雪球增長(~2.77倍/8回合), 讓B方超模到能偶爾
+    # (~5.8%)反殺A方。修復後緣分正確只套一次, 裸預設8回合內兩邊都打不死對方(見37號測試
+    # 註解實測avgRemainB≈10000/30000)——用_adv37(force+150/amp+30%, 同37號測試)明確給A方
+    # 養成優勢, 使殲滅穩定可重現(~93%), 不再依賴任何特定戰法/兵書/緣分數值的微妙平衡。
     _kill_found399c = False
     for _seed399c in range(399000, 399200):
         random.seed(_seed399c)
         _w399c, _r399c, _k399c, _ra399c, _rb399c = fight(
-            ["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"])
+            ["呂布", "趙雲", "關羽"], ["諸葛亮", "周瑜", "司馬懿"],
+            troopA="騎", troopB="弓", addA=_adv37)
         if _k399c:
             _kill_found399c = True
             if _w399c == "A":
