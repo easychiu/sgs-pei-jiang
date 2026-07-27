@@ -158,11 +158,11 @@
    {
     "k": "amp",
     "who": "self",
-    "val": 0.08,
+    "val": 0.028,
     "dur": 99,
     "dmgType": "intel",
     "scale": "intel",
-    "_note": "兵書E3: 謀略傷+scale intel"
+    "_note": "兵書E3: 謀略傷+scale intel | 批128(user定則: wiki基準值建庫, 戰報只用於驗證模型): val 0.08→0.028, 據wiki「計略傷害+2.8%(受智力影響)」"
    }
   ]
  },
@@ -448,17 +448,14 @@
     "k": "counter",
     "who": "self",
     "val": 0.5,
-    "dur": 1,
-    "everyRound": true,
-    "rate": 0.5,
+    "dur": 3,
+    "rate": 1.0,
     "when": {
-     "from": 1,
-     "until": 3,
-     "everyRound": true,
-     "on": "attacked",
-     "normalOnly": true
+     "rounds": [
+      3
+     ]
     },
-    "_note": "受普攻反擊"
+    "_note": "受普攻反擊 | 批128重構(wiki「R3獲得反擊狀態(傷害率50%), 持續3回合」): 舊實作為R1-3每回合50%機率觸發=觸發窗與語意雙錯(wiki的50%是反擊傷害係數非機率, 被誤用到rate與val兩欄形成複合削弱)。改為R3確定性授予(rate 1.0)持續3回合, val 0.5=傷害係數。"
    }
   ]
  },
@@ -522,10 +519,11 @@
    {
     "k": "heal",
     "who": "self",
-    "coef": 0.45,
+    "coef": 0.65,
     "dur": 1,
     "everyRound": true,
-    "rate": 0.5
+    "rate": 0.5,
+    "_note": "批128(user定則: wiki基準值建庫, 戰報只用於驗證模型): coef 0.45→0.65, 據wiki「每回合50%機率回復, 治療率65%」(與勝而益強同源估測)"
    }
   ]
  },
@@ -657,10 +655,10 @@
    {
     "k": "heal",
     "who": "self",
-    "coef": 0.5,
+    "coef": 0.8,
     "dur": 1,
     "everyRound": true,
-    "_note": "受控時回血 | softfix: ifSelfControl→ifTargetHas控制(self)",
+    "_note": "受控時回血 | softfix: ifSelfControl→ifTargetHas控制(self) | 批128(user定則: wiki基準值建庫, 戰報只用於驗證模型): coef 0.5→0.8, 據wiki現行「受控時回復, 治療率80%」(舊版60%)",
     "ifTargetHas": [
      "stun",
      "silence",
@@ -713,10 +711,11 @@
     "val": 0.07,
     "dur": 99,
     "when": {
-     "from": 5,
+     "from": 4,
      "until": 99,
      "everyRound": true
-    }
+    },
+    "_note": "批128: 觸發回合R5→R4(wiki現行版; R5為「調整前」舊版, 我方資料落後一個patch)"
    }
   ]
  },
