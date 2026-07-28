@@ -2112,12 +2112,12 @@
  },
  {
   "id": "cmo0texw3001yvof8rjqxiser",
-  "slug": "定軍斬將",
-  "nameZh": "定軍斬將",
+  "slug": "定軍討將",
+  "nameZh": "定軍討將",
   "source": "INNATE",
   "kind": "ACTIVE",
   "quality": "S",
-  "effectText": "準備1回合，對敵軍全體造成兵刃傷害(傷害率98%→196%)並使其造成傷害降低16%→32%(受武力影響)，持續2回合，隨後使我軍全體2回合內免疫技窮。",
+  "effectText": "準備1回合，對敵軍全體造成兵刃傷害(傷害率98%→196%)，並使敵軍造成的傷害降低16%→32%(受武力影響)，效果持續2回合；隨後2回合我軍全體獲得碎心耐性。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -2136,7 +2136,7 @@
   "inheritedFrom": null,
   "exchangeCondition": null,
   "sources": [
-   "SP黃忠 & 黃忠"
+   "SP黃忠"
   ]
  },
  {
@@ -6475,7 +6475,7 @@
   "inheritedFrom": null,
   "exchangeCondition": null,
   "sources": [
-   "劉曄 & SP劉曄"
+   "SP劉曄"
   ]
  },
  {
@@ -8302,7 +8302,7 @@
   "id": "cmnzy5g7b001p10f8glinzq0f",
   "slug": "料事如神",
   "nameZh": "料事如神",
-  "source": "INHERITANCE",
+  "source": "INNATE",
   "kind": "ACTIVE",
   "quality": "A",
   "effectText": "對敵軍群體（2人）造成謀略傷害（傷害率53% → 106%，受智力影響）并使其造成的兵刃傷害和謀略傷害降低8% → 16%，持續2回合",
@@ -8315,7 +8315,7 @@
   "effectType": "謀略群體",
   "effectTarget": "敵軍群體 2 人",
   "conflictsWith": null,
-  "inheritedFrom": "劉曄",
+  "inheritedFrom": null,
   "exchangeCondition": null,
   "sources": [
    "劉曄"

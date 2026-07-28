@@ -23407,6 +23407,73 @@ def demo():
         "407前置: 效果順序 dot→amp(殘留判定)"
     print("    [批124 407] 威謀靡亢 資料結構 weak/叛逃/無disarm/順序 驗證通過")
 
+    # -------------------------------------------------------------------
+    # 批133(408-413): SP與非SP共用自帶戰法entry的結構性拆分——驗收行為級斷言。起因:
+    # SP黃忠與黃忠過去共用同一個「定軍斬將」entry、SP劉曄與劉曄過去共用同一個「計定謀決」
+    # entry(user鐵律「SP跟沒SP都是不同腳色」, 兩人皆為天梯常客, 其中一方過去實際上一直
+    # 打錯自帶戰法)。wiki逐字核對後: 黃忠真正自帶是「百步穿楊」(舊entry本就存在且未被
+    # 派上用場)、SP黃忠真正自帶是「定軍討將」(原「定軍斬將」誤名+末段誤植, 見
+    # tactics_parsed.json該entry _note詳述)、劉曄真正自帶是「料事如神」(舊entry本就存在
+    # 且未被派上用場)、SP劉曄的「計定謀決」名稱本就正確, 不需改名。以下驗證: (a) POOL
+    # 層級四位武將的tactic_name確實各自獨立且不再共用; (b) 各自解析後的effects確實帶有
+    # 本文關鍵特徵。
+    # -------------------------------------------------------------------
+    assert POOL["黃忠"].tactic_name == "百步穿楊", \
+        f"408: 黃忠自帶應為百步穿楊(批133拆分後), 現為{POOL['黃忠'].tactic_name}"
+    assert POOL["SP 黃忠"].tactic_name == "定軍討將", \
+        f"408: SP黃忠自帶應為定軍討將(批133更名, 原誤名定軍斬將), 現為{POOL['SP 黃忠'].tactic_name}"
+    assert POOL["黃忠"].tactic_name != POOL["SP 黃忠"].tactic_name, \
+        "408: 黃忠與SP黃忠自帶戰法不應再共用同一entry(批133鐵律: SP跟沒SP是不同腳色)"
+    print("    [批133 408] 黃忠/SP黃忠 POOL層級tactic_name各自獨立 驗證通過")
+
+    _bbcy409 = TACTICS["百步穿楊"]
+    _crit409 = next((e for e in _bbcy409["effects"] if e.get("k") == "critUp"), None)
+    assert _crit409 is not None and _crit409.get("val") == 0.25, \
+        f"409: 百步穿楊應有critUp(0.25)效果(本文「準備1回合,提高自身12.5%→25%會心機率」), 現效果={_bbcy409['effects']}"
+    _eh409 = (_bbcy409.get("extraHits") or [{}])[0]
+    _ith409 = _eh409.get("ifTargetHas") or []
+    assert "stun" in _ith409 and "silence" in _ith409, \
+        f"409: 百步穿楊extraHits應以ifTargetHas控制狀態族觸發額外傷害(本文「若目標處於控制狀態」), 現={_eh409}"
+    print("    [批133 409] 百步穿楊(黃忠) critUp+控制狀態額外傷害 驗證通過")
+
+    _djtj410 = TACTICS["定軍討將"]
+    assert _djtj410.get("coef") == 1.96 and _djtj410.get("prep") == 1, \
+        f"410: 定軍討將coef應為1.96(98%→196%)且prep=1(本文「準備1回合」), 現coef={_djtj410.get('coef')} prep={_djtj410.get('prep')}"
+    _amp410 = next((e for e in _djtj410["effects"] if e.get("k") == "amp"), None)
+    assert _amp410 is not None and abs(_amp410.get("val") - (-0.32)) < 1e-9, \
+        f"410: 定軍討將應有amp(-0.32)效果(本文「使敵軍造成的傷害降低16%→32%」), 現效果={_djtj410['effects']}"
+    assert not any(e.get("k") == "immune" for e in _djtj410["effects"]), \
+        "410: 定軍討將不應再帶批17舊版的immune(silence)效果(該clause對應的wiki文字已改版為「碎心耐性」, 現行引擎無對應原語, 已誠實_todo揭露而非保留錯誤近似)"
+    assert "碎心" in (_djtj410.get("_todo") or ""), \
+        f"410: 定軍討將應在頂層_todo誠實揭露「碎心耐性」缺口(禁近似令: 建不了的子句_todo揭露, 不做近似替代), 現_todo={_djtj410.get('_todo')!r}"
+    print("    [批133 410] 定軍討將(SP黃忠) 傷害/敵傷降低段落+碎心耐性誠實_todo揭露 驗證通過")
+
+    assert POOL["劉曄"].tactic_name == "料事如神", \
+        f"411: 劉曄自帶應為料事如神(批133拆分後), 現為{POOL['劉曄'].tactic_name}"
+    assert POOL["SP 劉曄"].tactic_name == "計定謀決", \
+        f"411: SP劉曄自帶應維持計定謀決(名稱本就正確, 批133僅需劉曄脫鉤), 現為{POOL['SP 劉曄'].tactic_name}"
+    assert POOL["劉曄"].tactic_name != POOL["SP 劉曄"].tactic_name, \
+        "411: 劉曄與SP劉曄自帶戰法不應再共用同一entry(批133鐵律: SP跟沒SP是不同腳色)"
+    print("    [批133 411] 劉曄/SP劉曄 POOL層級tactic_name各自獨立 驗證通過")
+
+    _lsrs412 = TACTICS["料事如神"]
+    assert _lsrs412.get("n") == 2 and abs(_lsrs412.get("coef") - 1.06) < 1e-9, \
+        f"412: 料事如神應n=2(群體2人)/coef=1.06(53%→106%), 現n={_lsrs412.get('n')} coef={_lsrs412.get('coef')}"
+    _amp412 = next((e for e in _lsrs412["effects"] if e.get("k") == "amp"), None)
+    assert _amp412 is not None and abs(_amp412.get("val") - (-0.16)) < 1e-9 and _amp412.get("sameTargets") is True, \
+        f"412: 料事如神應有amp(-0.16, sameTargets)效果(本文「使其造成的兵刃/謀略傷害降低8%→16%」), 現效果={_lsrs412['effects']}"
+    print("    [批133 412] 料事如神(劉曄) 謀略群體傷害+敵傷降低(sameTargets) 驗證通過")
+
+    _jdmj413 = TACTICS["計定謀決"]
+    assert _jdmj413.get("rate") == 1, f"413: 計定謀決發動率應為100%, 現={_jdmj413.get('rate')}"
+    _steal413 = next((e for e in _jdmj413["effects"] if e.get("k") == "stat" and e.get("who") == "enemy"), None)
+    assert _steal413 is not None and _steal413.get("targetSel") == "maxIntel" and _steal413.get("add") == -24, \
+        f"413: 計定謀決應偷取敵軍智力最高單體24點智力(targetSel=maxIntel/add=-24), 現效果={_jdmj413['effects']}"
+    _heal413 = next((e for e in _jdmj413["effects"] if e.get("k") == "heal"), None)
+    assert _heal413 is not None and (_heal413.get("when") or {}).get("on") == "activeFired", \
+        f"413: 計定謀決應在自身嘗試發動主動戰法時(when.on=activeFired)恢復兵力, 現效果={_jdmj413['effects']}"
+    print("    [批133 413] 計定謀決(SP劉曄) 偷智力+主動戰法嘗試觸發治療 驗證通過")
+
     print("self-check OK")
 
 

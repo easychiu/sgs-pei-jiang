@@ -3394,7 +3394,7 @@
   "_todo": " 「受到的傷害提高10%→20%(可疊加)」的疊加上限本文未給明確次數, 無法建模(非engine限制, 純缺數值錨點), 現維持單次套用不疊加。"
  },
  {
-  "nameZh": "定軍斬將",
+  "nameZh": "定軍討將",
   "type": "active",
   "kind": "phys",
   "coef": 1.96,
@@ -3409,22 +3409,14 @@
     "dur": 2,
     "scale": "force",
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
-   },
-   {
-    "k": "immune",
-    "who": "ally",
-    "types": [
-     "silence"
-    ],
-    "dur": 2,
-    "_note": "批17: 原文「隨後使我軍全體2回合內免疫計窮」批16新增immuneTo(單項控制免疫)原語精確對應(僅免疫計窮/silence, 不像insight會連帶誤免震懾/繳械); 先前完全未建模(_todo明確記載此缺口)"
    }
   ],
   "_src": " +他AI補全effectText/重解",
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_note": "批17: 用批16新原語immune(單項控制免疫)落地先前_todo的「免疫計窮完全未建模」缺口(舊_todo: 僅insight可全免控制, 範圍過寬故省略——現用immuneTo精確限定僅免疫silence)。 批25 R20: 清除stale頂層_todo(該欄位早年寫下的舊斷言早已被本節說明的immune落地取代, 但欄位本身從未同步移除, 讓維護者誤以為此缺口仍然存在)。",
+  "_note": "批17: 用批16新原語immune(單項控制免疫)落地先前_todo的「免疫計窮完全未建模」缺口(舊_todo: 僅insight可全免控制, 範圍過寬故省略——現用immuneTo精確限定僅免疫silence)。 批25 R20: 清除stale頂層_todo(該欄位早年寫下的舊斷言早已被本節說明的immune落地取代, 但欄位本身從未同步移除, 讓維護者誤以為此缺口仍然存在)。 批133(SP與非SP共用自帶戰法entry的結構性拆分, user鐵律「SP跟沒SP都是不同腳色」): 更名「定軍斬將」→「定軍討將」——本entry過去被SP黃忠與黃忠誤共用同一個tactic entry(見generals.json修復前兩者皆指向本entry), 統籌逐字核對SP黃忠專屬wiki頁後confirmed本entry數值(98%→196%傷害/16%→32%敵傷降低/prep1/群體3人)確實是SP黃忠專屬「定軍討將」、並非黃忠的「百步穿楊」(後者為另一獨立entry, 本就存在但過去未被黃忠實際指向, 本批已修正generals.json接上)。末段原「使我軍全體2回合內免疫計窮」(批17 _evidence所記載的舊wiki文字, 對應immune+silence實作)與本批統籌新核回的wiki文字「隨後2回合我軍全體獲得碎心耐性」不符——判定為官方wiki版本更新後我方未跟進(對稱批132趙雲一身是膽2026-06-03機制改版precedent, 非本批誤植), 已移除舊immune(silence)效果(其對應的「免疫計窮」子句在現行wiki已不存在), 詳見下方_todo誠實揭露「碎心耐性」缺口, 不做近似替代(禁近似令鐵律)。",
+  "_todo": "本文末段「隨後2回合我軍全體獲得碎心耐性」——「碎心」為批133統籌逐字核回的wiki用詞, 全庫(data/tactics.json/docs/data/tactics_parsed.json/docs/engine.js/sgz.py)零筆出現, 不是engine.js immune primitive現有支援的status(既有支援僅stun/silence/disarm/chaos, 見engine.js「type ∈ stun/silence/disarm/chaos」限定注解), 也不是本庫任何其他戰法會主動施加的具名狀態(查無「誰會造成碎心」的對應攻擊端)。依禁近似令鐵律, 此段未建模, 無對應原語可用, 誠實揭露此缺口, 不做近似替代(不沿用批17舊版的免疫計窮頂替), 待未來若有更多「碎心」相關戰法樣本佐證其實際機制後, 再統一設計對應engine原語與本效果。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -13116,8 +13108,8 @@
   ],
   "quality": "A",
   "cat": "ACTIVE",
-  "src": "INHERITANCE",
-  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——原文明確描述效果(k=amp)目標為「群體(2人)」, 但該效果缺 e['n'], 過去無e.n時套用到全體(過去系統性高估覆蓋人數, 見批23 A1機制), 補 e['n']=2。 | 批45 A: 補e['sameTargets']=True——原文效果段以「其/使其」回指主coef段命中的同一批敵軍群體, 過去coef段(pick_targets)與本效果段(who=enemy+e.n, 各自獨立pick_targets)只有1/3機率同組, 現沿用main_hit_tgts確保精確命中同一批目標(見engine_limitations.md/R29)。",
+  "src": "INNATE",
+  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——原文明確描述效果(k=amp)目標為「群體(2人)」, 但該效果缺 e['n'], 過去無e.n時套用到全體(過去系統性高估覆蓋人數, 見批23 A1機制), 補 e['n']=2。 | 批45 A: 補e['sameTargets']=True——原文效果段以「其/使其」回指主coef段命中的同一批敵軍群體, 過去coef段(pick_targets)與本效果段(who=enemy+e.n, 各自獨立pick_targets)只有1/3機率同組, 現沿用main_hit_tgts確保精確命中同一批目標(見engine_limitations.md/R29)。 | 批133(SP與非SP共用自帶戰法entry的結構性拆分): src由INHERITANCE改INNATE——本entry過去雖存在於庫中但未被劉曄實際指向(劉曄過去誤與SP劉曄共用「計定謀決」), 本批修正generals.json後本entry正式成為劉曄的自帶戰法, 依sgz.py斷言#392既有不變式(批108鷹視狼顧案precedent: 「generals.json每位武將的自帶戰法名, 在TACTICS中必須src==INNATE, 否則配將器pickInheritTactics會誤將其漏進全聯賽傳承池」)須同步改標, 避免本entry被docs/app.js NONEQUIP排除邏輯漏判、錯誤出現在其他武將的可繼承戰法選單/自動配將傳承池中。",
   "troopLimit": []
  },
  {

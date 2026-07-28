@@ -31,6 +31,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 RAW_PATH = os.path.join(ROOT, "data", "tactics.json")
 PARSED_PATH = os.path.join(ROOT, "docs", "data", "tactics_parsed.json")
 OVERRIDES_PATH = os.path.join(ROOT, "docs", "data", "tactics_overrides.json")
+GENERALS_PATH = os.path.join(ROOT, "docs", "data", "generals.json")  # R42專用: 雙引擎實際吃的武將資料(對稱sgz.py DATA路徑)
 
 STAT_KW = ("武力", "智力", "統率", "統帥", "速度", "魅力")
 CTRL_EFFECT_KINDS = {"stun", "silence", "disarm", "chaos", "ambush", "taunt"}
@@ -5936,6 +5937,89 @@ def check_r41_parity_smoke():
     return messages
 
 
+# =============================================================================
+# R42(批133, 永久防線): 同一自帶戰法entry不得被兩位「同一底層角色的SP/CO變體」共用——
+# 起因: SP黃忠與黃忠過去共用同一個「定軍斬將」tactic entry、SP劉曄與劉曄過去共用同一個
+# 「計定謀決」tactic entry(user鐵律「SP跟沒SP都是不同腳色」), 統籌逐字核對wiki後證實
+# 四者其實是四個完全不同的自帶戰法(黃忠真正自帶是「百步穿楊」/SP黃忠是「定軍討將」/
+# 劉曄是「料事如神」/SP劉曄的「計定謀決」名稱本就正確), 兩位天梯常客其中一方實際上長期
+# 打錯自帶戰法而未被發現。本規則機械化防止此類「複製generals.json條目時漏改tactic欄位」
+# 的錯誤再次發生, 對稱R36/R40「全域檢查(掃真實檔案)+逐戰法歸因」既有架構(見
+# _named_status_conformance_gaps/check_r36、r40_k_token_diff/check_r40三段式設計),
+# 移植到「generals.json的tactic欄位交叉比對」這個新維度。
+#
+# 掃描方法: 讀docs/data/generals.json, 依「tactic欄位值(戰法名)」分組, 找出被2個以上
+# 武將的tactic欄位指向的戰法名; 對每組, 若組內武將名稱去除SP/CO前綴後全部相同(=同一
+# 底層角色的不同版本), 判定為違規。刻意窄scope, 只咬「同一角色的SP/CO變體被誤設計成
+# 共用同一自帶戰法entry」這個具體bug類別——若兩個完全不相干的角色(去除前綴後仍不同名)
+# 恰好共用同一tactic字串, 屬於另一種資料錯誤(現況全庫未發現此類case), 不在本規則管轄
+# 範圍內(避免規則scope過寬導致需要額外裁決「合法共用」的灰色地帶)。
+# =============================================================================
+_SP_CO_PREFIX_RE = re.compile(r"^(?:SP|CO)\s*")
+
+
+def _strip_variant_prefix(name):
+    """去除SP/CO前綴(含後綴空白, 如「SP 黃忠」→「黃忠」/「CO關平」→「關平」), 取得
+    同一底層角色的基礎名稱, 供R42判斷「兩個general是否只是同一角色的SP/CO變體」。"""
+    return _SP_CO_PREFIX_RE.sub("", name or "")
+
+
+def _load_generals_cached(path=None, _cache={}):
+    """R42專用: 讀取generals.json並parse, 同一輪lint()呼叫內只讀/解析一次(對稱
+    _read_text_cached的可變預設引數memoization手法, 避免逐戰法呼叫check_r42時重複讀取
+    +解析193筆武將資料)。找不到檔案回傳空list(呼叫端視為「無法核對」而跳過, 不誤報)。"""
+    p = path or GENERALS_PATH
+    if p in _cache:
+        return _cache[p]
+    data = load_json(p, []) or []
+    _cache[p] = data
+    return data
+
+
+def _shared_innate_tactic_groups(gens=None):
+    """R42核心掃描: 回傳 {tactic_name: [general_names]}, 僅含「同一自帶戰法名被2位(以上)
+    武將的tactic欄位指向, 且這些武將名稱去除SP/CO前綴後屬於同一底層角色」的違規分組。
+    gens(可選)供selftest傳入合成武將清單, 不觸碰真實檔案; 預設None時讀取真實
+    docs/data/generals.json(經_load_generals_cached快取)。"""
+    if gens is None:
+        gens = _load_generals_cached()
+    by_tactic = {}
+    for g in gens:
+        t = g.get("tactic")
+        if not t:
+            continue
+        by_tactic.setdefault(t, []).append(g.get("name", "?"))
+    groups = {}
+    for tactic_name, names in by_tactic.items():
+        if len(names) < 2:
+            continue
+        bases = {_strip_variant_prefix(n) for n in names}
+        if len(bases) == 1:
+            groups[tactic_name] = names
+    return groups
+
+
+def check_r42(p, txt, _groups=None):
+    """R42: 若本戰法名稱落在「SP/CO變體共用」違規分組內, 判定違規——精確指出「哪個自帶
+    戰法entry正被誤共用、被哪些武將共用」, 而非只有一句籠統的全域警告。_groups(可選)供
+    selftest直接傳入合成的違規分組, 略過真實檔案掃描(對稱check_r36的_gaps/check_r40的
+    _diff參數設計); 預設None時呼叫_shared_innate_tactic_groups()核對真實
+    docs/data/generals.json。"""
+    groups = _groups if _groups is not None else _shared_innate_tactic_groups()
+    name = p["nameZh"]
+    if name not in groups:
+        return []
+    sharers = groups[name]
+    return [{
+        "name": name, "rule": "R42",
+        "message": f"自帶戰法「{name}」被 {sharers} 共同指向(docs/data/generals.json的tactic"
+                   "欄位), 但這些武將名稱去除SP/CO前綴後皆屬同一底層角色——SP/CO版本與原版"
+                   "是不同腳色, 各自須有獨立核實的自帶戰法, 不得共用同一entry(見批133 user"
+                   "鐵律, 起因SP黃忠/黃忠誤共用「定軍斬將」、SP劉曄/劉曄誤共用「計定謀決」)。",
+        "evidence": f"docs/data/generals.json tactic欄位重複指向「{name}」的武將: {sharers}",
+    }]
+
+
 RULES = [
     ("R1", check_r1), ("R2", check_r2), ("R3", check_r3), ("R4", check_r4),
     ("R5", check_r5), ("R6", check_r6), ("R7", check_r7), ("R8", check_r8),
@@ -5947,7 +6031,7 @@ RULES = [
     ("R27", check_r27), ("R28", check_r28), ("R29", check_r29), ("R30", check_r30),
     ("R31", check_r31), ("R32", check_r32), ("R33", check_r33), ("R34", check_r34),
     ("R35", check_r35), ("R36", check_r36), ("R37", check_r37), ("R38", check_r38),
-    ("R39", check_r39), ("R40", check_r40),
+    ("R39", check_r39), ("R40", check_r40), ("R42", check_r42),
 ]
 
 
@@ -6749,6 +6833,23 @@ SELFTEST_CASES = {
          "", False),
         ("無effects的空戰法不應誤報", _base_tactic(effects=[]), "", False),
     ],
+    # R42基本樣例(2參數呼叫, 走真實_shared_innate_tactic_groups()——批133修復後現行
+    # docs/data/generals.json應已無SP/CO變體共用自帶戰法entry的情形, 故只能可靠測試
+    # 「不應誤報」這一側; 「應抓到違規」的注入式陽性樣例需要_groups參數, 見
+    # _r42_selftest_extra()對稱R36/_gaps、R40/_diff既有設計)。刻意涵蓋本批親手修復的
+    # 四個戰法名, 使其成為「當下鎖定」的迴歸防線——未來若有人不慎讓generals.json的tactic
+    # 欄位又寫回同一字串, 這幾筆會在下次跑--selftest時直接翻紅。
+    "R42": [
+        ("SP黃忠自帶「定軍討將」批133修復後不應再被誤報共用",
+         _base_tactic(nameZh="定軍討將"), "", False),
+        ("黃忠自帶「百步穿楊」不應被誤報共用",
+         _base_tactic(nameZh="百步穿楊"), "", False),
+        ("SP劉曄自帶「計定謀決」批133脫鉤後不應再被誤報共用",
+         _base_tactic(nameZh="計定謀決"), "", False),
+        ("劉曄自帶「料事如神」不應被誤報共用",
+         _base_tactic(nameZh="料事如神"), "", False),
+        ("與共用無關的任意戰法名不應誤報", _base_tactic(nameZh="測試戰法999不存在"), "", False),
+    ],
 }
 
 
@@ -6847,6 +6948,79 @@ def _r40_selftest_extra():
     exempt_only_py = 'z = 2\n'
     diff4, _, _ = r40_k_token_diff(js_src=exempt_only_js, py_src=exempt_only_py)
     check("extendBuff" not in diff4, "R40_EXEMPT清單內的k(extendBuff)即使合成樣例只在一側出現也不應進入diff(豁免生效)")
+
+    return n_pass, n_fail, details
+
+
+def _r42_selftest_extra():
+    """R42進階自我測試(對稱_r36_selftest_extra/_r40_selftest_extra既有掛載模式) —— 標準
+    SELFTEST_CASES只能用fn(p, txt)兩參數呼叫, 無法測試「_groups內帶合成違規分組時應正確
+    歸因出violation」這條路徑(需要第3參數_groups), 也無法測試「_shared_innate_tactic_
+    groups()本身對合成武將清單的分組/前綴判斷邏輯是否正確」這個更底層的問題(對稱task批125
+    對R40提出的「加selftest對抗樣例」要求, 本批同樣比照辦理)。這裡直接呼叫check_r42()/
+    _shared_innate_tactic_groups()驗證:
+    (a) 合成_groups帶違規分組時, 對應nameZh的戰法應被抓到, 不相干戰法不應被誤傷(歸因精確,
+        對稱R36的counter/amp、R40的fake_p/amp_p兩戰法測試)。
+    (b) _shared_innate_tactic_groups()對合成武將清單的判斷: SP/CO變體共用同一tactic字串
+        應被抓到(批133真事故型態); 不同底層角色(去除前綴後仍不同名)各自使用不同戰法不應
+        被誤判; 不同底層角色恰好共用同一tactic字串(去除前綴後仍不同名, 屬另一種資料問題,
+        非本規則管轄範圍)不應被誤抓; SP/CO變體各自有獨立戰法(無共用)不應誤報; 三個以上
+        武將共用同一entry也應正確歸類(不限剛好2人)。
+    回傳 (n_pass, n_fail, details)。"""
+    n_pass, n_fail, details = 0, 0, []
+
+    def check(cond, msg):
+        nonlocal n_pass, n_fail
+        if cond:
+            n_pass += 1
+        else:
+            n_fail += 1
+            details.append(f"[R42-extra] {msg}")
+
+    # (a) 逐戰法歸因精確性(對稱R36/R40既有兩戰法測試設計)
+    shared_p = _base_tactic(nameZh="測試戰法甲")
+    other_p = _base_tactic(nameZh="測試戰法乙")
+    bad_groups = {"測試戰法甲": ["SP 測試將", "測試將"]}
+    check(bool(check_r42(shared_p, "", _groups=bad_groups)), "戰法名落在違規分組內時應抓到違規")
+    check(not check_r42(other_p, "", _groups=bad_groups), "不在違規分組內的戰法不應被誤傷(歸因需精確)")
+    check(not check_r42(shared_p, "", _groups={}), "違規分組為空時不應誤報")
+
+    # (b) _shared_innate_tactic_groups()本身的分組/前綴判斷邏輯(人為合成武將清單, 不依賴
+    # 真實檔案, 對稱R36/R40「合成原始碼片段」的既有selftest設計原則)。
+    gens_sp_share = [  # 批133真事故型態: SP變體與原版誤共用同一entry
+        {"name": "SP 測試將", "tactic": "共用戰法"},
+        {"name": "測試將", "tactic": "共用戰法"},
+    ]
+    gens_co_share = [  # CO變體(無空白前綴, 對稱co_wushuang.json既有命名慣例)同型bug
+        {"name": "CO測試將", "tactic": "共用戰法CO"},
+        {"name": "測試將", "tactic": "共用戰法CO"},
+    ]
+    gens_diff_chars_same_string = [  # 不同底層角色(去除前綴後仍不同名)恰好共用同一
+        # tactic字串——即使這本身可能是另一種資料問題, 也不屬於R42「SP/CO變體」管轄範圍,
+        # 不應被本規則誤抓(避免scope過寬吃進需要額外裁決的灰色地帶)。
+        {"name": "武將甲", "tactic": "巧合同名戰法"},
+        {"name": "武將乙", "tactic": "巧合同名戰法"},
+    ]
+    gens_no_share = [  # SP/CO變體各自有獨立戰法(批133修復後的健康狀態)不應誤報
+        {"name": "SP 測試將", "tactic": "各自戰法1"},
+        {"name": "測試將", "tactic": "各自戰法2"},
+    ]
+    gens_three_way = [  # 三個以上武將共用同一entry也應正確歸類, 不限剛好2人
+        {"name": "CO測試將", "tactic": "三方共用"},
+        {"name": "SP 測試將", "tactic": "三方共用"},
+        {"name": "測試將", "tactic": "三方共用"},
+    ]
+    groups_sp = _shared_innate_tactic_groups(gens=gens_sp_share)
+    groups_co = _shared_innate_tactic_groups(gens=gens_co_share)
+    groups_diff = _shared_innate_tactic_groups(gens=gens_diff_chars_same_string)
+    groups_none = _shared_innate_tactic_groups(gens=gens_no_share)
+    groups_three = _shared_innate_tactic_groups(gens=gens_three_way)
+    check("共用戰法" in groups_sp, "SP變體與原版共用同一自帶戰法應被判定為違規分組(批133真事故型態)")
+    check("共用戰法CO" in groups_co, "CO變體與原版共用同一自帶戰法應被判定為違規分組(同型bug, CO前綴無空白)")
+    check(not groups_diff, "不同底層角色(去除SP/CO前綴後仍不同名)恰好共用同一tactic字串不應被R42誤判(非本規則管轄範圍)")
+    check(not groups_none, "SP/CO變體各自有獨立戰法(無共用)不應誤報")
+    check("三方共用" in groups_three and len(groups_three["三方共用"]) == 3,
+          "三個以上武將共用同一entry也應正確歸類(不限剛好2人)")
 
     return n_pass, n_fail, details
 
@@ -6951,6 +7125,27 @@ def run_selftest():
     if r41_fails:
         n_fail += 1
         fail_details.extend(r41_fails)
+    else:
+        n_pass += 1
+
+    # R42進階自我測試(對稱上方R36/R40的_extra特例掛載, 見_r42_selftest_extra()說明)
+    r42_pass, r42_fail, r42_details = _r42_selftest_extra()
+    n_pass += r42_pass
+    n_fail += r42_fail
+    fail_details.extend(r42_details)
+
+    # R42-live: 對真實 docs/data/generals.json 做一次實際掃描(非合成樣例), 確認SP/CO變體
+    # 現況不再共用同一自帶戰法entry——批133(黃忠/SP黃忠、劉曄/SP劉曄)修復後應為0違規,
+    # 這是「當下鎖定」的防線(對稱上方R36-live/R40-live既有慣例): --selftest每次執行都會
+    # 用真實檔案重新核對一次, 若未來新增武將或編輯generals.json時不慎複製貼上漏改tactic
+    # 欄位、重蹈本批修復前的覆轍, 這裡會直接失敗, 不必等到下次盲測/統籌診斷才發現。
+    real_share_groups = _shared_innate_tactic_groups()
+    if real_share_groups:
+        n_fail += 1
+        fail_details.append(
+            f"[R42-live] docs/data/generals.json現況掃描發現SP/CO變體共用自帶戰法entry: "
+            f"{real_share_groups}(批133修復後應為空, 疑似regression或新增武將重蹈覆轍)"
+        )
     else:
         n_pass += 1
 
