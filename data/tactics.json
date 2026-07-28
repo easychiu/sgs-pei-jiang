@@ -9963,7 +9963,7 @@
   "quality": "B",
   "effectText": "準備 1 回合，對敵軍群體（2人）造成兵刃攻擊（傷害率 77.5%→155%）。",
   "troopLimit": [],
-  "activationRate": 0.35,
+  "activationRate": 0.3,
   "cooldown": null,
   "maxUsers": 2,
   "pointCost": null,
