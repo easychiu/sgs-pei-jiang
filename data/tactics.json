@@ -8426,7 +8426,7 @@
   "source": "INHERITANCE",
   "kind": "COMMAND",
   "quality": "A",
-  "effectText": "【待核實】可能是恢復類戰法或特定劇本技能。主要效果通常為持續性的兵力恢復。",
+  "effectText": "武將被委任為木材官時，木材屯田的收益提升 1.5%→3%（內政戰法，不參與戰鬥）",
   "troopLimit": [],
   "activationRate": 1,
   "cooldown": null,
