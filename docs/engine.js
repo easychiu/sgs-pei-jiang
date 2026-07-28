@@ -679,6 +679,20 @@
     for (const u of (enemies || [])) n += (u.tactics || []).filter(t => t.type === "command" || t.type === "passive").length;
     return n;
   }
+  // 批134新原語: countEnemyDotTypes(dot_type_diversity族) —— 數出敵軍全體(只計存活單位)
+  // 身上目前持有的「持續傷害狀態」(u.dots清單, 具名於dots[3])不同名稱的種類數(同名多層/
+  // 多人不重複計)。u.dots的每一筆條目定義上皆為持續傷害狀態(見k==="dot"施加端/dotSettle()
+  // 結算), 不需要再用白名單篩選, 對稱countNamedStatuses(單體版本, 但那個需要候選names白
+  // 名單, 這裡是team-wide無過濾), 供興雲布雨「敵軍每持有1種持續傷害狀態, 便治療我軍單體
+  // 一次」的heal.coefPerEnemyDotType消費(見applyEffects k==="heal"分支)。
+  function countEnemyDotTypes(enemies) {
+    const names = new Set();
+    for (const fo of (enemies || [])) {
+      if (!fo.alive) continue;
+      for (const d of fo.dots) if (d[3]) names.add(d[3]);
+    }
+    return names.size;
+  }
   // 禁近似令-批K: countActiveBuffTypes(rate_self_dynamic族) —— 數出 u 當下持有的「功能性
   // 增益狀態」種類數(僅認連擊/洞察/先攻/必中/破陣五種, 對應臥薪嘗膽本文列舉的候選池), 供
   // rateBonusPerBuffType(見 applyEffects eRate 計算段)動態加成觸發率使用。
@@ -3305,6 +3319,21 @@
         const cAl = (typeof alliesOf === "function" ? alliesOf(caster) : null) || al;
         const cFo = (typeof foesOf === "function" ? foesOf(caster) : null) || fo;
         let _chargeSingleTgt102 = null;
+        // 批134: t.coefIfLeaderIs({names,coef}) —— 隊伍主將(cAl[0], 不論是否為caster本人)
+        // 武將名匹配names時, 整段charge主coef改用指定覆寫值, 取代t.coef本身。對稱既有
+        // dotBurnPenalty.coefIfLeaderIs(mitig k專屬companion, 見其詳細註解)同名欄位/判斷式,
+        // 但這裡是頂層charge型戰法的主coef(而非companion懲罰係數)。解煩衛「若韓當統領,
+        // 傷害率提升至36%→72%」首次落地於此消費點——過去頂層coef被誤設為韓當統領時的
+        // 滿級值(0.72), 無條件套用給所有情況(非韓當統領亦高估); 訂正後t.coef改回基礎滿級值
+        // (0.36), 韓當統領時由本欄位覆寫回0.72。未帶t.coefIfLeaderIs的既有全部charge型戰法
+        // 維持原行為(零回歸)。
+        let coefEff134 = t.coef;
+        if (t.coefIfLeaderIs) {
+          const cil = t.coefIfLeaderIs;
+          const cilNames = Array.isArray(cil.names) ? cil.names : [cil.names];
+          const ldr134 = cAl && cAl[0];
+          if (ldr134 && ldr134.g && cilNames.includes(ldr134.g.name)) coefEff134 = cil.coef;
+        }
         if (t.coef && transformed !== true) {
           // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
           // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
@@ -3313,7 +3342,7 @@
           let cnt = t.n || 1;
           if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
           if (cnt <= 1) {
-            hit(caster, tgt, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            hit(caster, tgt, coefEff134, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
             _chargeSingleTgt102 = [tgt];  // 批102: 供尾端applyEffects()的e.sameTargets精確沿用這一下命中的單一目標(見上方docstring)
           } else if (t.hitsRepeat) {
             // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
@@ -3327,7 +3356,7 @@
             for (let i = 0; i < cnt; i++) {
               const v = pickTarget(cFo);
               if (v) {
-                hit(caster, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+                hit(caster, v, coefEff134, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
                 // 批85: 補 opt.mainHitTgts:[v] —— e.sameTargets 族效果(批82新增, 摧鋒斷刃amp)
                 // 只讀 opt.mainHitTgts, 不吃這裡的顯式 tgt/v 參數(見 applyEffects sameTargets
                 // 分支/126號測試「未傳 mainHitTgts 時應落空」向後相容設計), 過去逐hit呼叫從未
@@ -3337,7 +3366,7 @@
               }
             }
           } else {
-            for (const v of pickTargets(cFo, cnt)) hit(caster, v, t.coef, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            for (const v of pickTargets(cFo, cnt)) hit(caster, v, coefEff134, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
           }
         }
         // 批94: extraHits 屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rmEff註解); 全庫
@@ -4721,7 +4750,12 @@
         let scaleOk = true;
         if (e.scaleIfSub) scaleOk = !!(allies && allies[0] !== caster);
         if (e.scaleIfLeader) scaleOk = !!(allies && allies[0] === caster);
-        const hcoef = (e.coef ?? 0.8) * (e.scale && e.ofDamage == null && scaleOk ? scaleOf(caster, e.scale) : 1);
+        // 批134: e.coefPerEnemyDotType(dot_type_diversity族) —— coef本身=係數×countEnemyDotTypes
+        // (enemies)(取代e.coef, 對稱既有e.valPerEnemyCmdPassive「係數×countEnemyCmdPassive」
+        // 慣例, 見k==="mitig"分支baseVal同款設計), 興雲布雨「敵軍每持有1種持續傷害狀態,便
+        // 治療我軍單體一次」首次落地。未帶此欄位的既有全部heal資料維持原行為(零回歸)。
+        const baseHc = e.coefPerEnemyDotType != null ? e.coefPerEnemyDotType * countEnemyDotTypes(enemies) : (e.coef ?? 0.8);
+        const hcoef = baseHc * (e.scale && e.ofDamage == null && scaleOk ? scaleOf(caster, e.scale) : 1);
         const healTroopBase = t.type === "active" ? caster.troop * HEAL_TROOP_C : caster.healBase;
         // 批A(11筆高嚴重重建): e.ofDamage 原本只讀 opt.dmg(傷害比例治療, 批33), on:"healed"
         // 反應式(批43 C)呼叫 healedFor() 時傳的是 opt.healAmt(本次觸發事件的實際治療量), 從未

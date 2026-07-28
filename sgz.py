@@ -923,6 +923,23 @@ def count_enemy_cmd_passive(enemies):
     return n
 
 
+def count_enemy_dot_types(enemies):
+    """批134新原語: 對稱engine.js countEnemyDotTypes(dot_type_diversity族) —— 數出敵軍全體
+    (只計存活單位)身上目前持有的「持續傷害狀態」(u.dots清單, 具名於d[3])不同名稱的種類數
+    (同名多層/多人不重複計)。u.dots的每一筆條目定義上皆為持續傷害狀態(見k=="dot"施加端/
+    dot_settle()結算), 不需要再用白名單篩選, 對稱count_named_statuses(單體版本, 但那個需要
+    候選names白名單, 這裡是team-wide無過濾), 供興雲布雨「敵軍每持有1種持續傷害狀態, 便治療
+    我軍單體一次」的heal.coefPerEnemyDotType消費(見apply_effects k=="heal"分支)。"""
+    names = set()
+    for fo in (enemies or []):
+        if not fo.alive:
+            continue
+        for d in fo.dots:
+            if len(d) > 3 and d[3]:
+                names.add(d[3])
+    return len(names)
+
+
 def count_active_buff_types(u, types):
     """禁近似令-批K: 對稱 engine.js countActiveBuffTypes(rate_self_dynamic族) —— 數出 u
     當下持有的「功能性增益狀態」種類數(連擊/洞察/先攻/必中/破陣/規避), 供
@@ -4190,6 +4207,21 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
             c_al = _ao(caster) if callable(_ao) else al
             c_fo = _fo(caster) if callable(_fo) else fo
             _charge_single_tgt102 = None
+            # 批134: _t["coefIfLeaderIs"]({names,coef}) —— 隊伍主將(c_al[0], 不論是否為
+            # caster本人)武將名匹配names時, 整段charge主coef改用指定覆寫值, 取代_t["coef"]
+            # 本身。對稱既有dotBurnPenalty的coefIfLeaderIs(mitig k專屬companion, 見其詳細
+            # 註解)同名欄位/判斷式, 但這裡是頂層charge型戰法的主coef(而非companion懲罰
+            # 係數)。解煩衛「若韓當統領, 傷害率提升至36%→72%」首次落地於此消費點——過去
+            # 頂層coef被誤設為韓當統領時的滿級值(0.72), 無條件套用給所有情況(非韓當統領
+            # 亦高估); 訂正後_t["coef"]改回基礎滿級值(0.36), 韓當統領時由本欄位覆寫回0.72。
+            # 未帶_t["coefIfLeaderIs"]的既有全部charge型戰法維持原行為(零回歸)。
+            _coef_eff134 = _t["coef"]
+            if _t.get("coefIfLeaderIs"):
+                _cil = _t["coefIfLeaderIs"]
+                _cil_names = _cil["names"] if isinstance(_cil["names"], list) else [_cil["names"]]
+                _ldr134 = c_al[0] if c_al else None
+                if _ldr134 and _ldr134.g and _ldr134.g.name in _cil_names:
+                    _coef_eff134 = _cil["coef"]
             if _t["coef"] and transformed is not True:
                 # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
                 # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
@@ -4204,7 +4236,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                     cnt = cnt + random.randint(0, _t["nMax"] - cnt)
                 _fp = bool(_t.get("forcePierce"))
                 if cnt <= 1:
-                    hit(caster, tgt, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                    hit(caster, tgt, _coef_eff134, _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
                     _charge_single_tgt102 = [tgt]  # 批102: 供尾端apply_effects()的e["sameTargets"]精確沿用這一下命中的單一目標(見上方docstring)
                 elif _t.get("hitsRepeat"):
                     # 批67: _t.get("effectsPerHit") —— 對稱批52g「active型hitsRepeat逐hit
@@ -4219,7 +4251,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                     for _ in range(cnt):
                         v = pick_target(c_fo)
                         if v:
-                            hit(caster, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                            hit(caster, v, _coef_eff134, _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
                             if _t.get("effectsPerHit"):
                                 # 批85: 補main_hit_tgts=[v]——e["sameTargets"]族效果(批82新增,
                                 # 摧鋒斷刃amp)只讀main_hit_tgts, 不吃這裡的顯式tgt/v參數(見
@@ -4230,7 +4262,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                                 apply_effects(caster, v, eff_obj, c_al, c_fo, main_hit_tgts=[v])
                 else:
                     for v in pick_targets(c_fo, cnt):
-                        hit(caster, v, _t["coef"], _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                        hit(caster, v, _coef_eff134, _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
             # 批94: extraHits屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rm_eff註解);
             # 全庫27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed
             # 恆為None時`transformed is not True`恆真, 零回歸。
@@ -5179,7 +5211,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 _scale_ok = bool(allies and allies[0] is not caster)
             if e.get("scaleIfLeader"):
                 _scale_ok = bool(allies and allies[0] is caster)
-            hcoef = e.get("coef", 0.8) * (
+            # 批134: e["coefPerEnemyDotType"](dot_type_diversity族) —— coef本身=係數×
+            # count_enemy_dot_types(enemies)(取代e["coef"], 對稱既有e["valPerEnemyCmdPassive"]
+            # 「係數×count_enemy_cmd_passive」慣例, 見k=="mitig"分支_mv計算式同款設計), 興雲
+            # 布雨「敵軍每持有1種持續傷害狀態,便治療我軍單體一次」首次落地。未帶此欄位的既有
+            # 全部heal資料維持原行為(零回歸)。
+            _base_hc = (e["coefPerEnemyDotType"] * count_enemy_dot_types(enemies)) if e.get("coefPerEnemyDotType") is not None else e.get("coef", 0.8)
+            hcoef = _base_hc * (
                 scale_of(caster, e["scale"]) if (e.get("scale") and e.get("ofDamage") is None and _scale_ok) else 1.0
             )
             heal_troop_base = caster.troop * HEAL_TROOP_C if t.get("type") == "active" else caster.heal_base
@@ -13140,11 +13178,21 @@ def demo():
     assert bj199_qsjd_first.get("k") == "heal" and bj199_qsjd_first.get("ofDamage") == 0.12 \
         and bj199_qsjd_first.get("rate") == 0.5 and (bj199_qsjd_first.get("when") or {}).get("who") == "enemy", \
         f"權僭九鼎: real-data第一段應為heal+ofDamage:0.12+rate:0.5+on:healed,who:enemy, 實得{bj199_qsjd_first}"
+    # 批134: 夢中弒臣本文經批129/132wiki二次校正後, 機制由「redirect分擔+dodge規避」改為
+    # 「mitig減傷(who=subs)+counter反擊」(見tactics_parsed.json夢中弒臣effects[0]/[1]._note
+    # 詳細說明), 此處斷言同步更新為現行結構(對稱批J當時「以real-data鎖定當下結構」的設計
+    # 初衷——本測試本就是為了在本文改版時被抓到並強制更新, 而非凍結某個歷史版本永不變動)。
     bj199_mzsc = TACTICS["夢中弒臣"]
     bj199_mzsc_first = bj199_mzsc["effects"][0]
-    assert bj199_mzsc_first.get("k") == "redirect" and bj199_mzsc_first.get("guard") == "random_sub" \
-        and abs(bj199_mzsc_first.get("share", 0) - 0.4) < 1e-9 and bj199_mzsc_first.get("who") == "leader", \
-        f"夢中弒臣: real-data第一段應為redirect+guard:random_sub+share:0.4+who:leader, 實得{bj199_mzsc_first}"
+    assert bj199_mzsc_first.get("k") == "mitig" and bj199_mzsc_first.get("who") == "subs" \
+        and abs(bj199_mzsc_first.get("val", 0) - 0.10) < 1e-9 and bj199_mzsc_first.get("dur") == 2 \
+        and bj199_mzsc_first.get("ifLeader") is True, \
+        f"夢中弒臣: real-data第一段應為mitig+who:subs+val:0.10+dur:2+ifLeader:true, 實得{bj199_mzsc_first}"
+    bj199_mzsc_second = bj199_mzsc["effects"][1]
+    assert bj199_mzsc_second.get("k") == "counter" and bj199_mzsc_second.get("who") == "self" \
+        and abs(bj199_mzsc_second.get("coef", 0) - 1.5) < 1e-9 and abs(bj199_mzsc_second.get("rate", 0) - 0.5) < 1e-9 \
+        and bj199_mzsc_second.get("everyRound") is True and (bj199_mzsc_second.get("when") or {}).get("from") == 3, \
+        f"夢中弒臣: real-data第二段應為counter+who:self+coef:1.5+rate:0.5+everyRound+when.from:3, 實得{bj199_mzsc_second}"
     bj199_jsbw = TACTICS["校勝帷幄"]
     bj199_jsbw_first = bj199_jsbw["effects"][0]
     assert bj199_jsbw_first.get("k") == "redirect" and bj199_jsbw_first.get("who") == "leader", \
@@ -23356,12 +23404,14 @@ def demo():
         random.seed(12401)
         _hits406.clear()
         do_normal_attack(_fast406, _al406, _foes406)
+        # 批134: 頂層coef基礎值由0.72訂正為0.36(見coefIfLeaderIs註解, 隊伍[許攸,馬超]不含
+        # 韓當, 不觸發統領覆寫, 應為基礎滿級值0.36)。
         _from_holder = [h for h in _hits406
                         if h["src"] == "許攸" and h["is_charge"] is True
-                        and abs(h["coef"] - 0.72) < 1e-9]
+                        and abs(h["coef"] - 0.36) < 1e-9]
         assert _from_holder, (
-            f"406a: 最快者(馬超)普攻後應以解煩持有者許攸為 caster 結算 charge, "
-            f"實得 hits={_hits406}"
+            f"406a: 最快者(馬超)普攻後應以解煩持有者許攸為 caster 結算 charge(coef應為基礎值"
+            f"0.36, 隊伍不含韓當不觸發coefIfLeaderIs覆寫), 實得 hits={_hits406}"
         )
         _hits406.clear()
         do_normal_attack(_hold406, _al406, _foes406)
@@ -23473,6 +23523,212 @@ def demo():
     assert _heal413 is not None and (_heal413.get("when") or {}).get("on") == "activeFired", \
         f"413: 計定謀決應在自身嘗試發動主動戰法時(when.on=activeFired)恢復兵力, 現效果={_jdmj413['effects']}"
     print("    [批133 413] 計定謀決(SP劉曄) 偷智力+主動戰法嘗試觸發治療 驗證通過")
+
+    # =========================================================================
+    # 批134(414-417): 批129/132本文回寫後暴露的實作缺口清理驗收 —— 9筆lint違規逐筆修復後
+    # 的行為級斷言(對稱既有批124/批133系列real-data+行為級驗證慣例), 覆蓋: 興雲布雨新增
+    # heal.coefPerEnemyDotType機制真的觸發且dot水攻仍全體命中/鎮扼防拒治療率+解除機率對齊
+    # 新本文(b132高嚴重度三方互異修復)/揮兵謀勝主將與非主將block觸發率差異(R27+b132)/
+    # 解煩衛韓當統領coef覆寫(R26)。詳見各tactics_parsed.json對應戰法effects._note。
+    # =========================================================================
+    print("\n--- 批134 斷言#414-417: 批129/132本文回寫後暴露的實作缺口清理驗收 ---")
+
+    # 414) 興雲布雨(于吉): heal.coefPerEnemyDotType真的觸發(本批新原語count_enemy_dot_types,
+    #      對稱既有count_enemy_cmd_passive/valPerEnemyCmdPassive慣例), 依敵軍當下持有的
+    #      持續傷害狀態不同名稱種類數精確縮放治療量; dot(水攻)效果仍應全體命中3名敵軍
+    #      (非誤標單體——lint R13曾因與heal子句共用「持續傷害狀態」字面而誤配窗口, 見
+    #      lint_tactics.py._r13_window_for_effect批134修正/tactics_parsed.json興雲布雨
+    #      effects[1]._note)。
+    xyby414 = TACTICS["興雲布雨"]
+    heal414 = next(e for e in xyby414["effects"] if e.get("k") == "heal")
+    dot414 = next(e for e in xyby414["effects"] if e.get("k") == "dot")
+    assert heal414.get("coefPerEnemyDotType") == 0.4 and heal414.get("scale") == "intel" and heal414.get("n") == 1, \
+        f"414前置: 興雲布雨heal應為coefPerEnemyDotType:0.4+scale:intel+n:1, 實得{heal414}"
+    assert dot414.get("n") is None, \
+        f"414前置: 興雲布雨dot(水攻)不應有e.n(應維持全體命中, 加e.n=1會系統性低估成單體), 實得n={dot414.get('n')}"
+
+    # (a) 敵軍0種持續傷害狀態時不應治療任何量
+    yj414a = Unit(POOL["于吉"], "弓")
+    _wrap414 = {"effects": [heal414], "kind": "intel", "nameZh": "興雲布雨測試414"}
+    foes414a = [Unit(POOL["張飛"], "盾") for _ in range(3)]
+    before414a = yj414a.troop
+    apply_effects(yj414a, None, _wrap414, [yj414a], foes414a)
+    assert abs(yj414a.troop - before414a) < 1e-6, \
+        f"414a: 敵軍0種持續傷害狀態時, 興雲布雨heal不應治療任何量, 實得增量{yj414a.troop - before414a:.2f}"
+
+    # (b) 敵軍持有2種不同具名dot狀態(水攻+灼燒, 同名多層/多人不重複計)時, 治療量應精確
+    #     等於coefPerEnemyDotType(0.4)×2×heal_base×scale_of(intel)
+    yj414b = Unit(POOL["于吉"], "弓")
+    yj414b.troop, yj414b.wounded = 4000.0, 6000.0
+    foes414b = [Unit(POOL["張飛"], "盾") for _ in range(3)]
+    foes414b[0].dots.append([50, 3, False, "水攻"])
+    foes414b[1].dots.append([30, 2, False, "灼燒"])
+    foes414b[2].dots.append([20, 2, False, "灼燒"])   # 同名「灼燒」第二筆, 不應重複計種類
+    before414b = yj414b.troop
+    apply_effects(yj414b, None, _wrap414, [yj414b], foes414b)
+    _scale414b = scale_of(yj414b, "intel")
+    _expect414b = 0.4 * 2 * yj414b.heal_base * _scale414b
+    _got414b = yj414b.troop - before414b
+    assert _got414b > 0, "414b: 應確實觀察到治療量(非零假陽性)"
+    assert abs(_got414b - _expect414b) < 1e-6, \
+        f"414b: 敵軍持有2種不同dot狀態(水攻+灼燒×2層不重複計)時, 治療量應為coefPerEnemyDotType" \
+        f"(0.4)×2×heal_base×scale_of(intel)={_expect414b:.2f}, 實得{_got414b:.2f}"
+
+    # (c) dot(水攻)效果仍應命中全體3名敵軍(回歸防線)
+    yj414c = Unit(POOL["于吉"], "弓")
+    foes414c = [Unit(POOL["張飛"], "盾") for _ in range(3)]
+    _wrap414c = {"effects": [dot414], "kind": "intel", "nameZh": "興雲布雨測試414c"}
+    apply_effects(yj414c, None, _wrap414c, [yj414c], foes414c)
+    _hit414c = sum(1 for fo in foes414c if fo.dots)
+    assert _hit414c == 3, f"414c: 興雲布雨水攻dot應命中全體3名敵軍(全體, 非單體), 實得命中{_hit414c}/3"
+    print(f"    [批134 414] 興雲布雨(于吉): heal.coefPerEnemyDotType依敵軍持續傷害狀態種類數精確"
+          f"縮放(0種→0治療(a)/水攻+灼燒×2層=2種→精確等於預期{_expect414b:.1f}, 實得{_got414b:.1f}"
+          f"(b))/dot水攻仍全體命中3人非誤標單體(c) 驗證通過")
+
+    # 415) 鎮扼防拒(滿寵): heal/dispel兩處數值依現行本文(回復率96%→192%/解除27.5%→55%)訂正
+    #      (b132報告點名的三方數字互異高嚴重度缺口, 舊coef=0.96/舊rate=0.4分別恰為現行值之
+    #      半/明顯偏低)。
+    zkfj415 = TACTICS["鎮扼防拒"]
+    heal415 = next(e for e in zkfj415["effects"] if e.get("k") == "heal")
+    dispel415 = next(e for e in zkfj415["effects"] if e.get("k") == "dispel")
+    assert abs(heal415.get("coef", 0) - 1.92) < 1e-9, \
+        f"415前置: 鎮扼防拒heal.coef應為1.92(對應現行本文回復率96%→192%), 實得{heal415.get('coef')}"
+    assert abs(dispel415.get("rate", 0) - 0.55) < 1e-9, \
+        f"415前置: 鎮扼防拒dispel.rate應為0.55(對應現行本文27.5%→55%), 實得{dispel415.get('rate')}"
+
+    # (a) 治療量行為級驗證: coef=1.92應精確反映在實際回復兵力上(而非舊值0.96的一半)
+    mc415a = Unit(POOL["滿寵"], "盾")
+    mc415a.troop, mc415a.wounded = 3000.0, 7000.0
+    _wrap415a = {"effects": [heal415], "kind": "intel", "nameZh": "鎮扼防拒heal測試415a"}
+    before415a = mc415a.troop
+    apply_effects(mc415a, None, _wrap415a, [mc415a], [Unit(POOL["張飛"], "盾")], rate_checked=True)
+    _scale415a = scale_of(mc415a, "intel")
+    _expect415a = 1.92 * mc415a.heal_base * _scale415a
+    _got415a = mc415a.troop - before415a
+    assert abs(_got415a - _expect415a) < 1e-6, \
+        f"415a: 鎮扼防拒治療量應精確等於coef(1.92)×heal_base×scale_of(intel)={_expect415a:.2f}, " \
+        f"實得{_got415a:.2f}(若仍殘留舊coef0.96, 實得量會恰好折半)"
+
+    # (b) 解除機率行為級驗證(受擊時機率移除攻擊者增益): 經驗機率應收斂至0.55(非舊值0.4)
+    random.seed(41501)
+    N415 = 500
+    _dispel_hit415 = 0
+    for _ in range(N415):
+        mc415b = Unit(POOL["滿寵"], "盾")
+        atk415b = Unit(POOL["張飛"], "盾")
+        atk415b.push_add("amp", 0.2, 5)   # 給攻擊者一個可被驅散的正向buff供偵測
+        _wrap415b = {"effects": [dispel415], "kind": "phys", "nameZh": "鎮扼防拒dispel測試415b"}
+        apply_effects(mc415b, atk415b, _wrap415b, [mc415b], [atk415b], reactive=True)
+        if not atk415b.adds:
+            _dispel_hit415 += 1
+    _rate415b = _dispel_hit415 / N415
+    assert abs(_rate415b - 0.55) < 0.07, \
+        f"415b: 鎮扼防拒dispel(受擊時機率解除攻擊者增益)經驗機率應收斂至0.55(現行本文27.5%→55%," \
+        f"非舊值0.4), 實測{_rate415b:.3f}({_dispel_hit415}/{N415})"
+    print(f"    [批134 415] 鎮扼防拒(滿寵): 治療量精確等於coef1.92×heal_base×scale(intel)={_expect415a:.1f}"
+          f", 實得{_got415a:.1f}(a)/解除增益經驗機率收斂至0.55(現行本文27.5%→55%), 實測{_rate415b:.3f}(b) 驗證通過")
+
+    # 416) 揮兵謀勝(諸葛恪): block(抵禦)機率應區分主將(rateLeader=0.7)與非主將(基礎rate=0.6)
+    #      ——b132報告點名rate過去寫死0.7(=只有主將值), 非主將情境被高估10個百分點(R27沉默省略)。
+    hbmg416 = TACTICS["揮兵謀勝"]
+    block416 = next(e for e in hbmg416["effects"] if e.get("k") == "block")
+    assert abs(block416.get("rate", 0) - 0.6) < 1e-9 and abs(block416.get("rateLeader", 0) - 0.7) < 1e-9, \
+        f"416前置: 揮兵謀勝block應為rate:0.6+rateLeader:0.7, 實得{block416}"
+    random.seed(41601)
+    N416 = 500
+    _hit416_sub = 0
+    for _ in range(N416):
+        _c416a = Unit(POOL["張飛"], "盾"); _c416a.tactics = []
+        _c416a.own_round = 1
+        apply_effects(_c416a, None, hbmg416, [Unit(POOL["關羽"], "盾"), _c416a],
+                      [Unit(POOL["諸葛亮"], "弓")], own_turn=True)
+        if _c416a.block:
+            _hit416_sub += 1
+    _rate416_sub = _hit416_sub / N416
+    assert abs(_rate416_sub - 0.6) < 0.07, \
+        f"416a: 揮兵謀勝非主將(allies[1])經驗機率應收斂至基礎rate=0.6(不吃rateLeader), 實測{_rate416_sub:.3f}({_hit416_sub}/{N416})"
+    _hit416_ldr = 0
+    for _ in range(N416):
+        _c416b = Unit(POOL["張飛"], "盾"); _c416b.tactics = []
+        _c416b.own_round = 1
+        apply_effects(_c416b, None, hbmg416, [_c416b, Unit(POOL["關羽"], "盾")],
+                      [Unit(POOL["諸葛亮"], "弓")], own_turn=True)
+        if _c416b.block:
+            _hit416_ldr += 1
+    _rate416_ldr = _hit416_ldr / N416
+    assert abs(_rate416_ldr - 0.7) < 0.07, \
+        f"416b: 揮兵謀勝主將(allies[0])經驗機率應收斂至rateLeader=0.7, 實測{_rate416_ldr:.3f}({_hit416_ldr}/{N416})"
+    assert _rate416_ldr > _rate416_sub, "416c: 主將觸發率應顯著高於非主將(確認rateLeader確實生效, 非死欄位)"
+    print(f"    [批134 416] 揮兵謀勝(諸葛恪): block經驗機率非主將≈{_rate416_sub:.3f}(基礎rate=0.6)(a)/"
+          f"主將≈{_rate416_ldr:.3f}(rateLeader=0.7)(b)/主將顯著高於非主將(c) 驗證通過")
+
+    # 417) 解煩衛(TROOP兵種戰法): coefIfLeaderIs(本批新原語, 對稱既有dotBurnPenalty.
+    #      coefIfLeaderIs但套用於頂層charge主coef)——隊伍主將為韓當時coef應覆寫為0.72
+    #      (本文「若韓當統領,傷害率提升至36%→72%」), 否則維持基礎值0.36(R26沉默省略修復;
+    #      過去頂層coef誤設為0.72無條件套用於所有情況, 非韓當統領亦高估達1倍)。
+    jfw417 = TACTICS["解煩衛"]
+    assert abs(jfw417.get("coef", 0) - 0.36) < 1e-9, \
+        f"417前置: 解煩衛頂層coef應為基礎值0.36, 實得{jfw417.get('coef')}"
+    assert jfw417.get("coefIfLeaderIs") == {"names": "韓當", "coef": 0.72}, \
+        f"417前置: 解煩衛應有coefIfLeaderIs:{{'names':'韓當','coef':0.72}}, 實得{jfw417.get('coefIfLeaderIs')}"
+
+    import copy as _copy417
+    jfw417_live = _copy417.deepcopy(jfw417)
+    jfw417_live["rate"] = 1.0
+    for _e in jfw417_live.get("effects") or []:
+        if _e.get("replacesMain"):
+            _e["rate"] = 0.0  # 強制兵刃路徑, 避免60%轉化成heal使hit間諜看不到
+
+    hits417 = []
+    _real_hit417 = hit
+
+    def _spy_hit417(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None,
+                    is_active=None, is_charge=None, force_pierce=False, src_tag=None):
+        hits417.append({"src": src.g.name if src and src.g else "?", "coef": float(coef), "is_charge": is_charge})
+        return _real_hit417(src, dst, coef, kind, is_normal, on_event, on_deal,
+                            is_active, is_charge, force_pierce, src_tag)
+
+    _prev_ctx417 = {k: _FIGHT_CTX.get(k) for k in ("on_hit", "on_deal", "active_fired", "allies_of", "foes_of")}
+    _g417 = globals()
+    _g417["hit"] = _spy_hit417
+    try:
+        # (a) 隊伍主將=韓當: coef應覆寫為0.72
+        _hd417 = Unit(POOL["韓當"], "槍"); _hd417.tactics = [jfw417_live]
+        _al417a, _foes417a = [_hd417], [Unit(POOL["諸葛亮"], "弓")]
+        _FIGHT_CTX["on_hit"] = None
+        _FIGHT_CTX["on_deal"] = None
+        _FIGHT_CTX["active_fired"] = None
+        _FIGHT_CTX["allies_of"] = lambda x: _al417a
+        _FIGHT_CTX["foes_of"] = lambda x: _foes417a
+        random.seed(41701)
+        hits417.clear()
+        do_normal_attack(_hd417, _al417a, _foes417a)
+        _charge417a = [h for h in hits417 if h["is_charge"] is True]
+        assert _charge417a and all(abs(h["coef"] - 0.72) < 1e-9 for h in _charge417a), \
+            f"417a: 韓當親自統領解煩衛時, charge傷害coef應覆寫為0.72, 實得{_charge417a}"
+
+        # (b) 隊伍主將≠韓當(如許攸): coef應維持基礎值0.36
+        _xy417 = Unit(POOL["許攸"], "槍"); _xy417.tactics = [jfw417_live]
+        _al417b, _foes417b = [_xy417], [Unit(POOL["諸葛亮"], "弓")]
+        _FIGHT_CTX["allies_of"] = lambda x: _al417b
+        _FIGHT_CTX["foes_of"] = lambda x: _foes417b
+        random.seed(41702)
+        hits417.clear()
+        do_normal_attack(_xy417, _al417b, _foes417b)
+        _charge417b = [h for h in hits417 if h["is_charge"] is True]
+        assert _charge417b and all(abs(h["coef"] - 0.36) < 1e-9 for h in _charge417b), \
+            f"417b: 非韓當統領(許攸)時, charge傷害coef應維持基礎值0.36, 實得{_charge417b}"
+    finally:
+        _g417["hit"] = _real_hit417
+        for _k417, _v417 in _prev_ctx417.items():
+            _FIGHT_CTX[_k417] = _v417
+    print("    [批134 417] 解煩衛: 韓當親自統領時coef覆寫為0.72(a)/非韓當統領時維持基礎值0.36(b) 驗證通過")
+
+    print("批134 demo自檢: 414-417全數通過(批129/132本文回寫後暴露的9筆lint違規全數清除——"
+          "興雲布雨新增heal.coefPerEnemyDotType機制+dot全體命中回歸防線(414)/鎮扼防拒heal.coef"
+          "與dispel.rate依b132高嚴重度三方互異修復(415)/揮兵謀勝block.rate基礎值+rateLeader"
+          "主將差異落地(416)/解煩衛coefIfLeaderIs頂層新原語+韓當統領覆寫(417); 詳見"
+          "scratchpad/b129_impl_followup.md與scratchpad/b132_impl_followup.md逐筆對應)")
 
     print("self-check OK")
 

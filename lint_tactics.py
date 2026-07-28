@@ -1049,7 +1049,14 @@ PER_KIND_FIELDS = {
                                                                               "ofMissingTroop", "timesRandom", "stealFromHealed",
                                                                               # 皇馬槍定稿: requireJiuJi —— 急救授予窗閘門(草船借箭),
                                                                               # 僅 eventTarget.jiuJiUntil>=ownRound 才 ofDamage 治療。
-                                                                              "requireJiuJi"},
+                                                                              "requireJiuJi",
+                                                                              # 批134: coefPerEnemyDotType(dot_type_diversity族) ——
+                                                                              # coef本身=係數×count_enemy_dot_types(enemies), 取代e.coef,
+                                                                              # 對稱既有e.valPerEnemyCmdPassive(見PER_KIND_FIELDS["mitig"]
+                                                                              # 已登記)「係數×計數函式」慣例。興雲布雨「敵軍每持有1種持續
+                                                                              # 傷害狀態,便治療我軍單體一次」首次落地, 見apply_effects/
+                                                                              # applyEffects k=="heal"分支hcoef計算式。
+                                                                              "coefPerEnemyDotType"},
     # 皇馬槍定稿: k=="jiuJi" —— active 成功發動時授予 n 名友軍急救窗(jiuJiUntil),
     # 供 heal.requireJiuJi 閘門消費。見 engine.js/sgz.py applyEffects k==="jiuJi"。
     "jiuJi": {"n", "dur"},
@@ -1625,7 +1632,18 @@ def _r13_window_for_effect(txt, e):
     if k == "dot":
         for clause in split_clauses(txt):
             m = R13_DOT_PATTERN_RE.search(clause)
-            if m:
+            # 批134: dot效果恆為傷害輸出(k=="dot"從未有治療語意), 排除含「治療」的子句——
+            # 興雲布雨「敵軍每持有1種持續傷害狀態,便治療我軍單體一次」這句的「持續傷害狀態」
+            # 只是「敵軍當下持有的debuff種類」這個計數條件的敘述(修飾的是這句話自己的heal
+            # 觸發次數, 非任何dot效果本身的目標), 因與同戰法下一句「水攻...每回合持續造成
+            # 傷害」共用同一組R13_DOT_PATTERN_RE字面(「持續」+「傷害」緊鄰), split_clauses
+            # 逐句掃描取「第一個命中」時會誤把治療子句的「單體」措辭套到水攻dot效果頭上(該
+            # dot效果實際目標是「全體」, t.n=3, 加e.n=1會系統性低估成單體, 見治療子句才是
+            # 真正缺口的地方——本批已在對應戰法補上missing的heal效果, 見docs/data/
+            # tactics_parsed.json興雲布雨_note詳細說明)。若一個戰法「唯一」含dot關鍵字的
+            # 子句剛好是治療句(理論上不應發生, dot效果對應的子句一定描述傷害而非治療), 保守
+            # 回傳None(不誤報, 比照本函式一貫「找不到明確錨點時不判定」設計)。
+            if m and "治療" not in clause:
                 return clause
         return None
     if k not in R13_KIND_VERB_MAP:
@@ -3553,6 +3571,21 @@ ENGINE_CAPABILITY_ALIASES = {
     "依第幾次命中分段套效果": "hitIndex+perHit(震駭四境, 批125新增)——hitsRepeat+"
                 "effectsPerHit逐hit套用時, 只有hitIndex恰好等於本次命中序號的效果才生效,"
                 "見applyEffects頂端新增filter+fireTacticExec()呼叫端補傳onlyHitIndex。",
+    # 批134新原語登記(R20維護規約) ---------------------------------------------
+    "依敵軍持續傷害狀態種類數治療": "coefPerEnemyDotType(興雲布雨, 批134新增, heal效果欄位)"
+                "——coef本身=係數×countEnemyDotTypes(enemies)/count_enemy_dot_types(enemies)"
+                "(取代e.coef, 對稱既有e.valPerEnemyCmdPassive「係數×計數函式」慣例), 見"
+                "applyEffects/apply_effects k===\"heal\"分支hcoef計算式。「敵軍每持有1種"
+                "持續傷害狀態,便治療我軍單體一次」首次落地(此前本文首句在引擎裡完全未實作, "
+                "非僅欄位缺失, 見b132_impl_followup.md)。",
+    "持續傷害狀態種類數": "coefPerEnemyDotType/countEnemyDotTypes(同上)",
+    "若韓當統領": "coefIfLeaderIs(解煩衛, 批134頂層新增)——charge型戰法主coef段讀取{names,"
+                "coef}: 隊伍主將(不論是否為caster本人)武將名匹配names時, 整段主coef改用"
+                "coef覆寫值, 取代t.coef本身。對稱既有dotBurnPenalty.coefIfLeaderIs(mitig k"
+                "專屬companion, 見PER_KIND_FIELDS[\"mitig\"]已登記)同名欄位/判斷式, 但這裡"
+                "是戰法頂層(charge主coef)而非companion懲罰係數。見_fire_charge_once()/"
+                "fireChargeOnce()消費端。過去頂層coef誤設為統領時的滿級值, 無條件套用給"
+                "所有情況(非該武將統領亦高估), 本批訂正為基礎值+條件覆寫兩段式。",
 }
 
 # =============================================================================
@@ -4236,6 +4269,12 @@ def check_r26(p, txt):
 def _has_leader_bonus(p):
     if p.get("leaderBonus"):
         return True
+    # 批134: 頂層 coefIfLeaderIs({names,coef}) —— charge型戰法主coef「若XX統領」覆寫機制
+    # (對稱既有 dotBurnPenalty.coefIfLeaderIs companion, 但這裡是戰法頂層, 見_fire_charge_once/
+    # fireChargeOnce消費端), 解煩衛「若韓當統領, 傷害率提升至36%→72%」首次於頂層使用, 同屬
+    # 已建模機制, 不算沉默省略。
+    if p.get("coefIfLeaderIs"):
+        return True
     if any(e.get("leaderBonus") for e in (p.get("effects") or [])):
         return True
     # 禁近似令-批L: ifLeaderIs(批44)/maxStackIfLeaderIs(批L)同屬「若XX統領」條件式加成的
@@ -4846,7 +4885,10 @@ PER_SHAPE_TOP_FIELDS = {
     # calibration_anchors.json cuifeng_curve_20260714。
     # 批124: teamMaxSpeed —— do_normal_attack()/doNormalAttack() charge 分支 + prep
     # 掃描讀取 t.teamMaxSpeed(解煩衛「速度最快者普攻」), 見同批引擎註解。
-    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed"},
+    # 批134: coefIfLeaderIs({names,coef}) —— _fire_charge_once()/fireChargeOnce() 主coef
+    # 段新增讀取(隊伍主將武將名匹配時整段覆寫coef, 對稱既有dotBurnPenalty.coefIfLeaderIs
+    # 但套用維度是charge主coef), 解煩衛「若韓當統領,傷害率提升至36%→72%」首次於頂層使用。
+    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed", "coefIfLeaderIs"},
     # 反應式各 on 值分派到不同事件函式, 各自實作進度不同(逐一讀原始碼核對, 非通用假設):
     # on_hit_for(): 讀 rateLeader(批C新增, 對稱active型既有頂層rateLeader分派)/
     # rateScale+rateScaleIfGender(批52既有, 魅惑)。
