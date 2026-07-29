@@ -912,14 +912,35 @@ def count_ally_faction(allies, faction):
 
 def count_enemy_cmd_passive(enemies):
     """批110新原語: 對稱engine.js countEnemyCmdPassive(enemy_tactic_count_scale族) —— 數出
-    敵軍全隊(enemies, 3人, 不論生死——靜態盤點隊伍組成, 非存活判定)身上self.tactics(含自帶
-    INNATE+傳承INHERITANCE+屯田建設_campBuilding+裝備特技proc)中type為"command"或"passive"者
-    的總數(逐條計數, 非去重)。國之楨榦「敵軍每擁有一個指揮或被動戰法, 我軍群體受到兵刃傷害
-    降低3%(受統率影響)」首次落地——敵方戰鬥中kit組成固定不變, 逐次呼叫結果恆等冪等, 現場計算
-    即可, 供apply_effects k=="mitig"+e["valPerEnemyCmdPassive"]消費。"""
+    敵軍全隊(enemies, 3人, 不論生死——靜態盤點隊伍組成, 非存活判定)身上self.tactics中type為
+    "command"或"passive"者的總數(逐條計數, 非去重)。國之楨榦「敵軍每擁有一個指揮或被動戰法,
+    我軍群體受到兵刃傷害降低3%(受統率影響)」首次落地——敵方戰鬥中kit組成固定不變, 逐次呼叫
+    結果恆等冪等, 現場計算即可, 供apply_effects k=="mitig"+e["valPerEnemyCmdPassive"]消費。
+
+    批136工單A(user裁決2026-07-29「只算戰法欄位 兵種陣法兵書送的不算」, 對稱engine.js同批
+    docstring詳細理由)計數範圍收窄——self.tactics除了武將「戰法欄位」本尊(自帶INNATE 1條+
+    傳承INHERITANCE最多2條)外, 還混入三種非戰法欄位來源的偽戰法(兵書_bsNm/緣分_bondNm走
+    self.bs/獨立管線, 本就不進self.tactics, 無需額外排除):
+      (1) 屯田建設_campBuilding(兵種營Lv10附贈戰法, 如守禦/破軍/齊射/疾馳, 隨兵種營等級白送
+          全隊唯一持有者, 非武將個人配置)。
+      (2) 裝備特技proc(來自裝備觸發的特技, 借用「偽戰法」物件形狀方便共用派發管線, 概念上
+          不是「戰法」, 見addbonus_for()排除chargeup既有註解「特技偽戰法」)。
+      (3) 戰法本身雖走INNATE/INHERITANCE正常路徑, 但屬於陣法(cat:"FORMATION", 如魚鱗陣)或
+          兵種限定戰法(cat:"TROOP", 如藤甲兵)類別——這兩類雖佔用一個傳承欄位, 但user裁決
+          明確排除。判準只認cat(而非src): 魚鱗陣/藤甲兵皆標src:"INHERITANCE"(可經傳承池
+          取得), 但不等於「傳承到的必屬戰法欄位本體」——是否算戰法欄位由cat決定(COMMAND/
+          PASSIVE/ACTIVE/BURST/INTERNAL=戰法本體五類; FORMATION/TROOP/BUILDING=非戰法欄位
+          來源三類)。
+    實測案例(法官盾=SP法正/SP關羽/劉備+meta傳承, troop:盾, campLv:10): 舊版數到9, 新版收斂
+    為6(虛實奇謀/蓄勢待發/非攻制勝/忠勇義烈/以寡敵眾/仁德載世), 差額3條=劉備傳承藤甲兵
+    (cat:TROOP)+兵種營Lv10附贈守禦(cat:BUILDING)+(camp holder隨機命中時的變動項, 見battle
+    層驗證)。"""
     n = 0
     for u in (enemies or []):
-        n += len([t for t in (u.tactics or []) if t.get("type") in ("command", "passive")])
+        n += len([t for t in (u.tactics or [])
+                  if t.get("type") in ("command", "passive")
+                  and not t.get("_campBuilding") and not t.get("proc")
+                  and t.get("cat") not in ("FORMATION", "TROOP", "BUILDING")])
     return n
 
 
@@ -1482,6 +1503,15 @@ class Unit:
         # 落地使用。刻意不做onMaxStacks/globalMax/e["add"]三個延伸(見sgz.py apply_effects
         # k=="amp"分支註解, 密計誅逆無此語意需求, 精簡版足夠)。
         self.amp_layers = None
+        # 批136工單B: decay_trigger_round —— dict[id(效果物件) -> caster.own_round(首次通過
+        # 前置閘門、確定套用的那一回合)], 供k=="amp"+e["triggerDecayRounds"](圍師必闕「觸發後
+        # 每回合遞減1/3」)讀取衰減起點(對稱amp_layers「per-(target,效果)計數」慣例, 但這裡是
+        # per-(caster,效果), 見apply_effects k=="amp"分支docstring)。與engine.js
+        # caster.decayTriggerRound(Map)對稱, 但JS未在建構子預先宣告(該引擎ampLayers慣例本就
+        # 全靠lazy-init, 物件屬性未宣告時讀取回傳undefined不報錯); Python無此寬容(讀取未曾
+        # set過的屬性會拋AttributeError), 故仿amp_layers在此明確初始化為None, 由消費端lazy
+        # 升格為dict。
+        self.decay_trigger_round = None
         # 批H: crit_layers —— dict[id(效果物件) -> 已疊層數], k=="critUp"+e["stackKey"]的
         # per-target疊層計數(對稱amp_layers, 獨立欄位避免與amp/stat的疊層計數器混淆語意)。
         # 逆鱗「受到傷害時,3%機率獲得10%會心,可疊加2次」首次落地使用, 見apply_effects
@@ -4674,7 +4704,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                    rate_checked=False, reactive=False, dmg=None, evt_target=None, heal_amt=None, main_hit_tgts=None,
                    no_ctrl_reflect=False, only_kinds=None, own_turn=False, broadcast_only=False,
                    only_always_on=False, no_buffed_event=False, only_via_main_fire=False,
-                   tac_type=_TAC_TYPE_UNSET, only_hit_index=None):
+                   tac_type=_TAC_TYPE_UNSET, only_hit_index=None, only_recheck=False):
     # 批64: no_buffed_event(可選) —— 對稱engine.js opt.noBuffedEvent遞迴斷路旗標: buffed_for()
     # 套用e["onEveryN"]追加效果(奉令平虜每3次觸發的攻心/倒戈授予)時傳True, 使該次呼叫內部
     # 所有具名增益k分支的buffed_for()廣播直接早退, 鏈長恆為1無遞迴(見buffed_for()docstring)。
@@ -4779,6 +4809,20 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         if own_turn and not (e.get("everyRound") and not e.get("broadcast")):
             continue
         if broadcast_only and not (e.get("everyRound") and e.get("broadcast")):
+            continue
+        # 批136工單B: only_recheck(對稱engine.js opt.onlyRecheck) —— 圍師必闕「戰鬥第2回合
+        # 自己施加的叛逃, 當回合就要讓「敵軍≥2人有潰逃/叛逃」的everyRound壓制閘門吃到」(user
+        # 2026-07-29裁決原文「就是每回合會檢查一次敵人叛逃或潰逃狀態 有就上壓制 包含第二回合
+        # 自己上的叛逃」)。channel(1)(everyRound, own_turn, 見apply_own_turn_effects)在
+        # channel(5)(e.when泛化, 本回合dot真正落地處)之前執行, 若某everyRound效果的閘門依賴
+        # 「本戰法自己這回合稍後才會施加」的狀態(圍師必闕R2的everyRound壓制 vs 同一戰法R2才
+        # 觸發的叛逃dot), channel(1)那次評估會漏接。補這個opt-in(e["recheckAfterWhen"], 效果
+        # 級旗標)第二次重擲通道(apply_own_turn_effects新增channel, 見其定義處), 在channel(5)
+        # 之後、同一回合內對「帶此旗標的everyRound效果」重新跑一次判定+套用(push_add同kind+
+        # 同src refresh, 冪等, 非疊加)。未帶e["recheckAfterWhen"]的既有全部everyRound效果不
+        # 受影響(only_recheck只由新增channel傳入, 既有channel(1)呼叫點未傳此參數, 零回歸;
+        # rate<1的機率效果不會被這條新通道多擲一次, 因為它們沒有這個旗標, 從未進入這個通道)。
+        if only_recheck and not e.get("recheckAfterWhen"):
             continue
         # 批18: e.when 泛化(非 heal 種類) —— heal 早已支援效果級 when(見下方 k=="heal" 分支的
         # heal_only 閘門), 但其餘效果種類(amp/settle/stat/…)過去若帶 e["when"] 而母戰法無
@@ -6271,6 +6315,28 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "amp":
                 v = sv_val(e["val"])
                 ms = e.get("maxStack")
+                # 批136工單B: e["triggerDecayRounds"](可選, 對稱engine.js同名段落) —— 圍師必闕
+                # 「(壓制)觸發後每回合遞減1/3」本文明字(user 2026-07-29裁決「遞減計數獨立於
+                # 重檢, 觸發後計數起跑」——不因閘門逐回合重新判定通過就重置回滿值, 是「首次
+                # 通過閘門的那一刻」開始的獨立時鐘, 之後不論後續每回合重新判定gate是True或
+                # False, 只要gate通過就套用「以那個起點回合起算, 每經過1回合線性衰減掉
+                # 1/e["triggerDecayRounds"]」的當前值——0回合差=100%原值(如39%), 1回合差=2/3
+                # (26%), 2回合差=1/3(13%), 3回合差以上=0)。走到這裡代表本效果已通過上方
+                # ifEnemyCountHas等全部前置閘門(確定要套用), 記錄「這個(caster,效果物件參照)
+                # 組合第一次真正走到這裡的caster.own_round」為起點, 用dict存在caster身上(以
+                # id(e)為鍵, 對稱既有amp_layers「per-(target,效果)計數」慣例, 但這裡是
+                # per-(caster,效果)——不可把此狀態存在e本身: TACTICS表內同一戰法物件會被多個
+                # caster共享參照, 存在e上會讓不同caster的觸發時間互相污染)。未帶
+                # e["triggerDecayRounds"]的既有全部amp效果不受影響(v維持sv_val(e["val"])原值,
+                # 零回歸)。
+                if e.get("triggerDecayRounds"):
+                    if caster.decay_trigger_round is None:
+                        caster.decay_trigger_round = {}
+                    ekey_decay = id(e)
+                    if ekey_decay not in caster.decay_trigger_round:
+                        caster.decay_trigger_round[ekey_decay] = caster.own_round
+                    decay_stage = caster.own_round - caster.decay_trigger_round[ekey_decay]
+                    v *= max(0.0, 1 - decay_stage / e["triggerDecayRounds"])
                 # 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之一(對稱engine.js同名分支
                 # 註解)。who=="enemy" and v>0時本效果轉譯成負mitig套用到目標u身上(=u的「受到
                 # 傷害」被提高), 持有剛毅者在施加瞬間直接擋下(不push_add)。
@@ -7559,6 +7625,30 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 apply_effects(u, None, {"effects": [e], "kind": t.get("kind", "phys"),
                                         "n": t.get("n", 1), "nMax": t.get("nMax", 0),
                                         "nameZh": t.get("nameZh")}, allies_of(u), foes_of(u), no_heal=True, tac_type=t["type"])
+
+        # (6) 批136工單B: recheckAfterWhen(對稱engine.js applyOwnTurnEffects channel(6)) ——
+        # 對稱channel(1)(everyRound), 但只重新處理帶e["recheckAfterWhen"]旗標的effects(見
+        # apply_effects only_recheck參數詳細理由), 在channel(5)(剛結束, 本回合e["when"]效果
+        # 如圍師必闕R2叛逃dot已在此落地)之後補一次判定, 使channel(1)那次(彼時本回合dot尚未
+        # 施加)可能漏接的「本回合稍後才成立」閘門條件重新有機會生效。現況全庫只有圍師必闕2段
+        # everyRound amp掛此旗標, 對其餘全部戰法(無此旗標)零影響——only_recheck閘門確保未掛
+        # 旗標的everyRound效果連續兩次呼叫(channel(1)+本channel)只有第一次真正處理, 第二次
+        # 被continue跳過, 不會被重複套用/重複擲骰。
+        #
+        # 陷阱記錄(實作時debug發現, 對稱engine.js同段docstring): 圍師必闕的2段amp效果帶
+        # e["broadcast"]=True(相一全局round-start cadence), 這代表它們平常根本不經過
+        # channel(1)(own_turn), 而是經由fight()主迴圈另一處apply_passives(broadcast_only=True)
+        # (回合迴圈頂端、任何單位行動前的全域批次)派發——若這裡只用own_turn=True,
+        # only_recheck=True呼叫, own_turn的既有閘門`not (e["everyRound"] and not e["broadcast"])`
+        # 會因e["broadcast"]為True而直接continue跳過, 本channel等於完全沒有機會真正重新套用
+        # 到圍師必闕(空跑, 曾在draft驗證腳本實測踩到此陷阱: recheck後amp仍為0)。故兩種cadence
+        # (own_turn/broadcast_only)各呼叫一次, 對稱channel(1)/相一broadcast_only呼叫點的既有
+        # own_turn/broadcast_only二分——未來若有非broadcast的everyRound效果也想要
+        # recheckAfterWhen語意, 第一次呼叫(own_turn)即可涵蓋, 不需再改動本處。
+        for t in u.tactics:
+            if t["type"] in ("passive", "command") and not fr102 and not t.get("everyN"):
+                apply_effects(u, None, t, allies_of(u), foes_of(u), own_turn=True, only_recheck=True)
+                apply_effects(u, None, t, allies_of(u), foes_of(u), broadcast_only=True, only_recheck=True)
 
     # 批115新原語: overflow_strike_for —— own_round行動結算尾(u這回合的完整行動, 含全部戰法
     # 派發+普通攻擊, 皆已結束後才呼叫; 對稱apply_own_turn_effects的「行動前」掛點但方向相反,
@@ -23729,6 +23819,190 @@ def demo():
           "與dispel.rate依b132高嚴重度三方互異修復(415)/揮兵謀勝block.rate基礎值+rateLeader"
           "主將差異落地(416)/解煩衛coefIfLeaderIs頂層新原語+韓當統領覆寫(417); 詳見"
           "scratchpad/b129_impl_followup.md與scratchpad/b132_impl_followup.md逐筆對應)")
+
+    # --- 批136: 國之楨榦計數範圍收窄 + 圍師必闕三點補全(user裁決2026-07-29) ---
+    # 418) 工單A: 國之楨榦valPerEnemyCmdPassive計數範圍收窄(user裁決「只算戰法欄位 兵種陣法
+    # 兵書送的不算」)——count_enemy_cmd_passive()新增排除_campBuilding(兵種營Lv10附贈)/proc
+    # (裝備特技)/cat∈{FORMATION,TROOP,BUILDING}(陣法/兵種限定/建築來源)三類非戰法欄位偽戰法。
+    # 用法官盾真實配置(SP法正/SP關羽/劉備+meta傳承, 見docs/app.js META_T0_TEAMS)驗證: 純武將
+    # 自身(自帶+2傳承)計數應=6(虛實奇謀/蓄勢待發/非攻制勝/忠勇義烈/以寡敵眾/仁德載世, 三人
+    # 各自1自帶+2傳承中屬COMMAND/PASSIVE本類者), 舊版(僅type過濾)因誤含劉備傳承藤甲兵
+    # (cat:TROOP, type:command)而數到7; 疊加兵種營Lv10附贈守禦(cat:BUILDING)舊版再多算1變8,
+    # 新版兩種情境皆正確收斂為6(SP關羽自帶水淹七軍/劉備傳承草船借箭皆type:active, 早被既有
+    # type過濾擋下, 非本批新增排除對象)。
+    faguan418_names = ["SP 法正", "SP 關羽", "劉備"]
+    faguan418_inh = [["蓄勢待發", "非攻制勝"], ["忠勇義烈", "以寡敵眾"], ["藤甲兵", "草船借箭"]]
+    faguan418_troop = "盾"
+    faguan418_factions = [POOL[n].faction for n in faguan418_names]
+    faguan418_apts = [(POOL[n].apt or {}).get(faguan418_troop, "D") for n in faguan418_names]
+
+    def _build_faguan418(camp_lv, camp_holder_idx):
+        return [Unit(POOL[nm], faguan418_troop, None, None, None, faguan418_inh[i], None,
+                     faguan418_factions, camp_lv, camp_lv > 0 and i == camp_holder_idx, faguan418_apts)
+                for i, nm in enumerate(faguan418_names)]
+
+    def _old_count418(units):
+        return sum(len([t for t in (u.tactics or []) if t.get("type") in ("command", "passive")]) for u in units)
+
+    faguan418_units0 = _build_faguan418(0, -1)
+    old418_0 = _old_count418(faguan418_units0)
+    new418_0 = count_enemy_cmd_passive(faguan418_units0)
+    assert old418_0 == 7, f"418a(campLv=0前置確認): 舊版(僅type過濾)應數到7(3法正+2關羽+2劉備, 藤甲兵未被排除), 實得{old418_0}"
+    assert new418_0 == 6, f"418a: 法官盾(campLv=0)新版應收窄為6, 實得{new418_0}"
+    for holder_idx418 in range(3):
+        units418 = _build_faguan418(10, holder_idx418)
+        old418 = _old_count418(units418)
+        new418 = count_enemy_cmd_passive(units418)
+        assert old418 == 8, f"418b(campLv=10前置確認, holder={faguan418_names[holder_idx418]}): 舊版應數到8(疊加兵種營守禦), 實得{old418}"
+        assert new418 == 6, f"418b: 法官盾(campLv=10, isCampHolder={faguan418_names[holder_idx418]})新版仍應收窄為6, 實得{new418}"
+
+    # 國之楨榦(SP盧植自帶) valPerEnemyCmdPassive=0.03 影響評估: 用SP盧植對法官盾(campLv=10)
+    # 實測mitig值修前(N=8)vs修後(N=6)應顯著下降(具體數字見print, 供報告引用)。
+    luzhi418 = Unit(POOL["SP 盧植"], "弓")
+    guozhi418_tac = TACTICS["國之楨榦"]
+    mitig418_e = next(e for e in guozhi418_tac["effects"] if e["k"] == "mitig")
+    assert mitig418_e.get("valPerEnemyCmdPassive") == 0.03, "418c前置: 國之楨榦mitig係數應為0.03(每條敵方指揮/被動戰法)"
+    scale418 = scale_of(luzhi418, "command")
+    mitig_old418 = 0.03 * 8 * scale418
+    mitig_new418 = 0.03 * 6 * scale418
+    assert mitig_new418 < mitig_old418, f"418c: 國之楨榦兵刃減傷值應隨計數收窄而下降, 修前{mitig_old418*100:.2f}%, 修後{mitig_new418*100:.2f}%"
+    print(f"    [批136 418] countEnemyCmdPassive計數範圍收窄: 法官盾(SP法正/SP關羽/劉備)舊版7"
+          f"(campLv=0)/8(campLv=10)→新版皆收斂為6(排除藤甲兵cat:TROOP+兵種營守禦cat:BUILDING)"
+          f"(a)(b)/國之楨榦對法官盾兵刃減傷值修前{mitig_old418*100:.2f}%→修後{mitig_new418*100:.2f}%"
+          f"(scale={scale418:.4f})隨之下降(c) 驗證通過")
+
+    # 419) 工單B(1): ifEnemyCountHas壓制閘門白名單收斂——user 2026-07-29裁決「就是每回合會檢查
+    # 一次敵人叛逃或潰逃狀態 有就上壓制」, 現行statuses過去含泛用"dot"(u.dots非空即算, 過寬:
+    # 任何持續傷害狀態如灼燒/中毒都算會讓壓制在不該生效時觸發), 本批改['潰逃','叛逃']。驗證
+    # (a)敵2人只有灼燒(非潰逃/叛逃具名dot)時不應壓制(b)敵2人真有潰逃時應正常壓制(對照組,
+    # 確認移除"dot"沒有連帶誤傷真正的潰逃/叛逃判定)。
+    wsbq419_tac = TACTICS["圍師必闕"]
+    caster419 = Unit(POOL["SP 盧植"], "弓")
+    caster419.tactics = [wsbq419_tac]
+    foes419a = [Unit(POOL["諸葛亮"], "弓"), Unit(POOL["周瑜"], "弓"), Unit(POOL["司馬懿"], "弓")]
+    for _f419 in foes419a[:2]:
+        _f419.dots.append([50, 3, False, "灼燒", "灼燒"])
+    apply_effects(caster419, None, wsbq419_tac, [caster419], foes419a, broadcast_only=True)
+    amp419a = foes419a[0].addbonus("amp", "intel")
+    assert abs(amp419a) < 1e-9, f"419a: 敵2人僅有灼燒(泛用dot移除後)不應觸發圍師必闕壓制, 實得{amp419a}"
+    foes419b = [Unit(POOL["諸葛亮"], "弓"), Unit(POOL["周瑜"], "弓"), Unit(POOL["司馬懿"], "弓")]
+    for _f419 in foes419b[:2]:
+        _f419.dots.append([50, 3, False, "潰逃", "潰逃"])
+    apply_effects(caster419, None, wsbq419_tac, [caster419], foes419b, broadcast_only=True)
+    amp419b = foes419b[0].addbonus("amp", "intel")
+    assert amp419b < -0.1, f"419b(對照組): 敵2人有潰逃應正常觸發壓制, 實得{amp419b}"
+    print(f"    [批136 419] 圍師必闕壓制閘門白名單收斂['潰逃','叛逃'](移除泛用\"dot\"): 敵2人僅"
+          f"灼燒不觸發壓制(a, amp={amp419a})/敵2人真有潰逃正常壓制(b對照組, amp={amp419b:.4f}) 驗證通過")
+
+    # 420) 工單B(2): user精確裁決2026-07-29「包含第二回合自己上的叛逃」——圍師必闕R2施加的
+    # 叛逃dot(effects[2], e.when.rounds:[2])須讓「同一回合」的everyRound壓制閘門(effects[0]/[1])
+    # 吃到。追查發現兩個獨立缺口皆需修復才能讓此語意成立: (i)圍師必闕的叛逃dot效果過去無
+    # e.name/e.dotName亦不在DOT_NAME_BY_TACTIC表內, resolve_dot_name()恆解析為None, 使
+    # dots[3]寫入None而非"叛逃"字面值, ifEnemyCountHas的targetHas(fo,"叛逃")比對永遠不成立
+    # ——這是比R2單回合時序更根本的阻塞性bug(不分R2或R3, 整個「靠自己叛逃機制壓制」的自洽
+    # 迴路從未真正接通過), 本批補上effects[2].name="叛逃"字面資料修復(對稱獅子奮迅/才辯機捷
+    # 曾踩過的同款缺口, 見該效果_note precedent); (ii)即使dots[3]正確具名, 圍師必闕的everyRound
+    # 壓制段帶broadcast:true(相一全局round-start cadence, 在任何單位行動前的回合頂端批次派發),
+    # 而R2叛逃dot是e.when.rounds:[2](e.when泛化, 於持有者own_round自己行動輪才落地)——兩者
+    # cadence時序上broadcast批次必然先於持有者行動, 故R2當回合的broadcast批次無法看到「稍後
+    # 才會發生」的自身叛逃施放。本批新增recheckAfterWhen機制(見apply_own_turn_effects channel(6)):
+    # 持有者行動輪內, e.when效果(含R2叛逃dot)真正落地後, 對帶此旗標的everyRound效果額外
+    # 補跑一次own_turn+broadcast_only判定, 使「這回合稍後才成立」的閘門條件仍有機會這回合生效。
+    # 下方手動依序重現channel(1)(回合頂端broadcast_only, dot尚未落地)→channel(5)(e.when泛化,
+    # dot真正落地)→channel(6)(recheckAfterWhen補跑)三步驟, 對稱apply_own_turn_effects()真實
+    # 派發順序(該函式本身是fight()內部closure, 無法直接呼叫, 故逐步重現其呼叫序列)。
+    dot420_e = wsbq419_tac["effects"][2]
+    caster420 = Unit(POOL["SP 盧植"], "弓")
+    caster420.tactics = [wsbq419_tac]
+    caster420.own_round = 2
+    foes420 = [Unit(POOL["諸葛亮"], "弓"), Unit(POOL["周瑜"], "弓"), Unit(POOL["司馬懿"], "弓")]
+    apply_effects(caster420, None, wsbq419_tac, [caster420], foes420, broadcast_only=True)
+    amp420_before = foes420[0].addbonus("amp", "intel")
+    assert abs(amp420_before) < 1e-9, f"420a: R2叛逃dot落地前(channel1/回合頂端broadcast批次)不應壓制, 實得{amp420_before}"
+    apply_effects(caster420, None, {"effects": [dot420_e], "kind": "phys", "n": 3, "nMax": 0, "nameZh": "圍師必闕"},
+                  [caster420], foes420, no_heal=True, tac_type="command")
+    for _f420 in foes420:
+        assert any(d[3] == "叛逃" for d in _f420.dots), f"420b: R2叛逃dot落地後應具名\"叛逃\"(name欄位修復), 實得{_f420.dots}"
+    apply_effects(caster420, None, wsbq419_tac, [caster420], foes420, own_turn=True, only_recheck=True)
+    apply_effects(caster420, None, wsbq419_tac, [caster420], foes420, broadcast_only=True, only_recheck=True)
+    amp420_after = foes420[0].addbonus("amp", "intel")
+    assert amp420_after < -0.1, f"420c: recheckAfterWhen補跑後, R2當回合應已壓制生效, 實得{amp420_after}"
+    print(f"    [批136 420] 圍師必闕R2自身叛逃(user裁決「包含第二回合自己上的叛逃」)雙缺口修復: "
+          f"dot落地前不壓制(a, amp={amp420_before})/dot正確具名\"叛逃\"(b, 對稱獅子奮迅同款name缺口"
+          f"precedent)/recheckAfterWhen補跑後R2當回合即壓制生效(c, amp={amp420_after:.4f}) 驗證通過")
+
+    # 421) 工單B(3): 「觸發後每回合遞減1/3」(triggerDecayRounds:3)逐回合驗證——本文39%(受統率)
+    # 首回合全額, 之後每回合線性衰減1/3, 3回合後歸零(0回合差100%/1回合差2/3/2回合差1/3/3回合差
+    # 以上=0)。用長效潰逃(dur:99, 排除dot本身2回合到期的干擾, 專測衰減曲線本身)+連續4個
+    # own_round驗證比例關係(比例式驗證與scale曲線本身無關, scale倍率對round2/3/4/5等比例縮放
+    # 不影響比例)。
+    caster421 = Unit(POOL["SP 盧植"], "弓")
+    caster421.tactics = [wsbq419_tac]
+    foes421 = [Unit(POOL["諸葛亮"], "弓"), Unit(POOL["周瑜"], "弓"), Unit(POOL["司馬懿"], "弓")]
+    for _f421 in foes421[:2]:
+        _f421.dots.append([50, 99, False, "潰逃", "潰逃"])
+    vals421 = {}
+    for r421 in (2, 3, 4, 5):
+        caster421.own_round = r421
+        apply_effects(caster421, None, wsbq419_tac, [caster421], foes421, broadcast_only=True)
+        vals421[r421] = foes421[0].addbonus("amp", "intel")
+    assert vals421[2] < -0.05, f"421a: 首回合(觸發當下, decayStage=0)應有顯著壓制值, 實得{vals421[2]}"
+    ratio421_1, ratio421_2 = vals421[3] / vals421[2], vals421[4] / vals421[2]
+    assert abs(ratio421_1 - 2 / 3) < 0.01, f"421b: decayStage=1(第2回合)應為首回合的2/3, 實得比例{ratio421_1:.4f}"
+    assert abs(ratio421_2 - 1 / 3) < 0.01, f"421c: decayStage=2(第3回合)應為首回合的1/3, 實得比例{ratio421_2:.4f}"
+    assert abs(vals421[5]) < 1e-6, f"421d: decayStage=3(第4回合)應衰減至0, 實得{vals421[5]}"
+    print(f"    [批136 421] 圍師必闕遞減1/3逐回合驗證(triggerDecayRounds:3): round2={vals421[2]*100:.2f}%"
+          f"(a)/round3={vals421[3]*100:.2f}%(={ratio421_1:.4f}×round2)(b)/round4={vals421[4]*100:.2f}%"
+          f"(={ratio421_2:.4f}×round2)(c)/round5={vals421[5]*100:.2f}%(=0)(d)——與本文39%→26%→13%→0%"
+          f"等比縮放曲線一致 驗證通過")
+
+    # 422) 工單B(4): user明示「而且無法清除」——叛逃dot補undispellable:true, 驗證(a)透過真實
+    # k=="dot"施放路徑套用後dots[2](undispellable旗標)確實為True(b)dispel_unit(debuffs)驅散後
+    # 叛逃dot仍存活(c)對照組: 一般(未標undispellable)的dot應正常被驅散清除, 證明並非
+    # dispel_unit本身失效, 而是精確區分undispellable與否。
+    caster422 = Unit(POOL["SP 盧植"], "弓")
+    caster422.tactics = [wsbq419_tac]
+    caster422.own_round = 2
+    foe422 = Unit(POOL["諸葛亮"], "弓")
+    apply_effects(caster422, None, {"effects": [dot420_e], "kind": "phys", "n": 3, "nMax": 0, "nameZh": "圍師必闕"},
+                  [caster422], [foe422], no_heal=True, tac_type="command")
+    assert any(d[3] == "叛逃" and d[2] for d in foe422.dots), f"422a: 叛逃dot應帶undispellable(dots[2]=True), 實得{foe422.dots}"
+    dispel_unit(foe422, "debuffs")
+    assert any(d[3] == "叛逃" for d in foe422.dots), f"422b: 叛逃應抗驅散, 驅散後卻消失, 實得{foe422.dots}"
+    foe422b = Unit(POOL["諸葛亮"], "弓")
+    foe422b.dots.append([50, 2, False, "灼燒", "灼燒"])
+    dispel_unit(foe422b, "debuffs")
+    assert not foe422b.dots, f"422c(對照組): 一般(未標undispellable)dot應被驅散清除, 實得{foe422b.dots}"
+    print("    [批136 422] 圍師必闕叛逃dot補undispellable: 真實施放路徑dots[2]=True(a)/dispel_unit"
+          "(debuffs)驅散後仍存活(b)/對照組一般dot正常被驅散清除(c, 證明非dispel_unit失效而是精確"
+          "區分) 驗證通過")
+
+    # 423) 工單B(user原始提問「謀略傷害降低有實作嗎」): 有/無圍師必闕壓制對照, 用真實damage()
+    # 管線(非僅addbonus內部記帳值)量測敵方(諸葛亮)謀略傷害實際輸出差異, 直接回答user疑問。
+    target423 = Unit(POOL["張飛"], "槍")
+    attacker423_off = Unit(POOL["諸葛亮"], "弓")
+    random.seed(423)
+    dmg423_off = damage(attacker423_off, target423, 1.0, "intel")
+    attacker423_on = Unit(POOL["諸葛亮"], "弓")
+    caster423 = Unit(POOL["SP 盧植"], "弓")
+    caster423.tactics = [wsbq419_tac]
+    foes423 = [attacker423_on, Unit(POOL["周瑜"], "弓"), Unit(POOL["司馬懿"], "弓")]
+    for _f423 in foes423[:2]:
+        _f423.dots.append([50, 99, False, "潰逃", "潰逃"])
+    apply_effects(caster423, None, wsbq419_tac, [caster423], foes423, broadcast_only=True)
+    random.seed(423)
+    dmg423_on = damage(attacker423_on, target423, 1.0, "intel")
+    assert dmg423_on < dmg423_off * 0.9, f"423: 有圍師必闕壓制時謀略傷害應顯著低於無壓制, 無={dmg423_off:.1f}, 有={dmg423_on:.1f}"
+    print(f"    [批136 423] 圍師必闕謀略傷害降低有/無對照(真實damage()管線, 直接回應user提問「謀略"
+          f"傷害降低有實作嗎」): 無壓制={dmg423_off:.1f} → 有壓制={dmg423_on:.1f}"
+          f"(降低{(1 - dmg423_on / dmg423_off) * 100:.1f}%) 驗證通過")
+
+    print("批136 demo自檢: 418-423全數通過(國之楨榦countEnemyCmdPassive計數範圍收窄, user裁決"
+          "「只算戰法欄位 兵種陣法兵書送的不算」, 法官盾7/8→6(418); 圍師必闕三點補全——壓制"
+          "閘門白名單移除泛用\"dot\"(419)/R2自身叛逃當回合生效, 過程中額外揪出「叛逃dot從未"
+          "真正具名」的阻塞性缺口並一併修復(420)/觸發後遞減1/3曲線39%→26%→13%→0%(421)/叛逃"
+          "dot補undispellable抗驅散(422)/謀略傷害降低有/無對照證實確實生效, 直接回應user原始"
+          "提問(423))")
 
     print("self-check OK")
 

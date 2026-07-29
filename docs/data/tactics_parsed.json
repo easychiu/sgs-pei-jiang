@@ -2190,12 +2190,13 @@
     "dmgType": "intel",
     "scale": "command",
     "scaleAtPrep": true,
-    "_note": "批125: 本文「敵軍造成的謀略傷害降低39%(受統率)」——舊 mitig who:ally 誤成我軍減傷; 改 amp who:enemy 負值 dmgType:intel。遞減1/3 未建模(k:decay 是我方增傷衰減形, 語意不同)→揭露待後。 | 批126: 至少2敵有潰逃/叛逃/dot 才壓制。 | 批126b: everyRound 動態閘(敵2人有潰逃/叛逃才當回合壓制), 非prep常駐。",
+    "triggerDecayRounds": 3,
+    "recheckAfterWhen": true,
+    "_note": "批125: 本文「敵軍造成的謀略傷害降低39%(受統率)」——舊 mitig who:ally 誤成我軍減傷; 改 amp who:enemy 負值 dmgType:intel。 | 批126: 至少2敵有潰逃/叛逃/dot 才壓制。 | 批126b: everyRound 動態閘(敵2人有潰逃/叛逃才當回合壓制), 非prep常駐。 | 批136工單B(user 2026-07-29三點裁決, 直接裁決優先於先前推測): (1)閘門statuses移除泛用\"dot\"(過寬——任何持續傷害狀態如灼燒/中毒都算會讓壓制在不該生效時觸發, 本文明確只講「潰逃或叛逃」), 改['潰逃','叛逃']; (2)新增triggerDecayRounds:3落地「觸發後每回合遞減1/3」(3=線性衰減到0所需回合數: 0回合差100%原值/1回合差2/3/2回合差1/3/3回合差以上=0), 起算點=「這個(caster,本效果)組合第一次通過ifEnemyCountHas等前置閘門確定套用」的caster.ownRound, 之後不因閘門逐回合重新判定通過就重置回滿值(user裁決「遞減計數獨立於重檢, 觸發後計數起跑」), 見engine.js/sgz.py k==\"amp\"分支; (3)新增recheckAfterWhen:true——user精確裁決「就是每回合會檢查一次敵人叛逃或潰逃狀態 有就上壓制 包含第二回合自己上的叛逃」, 但本效果(channel(1)everyRound)在同戰法effects[2]的R2叛逃dot(channel(5)e.when)之前執行, 若不補救R2當回合會漏接自己剛施加的叛逃狀態, 見applyOwnTurnEffects/apply_own_turn_effects新增channel(6)。_todo: 遞減時鐘為「整場戰鬥單一全域首次觸發」錨點, 不因中途壓制條件轉為不成立又重新成立而重置(如R2/R3因自身叛逃觸發, R4起若無其他來源則不壓制, R6若某隊友另一戰法對敵施加新的潰逃, 本效果仍會按「距首次觸發已過4輪」計算沿用衰減至0的值, 而非視為全新一次觸發重新算滿值)——user本次裁決未明確說明「觸發後」是否包含此類跨越空窗的重新觸發情境, 依user傾向「計數獨立於重檢、觸發後起跑」的字面最簡單解讀選擇此語意, 若有實測樣本顯示應該重新起算, 待user裁決後修正。",
     "ifEnemyCountHas": {
      "statuses": [
       "潰逃",
-      "叛逃",
-      "dot"
+      "叛逃"
      ],
      "min": 2
     },
@@ -2210,12 +2211,13 @@
     "dur": 1,
     "dmgType": "intel",
     "ifLeader": true,
-    "_note": "批125: 主將時再-6%→合計-45%。 | 批126: 至少2敵有潰逃/叛逃/dot 才壓制。 | 批126b: everyRound 動態閘(敵2人有潰逃/叛逃才當回合壓制), 非prep常駐。",
+    "triggerDecayRounds": 3,
+    "recheckAfterWhen": true,
+    "_note": "批125: 主將時再-6%→合計-45%。 | 批126: 至少2敵有潰逃/叛逃/dot 才壓制。 | 批126b: everyRound 動態閘(敵2人有潰逃/叛逃才當回合壓制), 非prep常駐。 | 批136工單B: 與effects[0]同批三點修正(statuses移除\"dot\"/補triggerDecayRounds:3/補recheckAfterWhen:true), 理由詳見effects[0]._note——本段是差額topup, 必須與基礎段用同一套遞減時鐘語意(各自獨立的triggerDecayRounds狀態, 因ifLeader閘門只在主將施放時才會走到這裡而各自記錄各自的首次觸發回合, 但實務上主將身分戰中不變, 兩段的首次觸發回合理論上會一致), 主將時「39%+6%=45%」與非主將「僅39%」兩者的衰減曲線同步進行(第N回合皆衰減掉同樣的1/3比例)。",
     "ifEnemyCountHas": {
      "statuses": [
       "潰逃",
-      "叛逃",
-      "dot"
+      "叛逃"
      ],
      "min": 2
     },
@@ -2227,7 +2229,9 @@
     "who": "enemy",
     "coef": 1.2,
     "dur": 2,
-    "_note": "批125: 本文「戰鬥第2回合使敵軍全體進入叛逃」——e.when.from:2;引擎 e.when 已支援(舊_todo stale)。kindByStat+pierce 維持。 | 批135(user抓「群弓/陳宮弓不應這麼強」→統籌拆解): when from:2→rounds:[2]。本文「**戰鬥第2回合**, 使敵軍全體進入叛逃狀態…持續2回合」=單一回合施加一次, 舊from:2=第2回合起每回合重施(R2-R8共7次), 對戰列表實錘該技8回合打出15197傷害(全隊總傷的一半)。",
+    "undispellable": true,
+    "name": "叛逃",
+    "_note": "批125: 本文「戰鬥第2回合使敵軍全體進入叛逃」——e.when.from:2;引擎 e.when 已支援(舊_todo stale)。kindByStat+pierce 維持。 | 批135(user抓「群弓/陳宮弓不應這麼強」→統籌拆解): when from:2→rounds:[2]。本文「**戰鬥第2回合**, 使敵軍全體進入叛逃狀態…持續2回合」=單一回合施加一次, 舊from:2=第2回合起每回合重施(R2-R8共7次), 對戰列表實錘該技8回合打出15197傷害(全隊總傷的一半)。 | 批136工單B(user 2026-07-29明示「而且無法清除」): 補undispellable:true——引擎既有dispel_unit()/dispelUnit()對dots的debuffs驅散分支早已支援逐筆undispellable檢查(dots[2]旗標, 批61功不唐捐precedent), 純資料層補標即可落地「無法清除」語意, 不需引擎新增機制。 | 批136工單B阻塞性追加發現: 補name:\"叛逃\"——本效果過去無e.name/e.dotName亦不在DOT_NAME_BY_TACTIC表內, resolveDotName()/resolve_dot_name()恆解析為null, 使dots[3](具名狀態欄)實際寫入null而非\"叛逃\"。這使effects[0]/[1]的ifEnemyCountHas閘門(檢查敵軍是否有名為\"潰逃\"/\"叛逃\"的具名dot)永遠無法被本效果自己施加的狀態滿足(targetHas比對d[3]===\"叛逃\"從未成立)——不只是R2施加當回合漏接(recheckAfterWhen解決的問題), 是R2/R3全程皆漏接, 圍師必闕的壓制效果在「只靠自己這套叛逃機制」的孤立場景下(無隊友另外提供潰逃/叛逃來源時)結構性地從未真正觸發過。同一bug模式已有精確precedent: 才辯機捷(獅子奮迅)的叛逃dot效果曾在批L(才辯機捷禁近似令批次)發現並修復同款缺口(見該效果_note「過去resolveDotName()對本效果無e.name/dotName亦不在DOT_NAME_BY_TACTIC表內, 恆解析為null」), 圍師必闕當時未一併排查故漏網。純新增資料標籤, 不改動coef/dur/kind/pierce/kindByStat/when/n等既有結算數值。",
     "kind": "phys",
     "pierce": true,
     "kindByStat": "maxForceIntel",
@@ -2243,7 +2247,7 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_note": "the dot effect (\"第2回合起，敵軍全體進入叛逃狀態...持續2回合\") should only start firing from round 2, but for command-type tactics non-heal effects apply once at prep (round 0) - roughly 2 rounds too early. A when:{from:2} at the tactic level would also incorrectly delay the mitig clause (which is meant to be persistent/ongoing, not round-2-gated). DSL has no per-effect when window for tactics (only equipment effects support effect-level when), so the two clauses' differing timing cannot be cleanly split. Left unfixed, flagged for visibility. 批25 R19: mitig補dmgType:intel(見effects[0]._note); 原有_todo(dot段回合起始時機)維持不變。 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。 || 批125(自帶審計): 叛逃 when.from:2; 壓制改敵方 intel amp-39%+主將-6% || 批126(全文一次修): 壓制 ifEnemyCountHas min2",
+  "_note": "the dot effect (\"第2回合起，敵軍全體進入叛逃狀態...持續2回合\") should only start firing from round 2, but for command-type tactics non-heal effects apply once at prep (round 0) - roughly 2 rounds too early. A when:{from:2} at the tactic level would also incorrectly delay the mitig clause (which is meant to be persistent/ongoing, not round-2-gated). DSL has no per-effect when window for tactics (only equipment effects support effect-level when), so the two clauses' differing timing cannot be cleanly split. Left unfixed, flagged for visibility. 批25 R19: mitig補dmgType:intel(見effects[0]._note); 原有_todo(dot段回合起始時機)維持不變。 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。 || 批125(自帶審計): 叛逃 when.from:2; 壓制改敵方 intel amp-39%+主將-6% || 批126(全文一次修): 壓制 ifEnemyCountHas min2 || 批136工單B(user 2026-07-29三點精確裁決): 壓制閘門白名單移除泛用\"dot\"改['潰逃','叛逃']；補triggerDecayRounds:3落地「觸發後每回合遞減1/3」；補recheckAfterWhen:true解決R2自身叛逃dot落地順序在everyRound壓制閘門檢查之後的漏接問題；叛逃dot補undispellable:true落地「無法清除」。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

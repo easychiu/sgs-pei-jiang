@@ -802,10 +802,25 @@ KNOWN_EFFECT_FIELDS = {
     # hitsRepeat迴圈呼叫都會把兩效果一併套用, 造成兩次hitsRepeat各自重複套用兩個debuff, 見
     # applyEffects()/apply_effects()頂端新增filter+fireTacticExec()/_fire_tactic_exec()
     # hitsRepeat迴圈呼叫端補傳onlyHitIndex/only_hit_index)。
+    # 批136工單B新原語 ---------------------------------------------------------------
+    "recheckAfterWhen",  # 跨所有k種類通用(k派發之前的共用前置檢查段, 對稱everyRound同層級但
+    # 語意是「everyRound效果額外再吃一次本回合e.when效果落地後的狀態」)——圍師必闕「戰鬥
+    # 第2回合自己施加的叛逃, 當回合就要讓「敵軍≥2人有潰逃/叛逃」的everyRound壓制閘門吃到」
+    # (user 2026-07-29裁決)。標此旗標的everyRound效果, 在applyOwnTurnEffects/
+    # apply_own_turn_effects既有channel(1)(everyRound, 本回合e.when效果尚未落地前)之外,
+    # 額外於新增channel(6)(e.when泛化channel(5)之後)重新判定+套用一次(opt.onlyRecheck/
+    # only_recheck閘門, 見engine.js/sgz.py applyEffects()/apply_effects()對此欄位的判斷式)。
+    # 現況全庫僅圍師必闕2段everyRound amp掛用。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
-             "stackKey", "perStack", "maxStacks", "stackId", "dmgFromStatus"},
+             "stackKey", "perStack", "maxStacks", "stackId", "dmgFromStatus", "triggerDecayRounds"},
+    # 批136工單B: triggerDecayRounds(int, 僅k=="amp") —— 圍師必闕「(壓制)觸發後每回合遞減
+    # 1/3」本文明字。值=線性衰減到0所需的回合數(3=遞減1/3, 即每回合掉1/N原值), 起算點=
+    # 「這個(caster,效果物件參照)組合第一次通過本效果全部前置閘門(確定要套用)」的那個
+    # caster.ownRound/caster.own_round(user 2026-07-29裁決「遞減計數獨立於重檢, 觸發後
+    # 計數起跑」), 見engine.js/sgz.py k=="amp"分支caster.decayTriggerRound/
+    # caster.decay_trigger_round消費端。
     # 禁近似令-批L: dmgFromStatus(list, 僅k=="amp") —— 限定「只對這些具名dot狀態(灼燒/水攻/
     # 中毒/潰逃/沙暴/叛逃等)造成的傷害生效」跨戰法橫切範圍(才辯機捷「自身施加的灼燒、水攻、
     # 中毒、潰逃、沙暴、叛逃狀態造成的傷害提升90%」), 見engine.js/sgz.py damage()新增
@@ -3586,6 +3601,17 @@ ENGINE_CAPABILITY_ALIASES = {
                 "是戰法頂層(charge主coef)而非companion懲罰係數。見_fire_charge_once()/"
                 "fireChargeOnce()消費端。過去頂層coef誤設為統領時的滿級值, 無條件套用給"
                 "所有情況(非該武將統領亦高估), 本批訂正為基礎值+條件覆寫兩段式。",
+    # 批136新原語登記(R20維護規約) ---------------------------------------------
+    "觸發後每回合遞減": "triggerDecayRounds(圍師必闕, 批136新增, 僅k===\"amp\")——int, 線性"
+                "衰減到0所需的回合數(3=每回合掉1/3原值)。起算點=「這個(caster,效果物件參照)"
+                "組合第一次通過本效果全部前置閘門(確定要套用)」的caster.ownRound/"
+                "caster.own_round, 記錄在caster.decayTriggerRound/caster.decay_trigger_round"
+                "(Map/dict, 以效果物件參照/id(e)為鍵)。之後不因閘門逐回合重新判定通過就重置"
+                "回滿值(user 2026-07-29裁決「遞減計數獨立於重檢, 觸發後計數起跑」)。取代舊有"
+                "「k:decay(this.decay單一欄位, 無dmgType支援, 語意是caster自身輸出衰減)語意"
+                "不同不可直接沿用」的缺口, 見applyEffects/apply_effects k===\"amp\"分支。",
+    "遞減1/3": "triggerDecayRounds(同上)",
+    "每回合遞減1/3": "triggerDecayRounds(同上)",
 }
 
 # =============================================================================
@@ -3765,6 +3791,16 @@ CAPABILITY_INVENTORY_IGNORE = {
     # ifLeader那樣是常見措辭), 比照stackTopup/dotBurnPenalty等同類窄用欄位慣例列入忽略
     # 清單而非登記進ENGINE_CAPABILITY_ALIASES。
     "stackTo",
+    # 批136工單B: recheckAfterWhen(圍師必闕2段everyRound amp專屬旗標, 見KNOWN_EFFECT_FIELDS
+    # 已登記)——純粹是「applyOwnTurnEffects/apply_own_turn_effects內部channel(1)/(6)兩次
+    # 呼叫如何分派」的引擎自身時序修補旗標(解決「本戰法自己這回合稍後才會施加的狀態, 需要
+    # 讓同一戰法更早執行的everyRound閘門檢查也吃到」這個引擎內部呼叫順序問題), 不是「本文
+    # 常見措辭對應的機制」——原文從未直接措辭「同回合內自我施加的狀態需要立即被自己的其他
+    # 效果段看見」這種工程實作細節, 沒有自然語言對照描述會被誤稱「引擎不支援」, 比照
+    # viaMainFire/stackTo等同類窄用架構性旗標慣例列入忽略清單而非登記進
+    # ENGINE_CAPABILITY_ALIASES(觸發後遞減本身的自然語言描述已由triggerDecayRounds承接,
+    # 見ENGINE_CAPABILITY_ALIASES「觸發後每回合遞減」條目)。
+    "recheckAfterWhen",
 }
 
 

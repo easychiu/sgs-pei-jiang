@@ -668,15 +668,43 @@
   }
   // 批110新原語: countEnemyCmdPassive(enemy_tactic_count_scale族) —— 數出敵軍全隊(enemies,
   // 3人, 不論生死——本統計是「敵方隊伍組成」的靜態盤點, 非「當下存活」判定)身上 this.tactics
-  // (含自帶INNATE+傳承INHERITANCE+屯田建設_campBuilding+裝備特技proc, 見Unit建構式this.tactics
-  // 組成)中 type 為 "command" 或 "passive" 者的總數(逐條計數, 非去重: 兩名敵軍武將各自帶同名
+  // 中 type 為 "command" 或 "passive" 者的總數(逐條計數, 非去重: 兩名敵軍武將各自帶同名
   // 戰法算兩條)。國之楨榦「敵軍每擁有一個指揮或被動戰法, 我軍群體受到兵刃傷害降低3%(受統率
   // 影響)」首次落地——敵方戰鬥中kit組成固定不變(不含臨時debuff/dispel後果, 那些不影響「配備了
   // 哪些戰法」這件事本身), 逐次呼叫(command型逐回合重套用同一效果)結果恆等冪等, 故不需要開戰
   // 快照機制, 現場計算即可, 供 applyEffects k==="mitig"+e.valPerEnemyCmdPassive 消費(見其定義處)。
+  //
+  // 批136工單A(user裁決2026-07-29「只算戰法欄位 兵種陣法兵書送的不算」)計數範圍收窄 —— 舊版
+  // 無條件納入 this.tactics 全部 type command/passive 者, 但 this.tactics(見 Unit 建構式組成)
+  // 除了武將「戰法欄位」本尊(自帶INNATE 1條+傳承INHERITANCE最多2條)外, 還混入非戰法欄位來源
+  // 的偽戰法(兵書效果_bsNm/_bondNm走另外的 this.bs/緣分獨立管線, 本就不進 this.tactics, 從未
+  // 被本函式誤計, 無需額外排除；真正污染源只有下列三種, 皆混在 this.tactics 陣列裡):
+  //   (1) 屯田建設_campBuilding(兵種營Lv10附贈戰法, 如守禦/破軍/齊射/疾馳——CAMP_TROOP_TACTIC
+  //       注入, 見其定義處/this.tactics.push(_campBuilding:true)呼叫點, 隨兵種營等級白送全隊
+  //       唯一持有者, 非武將個人配置)。
+  //   (2) 裝備特技proc(e.proc注入, 見_eqObjs迴圈this.tactics.push({...,proc:true})呼叫點——
+  //       來自裝備觸發的特技, 引擎內部借用「偽戰法」物件形狀方便共用派發管線, 但概念上不是
+  //       「戰法」, sgz.py既有註解逕稱其為「特技偽戰法」, 見addbonusFor()排除chargeup精確判斷)。
+  //   (3) 戰法本身雖走INNATE/INHERITANCE正常路徑(未帶(1)(2)任何標記), 但屬於陣法
+  //       (cat:"FORMATION", 如魚鱗陣)或兵種限定戰法(cat:"TROOP", 如藤甲兵)類別——這兩類雖佔用
+  //       一個傳承欄位, 但user裁決明確排除, 不計入「戰法欄位」統計。判準只認cat(而非src): 魚鱗陣/
+  //       藤甲兵皆標src:"INHERITANCE"(表示它們可經由傳承池取得), 但src不等於「傳承到的必屬戰法
+  //       欄位本體」——是否算戰法欄位由cat決定(COMMAND/PASSIVE/ACTIVE/BURST/INTERNAL=戰法本體
+  //       五類; FORMATION/TROOP/BUILDING=非戰法欄位來源三類, 見tactics_parsed.json全庫cat列舉)。
+  // 實測案例(法官盾=SP法正/SP關羽/劉備+meta傳承, troop:盾, campLv:10): 舊版數到9, 新版收斂為
+  // 6(虛實奇謀/蓄勢待發/非攻制勝/忠勇義烈/以寡敵眾/仁德載世——三人各自「1自帶+2傳承」中屬
+  // COMMAND/PASSIVE本類者; SP關羽自帶水淹七軍與劉備傳承草船借箭皆type:"active", 早被既有type
+  // 過濾擋下, 非本批新增排除對象; 劉備傳承藤甲兵cat:TROOP + 兵種營Lv10附贈守禦cat:BUILDING
+  // 才是本批新排除的3條差額)。
   function countEnemyCmdPassive(enemies) {
     let n = 0;
-    for (const u of (enemies || [])) n += (u.tactics || []).filter(t => t.type === "command" || t.type === "passive").length;
+    for (const u of (enemies || [])) {
+      n += (u.tactics || []).filter(t =>
+        (t.type === "command" || t.type === "passive")
+        && !t._campBuilding && !t.proc
+        && t.cat !== "FORMATION" && t.cat !== "TROOP" && t.cat !== "BUILDING"
+      ).length;
+    }
     return n;
   }
   // 批134新原語: countEnemyDotTypes(dot_type_diversity族) —— 數出敵軍全體(只計存活單位)
@@ -4332,6 +4360,19 @@
       // (絕大多數)everyRound效果(相二逐單位own_round)只在ownTurn===true通道放行。
       if (opt.ownTurn && !(e.everyRound && !e.broadcast)) continue;
       if (opt.broadcastOnly && !(e.everyRound && e.broadcast)) continue;
+      // 批136工單B: opt.onlyRecheck —— 圍師必闕「戰鬥第2回合自己施加的叛逃, 當回合就要讓
+      // 「敵軍≥2人有潰逃/叛逃」的everyRound壓制閘門吃到」(user 2026-07-29裁決原文「就是每
+      // 回合會檢查一次敵人叛逃或潰逃狀態 有就上壓制 包含第二回合自己上的叛逃」)。channel(1)
+      // (everyRound, opt.ownTurn, 見applyOwnTurnEffects)在channel(5)(e.when泛化, 本回合dot
+      // 真正落地處)之前執行, 若某everyRound效果的閘門依賴「本戰法自己這回合稍後才會施加」的
+      // 狀態(圍師必闕R2的everyRound壓制 vs 同一戰法R2才觸發的叛逃dot), channel(1)那次評估
+      // 會漏接。補這個opt-in(e.recheckAfterWhen, 效果級旗標)第二次重擲通道(applyOwnTurnEffects
+      // 新增channel, 見其定義處), 在channel(5)之後、同一回合內對「帶此旗標的everyRound效果」
+      // 重新跑一次判定+套用(pushAdd同kind+同src refresh, 冪等, 非疊加)。未帶
+      // e.recheckAfterWhen的既有全部everyRound效果不受影響(opt.onlyRecheck只由新增channel
+      // 傳入, 既有channel(1)呼叫點未傳此opt, 零回歸; rate<1的機率效果不會被這條新通道多擲
+      // 一次, 因為它們沒有這個旗標, 從未進入這個通道)。
+      if (opt.onlyRecheck && !e.recheckAfterWhen) continue;
       // 批18: e.when 泛化(非 heal 種類) —— heal 早已支援效果級 when(見下方 k==="heal" 分支的
       // opt.healOnly 閘門), 但其餘效果種類(amp/settle/stat/…)過去若帶 e.when 而母戰法無 t.when,
       // 會在 prep 階段(opt.skipWhenEffects=true 時, 見 fight() 呼叫端)被無聲當成「無 when 的常駐
@@ -5862,7 +5903,25 @@
           // 對稱stat stackKey的continue慣例, 差別是這裡沒有其餘k要處理無需continue跳出迴圈)。
         }
         else if (k === "amp") {
-          const v = svVal(e.val); const ms = e.maxStack;
+          let v = svVal(e.val); const ms = e.maxStack;
+          // 批136工單B: e.triggerDecayRounds(可選) —— 圍師必闕「(壓制)觸發後每回合遞減1/3」
+          // 本文明字(user 2026-07-29裁決「遞減計數獨立於重檢, 觸發後計數起跑」——不因閘門
+          // 逐回合重新判定通過就重置回滿值, 是「首次通過閘門的那一刻」開始的獨立時鐘, 之後
+          // 不論後續每回合重新判定gate是true或false, 只要gate通過就套用「以那個起點回合起算,
+          // 每經過1回合線性衰減掉1/e.triggerDecayRounds」的當前值——0回合差=100%原值(如39%),
+          // 1回合差=2/3(26%), 2回合差=1/3(13%), 3回合差以上=0)。走到這裡代表本效果已通過上方
+          // ifEnemyCountHas等全部前置閘門(確定要套用), 記錄「這個(caster,效果物件參照)組合
+          // 第一次真正走到這裡的caster.ownRound」為起點, 用Map存在caster身上(以效果物件參照
+          // 為鍵, 對稱既有ampLayers「per-(target,效果)計數」慣例, 但這裡是per-(caster,效果)
+          // ——不可把此狀態存在e本身: TACTICS表內同一戰法物件會被多個caster共享參照, 存在e上
+          // 會讓不同caster的觸發時間互相污染)。未帶e.triggerDecayRounds的既有全部amp效果不
+          // 受影響(v維持svVal(e.val)原值, 零回歸)。
+          if (e.triggerDecayRounds) {
+            if (!caster.decayTriggerRound) caster.decayTriggerRound = new Map();
+            if (!caster.decayTriggerRound.has(e)) caster.decayTriggerRound.set(e, caster.ownRound);
+            const decayStage = caster.ownRound - caster.decayTriggerRound.get(e);
+            v *= Math.max(0, 1 - decayStage / e.triggerDecayRounds);
+          }
           // 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之一。who==="enemy"&&v>0時,
           // 本效果會轉譯成負mitig套用到目標u身上(=u的『受到傷害』被提高), 這正是剛毅要擋的
           // 語意(敵方來源, 對持有者施加「受到傷害提高」)。持有剛毅者在此施加瞬間直接擋下(不
@@ -7025,6 +7084,30 @@
           // 正是經此通道派發, 見上方(5)channel docstring)。此處t為外層真實戰法物件(已由上一行
           // if判斷式確保t.type∈{"passive","command"}), 直接透傳即可。
           applyEffects(u, null, { effects: [e], kind: t.kind || "phys", n: t.n || 1, nMax: t.nMax || 0, nameZh: t.nameZh }, alliesOf(u), foesOf(u), { noHeal: true, tacType: t.type });
+        }
+      }
+
+      // (6) 批136工單B: recheckAfterWhen —— 對稱channel(1)(everyRound), 但只重新處理帶
+      // e.recheckAfterWhen旗標的effects(見applyEffects opt.onlyRecheck閘門詳細理由), 在
+      // channel(5)(剛結束, 本回合e.when效果如圍師必闕R2叛逃dot已在此落地)之後補一次判定,
+      // 使channel(1)那次(彼時本回合dot尚未施加)可能漏接的「本回合稍後才成立」閘門條件重新
+      // 有機會生效。現況全庫只有圍師必闕2段everyRound amp掛此旗標, 對其餘全部戰法(無此旗標)
+      // 零影響——opt.onlyRecheck閘門確保未掛旗標的everyRound效果連續兩次呼叫(channel(1)+
+      // 本channel)只有第一次真正處理, 第二次被continue跳過, 不會被重複套用/重複擲骰。
+      //
+      // 陷阱記錄(實作時debug發現): 圍師必闕的2段amp效果帶broadcast:true(相一全局round-start
+      // cadence, 見e.broadcast定義), 這代表它們平常根本不經過channel(1)(ownTurn), 而是經由
+      // fight()主迴圈另一處applyPassives({broadcastOnly:true})(回合迴圈頂端、任何單位行動前
+      // 的全域批次)派發——若這裡只用{ownTurn:true,onlyRecheck:true}呼叫, opt.ownTurn的既有
+      // 閘門`!(e.everyRound && !e.broadcast)`會因e.broadcast===true而直接continue跳過, 本
+      // channel等於完全沒有機會真正重新套用到圍師必闕(空跑)。故兩種cadence(ownTurn/
+      // broadcastOnly)各呼叫一次, 對稱channel(1)/相一broadcastOnly呼叫點的既有ownTurn/
+      // broadcastOnly二分——未來若有非broadcast的everyRound效果也想要recheckAfterWhen語意,
+      // 第一次呼叫(ownTurn)即可涵蓋, 不需再改動本處。
+      for (const t of u.tactics) {
+        if ((t.type === "passive" || t.type === "command") && !fr102 && !t.everyN) {
+          applyEffects(u, null, t, alliesOf(u), foesOf(u), { ownTurn: true, onlyRecheck: true });
+          applyEffects(u, null, t, alliesOf(u), foesOf(u), { broadcastOnly: true, onlyRecheck: true });
         }
       }
     };
@@ -8271,7 +8354,7 @@
     defaultBingshu, activeBonds, seasonModsFor, mainByCat: () => MAIN_BY_CAT, subByCat: () => SUB_BY_CAT, bingshu: () => BINGSHU,
     bonds: () => BONDS, equips: () => EQUIPS,
     Unit, hit, damage, pickTarget, pickTargets, pickTargetChaos, resolveLockedTarget, applyEffects, roundOk, fireExtraHits,
-    hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick,
+    hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick, countEnemyCmdPassive,
     resolveDur, selfAllyRankOk, doNormalAttack,
     fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf, rateScaleOf,
     rollShieldCtrlImmune, resolvePendingShieldStrike,
