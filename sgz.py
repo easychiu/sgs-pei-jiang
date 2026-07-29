@@ -2344,7 +2344,11 @@ DMG_FLOOR = 0.9
 def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None, is_charge=None, force_pierce=False, dot_status=None):
     troop = src.troop if src_troop is None else src_troop  # 結算傷害用施毒當下定格兵力
     atk = src.eff("intel") if kind == "intel" else src.eff("force")
-    # 英雄命世: force_pierce 同時無視統率/智力防禦(deff=0)與 mitig(見下方 mit=0), 蕭芷「無視防禦」
+    # 英雄命世: force_pierce 無視統率/智力「屬性」帶來的防禦(deff=0), 蕭芷「無視防禦」。
+    # 批137(user權威裁決2026-07-29): 破陣/無視防禦僅無視「屬性(統率/智力)帶來的減傷」(即本行
+    # deff=0), 不無視陣法/指揮技/兵書等其餘減傷來源(mitig, 見下方——過去 force_pierce 誤把
+    # mit 也一併歸零, 已由三筆破陣傷害實測錨點+DoT側交叉驗證推翻, 見 damage() JS對稱段落與
+    # calibration_anchors.json pierce_dmg_20260729)。
     deff = 0.0 if force_pierce else (dst.eff("intel") if kind == "intel" else dst.eff("command"))
     troop_sqrt = math.sqrt(max(0, troop))
     base = max(DMG_A * troop_sqrt + DMG_B * (atk - deff), DMG_FLOOR * troop_sqrt) * coef
@@ -2380,9 +2384,16 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
         total_amp += src.amp_vs_lock
     base *= 0.0 if total_amp <= -1 else 1 + max(-0.9, total_amp)  # 增傷(疊加/衰減/敵方減益)
     # 禁近似令-批K: force_pierce —— dot 效果級 e["pierce"]==True 專用(見 apply_effects
-    # k=="dot"分支), 強制本次結算完全無視 dst 的 mitig, 對稱 engine.js 同名參數註解
-    # (獅子奮迅「叛逃狀態...無視防禦」, engine_wiring_gaps_misc族)。
-    mit = 0.0 if force_pierce else dst.addbonus("mitig", kind, is_normal) * (1 - min(1.0, src.addbonus("pierce")))  # 看破: 無視部分減傷
+    # k=="dot"分支), 對稱 engine.js 同名參數註解(獅子奮迅「叛逃狀態...無視防禦」,
+    # engine_wiring_gaps_misc族)。
+    # 批137(user權威裁決2026-07-29「破陣只針對素質帶來的減傷 不是無視陣法或指揮技能的減傷」):
+    # force_pierce 過去誤把 mit 也一併強制歸零(見上方 deff 段註解), 三筆百計多謀破陣傷害實測
+    # 錨點(法正1052/馬岱1010/甘寧486)+圍師必闕叛逃DoT側交叉驗證(密計誅逆「猶豫」減傷
+    # 414/448/643三筆戰報明確顯示扣減%仍生效)一致證實: 目標身上的mitig在破陣/無視防禦傷害下
+    # 依然正常生效, 不應被force_pierce一併清零。故本行移除force_pierce分支, mit恆按正常公式
+    # 計算, src.addbonus("pierce")部分穿透機制不受影響(與force_pierce彼此獨立正交)。見
+    # calibration_anchors.json pierce_dmg_20260729。
+    mit = dst.addbonus("mitig", kind, is_normal) * (1 - min(1.0, src.addbonus("pierce")))  # 看破: 無視部分減傷
     base *= max(0.1, 1 - mit)
     # 禁近似令-批K: pre_dmg_hooks(pre_damage_intercept族) —— 見 Unit.__init__ 對稱註解與
     # engine.js damage() 同款段落。攻擊方(src)自己掛的 probVoid 與防禦方(dst)自己掛的
@@ -17583,14 +17594,20 @@ def demo():
     assert "興雲佈雨" not in TACTICS and "興雲布雨" in TACTICS, \
         "289c: 興雲佈雨(佈, 異體字)孤兒條目應已移除, 僅存興雲布雨(data/tactics.json唯一收錄寫法)"
     if _b64_289ab_ok:
-        # pierce行為: 帶pierce的dot傷害應精確等於damage(force_pierce=True)參考值(無視mitig**與**
-        # 統率/智力防禦項——engine既有force_pierce語意雙重無視, 見damage()「英雄命世」註解), 且
-        # 嚴格大於無pierce(受目標50%mitig+防禦項雙重減免)的參考值。
+        # pierce行為: 帶pierce的dot傷害應精確等於damage(force_pierce=True)參考值。
+        # 批137(user權威裁決2026-07-29「破陣只針對素質帶來的減傷 不是無視陣法或指揮技能的減傷」)
+        # 修正: force_pierce 過去(批64版本)同時無視統率/智力防禦項「與」mitig, 本斷言原本要求
+        # pierce版至少是無pierce版的2倍(50%mitig+防禦項雙重減免全部無視)。三筆百計多謀破陣傷害
+        # 實測錨點+圍師必闕叛逃DoT側交叉驗證(密計誅逆「猶豫」減傷414/448/643戰報明確顯示扣減%
+        # 仍生效)推翻此假設: force_pierce 現在只無視「統率/智力防禦項」(atk-def公式本身), 不再
+        # 無視mitig——故pierce版與無pierce版理應承受「同樣的」50%mitig減傷, 兩者比值不再是
+        # 「>=2.0(雙重無視)」而是「恰等於無視防禦項單獨貢獻的比例」(見下方新斷言)。
         _pc289 = _b60_mk_unit("_b64_pierce_caster")
 
-        def _b64_pierce_dot_dmg(with_pierce):
+        def _b64_pierce_dot_dmg(with_pierce, with_mitig=True):
             foe = _b60_mk_unit("_b64_pierce_foe")
-            foe.push_add("mitig", 0.5, 99, "測試289mitig")
+            if with_mitig:
+                foe.push_add("mitig", 0.5, 99, "測試289mitig")
             e = dict(_dot_smhf289)
             if not with_pierce:
                 e.pop("pierce", None)
@@ -17609,11 +17626,23 @@ def demo():
             f"289: pierce dot傷害應精確等於damage(force_pierce=True)參考值, 實得{_dmg_p289:.2f} vs {_ref_p289:.2f}"
         assert abs(_dmg_np289 - _ref_np289) < 1e-6, \
             f"289: 無pierce dot傷害應精確等於damage(force_pierce=False)參考值, 實得{_dmg_np289:.2f} vs {_ref_np289:.2f}"
-        assert _dmg_p289 > _dmg_np289 * 2.0 - 1e-9, \
-            f"289: pierce至少應消除50%mitig的減免(比值>=2.0, 另加防禦項無視故更高), 實得{_dmg_p289 / _dmg_np289:.4f}"
-        print(f"    [批64 289] 小雷資料修: 沉沙決水coef1.26→1.4(a)/十面埋伏・圍師必闕dot補pierce且行為驗證"
+        # 批137新斷言(a): pierce版與無pierce版「同樣」承受foe的50%mitig——用「有mitig/無mitig」
+        # 兩種foe直接比對pierce版彼此的比值應恰為0.5(mit不再因force_pierce而消失)。
+        _dmg_p289_nomit, _ = _b64_pierce_dot_dmg(True, with_mitig=False)
+        assert abs(_dmg_p289 - _dmg_p289_nomit * 0.5) < 1e-6, \
+            (f"289(批137): pierce版仍應完整承受foe的50%mitig(mit不再被force_pierce清零), "
+             f"有mitig={_dmg_p289:.2f} 應恰為無mitig={_dmg_p289_nomit:.2f}的一半, 實得比值{_dmg_p289 / _dmg_p289_nomit:.4f}")
+        # 批137新斷言(b): pierce版與無pierce版的比值不應再達到2.0(那是mit也被清零的舊bug特徵);
+        # 本測試caster/foe智力piped後恰好相同(104.0=104.0), 故「無pierce」版的atk-def項恰為0,
+        # 比值應精確等於 (DMG_A*sqrt(troop)+DMG_B*atk) / (DMG_A*sqrt(troop))(mitig兩版相同已於
+        # 上一斷言驗證, 故在此比值中完全消去, 純由def項差異決定)。
+        _expect_ratio = (DMG_A * (_pc289.troop ** 0.5) + DMG_B * _pc289.eff("intel")) / (DMG_A * (_pc289.troop ** 0.5))
+        assert abs(_dmg_p289 / _dmg_np289 - _expect_ratio) < 1e-6, \
+            (f"289(批137): pierce/無pierce比值應精確等於單純無視防禦項的比例{_expect_ratio:.4f}"
+             f"(mitig兩版相同已消去, 不應再是>=2.0的雙重無視特徵), 實得{_dmg_p289 / _dmg_np289:.4f}")
+        print(f"    [批64+137 289] 小雷資料修: 沉沙決水coef1.26→1.4(a)/十面埋伏・圍師必闕dot補pierce且行為驗證"
               f"(pierce={_dmg_p289:.1f}恰=force_pierce參考值, 比無pierce{_dmg_np289:.1f}高{_dmg_p289 / _dmg_np289:.2f}×, "
-              f"無視mitig+防禦項)(b)/興雲佈雨孤兒條目移除(c) 驗證通過")
+              f"僅無視防禦項不再無視mitig)(b)/興雲佈雨孤兒條目移除(c)/mit在force_pierce下仍完整生效(50%mitig版恰為無mitig版一半)(d) 驗證通過")
     else:
         print("    [批64 289] 289c(興雲佈雨孤兒移除)驗證通過, 289a/b因批84對賬警告(批85已還原, 現況不應觸發此分支——若再次出現代表資料回歸)而跳過")
 

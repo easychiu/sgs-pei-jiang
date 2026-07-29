@@ -1980,7 +1980,11 @@
   function damage(src, dst, coef, kind, srcTroop, isNormal, isActive, isCharge, forcePierce, dotStatus) {
     const troop = srcTroop == null ? src.troop : srcTroop;
     const atk = kind === "intel" ? src.eff("intel") : src.eff("force");
-    // 英雄命世: forcePierce 同時無視統率/智力防禦(def=0)與 mitig(見下方 mit=0), 蕭芷「無視防禦」
+    // 英雄命世: forcePierce 無視統率/智力「屬性」帶來的防禦(def=0), 蕭芷「無視防禦」。
+    // 批137(user權威裁決2026-07-29, 三筆破陣傷害實測錨點+DoT側交叉驗證): 破陣/無視防禦僅無視
+    // 「屬性(統率/智力)帶來的減傷」(即本行 def=0), 不無視陣法/指揮技/兵書等其餘減傷來源
+    // (mitig, 見下方——過去 forcePierce 誤把 mit 也一併歸零, 實測證實目標的減傷(圍師必闕壓制/
+    // 密計誅逆猶豫/分而疾戰等)在破陣傷害下仍然生效, 見 calibration_anchors.json pierce_dmg_20260729)。
     const def = forcePierce ? 0 : (kind === "intel" ? dst.eff("intel") : dst.eff("command"));
     const troopSqrt = Math.sqrt(Math.max(0, troop));
     let base = Math.max(DMG_A * troopSqrt + DMG_B * (atk - def), DMG_FLOOR * troopSqrt) * coef;
@@ -2018,11 +2022,19 @@
     if (src.ampVsLock && src.focusTarget === dst) totalAmp += src.ampVsLock;
     base *= totalAmp <= -1 ? 0 : 1 + Math.max(-0.9, totalAmp);
     // 禁近似令-批K: forcePierce(可選, 尾端新增, 向後相容既有全部呼叫點) —— dot 效果級 e.pierce:true
-    // 專用(見 applyEffects k==="dot"分支), 強制本次結算完全無視 dst 的 mitig(無論 src 的
-    // pierce 累加值多少), 取代「無視防禦」與「無視統率智力(atk-def公式本身)」被迫混用src.
-    // addbonus("pierce")(會連帶影響caster所有其他傷害來源, 而非只影響這一個dot段)的舊近似
-    // (獅子奮迅「叛逃狀態...無視防禦」, engine_wiring_gaps_misc族)。
-    const mit = forcePierce ? 0 : dst.addbonus("mitig", kind, isNormal) * (1 - Math.min(1, src.addbonus("pierce")));
+    // 專用(見 applyEffects k==="dot"分支), 取代「無視防禦」與「無視統率智力(atk-def公式本身)」
+    // 被迫混用src.addbonus("pierce")(會連帶影響caster所有其他傷害來源, 而非只影響這一個dot段)
+    // 的舊近似(獅子奮迅「叛逃狀態...無視防禦」, engine_wiring_gaps_misc族)。
+    // 批137(user權威裁決2026-07-29「破陣只針對素質(謀略=智力 兵刃=統帥)帶來的減傷 不是無視
+    // 陣法或指揮技能的減傷」): forcePierce 過去誤把 mit 也一併強制歸零(見上方 def 段註解),
+    // 三筆百計多謀破陣傷害實測錨點(法正1052/馬岱1010/甘寧486)+圍師必闕叛逃DoT側交叉驗證
+    // (密計誅逆「猶豫」減傷414/448/643三筆戰報明確顯示扣減%仍生效)一致證實: 目標身上的
+    // mitig(陣法/指揮技/兵書/控制debuff等一切非「屬性差值」的減傷來源)在破陣/無視防禦傷害下
+    // 依然正常生效, 不應被forcePierce一併清零。故本行移除forcePierce分支, mit恆按正常公式
+    // 計算(forcePierce此後只透過上方def=0生效, 不再滲透進mit這一層), src.addbonus("pierce")
+    // 部分穿透機制不受影響(維持原樣, 與forcePierce彼此獨立正交)。見
+    // calibration_anchors.json pierce_dmg_20260729 完整實測數據與推導過程。
+    const mit = dst.addbonus("mitig", kind, isNormal) * (1 - Math.min(1, src.addbonus("pierce")));
     base *= Math.max(0.1, 1 - mit);
     // 禁近似令-批K: preDmgHook —— 「傷害結算前攔截修正」(pre_damage_intercept族, 見 Unit
     // 建構式 this.preDmgHooks 註解)。攻擊方(src)自己掛的 probVoid 與防禦方(dst)自己掛的

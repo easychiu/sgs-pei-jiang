@@ -617,5 +617,79 @@
   "fix": "engine.js/sgz.py新增e.scaleAtPrep通用旗標+lockedRateScaleOf/locked_rate_scale_of(對稱既有lockedScaleOf/locked_scale_of但鎖rateScaleOf機率縮放)+warmPrepScaleLocks/warm_prep_scale_locks(fight()主迴圈開戰準備階段結束/回合迴圈開始前主動預熱鎖定, 不等待反應式效果的隨機首次觸發時點), 使增量與發動機率皆在開戰準備階段一次性定案。統率/智力兩維合併為單一effect物件(e.stats:[\"command\",\"intel\"], 對稱既有k==\"stealStat\"+e.stats), 單一次擲骰+單一份lockedScaleOf鎖定值天然保證兩維層數與鎖定值恆一致, 徹底消除「兩個獨立效果物件各自鎖定」的不同步根源(而非只是『各自鎖定但湊巧同步』的權宜修補)。",
   "scope": "scaleDiv/rateScaleDiv:518.1+scaleAtPrep:true僅套用於本疊層效果(tactics_parsed.json權僭九鼎effects[1]), 不涉及effects[0](敵軍受治療時12%轉移段, when.who:\"enemy\"方向, 獨立事件+獨立機制)——錨點樣本只觀察到疊層段的9.47/層, 未涵蓋effects[0], 該段沿用批112既有現狀(scaleDiv預設350/rate:0.5無scaleAtPrep)不變, 待user未來若有effects[0]專屬樣本再裁決是否比照擴大e.scaleAtPrep通用原語的適用範圍。",
   "linked": "docs/data/tactics_parsed.json 權僭九鼎 effects[1]._note(批113全文)/engine.js/sgz.py lockedRateScaleOf+warmPrepScaleLocks(locked_rate_scale_of/warm_prep_scale_locks)定義處+k==\"stat\"&&e.stackKey分支e.stats路由/lint_tactics.py PER_KIND_FIELDS[\"stat\"][\"stats\"]+KNOWN_EFFECT_FIELDS[\"scaleAtPrep\"]登記; sgz.py demo() #395(a單擲雙漲統計/b增量恆定零複利/c錨點驗算/d prep後戰中統率暴漲counterfactual)"
+ },
+ "pierce_dmg_20260729": {
+  "_src": "user遊戲實測(2026-07-29), 陳宮百計多謀六發戰報質疑1378過高, 逐輪補正三次後user最終定案",
+  "user_final_ruling": "「破陣只針對素質(謀略=智力 兵刃=統帥)帶來的減傷 不是無視陣法或指揮技能的減傷」——破陣/無視防禦僅無視atk-def公式本身的def項(統率/智力屬性), 不無視mitig(陣法/指揮技/兵書/控制debuff等其餘減傷來源, 這些應正常生效)。",
+  "engine_fix": "docs/engine.js damage()與sgz.py damage()的forcePierce/force_pierce參數: def(deff)=0維持不變(語意正確), 移除mit強制歸零分支——mit此後恆按正常公式計算(dst.addbonus(\"mitig\",...)*(1-min(1,src.addbonus(\"pierce\")))), 不再受forcePierce影響。批137落地, 雙引擎對稱。影響全庫6筆戰法: 百計多謀(top-level forcePierce)/十面埋伏・圍師必闕・威謀靡亢・獅子奮迅(effect-level e.pierce=true, dot段)/蕭芷(docs/data/douwei.json, 英雄命世都尉, top-level+4段extraHits皆forcePierce)——逐一核對本文措辭皆為「無視防禦」或「無視統率(和)智力」, 無一處聲稱「無視全部減傷」, 與def-only語意一致, 無需per-tactic例外。",
+  "baijiduomou_anchors": {
+   "desc": "陳宮百計多謀(coef 1.4, kind=intel, forcePierce), 三筆同session不同目標實測, 用於驗證修法方向(mit是否該保留)。攻其不備(+10%易傷, 綠色兵書)經monotonicity檢驗(法正troop 4001>馬岱troop 3921但若套用攻其不備會導致法正反推base<馬岱, 隱含DMG_A<0, 不可能)+user依戰報行序裁決確認: 不適用於百計多謀這種戰法觸發傷害(僅適用普通攻擊)。",
+   "anchor_fazheng": {
+    "target": "法正", "chen_gong_intel": 353.63, "chen_gong_troop": 4001, "actual_dmg": 1052,
+    "known_mitig": "盾兵營10級 -2.5%傷害(唯一已知來源, user確認)",
+    "our_formula_base_before_coef": 810.32,
+    "predicted_with_known_mitig": 1106.08,
+    "residual_overestimate_pct": 5.14,
+    "note": "已知減傷成分最乾淨的一筆(僅2.5%, 無其他未知項)——修後仍殘留+5.14%高估, 單一樣本不足以判定是否為DMG_A/DMG_B常數偏差或其他未知因素, 見open_questions.residual_5pct_gap"
+   },
+   "anchor_madai": {
+    "target": "馬岱", "chen_gong_intel": 353.63, "chen_gong_troop": 3921, "actual_dmg": 1010,
+    "known_mitig": null,
+    "our_formula_base_before_coef": 807.29,
+    "implied_total_mitig_if_backsolved_pct": 10.64,
+    "note": "減傷組成未知(不是SP關羽分而疾戰7.16%, 那是SP關羽自身的兵書, 與馬岱無關)——user僅表示「剛好有馬岱減傷」, 無法拆解精確來源, 僅供旁證(方向與法正一致: 實測<純mit=0預測, 支持mit不應被forcePierce清零), 不當精確錨點使用"
+   },
+   "anchor_ganning": {
+    "target": "甘寧", "chen_gong_intel": 311.67, "chen_gong_troop": 2697, "actual_dmg": 486,
+    "known_mitig": null,
+    "our_formula_base_before_coef": 696.0,
+    "implied_total_mitig_if_backsolved_pct": 50.12,
+    "note": "減傷組成完全未知, 隱含減傷幅度遠高於前兩筆——待user補圍師必闕同session資料佐證, 目前僅供方向性旁證(同樣支持mit應保留), 不用於任何定量反解"
+   },
+   "verification_after_fix": "修後(forcePierce只def=0)用真引擎damage()重算三筆殘差: 法正5.14%/馬岱(若mit=0)10.64%/甘寧(若mit=0)50.12%, 與user統籌三次疊代推算的手算數字一致(驗證腳本: scratchpad/b137_final_anchor_verify.js)"
+  },
+  "weishibiquejue_suppression_anchor": {
+   "desc": "圍師必闕(批136已實作, 陳宮方隊伍持有者對法正/馬岱施加的「造成謀略傷害降低」壓制)同session兩筆不同目標, 用於側面驗證批136的觸發後每回合遞減1/3曲線(而非「受各自屬性縮放」——見下方decisive finding)。",
+   "fazheng_suppression_pct": 68.36,
+   "madai_suppression_pct": 45.57,
+   "ratio_madai_over_fazheng": 0.6666,
+   "decisive_finding": "45.57/68.36=0.6666, 與批136斷言#421已驗證的「觸發後每回合遞減1/3(round(N+1)=round(N)×2/3)」曲線精確吻合(round(N)=68.36%的下一回合即round(N+1)=45.57%)——更可能的解釋是兩筆屬同一壓制實例的相鄰回合快照(法正較早回合命中/馬岱下一回合命中而非「各自屬性不同導致不同%」), 而非統籌原始描述的「受各自屬性縮放」。批136既有實作(#423: 無壓制973.1→有壓制375.0, 降低61.5%)為單一固定command值下的示例, 與本筆session的實際command值不同屬合理(caster的command在該場未知, 無法精確比對絕對值, 但衰減比例0.6666獨立於command值, 已是強驗證)。",
+   "not_used_for": "本筆不用於重新校準壓制base值(19.5%→39%)或command scaleDiv, 因caster身份/command值未知, 僅衰減比例可獨立驗證"
+  },
+  "weishibiquejue_dot_pierce_anchor": {
+   "desc": "圍師必闕叛逃DoT(effect-level e.pierce=true, 即批137修法後mit應保留的DoT路徑)同session三筆, 施放者朱儁, 原欲交叉驗證mit在DoT-pierce路徑下是否仍生效。",
+   "samples": [
+    { "target": "關羽", "dmg": 414, "noted_debuff": "密計誅逆「猶豫」-42.95%(user描述)" },
+    { "target": "馬岱", "dmg": 448, "noted_debuff": "密計誅逆「猶豫」-42.95%(user描述, 與關羽同回合/同幅度)" },
+    { "target": "關羽", "dmg": 643, "noted_debuff": "密計誅逆「猶豫」-21.48%(另一筆, 不同回合, 幅度已衰減)" }
+   ],
+   "mechanism_flag_UNRESOLVED": "查證我方密計誅逆實作(docs/data/tactics_parsed.json): 本文「使該敵軍單體最終傷害降低7.5%→15%」現行實作為k:\"amp\",who:\"enemy\",val:-0.15(負值)——經engine.js/sgz.py applyEffects的who==enemy分流規則(val>0才轉存mitig, val<0直接存為該敵軍單位自己的amp), 這是在削弱『猶豫狀態持有者自己之後的輸出傷害』(該單位攻擊別人時變弱), 而非『猶豫狀態持有者受到傷害時被打折』。若此解讀正確, 則414/448/643三筆與「猶豫」debuff之間可能只是同畫面共同出現、非因果關聯(關羽當下受到的DoT傷害不會因為關羽自己的『猶豫』而改變), 本筆無法直接當作mit在DoT-pierce路徑下生效的決定性證據。三個數字本身仍記錄保留(未來若能取得同回合有/無猶豫的對照組, 或user確認猶豫實際是受到傷害折扣, 可回頭校準), 但『猶豫證實mit在DoT-pierce下生效』此一結論本批暫不採信, 待user釐清猶豫的真實方向(受到傷害折扣 vs 造成傷害折扣)。",
+   "raw_value_note": "三筆若依user描述的百分比反推「未打折」原始傷害分別為725.7/785.3/818.9(各不相同, 可能來自朱儁troop在不同回合的自然衰減, 非異常)"
+  },
+  "fenerjizhan_speed_scale_sidenote": {
+   "desc": "user提及7.16%為SP關羽自身「分而疾戰」兵書(mitig 0.035, scale:speed, scaleDiv:350)在其速度縮放後的數值, 非法正/馬岱錨點的一部分(法正真實減傷已確認僅盾兵營2.5%)。",
+   "our_implementation": "docs/data/bingshu_parsed.json「分而疾戰」: {k:mitig, who:self, val:0.035, dur:99, scale:speed, scaleDiv:350}, 標準SCALE(v)=1+(v-100)/350曲線",
+   "backsolve_check": "0.035×(1+(v-100)/350)=0.0716 → v≈466.0——SP關羽卡面速度僅137.33, 即使加城建CITY(+20)/陣營FACTION(×1.10)也僅約173, 與466落差甚大(需額外~290點速度來源, 遠超一般裝備/緣分可疊幅度)",
+   "status": "UNVERIFIED——結構(mitig+scale:speed+scaleDiv:350)與user描述的機制相符, 但無法用我方已知SP關羽面板精確重現7.16%這個絕對值, 不排除(a)該場SP關羽有我方不掌握的額外速度來源(裝備/緣分/兵種營等), 或(b)350曲線在此有隱藏封頂(如其餘「受屬性影響」曲線常見的×2封頂, 0.035×2=0.07=7%, 與7.16%仍有0.16pp落差), 待user補SP關羽該場實際面板速度值再確認, 暫不作為正式校準錨點, 僅記錄供未來核對"
+  },
+  "open_questions_NOT_resolved_this_batch": {
+   "residual_5pct_gap": {
+    "desc": "法正錨點(唯一減傷成分乾淨已知的一筆)修後仍殘留+5.14%高估。單一樣本不足以判定成因, 本批不改DMG_A/DMG_B常數, 僅列出參考反解供user日後裁決(絕不擅自採用):",
+    "if_attribute_all_to_DMG_B_only": { "current": 1.44, "implied": 1.328, "DMG_A_unchanged": 4.76 },
+    "if_attribute_all_to_DMG_A_only": { "current": 4.76, "implied": 4.134, "DMG_B_unchanged": 1.44 },
+    "if_attribute_to_both_jointly": "2元1次方程需至少2筆「不同智力值」的乾淨錨點——現有法正+馬岱兩筆陳宮智力皆為353.63(僅troop不同), 聯立求解病態(intel項完全相同, 方程組近奇異), 解出DMG_A≈49/DMG_B≈-6.58等明顯不合理數值, 不具參考價值, 需等待intel值不同的乾淨樣本",
+    "recommendation": "維持DMG_A=4.76/DMG_B=1.44不變, 待更多「減傷成分已知」的乾淨錨點(尤其不同智力值)累積後再議"
+   },
+   "camp_dmg_direction_question": {
+    "desc": "user記憶「盾兵營10級 -2.5%傷害」=受到傷害降低(defensive); 但我方engine.js/sgz.py CAMP_DMG_PER_LV現行實作(this.adds.push([\"amp\", campLv*0.0025, ...]))是「+2.5%造成傷害」(offensive, 施放者自己輸出提高), trace日誌顯示「+2.50%盾兵傷害」與user描述方向相反。",
+    "existing_sourced_anchor": "docs/data/calibration_anchors.json troop_camp鍵(2026-07-03官方建築卡截圖來源, 早於本批): 「每級+0.25%該兵種造成傷害」——與現行offensive實作一致, 但與user本次(2026-07-29)口頭回憶方向相反",
+    "impact_if_direction_is_defensive": "若user回憶正確且應改為defensive mitig, 對法正錨點的影響: 810.32×1.4×(1-0.025)=1106.08(現況, 已含此假設) vs 若現行offensive實作根本不影響法正防禦(法正未攻擊陳宮方, camp加成用不上)則預測應為810.32×1.4=1134.44(不含2.5%折扣)——即現行殘差介於5.14%(defensive成立)與7.84%(defensive不成立, camp對此戰無作用)之間, 尚待user以官方卡最新截圖複核方向",
+    "not_fixed_this_batch": "影響全庫所有涉及兵種營的對局傷害基線, 需user明確裁決後另批處理, 本批僅記錄發現, 不改動CAMP_DMG_PER_LV"
+   },
+   "percentage_pierce_mitig_vs_def_tension": {
+    "desc": "本批user最終原則「破陣只針對素質(統率/智力)帶來的減傷」若嚴格適用, 理論上也應延伸到既有的百分比破陣原語(k:\"pierce\",val:X, 勝戰65%/堅強之花35%/虎痴onKill100%等)——這些現行實作是「val比例削減mit」(dst.addbonus(\"mitig\")*(1-pierce)), 而非「val比例削減def」, 與今天的原則字面上有張力。",
+    "why_not_changed": "此既有k:\"pierce\"→mitig的對應是CO批4(2026-07-13)user明確審核通過的既有慣例(見co_wushuang.json堅強之花_note「確認此為engine既有、已審核通過的破陣→pierce慣例對應」), 與今天(2026-07-29)討論的forcePierce(百分之百的def=0情境, 不同機制)是否為user刻意區分的兩種不同語意(100%全免→動def; 部分%穿透→動mit), 或今天的原則其實應該回頭覆蓋07-13的決定, 本批未獲得user針對此點的明確裁決, 不擅自變動, 列為待裁決項"
+   }
+  }
  }
 }
