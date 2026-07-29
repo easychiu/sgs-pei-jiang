@@ -2227,12 +2227,14 @@
     "who": "enemy",
     "coef": 1.2,
     "dur": 2,
-    "_note": "批125: 本文「戰鬥第2回合使敵軍全體進入叛逃」——e.when.from:2;引擎 e.when 已支援(舊_todo stale)。kindByStat+pierce 維持。",
+    "_note": "批125: 本文「戰鬥第2回合使敵軍全體進入叛逃」——e.when.from:2;引擎 e.when 已支援(舊_todo stale)。kindByStat+pierce 維持。 | 批135(user抓「群弓/陳宮弓不應這麼強」→統籌拆解): when from:2→rounds:[2]。本文「**戰鬥第2回合**, 使敵軍全體進入叛逃狀態…持續2回合」=單一回合施加一次, 舊from:2=第2回合起每回合重施(R2-R8共7次), 對戰列表實錘該技8回合打出15197傷害(全隊總傷的一半)。",
     "kind": "phys",
     "pierce": true,
     "kindByStat": "maxForceIntel",
     "when": {
-     "from": 2
+     "rounds": [
+      2
+     ]
     },
     "n": 3
    }
