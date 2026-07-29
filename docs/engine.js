@@ -832,9 +832,20 @@
       // (取max, 非疊加; 逐回合遞減; 廣播on:"buffed")——刻意不掛進_ctrl/applyControlDur那套
       // unique_strongest控制族(stun/silence/disarm/chaos/ambush/first/insight/tauntDur共8個
       // NAMED_STATUS), 因為剛毅語意上不是「控制/免控制」, 是純粹的「施加點查核擋一種debuff」,
-      // 借用該套件反而過度複雜(無same-or-stronger覆蓋語意需求)。實際擋下邏輯見k==="amp"/
-      // k==="mitig"分支施加點的gangyi查核(受到傷害提高的兩條實作通道, 見其各自註解)。
+      // 借用該套件反而過度複雜(無same-or-stronger覆蓋語意需求)。
+      // 批140(user 2026-07-29實錘「SP法正的戰法會提供剛毅, 剛毅會讓SP朱的圍師必闕有機率掛不上
+      // 法官盾」+日版wiki SP法正頁逐字覆核): 批105的「100%無條件擋下」是誤讀——wiki原文「剛毅
+      // 状態では17.5%→35%(知力に影響される)の確率で弱体効果を無効化する」明示剛毅是「機率性
+      // 弱體免疫」, 每次弱體施加各自獨立擲骰, 非必定擋下。改為 gangyiBlocks(u)(見其定義處)
+      // 統一查核函式, 消費 this.gangyiBlockRate(下方新增欄位)。
       this.gangyi = 0;
+      // 批140新增: 剛毅期間, 每次弱體效果施加嘗試被無效化的機率——k==="gangyi"施加(=剛毅
+      // grant)瞬間, 用施放者(法正)當下intel算好鎖定(對稱dodgeProb「施加瞬間鎖定機率」既有
+      // precedent, 見k==="dodge"分支), 不隨戰中持有者(受贈的2-3名友軍, 未必是法正本人)自己
+      // 屬性變動重算, 詳見k==="gangyi"施加點與tactics_parsed.json虛實奇謀effects[2]._note
+      // 縮放基準判定理由。gangyi<=0時此值語意上失效(gangyiBlocks()短路), decayDurations()
+      // 到期時一併歸零(對稱dodgeDur/dodgeProb到期清除慣例)。
+      this.gangyiBlockRate = 0;
       this.wounded = 0;                             // 批18: 傷兵池 —— 累積「可救援」量(受到的傷害按當時回合轉化率折算, 見 WOUNDED_RATES); 治療結算上限=min(治療量, wounded, START_TROOP-troop)
       // 批107: per來源(戰法/兵書/裝備/緣分/普攻)統計 —— Map<來源名, {fires,dmg,heal}>, 供
       // 「對戰列表」統計層(trace()尾端輸出+simulate()collectStats選項)彙總。key沿用既有TRACE
@@ -1951,6 +1962,7 @@
       }
       this.rigorous = Math.max(0, this.rigorous - 1); // 狀態疊加精修批: 嚴密 逐回合遞減(同insight/first慣例)
       this.gangyi = Math.max(0, this.gangyi - 1);     // 批105: 剛毅 逐回合遞減(同insight/first/rigorous慣例)
+      if (this.gangyi <= 0) this.gangyiBlockRate = 0;  // 批140: 到期一併清除機率鎖定值(對稱dodgeDur/dodgeProb到期清除慣例)
       this.healblock = Math.max(0, this.healblock - 1);  // 批8: 禁療 逐回合遞減
       this.captured = Math.max(0, this.captured - 1);    // 批52j: 捕獲自然到期
       this.swap = Math.max(0, this.swap - 1);
@@ -3736,7 +3748,7 @@
       case "chaos": return `混亂(敵我不分)${d || "(1回合)"}`;
       case "fear": return `恐懼·傷/控失敗${p(e.failProb ?? 0.2)}${d || "(1回合)"}`;
       case "insight": return `洞察·免疫控制${d || "(1回合)"}`;
-      case "gangyi": return `剛毅·免疫受到傷害提高施加${d || "(1回合)"}`;
+      case "gangyi": return `剛毅·機率免疫弱體效果${d || "(1回合)"}`;  // 批140: 舊文案「免疫受到傷害提高施加」是批105殘留(當時只擋易傷), 剛毅重建後涵蓋控制/屬性下降/易傷/降傷/DoT五類且改機率性, 更新描述避免UI誤導
       case "first": return "先攻·優先行動";
       case "ambush": return `遇襲(遲緩)${d || "(1回合)"}`;
       // 批106: e.addOfCasterStat顯示分支 —— 若沿用既有「無e.add時顯示×mult」的else分支,
@@ -4286,6 +4298,25 @@
       return true;
     }
     return false;
+  }
+  // 批140(user 2026-07-29實錘+日版wiki SP法正頁逐字覆核「剛毅状態では17.5%→35%(知力に影響
+  // される)の確率で弱体効果を無効化する」): gangyiBlocks —— 剛毅統一弱體施加查核閘門。持有
+  // 剛毅(u.gangyi>0)期間, 每次有弱體效果要施加到該單位時呼叫本函式一次(只消耗一次rnd()),
+  // 以u.gangyiBlockRate(k==="gangyi"施加瞬間已用施放者法正當下intel縮放鎖定的機率, 見
+  // Unit建構子this.gangyiBlockRate欄位註解)機率無效化該次施加。取代批105舊有「who==="enemy"
+  // 時100%無條件擋下」的過窄+必定實作(見tactics_parsed.json虛實奇謀effects[2]._note詳細
+  // 判讀)。呼叫端(見下方k==="amp"/"mitig"/"stat"/"dot"/"stun"/"silence"/"disarm"/"chaos"/
+  // "ambush"/"taunt"/"fear"施加點, 涵蓋清單見tactics_parsed.json同一則_note(a)-(e)五類)一律
+  // 只在who==="enemy"(=u是caster的對手, 這次施加來自敵方施放者)時才呼叫, 我方自身增益/已在
+  // 場的既有弱體不受影響(gangyiBlocks()只攔截「新施加」這一個時間點, 不掃描/驅散既有狀態)。
+  function gangyiBlocks(u) {
+    if (!u || !(u.gangyi > 0)) return false;
+    const p = u.gangyiBlockRate || 0;
+    return p > 0 && rnd() < p;
+  }
+  /** 剛毅阻擋時的統一TRACE訊息(user批105戰報用語「[XX]由於『剛毅』的效果,『YY』對其無效」)。 */
+  function gangyiBlockMsg(u, label) {
+    return `　▸ ${u.nm} 由於【剛毅】的效果，「${label}」對其無效`;
   }
   // 無雙CO批1新原語: extendDur(機率延長持續回合) —— e.extendDur:{prob,min,max,scale,scaleDiv,
   // leaderOverride} 效果級可選欄位。resolveDur() 統一算出「這次要套用的最終dur」: 以機率prob
@@ -5949,7 +5980,11 @@
             const totalVal = perStack * layers;
             // 批125: who==="enemy" 且正值 → 易傷(負 mitig), 對稱下方非 stackKey 分支;
             // 淵然難測「傷害來源受到傷害提升」疊3 必須走 mitig。
-            if (who === "enemy" && perStack > 0 && u.gangyi > 0) { if (TRACE) lg(`　▸ ${u.nm} 由於【剛毅】的效果，易傷疊層對其無效`); }
+            // 批140: 剛毅查核擴及 perStack<0(who:enemy時=「造成傷害降低」疊層debuff, 見
+            // gangyiBlocks()涵蓋清單(c)), 取代舊版僅perStack>0且100%必定擋下的過窄實作;
+            // 疊層計數(上方u.ampLayers.set)本身不受阻擋影響, 只有這次實際套用被機率擋下
+            // (對稱下方非stackKey分支同一取捨)。
+            if (who === "enemy" && perStack !== 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, perStack > 0 ? "易傷疊層" : "降傷疊層")); }
             else if (who === "enemy" && perStack > 0) u.pushAdd("mitig", -totalVal, e.dur, dtSrc, udFlags);
             else u.pushAdd("amp", totalVal, e.dur, dtSrc, udFlags);
             // 禁近似令-批K: e.stackId(dynamic_coef_from_counter族) —— 同時把本次疊層數寫進
@@ -5984,13 +6019,15 @@
             const decayStage = caster.ownRound - caster.decayTriggerRound.get(e);
             v *= Math.max(0, 1 - decayStage / e.triggerDecayRounds);
           }
-          // 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之一。who==="enemy"&&v>0時,
-          // 本效果會轉譯成負mitig套用到目標u身上(=u的『受到傷害』被提高), 這正是剛毅要擋的
-          // 語意(敵方來源, 對持有者施加「受到傷害提高」)。持有剛毅者在此施加瞬間直接擋下(不
-          // pushAdd), 對稱user戰報實錘「[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其
-          // 無效」。dmgType措辭沿用e.dmgType(phys/intel), 未帶則用通用「傷害」(本文「受到傷害
-          // 增加」措辭通用, 見tactics_parsed.json虛實奇謀_note取捨記錄)。
-          if (who === "enemy" && v > 0 && u.gangyi > 0) { if (TRACE) lg(`　▸ ${u.nm} 由於【剛毅】的效果，「受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加」對其無效`); }
+          // 批105: 剛毅(gangyi)查核 —— who==="enemy"&&v>0時, 本效果會轉譯成負mitig套用到目標
+          // u身上(=u的『受到傷害』被提高, gangyiBlocks()涵蓋清單(d)); who==="enemy"&&v<0時
+          // 是直接negative amp(=u『造成的傷害』被降低, 涵蓋清單(c), 圍師必闕「(壓制)造成謀略
+          // 傷害降低」正屬此類——user 2026-07-29實錘「SP朱的圍師必闕有機率掛不上法官盾」的
+          // 具體案例, 批105舊版只查核v>0這一支, 完全漏接圍師必闕這種v<0的壓制段)。
+          // 批140: 改用gangyiBlocks(u)機率查核(取代舊版u.gangyi>0直接100%必定擋下), 對稱user
+          // 戰報實錘「[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其無效」的用語但改為機率
+          // 事件。dmgType措辭沿用e.dmgType(phys/intel), 未帶則用通用「傷害」。
+          if (who === "enemy" && v !== 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, v > 0 ? `受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加` : `造成${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害降低`)); }
           else who === "enemy" && v > 0 ? u.pushAdd("mitig", -v, e.dur, dtSrc, udFlags, ms) : u.pushAdd("amp", v, e.dur, dtSrc, udFlags, ms);
         }
         // 禁近似令-批K: k==="dmgShare"(engine_wiring_gaps_misc族) —— 「使其任一目標受到傷害時
@@ -6009,7 +6046,12 @@
             u.ampLayers.set(e, layers);
             const perStack = e.perStack ?? svVal(e.val);
             const totalVal = perStack * layers;
-            u.pushAdd("mitig", totalVal, e.dur, dtSrc, udFlags);
+            // 批140: 剛毅查核 —— who==="enemy"&&totalVal<0時是「受到傷害提高」疊層debuff(涵蓋
+            // 清單(d)), 對稱k==="amp"+stackKey分支同一取捨(疊層計數本身不受阻擋, 只擋這次
+            // 實際套用)。全庫既有唯一使用場景(離月)who==="ally"恆為正值buff, 不受影響, 純為
+            // 未來若有who:enemy的mitig+stackKey debuff資料預先補齊, 零回歸。
+            if (who === "enemy" && totalVal < 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加疊層`)); }
+            else u.pushAdd("mitig", totalVal, e.dur, dtSrc, udFlags);
             if (e.stackId) { u.ampLayersById = u.ampLayersById || {}; u.ampLayersById[e.stackId] = layers; }
           }
         }
@@ -6023,9 +6065,10 @@
           // 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二。k==="mitig"本身
           // who==="enemy"&&val<0時是直接負mitig(不經上方k==="amp"分支轉譯, 見掣刀斫敵等真實
           // 資料precedent「使敵軍單體受到的兵刃傷害提高X%」直接用k:"mitig"+who:"enemy"+
-          // val:負值表達), 與上方amp分支是同一組「受到傷害提高」語意的兩條獨立實作通道, 剛毅
-          // 查核比照辦理。
-          if (who === "enemy" && mv < 0 && u.gangyi > 0) { if (TRACE) lg(`　▸ ${u.nm} 由於【剛毅】的效果，「受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加」對其無效`); }
+          // val:負值表達), 與上方amp分支是同一組「受到傷害提高」語意的兩條獨立實作通道(涵蓋
+          // 清單(d)), 剛毅查核比照辦理。批140: 改用gangyiBlocks(u)機率查核(取代舊版
+          // u.gangyi>0直接100%必定擋下)。
+          if (who === "enemy" && mv < 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加`)); }
           else u.pushAdd("mitig", mv, e.dur, dtSrc, udFlags, e.maxStack);
           // 批119工單A: e.dotBurnPenalty(mitig k專屬companion) —— 藤甲兵本文完整句「我軍全體
           // 受到兵刃傷害降低...但處於灼燒狀態時每回合額外損失兵力(傷害率300%);若兀突骨統領,
@@ -6080,12 +6123,17 @@
         // 批63: applyControlDur()呼叫新增caster/udStatic/src三參數(見其上方大段註解)——
         // caster持有autoUndispelChance(功不唐捐)時, 成功套用的實例會標記undispellable;
         // src供未來戰報來源顯示(effectSrcName(t,e))。
-        else if (k === "stun") { if (fearBlocksControl(caster)) { /* 恐懼: 施加控制失敗 */ } else if (!u.insight && !u.isImmuneTo("stun") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
-        else if (k === "silence") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("silence") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
-        else if (k === "disarm") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("disarm") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
-        else if (k === "chaos") { if (fearBlocksControl(caster)) { } else if (!u.insight && !u.isImmuneTo("chaos") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
+        // 批140: 剛毅查核(涵蓋清單(a)控制族) —— 在既有fear/insight/isImmuneTo/shield/next三道
+        // 防線之前新增第四道: who==="enemy"時, 剛毅持有者以gangyiBlocks(u)機率擋下本次控制
+        // 施加嘗試(獨立於insight全免/isImmuneTo單項免疫/rollCtrlImmuneGate機率免疫, 剛毅未持有
+        // 或機率不中時完全不影響既有判定鏈)。
+        else if (k === "stun") { if (fearBlocksControl(caster)) { /* 恐懼: 施加控制失敗 */ } else if (who === "enemy" && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, "震懾")); } else if (!u.insight && !u.isImmuneTo("stun") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "stun", e.dur ?? 1, "stun", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入震懾(全禁)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的震懾效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫震懾`); } }  // 禁近似令-批L: 免疫格擋觸發ctrlImmune事件(一身是膽)
+        else if (k === "silence") { if (fearBlocksControl(caster)) { } else if (who === "enemy" && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, "計窮")); } else if (!u.insight && !u.isImmuneTo("silence") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "silence", e.dur ?? 1, "silence", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入計窮(禁主動戰法)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的計窮效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫計窮`); } }
+        else if (k === "disarm") { if (fearBlocksControl(caster)) { } else if (who === "enemy" && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, "繳械")); } else if (!u.insight && !u.isImmuneTo("disarm") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "disarm", resolveDur(e, caster, allies) ?? 1, "disarm", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入繳械(禁普攻)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的繳械效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫繳械`); } }
+        else if (k === "chaos") { if (fearBlocksControl(caster)) { } else if (who === "enemy" && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, "混亂")); } else if (!u.insight && !u.isImmuneTo("chaos") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "chaos", e.dur ?? 1, "chaos", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入混亂(敵我不分)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的混亂效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫混亂`); } }  // 批12 ModeF
         // 英雄命世/柳沁: 恐懼 —— 本文「造成傷害或施加控制時有20%失敗(叛逃/潰逃40%)」, 絕非混亂
         // 施加恐懼本身不走 fearBlocksControl(恐懼非震懾/計窮等硬控列表; 本文括號定義的是持有者失敗率)
+        else if (k === "fear" && who === "enemy" && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, "恐懼")); }  // 批140: 剛毅查核(涵蓋清單(a))
         else if (k === "fear") {
           const newDur = e.dur ?? 1;
           if (newDur > (u.fearDur || 0)) {
@@ -6118,9 +6166,22 @@
         else if (k === "insight") { if (applyControlDur(u, "insight", e.dur ?? 1, "insight", allies, enemies, opt.noCtrlReflect, undefined, !!e.undispellable, effectSrcName(t, e))) { u.stun = 0; u.silence = 0; u.disarm = 0; u.chaos = 0; u.ambush = 0; buffedFor(u, allies, enemies, "洞察", by => { u.insight = u.insight + by; }, opt); } }
         // 批105: 剛毅(gangyi) —— 新建狀態, 取代虛實奇謀effects[2]過去誤用的insight(全免控制)。
         // 簡單duration buff, 對稱insight/first/rigorous既有寫法(取max, 非疊加; 廣播
-        // on:"buffed"), 不掛_ctrl控制族(理由見Unit建構子this.gangyi欄位註解)。實際「擋下受到
-        // 傷害提高施加」的效果見k==="amp"/k==="mitig"分支的gangyi查核。
-        else if (k === "gangyi") { u.gangyi = Math.max(u.gangyi, e.dur ?? 1); buffedFor(u, allies, enemies, "剛毅", by => { u.gangyi += by; }, opt); }
+        // on:"buffed"), 不掛_ctrl控制族(理由見Unit建構子this.gangyi欄位註解)。實際擋下弱體
+        // 施加的效果見gangyiBlocks()查核與其涵蓋清單(見該函式定義處註解)。
+        // 批140: e.blockRate/e.blockRateScale(選填, 對稱既有rate/rateScale命名慣例) ——
+        // 剛毅狀態本身的「弱體施加無效化機率」(wiki本文17.5%→35%), 與e.rate/e.rateScale(剛毅
+        // 這個buff本身被「授予」的機率25%→50%)是兩個獨立數值, 不可共用欄位。用施放者(caster,
+        // 法正)當下intel算好後鎖定存入u.gangyiBlockRate(縮放基準判定理由見
+        // tactics_parsed.json虛實奇謀effects[2]._note), 取max(同gangyi dur慣例, 防止多來源
+        // 疊加時互相覆蓋成較弱值——雖然現況全庫僅虛實奇謀單一來源, 為未來擴充保守處理)。
+        else if (k === "gangyi") {
+          u.gangyi = Math.max(u.gangyi, e.dur ?? 1);
+          if (e.blockRate != null) {
+            const gbr = Math.max(0, Math.min(1, e.blockRate * (e.blockRateScale ? rateScaleOf(caster, e.blockRateScale, e.blockRateScaleDiv) : 1)));
+            u.gangyiBlockRate = Math.max(u.gangyiBlockRate || 0, gbr);
+          }
+          buffedFor(u, allies, enemies, "剛毅", by => { u.gangyi += by; }, opt);
+        }
         else if (k === "immune") { u.pushImmune(e.types, e.dur); if (TRACE) lg(`　▸ ${u.nm} 獲得控制免疫〔${(e.types || []).join("、")}〕`); }  // 批16: immuneTo
         // 狀態疊加精修批(追加規則): 先攻比照unique_strongest
         // 批63: 先攻同insight, 是buff, 刻意不傳caster(見上方insight分支註解同理)
@@ -6144,7 +6205,7 @@
         // 狀態疊加精修批(追加規則): 遇襲比照控制類同套unique_strongest(唯一+同等或更強擋新)
         // 批63: 傳caster/udStatic/src(遇襲屬「自身施加的負面狀態」, 接功不唐捐, 同stun/
         // silence/disarm/chaos)
-        else if (k === "ambush") { if (!u.insight && !u.isImmuneTo("ambush") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }
+        else if (k === "ambush") { if (who === "enemy" && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, "遇襲")); } else if (!u.insight && !u.isImmuneTo("ambush") && !rollCtrlImmuneGate(u)) { if (applyControlDur(u, "ambush", e.dur ?? 1, "ambush", allies, enemies, opt.noCtrlReflect, caster, !!e.undispellable, effectSrcName(t, e))) { if (TRACE) lg(`　▸ ${u.nm} 陷入遇襲(行動遲滯)`); } else if (TRACE) lg(`　▸ ${u.nm} 身上已存在同等或更強的遇襲效果，本次不覆蓋`); } else { fireSelfReactive(u, "ctrlImmune", 1); if (TRACE) lg(`　▸ ${u.nm} 免疫遇襲`); } }  // 批140: 剛毅查核(涵蓋清單(a))前置於insight/immune判定
         // 批61新原語: k==="ctrlImmuneChance" —— 以逸待勞「下次受到控制狀態時25%→40%機率(受
         // 智力影響)免疫」, 設定u.ctrlImmuneChance(一次性pending), 消費見rollNextCtrlImmune()/
         // rollCtrlImmuneGate()(已接線於上方stun/silence/disarm/chaos/ambush五個施加點)。
@@ -6352,8 +6413,21 @@
             const cnt = Math.min(e.addPerBuffType.maxCount ?? 99, countActiveBuffTypes(caster, e.addPerBuffType.types || []));
             u.pushStatAdd(statField, svAdd((e.addPerBuffType.per ?? 0) * cnt), resolveDur(e, caster, allies), src, udFlags, ms);
           }
-          else if (e.add != null) u.pushStatAdd(statField, svAdd(e.add), resolveDur(e, caster, allies), src, udFlags, ms);
-          else u.pushMod(statField, svMult(e.mult ?? 1), resolveDur(e, caster, allies), src, udFlags, ms);
+          // 批140: 剛毅查核 —— who==="enemy"時, e.add<0(平點降低)/e.mult<1(乘算降低)是屬性
+          // 下降debuff(gangyiBlocks()涵蓋清單(b), 如武聖之子「降低敵軍統率最高武將統率」);
+          // addOfCasterStat/addPerBuffType兩支(轉移/事件計數族)全庫既有全部使用場景皆
+          // who:"ally"贈與機制, 刻意不查核(見tactics_parsed.json虛實奇謀effects[2]._note
+          // 範圍界定說明)。
+          else if (e.add != null) {
+            const av = svAdd(e.add);
+            if (who === "enemy" && av < 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `${STAT_ZH[statField] || statField}降低`)); }
+            else u.pushStatAdd(statField, av, resolveDur(e, caster, allies), src, udFlags, ms);
+          }
+          else {
+            const mv = svMult(e.mult ?? 1);
+            if (who === "enemy" && mv < 1 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `${STAT_ZH[statField] || statField}降低`)); }
+            else u.pushMod(statField, mv, resolveDur(e, caster, allies), src, udFlags, ms);
+          }
         }  // 裝備平加(add)與乘算(mult)擇一; 批52 maxStack; 批I: e.stat==="maxStat"動態解析(resolveStatField); 批106: e.addOfCasterStat(見上方詳細註解)
         // 批23 A3: dot 結算優先讀 e.kind(戰法整體是兵刃 t.kind="phys", 但灼燒/水攻類 dot 段
         // 依原文「受智力影響」應走謀略傷害類型, 過去誤用 t.kind 導致傷害類型錯位, 如天降火雨
@@ -6374,6 +6448,14 @@
             ampMaxStack: e.ampMaxStack ?? 99,
           };
           if (TRACE) lg(`　▸ ${u.nm} 陷入虎嗔`);
+        }
+        // 批140: 剛毅查核 —— who==="enemy"時DoT(灼燒/中毒/潰逃/叛逃等具名持續傷害狀態)屬弱體
+        // 施加(gangyiBlocks()涵蓋清單(e))。圍師必闕「(叛逃)DoT」正是user 2026-07-29實錘案例
+        // 的另一段(與amp壓制段合稱user描述的「圍師必闕有機率掛不上」, 見amp分支同批註解)。
+        // 用if/else包住整段(而非continue), 阻擋時完全不呼叫damage()/不寫入u.dots(無任何副
+        // 作用殘留, 對稱「這次施加從未發生」的語意, 而非「施加了但傷害是0」)。
+        else if (k === "dot" && who === "enemy" && gangyiBlocks(u)) {
+          if (TRACE) lg(gangyiBlockMsg(u, "持續傷害狀態"));
         }
         else if (k === "dot") {
           // 批52续: e.coefLeader —— 主將時更高傷害率
@@ -6654,6 +6736,8 @@
         else if (k === "taunt") {
           // 英雄命世: 恐懼攔截「施加控制」(嘲諷屬控制語意)
           if (fearBlocksControl(caster)) { /* skip this dest */ }
+          // 批140: 剛毅查核(涵蓋清單(a)) —— who==="enemy"時(u是caster的對手)機率擋下本次嘲諷施加
+          else if (who === "enemy" && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, "嘲諷")); }
           else {
           // 禁近似令-批K: e.tauntTarget(force_attack_reverse族) —— 反向taunt, 被強制攻擊的
           // 目標不再永遠是「caster自己」, 可改指定:

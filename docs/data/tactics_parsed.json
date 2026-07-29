@@ -9937,20 +9937,13 @@
     "n": 2,
     "nMax": 3,
     "ratePerTarget": true,
-    "_note": "剛毅：每回合25%→50%機率(受智力影響)群體2-3人，1回合。補 rateScale:intel。 || 批105(user戰報實錘2026-07-23, 8張真實對戰截圖): 兩處重建。(1)k改insight→gangyi——舊版借用insight(免疫控制)近似「剛毅」, 但戰報明示「[賈詡]執行來自[法正][虛實奇謀]的『剛毅』效果／[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其無效」——剛毅≠控制免疫, 而是「持有期間, 敵方來源的『受到傷害提高』類效果施加到持有者時被擋」, 新建k:\"gangyi\"狀態精確表達(見engine.js/sgz.py this.gangyi欄位+k==\"amp\"/k==\"mitig\"施加點查核)。(2)補ratePerTarget:true——舊版everyRound全域單擲gate群體2-3人「全發或全不發」, 但戰報「[賈詡]…因機率沒有生效」「[荀攸]…沒有生效」為per-unit獨立行(各自獨立擲骰, 互不連動), 改用ratePerTarget(既有原語, 神機莫測precedent)使每名候選各自獨立判定, 引擎並同步修復everyRound通道與perTgtRate的組合(過去只有神機莫測/五雷轟頂用過perTgtRate, 皆非everyRound型, 首次組合需引擎補skip全域單擲gate+per-target filter改用完整縮放後eRate, 見engine.js/sgz.py同批註解)。範圍取捨: 剛毅擋「受到傷害提高」措辭通用(兵刃/謀略皆擋), 戰報只示兵刃例, 見k==\"amp\"/k==\"mitig\"分支_note。"
-   },
-   {
-    "k": "insight",
-    "who": "self",
-    "dur": 1,
-    "everyRound": true,
-    "rate": 0.35,
-    "rateScale": "intel",
-    "_note": "持有者每回合17.5%→35%機率(受智力影響)不受負面狀態影響1回合。補 rateScale:intel。 || 批105(user戰報實錘2026-07-23覆核): 本文原字「17.5%→35%機率（受智力影響）不受敵軍負面狀態影響」是廣譜措辭(『負面狀態』, 非限定控制類), 語意上可能涵蓋DoT(灼燒/中毒/水攻等)/debuff(amp/mitig負值易傷/降傷)/虛弱等, 範圍理論上比insight(現行engine僅免疫stun/silence/disarm/chaos四種硬控)更寬。但user本次戰報8張截圖僅實錘「剛毅」(effects[1]的独立per-unit群體buff)一項的精確語意, 未提供本段(self, 35%)的任何對戰實據可供裁決「不受負面狀態影響」在engine應精確擴張到哪些k類型(DoT免疫?debuff免疫?兩者皆免?)——貿然擴大insight涵蓋範圍屬憑空猜測, 不確定就不改, 誠實記錄此語意落差供未來若有對應戰報再精確化(維持insight近似: 免疫控制but不免疫DoT/debuff, 較本文窄)。"
+    "blockRate": 0.35,
+    "blockRateScale": "intel",
+    "_note": "剛毅：每回合25%→50%機率(受智力影響)群體2-3人，1回合；剛毅狀態下17.5%→35%機率(受智力影響)無效化弱體效果。 || 批105(user戰報實錘2026-07-23, 8張真實對戰截圖): 兩處重建。(1)k改insight→gangyi——舊版借用insight(免疫控制)近似「剛毅」, 但戰報明示「[賈詡]執行來自[法正][虛實奇謀]的『剛毅』效果／[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其無效」——剛毅≠控制免疫, 而是「持有期間, 敵方來源的『受到傷害提高』類效果施加到持有者時被擋」, 新建k:\"gangyi\"狀態精確表達。(2)補ratePerTarget:true——舊版everyRound全域單擲gate群體2-3人「全發或全不發」, 但戰報「[賈詡]…因機率沒有生效」「[荀攸]…沒有生效」為per-unit獨立行(各自獨立擲骰, 互不連動), 改用ratePerTarget(既有原語, 神機莫測precedent)使每名候選各自獨立判定。 || 批140(user 2026-07-29實錘「SP法正的戰法會提供剛毅, 剛毅會讓SP朱的圍師必闕有機率掛不上法官盾」+日版wiki SP法正頁逐字覆核「さらに毎ターン25%→50%(知力に影響される)の確率で,自軍の2～3名を1ターンの間剛毅状態にする。剛毅状態では17.5%→35%(知力に影響される)の確率で弱体効果を無効化する」): 剛毅狀態重建為機率性弱體免疫——(1)舊版effects[3](k:insight,who:self,rate:0.35)是批105時把wiki這句「17.5%→35%機率無效化」誤拆成『剛毅持有者自己』的獨立第二效果, 但日版原文逐字核對後確認這句話是「剛毅状態」這個狀態本身的定義子句(剛毅期間, 每次弱體效果要施加到持有者時, 以17.5%→35%機率被無效化), 不是獨立於剛毅之外的另一個buff, 故本批刪除effects[3], 併入本效果的blockRate/blockRateScale兩個新欄位(語意上『剛毅狀態=授予中低機率弱體施加免疫的buff』一體兩面, 用同一個effect物件表達更精確)。(2)blockRate/blockRateScale縮放基準判定(user問題「用施放者法正的智力還是持有者的?」): 依全庫既有rate/rateScale慣例(本效果自己的granting機率即用caster=法正當下intel), 且wiki原文「17.5%→35%(知力に影響される)」與前一句「25%→50%(知力に影響される)」文法上同屬一個句子的並列子句, 兩者「受智力影響」應指同一個智力來源——判定用施放者(法正)的智力, 於k==\"gangyi\"施加(=剛毅grant)瞬間以caster當下intel算好機率, 存入持有者u.gangyiBlockRate(對稱dodgeProb「施加瞬間鎖定機率, 之後查詢不重算」既有precedent), 不隨戰中持有者(受贈的2-3名友軍)自己的智力變動而重算(持有者未必是法正本人)。(3)弱體(『弱体効果』)範圍界定(user案例「圍師必闕有機率掛不上」——圍師必闕對敵是「(壓制)造成謀略傷害降低」k==\"amp\"+who:enemy+val<0, 與「(叛逃)DoT」k==\"dot\"+who:enemy 兩段, 缺一都無法解釋user描述的『掛不上』): 日版wiki未逐一列舉『弱体効果』涵蓋哪些k類型, 依user案例採最貼合描述的廣義解讀, 涵蓋(a)控制族(stun震懾/silence計窮/disarm繳械/chaos混亂/ambush遇襲/taunt嘲諷/fear恐懼, 皆who:enemy時)(b)stat屬性下降(who:enemy且mult<1或add<0, 虛弱amp<=-1 emergent亦含於此)(c)amp造成傷害降低(who:enemy val<0)(d)受到傷害提高/易傷(who:enemy, amp val>0轉譯mitig負值 或 mitig val<0直接, 批105已擋但原為100%必定, 本批改機率化)(e)dot持續傷害(who:enemy, 含叛逃/灼燒/中毒等)——五類皆在k==\"amp\"/\"mitig\"/\"stat\"/\"dot\"/\"stun\"/\"silence\"/\"disarm\"/\"chaos\"/\"ambush\"/\"taunt\"/\"fear\"施加點各自查核gangyiBlocks(u), 見engine.js/sgz.py同批註解與covered清單。不擋: 我方自身增益(who:ally/self一律不查核)/已在場的既有弱體(gangyi只攔截新施加, 不驅散舊狀態, 未新增任何『掃描既有debuff』邏輯)。addOfCasterStat/addPerBuffType兩支stat子路徑(轉移/事件計數族, 全庫既有全部使用場景皆who:ally的贈與機制)刻意不查核, 範圍限定於stat分支最常見的debuff寫法(e.add/e.mult二擇一), 誠實揭露此邊界。healblock(禁療)等未列名k類型本批未擴及, 留待未來若有實測樣本再議。"
    }
   ],
   "_src": "https://news.17173.com/content/01162025/013902358.shtml",
-  "_real": "指揮戰法。依主將兵種適性（A/S）提供不同增益：A→戰鬥屬性+8%；S→自帶主動發動率+8%（均受智力影響）。每回合50%機率（受智力影響）使我軍群體2-3人進入1回合剛毅；35%機率（受智力影響）使持有者不受負面狀態影響。引擎以stat/mitig近似。",
+  "_real": "指揮戰法。依主將兵種適性（A/S）提供不同增益：A→戰鬥屬性+8%；S→自帶主動發動率+8%（均受智力影響）。每回合50%機率（受智力影響）使我軍群體2-3人進入1回合剛毅狀態；剛毅狀態下17.5%→35%機率（受智力影響）無效化弱體效果。批140(user 2026-07-29+日版wiki逐字覆核)：確認17.5%→35%是剛毅狀態本身的定義, 非獨立第二效果。",
   "_conf": "high",
   "quality": "S",
   "cat": "COMMAND",

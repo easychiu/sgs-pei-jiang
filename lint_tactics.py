@@ -853,6 +853,16 @@ PER_KIND_FIELDS = {
     # 見engine.js/sgz.py k=="mitig"分支/dotSettle()「批119工單A」註解。藤甲兵首次落地。
     "stun": set(), "silence": set(), "disarm": set(),  # dmgType: 批24 D2, 兵刃/謀略傷害類型過濾; normalOnly: 批28 B3, 僅普攻傷害生效/受影響; activeOnly: 批31 A, 僅主動/突擊戰法傷害生效(amp限定)
     "chaos": set(), "ambush": set(), "insight": set(), "immune": {"types"}, "first": set(),
+    "gangyi": {"blockRate", "blockRateScale", "blockRateScaleDiv"},
+    # 批140: 剛毅狀態重建為機率性弱體免疫(user 2026-07-29實錘+日版wiki SP法正頁逐字覆核)——
+    # blockRate/blockRateScale(選填, 對稱既有rate/rateScale命名慣例, 但語意是完全獨立的第二
+    # 組數值) —— 剛毅狀態本身的「弱體施加無效化機率」(wiki本文17.5%→35%), 與e["rate"]/
+    # e["rateScale"](剛毅這個buff本身被「授予」的機率25%→50%)不可共用欄位。engine.js/sgz.py
+    # k=="gangyi"施加分支消費, 存入u.gangyiBlockRate/u.gangyi_block_rate(見其docstring), 供
+    # gangyiBlocks()/gangyi_blocks()統一查核閘門讀取(接線於k=="amp"/"mitig"/"stat"/"dot"/
+    # "stun"/"silence"/"disarm"/"chaos"/"ambush"/"taunt"/"fear"共11處施加點, 見各自_note)。
+    # blockRateScaleDiv目前全庫未使用(僅rateScaleOf()第三參數選填曲線除數, 對稱既有
+    # scaleDiv/rateScaleDiv慣例預留), 登記於此避免日後標記時觸發本規則。
     "stat": {"stat", "add", "mult",
               "stackKey", "perStack", "maxStacks", "onMaxStacks", "globalMax", "globalEffects",
               "addPerBuffType", "stackId", "fromStack", "perStackVal", "addOfCasterStat",
@@ -3682,6 +3692,14 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 無自然語言對照措辭會被誤稱「引擎不支援」(不像block/dot等基礎原語會被泛稱), 比照
     # huchen/capture同慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
     "rigorous",
+    # 批140: 剛毅(虛實奇謀專屬)機率性弱體免疫的內部機率鎖定值——blockRate/blockRateScale/
+    # blockRateScaleDiv(k=="gangyi"施加瞬間以施放者當下intel算好鎖定, 存入
+    # u.gangyiBlockRate/u.gangyi_block_rate, 供gangyiBlocks()/gangyi_blocks()統一查核閘門
+    # 消費, 見PER_KIND_FIELDS["gangyi"]已登記), 全庫僅虛實奇謀一筆資料使用此欄位, 單一戰法
+    # 專屬窄機制, 無自然語言對照措辭會被誤稱「引擎不支援」(不像amp/mitig/stun等基礎原語會
+    # 被泛稱「無此機制」), 比照rigorous/huchen同慣例列入忽略清單而非登記進
+    # ENGINE_CAPABILITY_ALIASES。
+    "blockRate", "blockRateScale", "blockRateScaleDiv",
     # 批52g: 逐目標機率/具名狀態機率加成(五雷轟頂專屬)+施放者/目標武將名單過濾(太平道法
     # 專屬), 見KNOWN_EFFECT_FIELDS已登記。皆為單一戰法專屬窄機制。
     "ratePerTarget", "rateStatusBonus", "ifCasterNames", "whoNames",

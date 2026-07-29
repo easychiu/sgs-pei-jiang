@@ -1171,7 +1171,18 @@ class Unit:
         # 掛進控制族NAMED_STATUS(理由同engine.js this.gangyi註解: 語意上不是「控制/免控制」,
         # 是純粹的「施加點查核擋一種debuff」)。實際擋下邏輯見k=="amp"/k=="mitig"分支施加點的
         # gangyi查核。
+        # 批140(對稱engine.js同批, user 2026-07-29實錘「SP法正的戰法會提供剛毅, 剛毅會讓SP朱的
+        # 圍師必闕有機率掛不上法官盾」+日版wiki SP法正頁逐字覆核「剛毅状態では17.5%→35%(知力に
+        # 影響される)の確率で弱体効果を無効化する」): 批105的「100%無條件擋下」是誤讀——剛毅是
+        # 機率性弱體免疫, 改用gangyi_blocks(u)(見其定義處)統一查核函式, 消費self.gangyi_block_rate。
         self.gangyi = 0
+        # 剛毅期間, 每次弱體效果施加嘗試被無效化的機率——k=="gangyi"施加(=剛毅grant)瞬間, 用
+        # 施放者(法正)當下intel算好鎖定(對稱dodge_prob「施加瞬間鎖定機率」既有precedent), 不
+        # 隨戰中持有者(受贈的2-3名友軍, 未必是法正本人)自己屬性變動重算, 詳見k=="gangyi"施加點
+        # 與tactics_parsed.json虛實奇謀effects[2]._note縮放基準判定理由。gangyi<=0時此值語意上
+        # 失效(gangyi_blocks()短路), decay_durations()到期時一併歸零(對稱dodge_dur/dodge_prob
+        # 到期清除慣例)。
+        self.gangyi_block_rate = 0.0
         self.wounded = 0.0                             # 批18: 傷兵池 —— 累積「可救援」量(受到的傷害按當時回合轉化率折算); 治療結算上限=min(治療量, wounded, START_TROOP-troop)
         # 批107: per來源(戰法/兵書/裝備/緣分/普攻/反擊...)統計 —— dict{來源名: {"fires":N,"dmg":N,"heal":N}},
         # 對稱 engine.js this.stat(Map)。斷言用(sgz.py無TRACE, 文字呈現面在JS), 恆開輕量dict操作。
@@ -2274,6 +2285,8 @@ class Unit:
         self.ambush = max(0, self.ambush - 1)          # 批18: 遇襲 逐回合遞減(先攻的反面, 遲緩)
         self.rigorous = max(0, self.rigorous - 1)      # 狀態疊加精修批: 嚴密 逐回合遞減(同insight/first慣例)
         self.gangyi = max(0, self.gangyi - 1)          # 批105: 剛毅 逐回合遞減(同insight/first/rigorous慣例)
+        if self.gangyi <= 0:
+            self.gangyi_block_rate = 0.0                # 批140: 到期一併清除機率鎖定值(對稱dodge_dur/dodge_prob到期清除慣例)
         self.healblock = max(0, self.healblock - 1)    # 批8: 禁療 逐回合遞減
         self.captured = max(0, self.captured - 1)      # 批52j: 捕獲 逐回合遞減(不可淨化, 自然到期)
         self.swap = max(0, self.swap - 1)
@@ -4691,6 +4704,22 @@ def fear_blocks_control(caster):
     return random.random() < fear_fail_chance(caster)
 
 
+def gangyi_blocks(u):
+    """批140(對稱engine.js gangyiBlocks(), user 2026-07-29實錘+日版wiki SP法正頁逐字覆核
+    「剛毅状態では17.5%→35%(知力に影響される)の確率で弱体効果を無効化する」): 剛毅統一弱體
+    施加查核閘門。持有剛毅(u.gangyi>0)期間, 每次有弱體效果要施加到該單位時呼叫本函式一次
+    (只消耗一次random()), 以u.gangyi_block_rate(k=="gangyi"施加瞬間已用施放者法正當下intel
+    縮放鎖定的機率, 見Unit.__init__ self.gangyi_block_rate欄位docstring)機率無效化該次施加。
+    取代批105舊有「who=="enemy"時100%無條件擋下」的過窄+必定實作。呼叫端一律只在
+    who=="enemy"(=u是caster的對手, 這次施加來自敵方施放者)時才呼叫, 我方自身增益/已在場的
+    既有弱體不受影響(只攔截「新施加」這一個時間點, 不掃描/驅散既有狀態)。涵蓋清單見
+    tactics_parsed.json虛實奇謀effects[2]._note(a)-(e)五類。"""
+    if not u or not (getattr(u, "gangyi", 0) > 0):
+        return False
+    p = getattr(u, "gangyi_block_rate", 0.0) or 0.0
+    return p > 0 and random.random() < p
+
+
 def resolve_dur(e, caster, allies):
     """無雙CO批1新原語: extendDur(機率延長持續回合) —— e["extendDur"]={prob,min,max,scale,
     scaleDiv,leaderOverride} 效果級可選欄位。resolve_dur() 統一算出「這次要套用的最終dur」:
@@ -6352,7 +6381,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     total_val = per_stack * layers
                     # 批125: who=="enemy" and 正值 → 易傷(負 mitig), 對稱下方非 stackKey 分支;
                     # 淵然難測「傷害來源受到傷害提升」疊3 必須走 mitig 通道, 否則 358a 失效。
-                    if who == "enemy" and per_stack > 0 and u.gangyi > 0:
+                    # 批140: 剛毅查核擴及per_stack<0(who=="enemy"時=「造成傷害降低」疊層debuff,
+                    # 對稱engine.js同名分支), 取代舊版僅per_stack>0且100%必定擋下的過窄實作;
+                    # 疊層計數(上方u.amp_layers設值)本身不受阻擋影響。
+                    if who == "enemy" and per_stack != 0 and gangyi_blocks(u):
                         pass
                     elif who == "enemy" and per_stack > 0:
                         u.push_add("mitig", -total_val, e["dur"], dt_src, ud_flags)
@@ -6390,10 +6422,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         caster.decay_trigger_round[ekey_decay] = caster.own_round
                     decay_stage = caster.own_round - caster.decay_trigger_round[ekey_decay]
                     v *= max(0.0, 1 - decay_stage / e["triggerDecayRounds"])
-                # 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之一(對稱engine.js同名分支
-                # 註解)。who=="enemy" and v>0時本效果轉譯成負mitig套用到目標u身上(=u的「受到
-                # 傷害」被提高), 持有剛毅者在施加瞬間直接擋下(不push_add)。
-                if who == "enemy" and v > 0 and u.gangyi > 0:
+                # 批105: 剛毅(gangyi)查核 —— who=="enemy" and v>0時本效果轉譯成負mitig套用到
+                # 目標u身上(=u的「受到傷害」被提高, 涵蓋清單(d)); who=="enemy" and v<0時是直接
+                # negative amp(=u「造成的傷害」被降低, 涵蓋清單(c), 圍師必闕「(壓制)造成謀略
+                # 傷害降低」正屬此類——user 2026-07-29實錘「SP朱的圍師必闕有機率掛不上法官盾」
+                # 的具體案例, 批105舊版只查核v>0這一支, 完全漏接v<0的壓制段)。批140: 改用
+                # gangyi_blocks(u)機率查核(取代舊版u.gangyi>0直接100%必定擋下), 對稱engine.js
+                # 同名分支。
+                if who == "enemy" and v != 0 and gangyi_blocks(u):
                     pass
                 elif who == "enemy" and v > 0:          # 修正: 敵方正amp(誤幫敵增傷)→ 視為敵方易傷
                     u.push_add("mitig", -v, e["dur"], dt_src, ud_flags, max_stack=ms)
@@ -6425,7 +6461,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # 無條件求值 e["val"]。
                     per_stack = e["perStack"] if "perStack" in e else sv_val(e.get("val", 0))
                     total_val = per_stack * layers
-                    u.push_add("mitig", total_val, e["dur"], dt_src, ud_flags)
+                    # 批140: 剛毅查核 —— who=="enemy" and total_val<0時是「受到傷害提高」疊層
+                    # debuff(涵蓋清單(d)), 對稱k=="amp"+stackKey分支同一取捨(疊層計數本身不受
+                    # 阻擋影響)。全庫既有唯一使用場景(離月)who=="ally"恆為正值buff不受影響, 純
+                    # 為未來若有who:enemy的mitig+stackKey debuff資料預先補齊, 零回歸。
+                    if who == "enemy" and total_val < 0 and gangyi_blocks(u):
+                        pass
+                    else:
+                        u.push_add("mitig", total_val, e["dur"], dt_src, ud_flags)
                     if e.get("stackId"):
                         if u.amp_layers_by_id is None:
                             u.amp_layers_by_id = {}
@@ -6439,8 +6482,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二(對稱engine.js同名
                 # 分支註解)。k=="mitig"本身who=="enemy" and val<0時是直接負mitig(不經上方
                 # k=="amp"分支轉譯, 見掣刀斫敵等真實資料precedent), 與上方amp分支是同一組
-                # 「受到傷害提高」語意的兩條獨立實作通道, 剛毅查核比照辦理。
-                if who == "enemy" and _mv < 0 and u.gangyi > 0:
+                # 「受到傷害提高」語意的兩條獨立實作通道(涵蓋清單(d)), 剛毅查核比照辦理。
+                # 批140: 改用gangyi_blocks(u)機率查核(取代舊版u.gangyi>0直接100%必定擋下)。
+                if who == "enemy" and _mv < 0 and gangyi_blocks(u):
                     pass
                 else:
                     u.push_add("mitig", _mv, e["dur"], dt_src, ud_flags, max_stack=e.get("maxStack"))
@@ -6504,8 +6548,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 u.push_add("critDmgUp", sv_val(e["val"]), e["dur"], dt_src, ud_flags, max_stack=e.get("maxStack"))
             # 批16: immuneTo(單項控制免疫) —— is_immune_to(k) 只免疫清單內控制類型, 與 insight(全免) 並列判斷
             # 批52h: 成功施加後 fire_controlled 廣播(機鑑先識反彈); no_ctrl_reflect 時跳過
+            # 批140(對稱engine.js同批): 剛毅查核(涵蓋清單(a)控制族) —— 在既有fear/insight/
+            # is_immune_to/shield/next三道防線之前新增第四道: who=="enemy"時, 剛毅持有者以
+            # gangyi_blocks(u)機率擋下本次控制施加嘗試, 獨立於既有判定鏈(剛毅未持有或機率
+            # 不中時完全不影響既有行為)。
             elif k == "stun":
                 if fear_blocks_control(caster):
+                    pass
+                elif who == "enemy" and gangyi_blocks(u):
                     pass
                 elif not u.insight and not u.is_immune_to("stun") and not roll_ctrl_immune_gate(u):
                     # 狀態疊加精修批(追加規則6): 唯一+同等或更強擋新, 見apply_control_dur()
@@ -6519,6 +6569,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "silence":
                 if fear_blocks_control(caster):
                     pass
+                elif who == "enemy" and gangyi_blocks(u):
+                    pass
                 elif not u.insight and not u.is_immune_to("silence") and not roll_ctrl_immune_gate(u):
                     # 批63: 同stun分支, 見上方註解
                     apply_control_dur(u, "silence", e["dur"], "silence", allies, enemies, no_ctrl_reflect,
@@ -6527,6 +6579,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             elif k == "disarm":
                 if fear_blocks_control(caster):
+                    pass
+                elif who == "enemy" and gangyi_blocks(u):
                     pass
                 elif not u.insight and not u.is_immune_to("disarm") and not roll_ctrl_immune_gate(u):
                     _dur_disarm = resolve_dur(e, caster, allies)
@@ -6538,6 +6592,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "chaos":                        # 批12 ModeF: 混亂(敵我不分), 同 insight 免疫規則
                 if fear_blocks_control(caster):
                     pass
+                elif who == "enemy" and gangyi_blocks(u):
+                    pass
                 elif not u.insight and not u.is_immune_to("chaos") and not roll_ctrl_immune_gate(u):
                     # 批63: 同stun分支, 見上方註解
                     apply_control_dur(u, "chaos", e.get("dur", 1), "chaos", allies, enemies, no_ctrl_reflect,
@@ -6545,6 +6601,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 else:
                     fire_self_reactive(u, "ctrlImmune", 1)  # 禁近似令-批L
             # 英雄命世/柳沁: 恐懼 —— 本文「造成傷害或施加控制時有20%失敗(叛逃/潰逃40%)」, 絕非混亂
+            elif k == "fear" and who == "enemy" and gangyi_blocks(u):  # 批140: 剛毅查核(涵蓋清單(a))
+                pass
             elif k == "fear":
                 new_dur = e.get("dur", 1)
                 if new_dur > getattr(u, "fear_dur", 0):
@@ -6560,6 +6618,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     u.fear_fail_flee = flee
             elif k == "ambush":                        # 批18: 遇襲(先攻的反面/遲緩) —— 不鎖行動, 只影響排序; insight/immuneTo可免
                 if fear_blocks_control(caster):
+                    pass
+                elif who == "enemy" and gangyi_blocks(u):  # 批140: 剛毅查核(涵蓋清單(a))
                     pass
                 elif not u.insight and not u.is_immune_to("ambush") and not roll_ctrl_immune_gate(u):
                     # 狀態疊加精修批(追加規則, coordinator訊息): 遇襲比照控制類同套
@@ -6614,9 +6674,20 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "gangyi":                        # 批105: 剛毅(gangyi) —— 新建狀態, 取代
                 # 虛實奇謀effects[2]過去誤用的insight(全免控制)。純duration buff, 對稱rigorous
                 # 既有寫法(取max, 非疊加; 廣播on:"buffed"), 不掛控制族(理由見Unit.__init__
-                # self.gangyi欄位註解)。實際「擋下受到傷害提高施加」的效果見k=="amp"/k=="mitig"
-                # 分支的gangyi查核。
+                # self.gangyi欄位註解)。實際擋下弱體施加的效果見gangyi_blocks()查核與其涵蓋
+                # 清單(見該函式docstring)。
+                # 批140: e["blockRate"]/e["blockRateScale"](選填, 對稱既有rate/rateScale命名
+                # 慣例) —— 剛毅狀態本身的「弱體施加無效化機率」(wiki本文17.5%→35%), 與
+                # e["rate"]/e["rateScale"](剛毅這個buff本身被「授予」的機率25%→50%)是兩個獨立
+                # 數值, 不可共用欄位。用施放者(caster, 法正)當下intel算好後鎖定存入
+                # u.gangyi_block_rate(縮放基準判定理由見tactics_parsed.json虛實奇謀
+                # effects[2]._note), 取max(同gangyi dur慣例)。對稱engine.js同分支。
                 u.gangyi = max(u.gangyi, e.get("dur", 1))
+                if e.get("blockRate") is not None:
+                    _br_scale = e.get("blockRateScale")
+                    _gbr = e["blockRate"] * (rate_scale_of(caster, _br_scale, e.get("blockRateScaleDiv")) if _br_scale else 1.0)
+                    _gbr = max(0.0, min(1.0, _gbr))
+                    u.gangyi_block_rate = max(u.gangyi_block_rate or 0.0, _gbr)
                 buffed_for(u, allies, enemies, "剛毅",
                            lambda by, _u=u: setattr(_u, "gangyi", _u.gangyi + by), no_buffed_event)
             elif k == "immune":                       # 批16: immuneTo —— 單項控制免疫
@@ -6828,10 +6899,22 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     _abt = e["addPerBuffType"]
                     _cnt = min(_abt.get("maxCount", 99), count_active_buff_types(caster, _abt.get("types") or []))
                     u.push_stat_add(stat_field, sv_add((_abt.get("per") or 0) * _cnt), resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
+                # 批140: 剛毅查核 —— who=="enemy"時, e["add"]<0(平點降低)/e["mult"]<1(乘算
+                # 降低)是屬性下降debuff(gangyi_blocks()涵蓋清單(b), 如武聖之子「降低敵軍統率
+                # 最高武將統率」); addOfCasterStat/addPerBuffType兩支(轉移/事件計數族)全庫既有
+                # 全部使用場景皆who=="ally"贈與機制, 刻意不查核(對稱engine.js同分支範圍界定)。
                 elif e.get("add") is not None:
-                    u.push_stat_add(stat_field, sv_add(e["add"]), resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
+                    _av = sv_add(e["add"])
+                    if who == "enemy" and _av < 0 and gangyi_blocks(u):
+                        pass
+                    else:
+                        u.push_stat_add(stat_field, _av, resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
                 else:
-                    u.push_mod(stat_field, sv_mult(e.get("mult", 1.0)), resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
+                    _mv2 = sv_mult(e.get("mult", 1.0))
+                    if who == "enemy" and _mv2 < 1 and gangyi_blocks(u):
+                        pass
+                    else:
+                        u.push_mod(stat_field, _mv2, resolve_dur(e, caster, allies), src, ud_flags, max_stack=ms)
             elif k == "huchen":                       # 批52d: 虎嗔(將門虎女) —— 負面狀態, 可被 dispel debuffs 清除
                 # base=初始結算傷害率(滿級0.20), per=每次受傷疊加(0.30), maxHits=3,
                 # left=持續回合(時序重構: dur原值不補償+1), ampOnSettle=結算時施放者兵刃+8%
@@ -6847,6 +6930,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     "ampOnSettle": e.get("ampOnSettle", 0.08),
                     "ampMaxStack": e.get("ampMaxStack", 99),
                 }
+            elif k == "dot" and who == "enemy" and gangyi_blocks(u):
+                # 批140: 剛毅查核 —— who=="enemy"時DoT(灼燒/中毒/潰逃/叛逃等具名持續傷害狀態)
+                # 屬弱體施加(涵蓋清單(e))。圍師必闕「(叛逃)DoT」正是user 2026-07-29實錘案例的
+                # 另一段(與amp壓制段合稱user描述的「圍師必闕有機率掛不上」, 見amp分支同批註解)。
+                # 用elif分支包住(而非continue), 阻擋時完全不呼叫damage()/不寫入u.dots(無任何
+                # 副作用殘留), 對稱engine.js同名分支。
+                pass
             elif k == "dot":                          # 持續傷害: 套用時定格每回合傷害; dots[2]=undispellable旗標
                 # 批23 A3: dot 結算優先讀 e["kind"](戰法整體是兵刃 t["kind"]="phys", 但灼燒/
                 # 水攻類 dot 段依原文「受智力影響」應走謀略傷害類型, 過去誤用 t["kind"] 導致
@@ -7144,6 +7234,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     })
             elif k == "taunt":                         # 嘲諷: 中招者普攻/單體戰法強制指向施放者
                 if fear_blocks_control(caster):
+                    pass
+                elif who == "enemy" and gangyi_blocks(u):  # 批140: 剛毅查核(涵蓋清單(a), 對稱engine.js同分支)
                     pass
                 else:
                     # 禁近似令-批K: e["tauntTarget"](force_attack_reverse族) —— 對稱 engine.js
@@ -21835,8 +21927,13 @@ def demo():
     assert _gy_eff386.get("ratePerTarget") is True, "386前置: 虛實奇謀剛毅段應補ratePerTarget:true"
     assert _gy_eff386.get("who") == "ally" and _gy_eff386.get("n") == 2 and _gy_eff386.get("nMax") == 3, \
         "386前置: 剛毅段目標設定(who/n/nMax)應維持原樣"
-    _insight_eff386 = next(e for e in xsqm_tac386["effects"] if e["k"] == "insight")
-    assert _insight_eff386.get("who") == "self", "386前置: effects[3](自身35%不受敵軍負面狀態影響)應維持insight近似不動(user未提供對應戰報實據, 不確定就不改)"
+    # 批140(user 2026-07-29實錘+日版wiki逐字覆核): effects[3](k=="insight",who=="self",rate:0.35)
+    # 已刪除——wiki原文覆核後確認17.5%→35%是剛毅狀態本身的定義子句, 非獨立第二效果, 併入
+    # effects[2](k=="gangyi")的blockRate/blockRateScale兩個新欄位。
+    assert not any(e["k"] == "insight" for e in xsqm_tac386["effects"]), \
+        "386前置(批140): 虛實奇謀不應再有獨立的k==insight效果(已併入gangyi的blockRate)"
+    assert _gy_eff386.get("blockRate") == 0.35 and _gy_eff386.get("blockRateScale") == "intel", \
+        f"386前置(批140): 剛毅段應補blockRate:0.35/blockRateScale:intel, 實得{_gy_eff386.get('blockRate')}/{_gy_eff386.get('blockRateScale')}"
 
     # (a) 基礎機制: k=="gangyi"施加後u.gangyi應為dur, decay_durations()逐回合遞減。
     _gy_u386 = _b60_mk_unit("_gy_u386")
@@ -21847,11 +21944,14 @@ def demo():
     assert _gy_u386.gangyi == 1, f"386a: decay_durations()後應遞減為1, 實得{_gy_u386.gangyi}"
 
     # (b) 擋下「受到傷害提高」施加通道之一: k=="amp", who="enemy", val>0(轉譯負mitig, 見
-    # apply_effects k=="amp"分支)。對照組(無剛毅)應正常被施加, 實驗組(持有剛毅)應完全擋下。
+    # apply_effects k=="amp"分支)。對照組(無剛毅)應正常被施加, 實驗組(持有剛毅+block_rate=1.0
+    # 100%confirm閘門本身確實接線)應完全擋下——批140機率化後, block_rate本身的統計驗證留給
+    # 新斷言432+(N次試驗量測命中率≈35%×縮放), 這裡只驗證「閘門存在且真能擋下」的二元行為。
     _amp_caster386 = _b60_mk_unit("_amp_caster386")
     _amp_tgt_ctrl386 = _b60_mk_unit("_amp_tgt_ctrl386")
     _amp_tgt_gy386 = _b60_mk_unit("_amp_tgt_gy386")
     _amp_tgt_gy386.gangyi = 2
+    _amp_tgt_gy386.gangyi_block_rate = 1.0
     _amp_eff386 = {"k": "amp", "who": "enemy", "val": 0.2, "dur": 1, "dmgType": "phys"}
     apply_effects(_amp_caster386, None, {"effects": [_amp_eff386], "kind": "phys", "nameZh": "測試易傷386"},
                   [_amp_caster386], [_amp_tgt_ctrl386], no_heal=True)
@@ -21867,6 +21967,7 @@ def demo():
     _mitig_tgt_ctrl386 = _b60_mk_unit("_mitig_tgt_ctrl386")
     _mitig_tgt_gy386 = _b60_mk_unit("_mitig_tgt_gy386")
     _mitig_tgt_gy386.gangyi = 2
+    _mitig_tgt_gy386.gangyi_block_rate = 1.0  # 批140: block_rate需顯式設定(不再是u.gangyi>0即100%必定擋下)
     _mitig_eff386 = {"k": "mitig", "who": "enemy", "val": -0.15, "dur": 1, "dmgType": "phys"}
     apply_effects(_amp_caster386, None, {"effects": [_mitig_eff386], "kind": "phys", "nameZh": "測試易傷386b"},
                   [_amp_caster386], [_mitig_tgt_ctrl386], no_heal=True)
@@ -24199,6 +24300,201 @@ def demo():
           "戰鬥中無效果, 修正批36舊斷言99錯誤預期(429)/齊射Lv10戰法傷害量落於user描述100~200"
           "區間, 現行coef=0.3無需修改(430)/盾兵營mitig接線真實damage()管線與批137手算預測逐位元"
           "相同, 證明機制正確接線(431))")
+
+    # =========================================================================
+    # 批140: 剛毅狀態重建為機率性弱體免疫(user 2026-07-29實錘「SP法正的戰法會提供剛毅, 剛毅
+    # 會讓SP朱的圍師必闕有機率掛不上法官盾」+ 日版wiki SP法正頁逐字覆核「さらに毎ターン25%→
+    # 50%(知力に影響される)の確率で,自軍の2～3名を1ターンの間剛毅状態にする。剛毅状態では
+    # 17.5%→35%(知力に影響される)の確率で弱体効果を無効化する」)。批105的「100%無條件擋下
+    # 受到傷害提高」是誤讀wiki本文——17.5%→35%其實是剛毅狀態本身的定義(機率性弱體免疫), 非
+    # 獨立於剛毅之外的第二個效果。改用gangyi_blocks(u)統一查核閘門(見其定義docstring), 消費
+    # u.gangyi_block_rate(k=="gangyi"施加瞬間以施放者法正當下intel鎖定計算, 見k=="gangyi"
+    # 分支/Unit.__init__ self.gangyi_block_rate欄位docstring), 接線於11處施加點(amp/mitig/
+    # stat/dot/stun/silence/disarm/chaos/ambush/taunt/fear, 涵蓋清單見tactics_parsed.json
+    # 虛實奇謀effects[2]._note (a)-(e)五類判定依據)。
+    # =========================================================================
+    print("\n--- 批140 斷言#432-436: 剛毅狀態重建為機率性弱體免疫(user 2026-07-29+日版wiki逐字覆核) ---")
+
+    # 432) (a)機率≈35%×縮放統計驗證。(i)grant-time縮放公式: intel=100(基準, rate_scale_of=
+    # 1.0無縮放)→block_rate應≈0.35; intel=484.6(太平道法既有校準錨點, rate_scale_of精確=2.0
+    # 翻倍)→block_rate應≈0.70(=0.35×2, 未超過1.0無截斷疑慮)。(ii)N=3000次統計試驗: 固定
+    # block_rate=0.35後, gangyi_blocks()實際擋下頻率應收斂到該值(驗證機率擲骰本身正確, 非僅
+    # 檢查鎖定值計算)。
+    xsqm432 = TACTICS["虛實奇謀"]
+    gy_eff432 = next(e for e in xsqm432["effects"] if e["k"] == "gangyi")
+    assert gy_eff432.get("blockRate") == 0.35 and gy_eff432.get("blockRateScale") == "intel", \
+        f"432前置: 虛實奇謀gangyi段應有blockRate:0.35/blockRateScale:intel, 實得{gy_eff432.get('blockRate')}/{gy_eff432.get('blockRateScale')}"
+
+    _caster432_base = _b60_mk_unit_exact("_caster432_base", intel=100.0)
+    _tgt432_base = _b60_mk_unit("_tgt432_base")
+    apply_effects(_caster432_base, None, {"effects": [{"k": "gangyi", "who": "ally", "dur": 1,
+                  "blockRate": 0.35, "blockRateScale": "intel"}], "kind": "phys", "nameZh": "測試432a"},
+                  [_tgt432_base], [], no_heal=True)
+    assert abs(_tgt432_base.gangyi_block_rate - 0.35) < 1e-9, \
+        f"432(i): 施放者intel=100基準時block_rate應=0.35, 實得{_tgt432_base.gangyi_block_rate}"
+
+    _caster432_hi = _b60_mk_unit_exact("_caster432_hi", intel=484.6)
+    _tgt432_hi = _b60_mk_unit("_tgt432_hi")
+    apply_effects(_caster432_hi, None, {"effects": [{"k": "gangyi", "who": "ally", "dur": 1,
+                  "blockRate": 0.35, "blockRateScale": "intel"}], "kind": "phys", "nameZh": "測試432b"},
+                  [_tgt432_hi], [], no_heal=True)
+    assert abs(_tgt432_hi.gangyi_block_rate - 0.70) < 0.01, \
+        f"432(ii): 施放者intel=484.6(太平道法翻倍錨點)時block_rate應≈0.70(=0.35×2), 實得{_tgt432_hi.gangyi_block_rate:.4f}"
+
+    random.seed(20260729432)
+    _n432 = 3000
+    _blocked432 = 0
+    _mitig_eff432 = {"k": "mitig", "who": "enemy", "val": -0.15, "dur": 1, "dmgType": "phys"}
+    for _ in range(_n432):
+        _u432 = _b60_mk_unit("_u432")
+        _u432.gangyi = 1
+        _u432.gangyi_block_rate = 0.35
+        apply_effects(_caster432_base, None, {"effects": [_mitig_eff432], "kind": "phys", "nameZh": "測試432c"},
+                      [_caster432_base], [_u432], no_heal=True)
+        if not any(a[0] == "mitig" and a[1] < 0 for a in _u432.adds):
+            _blocked432 += 1
+    _rate432 = _blocked432 / _n432
+    assert abs(_rate432 - 0.35) < 0.03, \
+        f"432(iii): N={_n432}次試驗, block_rate=0.35固定時實測擋下頻率應≈0.35±0.03, 實得{_rate432:.4f}"
+    print(f"    [批140 432] 剛毅弱體施加無效化機率統計驗證(a): grant-time縮放intel=100→0.350(i)/"
+          f"intel=484.6(太平道法翻倍錨點)→{_tgt432_hi.gangyi_block_rate:.3f}≈0.70(ii)/N={_n432}次"
+          f"統計試驗固定block_rate=0.35實測擋下頻率{_rate432:.4f}≈0.35±0.03(iii) 驗證通過")
+
+    # 433) (b)圍師必闕壓制(amp)+叛逃(dot)兩段皆可被剛毅擋下——user 2026-07-29實錘案例「SP朱的
+    # 圍師必闕有機率掛不上法官盾」的具體技術對應(壓制=k=="amp"造成謀略傷害降低, 叛逃=k=="dot"
+    # 持續傷害, 兩段皆屬弱體, 見tactics_parsed.json虛實奇謀effects[2]._note範圍界定(c)(e))。
+    # 用真實TACTICS["圍師必闕"]資料(非簡化近似), 控制組(無剛毅)應兩段皆正常生效, 實驗組(剛毅
+    # block_rate=1.0, 確認閘門本身確實接線)應兩段皆完全擋下。ifEnemyCountHas前置閘門(需≥2敵
+    # 有潰逃/叛逃)以手動標記2名陪襯敵軍已有「潰逃」dot滿足, 隔離出「gangyi查核」本身的驗證,
+    # 不與「壓制閘門本身是否觸發」這件事混淆(該部分已由批136斷言419-421獨立覆蓋)。
+    wsbq433 = TACTICS["圍師必闕"]
+    _amp_e433 = next(e for e in wsbq433["effects"] if e["k"] == "amp" and not e.get("ifLeader"))
+    _dot_e433 = next(e for e in wsbq433["effects"] if e["k"] == "dot")
+
+    # 控制組(無剛毅)
+    _caster433a = _b60_mk_unit("_caster433a")
+    _e1a433, _e2a433, _tgt_a433 = _b60_mk_unit("_e1a433"), _b60_mk_unit("_e2a433"), _b60_mk_unit("_tgt_a433")
+    _e1a433.dots = [[10, 2, False, "潰逃", "潰逃"]]
+    _e2a433.dots = [[10, 2, False, "潰逃", "潰逃"]]
+    apply_effects(_caster433a, None, {"effects": [_amp_e433], "kind": "intel", "nameZh": "圍師必闕433a"},
+                  [_caster433a], [_e1a433, _e2a433, _tgt_a433], broadcast_only=True)
+    _caster433a.own_round = 2
+    apply_effects(_caster433a, None, {"effects": [_dot_e433], "kind": "intel", "nameZh": "圍師必闕433a"},
+                  [_caster433a], [_e1a433, _e2a433, _tgt_a433])
+    assert any(a[0] == "amp" and a[1] < 0 for a in _tgt_a433.adds), "433前置: 控制組(無剛毅)壓制段應正常生效"
+    assert any(d[3] == "叛逃" for d in _tgt_a433.dots), "433前置: 控制組(無剛毅)叛逃段應正常生效"
+
+    # 實驗組(剛毅, block_rate=1.0)
+    _caster433b = _b60_mk_unit("_caster433b")
+    _e1b433, _e2b433, _tgt_b433 = _b60_mk_unit("_e1b433"), _b60_mk_unit("_e2b433"), _b60_mk_unit("_tgt_b433")
+    _e1b433.dots = [[10, 2, False, "潰逃", "潰逃"]]
+    _e2b433.dots = [[10, 2, False, "潰逃", "潰逃"]]
+    _tgt_b433.gangyi = 2
+    _tgt_b433.gangyi_block_rate = 1.0
+    apply_effects(_caster433b, None, {"effects": [_amp_e433], "kind": "intel", "nameZh": "圍師必闕433b"},
+                  [_caster433b], [_e1b433, _e2b433, _tgt_b433], broadcast_only=True)
+    _caster433b.own_round = 2
+    apply_effects(_caster433b, None, {"effects": [_dot_e433], "kind": "intel", "nameZh": "圍師必闕433b"},
+                  [_caster433b], [_e1b433, _e2b433, _tgt_b433])
+    assert not any(a[0] == "amp" and a[1] < 0 for a in _tgt_b433.adds), \
+        "433: 實驗組(剛毅block_rate=1.0)壓制段(amp)應被完全擋下(user案例核心)"
+    assert not any(d[3] == "叛逃" for d in _tgt_b433.dots), \
+        "433: 實驗組(剛毅block_rate=1.0)叛逃段(dot)應被完全擋下"
+    print("    [批140 433] 圍師必闕真實資料驗證(b): 控制組(無剛毅)壓制amp+叛逃dot兩段皆正常生效/"
+          "實驗組(剛毅block_rate=1.0)兩段皆完全擋下, 精確對應user案例「SP朱的圍師必闕有機率掛"
+          "不上法官盾」的技術成因 驗證通過")
+
+    # 434) (c)增益不受影響 + 額外覆蓋控制族(涵蓋清單(a))/屬性下降(涵蓋清單(b))兩類, 一併驗證
+    # gangyiBlocks()查核閘門在這些施加點確實正確接線(who=="enemy"時才查核, who=="ally"增益
+    # 完全不查核)。
+    _buff_caster434 = _b60_mk_unit("_buff_caster434")
+    _buff_tgt434 = _b60_mk_unit("_buff_tgt434")
+    _buff_tgt434.gangyi = 2
+    _buff_tgt434.gangyi_block_rate = 1.0  # 即使block_rate=1.0(最極端情形), who=ally仍不應受影響
+    apply_effects(_buff_caster434, None, {"effects": [{"k": "amp", "who": "ally", "val": 0.2, "dur": 1}],
+                  "kind": "phys", "nameZh": "測試434buff"}, [_buff_tgt434], [], no_heal=True)
+    assert any(a[0] == "amp" and a[1] > 0 for a in _buff_tgt434.adds), \
+        "434(i): who=ally正向增益不應被gangyi查核攔截(即使block_rate=1.0), 應正常生效"
+
+    _ctrl_caster434 = _b60_mk_unit("_ctrl_caster434")
+    _stun_ctrl434 = _b60_mk_unit("_stun_ctrl434")
+    _stun_gy434 = _b60_mk_unit("_stun_gy434")
+    _stun_gy434.gangyi = 2
+    _stun_gy434.gangyi_block_rate = 1.0
+    _stun_eff434 = {"k": "stun", "who": "enemy", "dur": 1}
+    apply_effects(_ctrl_caster434, None, {"effects": [_stun_eff434], "kind": "phys", "nameZh": "測試434stun"},
+                  [_ctrl_caster434], [_stun_ctrl434], no_heal=True)
+    apply_effects(_ctrl_caster434, None, {"effects": [_stun_eff434], "kind": "phys", "nameZh": "測試434stun"},
+                  [_ctrl_caster434], [_stun_gy434], no_heal=True)
+    assert _stun_ctrl434.stun > 0, "434(ii)前置: 控制組(無剛毅)應正常陷入震懾"
+    assert _stun_gy434.stun == 0, "434(ii): 剛毅(block_rate=1.0)應完全擋下震懾施加(涵蓋清單(a)控制族)"
+
+    _stat_caster434 = _b60_mk_unit("_stat_caster434")
+    _stat_ctrl434 = _b60_mk_unit("_stat_ctrl434")
+    _stat_gy434 = _b60_mk_unit("_stat_gy434")
+    _stat_gy434.gangyi = 2
+    _stat_gy434.gangyi_block_rate = 1.0
+    _stat_eff434 = {"k": "stat", "who": "enemy", "stat": "command", "add": -20, "dur": 1}
+    apply_effects(_stat_caster434, None, {"effects": [_stat_eff434], "kind": "phys", "nameZh": "測試434stat"},
+                  [_stat_caster434], [_stat_ctrl434], no_heal=True)
+    apply_effects(_stat_caster434, None, {"effects": [_stat_eff434], "kind": "phys", "nameZh": "測試434stat"},
+                  [_stat_caster434], [_stat_gy434], no_heal=True)
+    assert any(a[0] == "command" and a[1] < 0 for a in _stat_ctrl434.stat_adds), \
+        "434(iii)前置: 控制組(無剛毅)統率降低應正常生效"
+    assert not any(a[0] == "command" and a[1] < 0 for a in _stat_gy434.stat_adds), \
+        "434(iii): 剛毅(block_rate=1.0)應完全擋下屬性下降施加(涵蓋清單(b))"
+
+    print("    [批140 434] 增益不受影響(c)+控制族(a)/屬性下降(b)兩類額外覆蓋驗證: who=ally正向"
+          "增益不受gangyi查核攔截(i)/k==stun震懾剛毅完全擋下vs控制組正常陷入(ii)/k==stat統率"
+          "降低剛毅完全擋下vs控制組正常降低(iii) 驗證通過")
+
+    # 435) (d)已在場的既有弱體不被移除 —— 目標身上「已有」一筆負mitig(在gangyi生效之前施加),
+    # 之後才獲得剛毅, 既有的debuff條目應維持不變(gangyi_blocks()只攔截新施加, 不掃描/驅散
+    # 既有狀態, 見gangyi_blocks()docstring)。
+    _pre_caster435 = _b60_mk_unit("_pre_caster435")
+    _pre_tgt435 = _b60_mk_unit("_pre_tgt435")
+    _pre_mitig_eff435 = {"k": "mitig", "who": "enemy", "val": -0.1, "dur": 3, "dmgType": "phys"}
+    apply_effects(_pre_caster435, None, {"effects": [_pre_mitig_eff435], "kind": "phys", "nameZh": "測試435既有debuff"},
+                  [_pre_caster435], [_pre_tgt435], no_heal=True)
+    _pre_existing_count435 = sum(1 for a in _pre_tgt435.adds if a[0] == "mitig" and a[1] < 0)
+    assert _pre_existing_count435 == 1, "435前置: 應已有1筆既有負mitig"
+    _pre_tgt435.gangyi = 2
+    _pre_tgt435.gangyi_block_rate = 1.0  # 之後才獲得剛毅(最極端block_rate=1.0情形)
+    _post_existing_count435 = sum(1 for a in _pre_tgt435.adds if a[0] == "mitig" and a[1] < 0)
+    assert _post_existing_count435 == 1, \
+        f"435: 獲得剛毅後, 既有的debuff條目應維持不變(不被驅散), 實得{_post_existing_count435}筆(應為1)"
+    print("    [批140 435] 已在場的既有弱體不被剛毅移除(d): 目標先受到既有負mitig(1筆)→之後才"
+          "獲得剛毅(即使block_rate=1.0)→既有條目數量維持1筆不變(gangyi只攔截新施加, 不驅散/"
+          "掃描既有狀態) 驗證通過")
+
+    # 436) (e)剛毅過期後恢復正常 —— decay_durations()使gangyi歸零後, gangyi_block_rate應一併
+    # 清除(對稱dodge_dur/dodge_prob到期清除既有慣例), 之後的弱體施加應正常生效(不再被
+    # gangyi_blocks()攔截)。
+    _exp_caster436 = _b60_mk_unit("_exp_caster436")
+    _exp_tgt436 = _b60_mk_unit("_exp_tgt436")
+    _exp_tgt436.gangyi = 1
+    _exp_tgt436.gangyi_block_rate = 1.0
+    assert _exp_tgt436.gangyi_block_rate == 1.0, "436前置: gangyi_block_rate應為1.0(尚未到期)"
+    _exp_tgt436.decay_durations()
+    assert _exp_tgt436.gangyi == 0, f"436(i): decay_durations()後gangyi應歸零, 實得{_exp_tgt436.gangyi}"
+    assert _exp_tgt436.gangyi_block_rate == 0.0, \
+        f"436(i): gangyi到期後gangyi_block_rate應一併歸零(對稱dodge_prob到期清除慣例), 實得{_exp_tgt436.gangyi_block_rate}"
+    _exp_mitig_eff436 = {"k": "mitig", "who": "enemy", "val": -0.12, "dur": 1, "dmgType": "phys"}
+    apply_effects(_exp_caster436, None, {"effects": [_exp_mitig_eff436], "kind": "phys", "nameZh": "測試436過期後"},
+                  [_exp_caster436], [_exp_tgt436], no_heal=True)
+    assert any(a[0] == "mitig" and a[1] < 0 for a in _exp_tgt436.adds), \
+        "436(ii): 剛毅過期後, 弱體施加應正常生效(不再被查核攔截)"
+    print("    [批140 436] 剛毅過期後恢復正常(e): decay_durations()使gangyi歸零後gangyi_block_rate"
+          "一併清除(i)/之後的弱體施加(mitig易傷)正常生效, 不再被gangyi_blocks()攔截(ii) 驗證通過")
+
+    print("批140 demo自檢: 432-436全數通過(剛毅狀態重建為機率性弱體免疫——user 2026-07-29實錘"
+          "「SP法正的戰法會提供剛毅, 剛毅會讓SP朱的圍師必闕有機率掛不上法官盾」+日版wiki SP法正頁"
+          "逐字覆核證實17.5%→35%是剛毅狀態本身的定義而非獨立效果, 本文回寫+effects[3]刪除併入"
+          "blockRate/blockRateScale; gangyi_blocks()統一查核閘門接線11處施加點(amp/mitig/stat/"
+          "dot/stun/silence/disarm/chaos/ambush/taunt/fear)——機率縮放公式驗證+N=3000統計收斂"
+          "(432)/圍師必闕真實資料user案例兩段皆可擋(433)/增益與控制族與屬性下降三類額外覆蓋確認"
+          "(434)/既有弱體不被驅散(435)/過期後恢復正常(436); 詳見tactics_parsed.json虛實奇謀"
+          "effects[2]._note完整判讀依據)")
 
     print("self-check OK")
 
