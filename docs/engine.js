@@ -1857,27 +1857,28 @@
         // 批107: dot逐tick傷害歸來源戰法(d[5]=施放caster/d[6]=統計來源名, 見k==="dot"施加端)。
         // 不計statFire(施放當下main coef段已計過一次「發動」, tick本身是延續結算非重新觸發)。
         if (d[5]) statDmg(d[5], d[6] || d[3] || "持續傷害", d[0]);
-      }
-      // 批119工單A: 藤甲兵灼燒懲罰結算 —— dotBurnPenalty標記持有者(見k=="mitig"分支
-      // e.dotBurnPenalty companion施加端), 若當下處於指定具名DoT狀態(灼燒), 每回合額外
-      // 自損兵力。公式選型: 本文「傷害率300%/250%」無「受X影響」修飾語(對比灼燒本體dot段
-      // 恆帶「受智力影響」), 判定非k=="dot"族(該族的coef恆需scale消費, 見k=="dot"分支
-      // dotCoef計算式與其批68撤銷scale的docstring), 改比照k=="selfDamage"(苦肉計precedent,
-      // 本文「對自己造成兵刃傷害(傷害率40%)」同樣無scale修飾語, 見其分支docstring)的「無
-      // 對抗式自傷」damage(self,self,coef,kind)公式——用持有者自己的atk(依kind取
-      // force/intel)與自己的def(依kind取command/intel)代入標準傷害公式(src===dst時atk-def
-      // 項不為0, 除非兩值恰好相等), 非兩軍對抗但沿用同一套damage()數學(troop×係數+屬性差項),
-      // 與selfDamage完全同構。
-      // 即時結算(非批62 dotBurstNow/DoT本體「prep快照重播dots[0]」模式): 本懲罰是條件式
-      // (依賴當下是否處於灼燒, 非固定時程的DoT本體), 用this.dots.some(灼燒具名狀態)動態
-      // 判定(對稱targetHas()查詢邏輯), 每回合用damage()即時算, 貼合「每回合檢查當下狀態」
-      // 語意, 非prep一次性快照重播。
-      if (this.dotBurnPenalty && this.dots.some(d => d[3] === this.dotBurnPenalty.statusName)) {
-        const bp = this.dotBurnPenalty;
-        const bpDmg = damage(this, this, bp.coef, bp.kind);
-        this.troop -= bpDmg; this.wounded += bpDmg * woundedRate(CUR_R);
-        fireSelfReactive(this, "dmgThreshold", bumpDmgAccum(this, bpDmg));
-        if (TRACE) lg(`　▸ ${this.nm} 藤甲兵中【${bp.statusName}】狀態, 灼燒懲罰額外損兵 -${Math.round(bpDmg)}`, { etype: "dot", status: bp.statusName });
+        // 批141(user兩度裁決2026-07-29, 徹底取代批119工單A原設計「damage(this,this,bp.coef,
+        // bp.kind)自傷公式」——user原話「本來就是施放的人灼燒DOT的倍數傷害 怎麼會用藤甲持有者」):
+        // 藤甲兵灼燒懲罰不是另一條獨立傷害公式(不論攻方選誰), 而是「這筆灼燒DoT本次tick已
+        // 結算的傷害額(上方d[0], 已內建屬性差/克制/減傷/kind, 不重新判定)× bp.coef」——300%
+        // 即多損3倍, 單回合灼燒總損兵=d[0]×(1+bp.coef)。移進本迴圈逐筆判定(取代舊版
+        // this.dots.some()動態掃描+迴圈外另呼叫damage()一次): user確認「灼燒/水攻/叛逃/潰逃
+        // 等狀態同一人只有一筆, 不會多筆」(見k==="dot"施加端dotKey去重refresh覆蓋邏輯,
+        // L6524-6525一帶), 故本迴圈中至多命中一次, 不需額外去重規則; 且新灼燒覆蓋舊灼燒後
+        // d[0]/d[5]/d[6]隨entry整筆替換, 下次dotSettle()自然讀到新entry的tick額與新caster,
+        // 懲罰基準天然跟著「當下唯一那筆灼燒」走, 不需另寫同步邏輯。
+        if (this.dotBurnPenalty && d[3] === this.dotBurnPenalty.statusName) {
+          const bp = this.dotBurnPenalty;
+          const bpDmg = d[0] * bp.coef;
+          this.troop -= bpDmg; this.wounded += bpDmg * woundedRate(CUR_R);
+          fireSelfReactive(this, "dmgThreshold", bumpDmgAccum(this, bpDmg));
+          // 歸屬: 與本體同一來源(該筆DoT的caster d[5]/統計tag d[6], user裁決「該筆傷害應
+          // 歸屬於造成該灼燒的戰法/施放者」)——與上方本體傷害(d[0])分開結算(各自獨立troop
+          // 扣減/wounded累計/statDmg呼叫), 是「本體+懲罰」兩段各自的實際損兵, 非同一筆傷害
+          // 算兩次。
+          if (d[5]) statDmg(d[5], d[6] || d[3] || "持續傷害", bpDmg);
+          if (TRACE && bpDmg >= 1) lg(`　▸ ${this.nm} 藤甲兵中【${bp.statusName}】狀態, 灼燒懲罰額外損兵 -${Math.round(bpDmg)}(本體傷害×${bp.coef}, 來源:${d[6] || d[3]})`, { etype: "dot", status: bp.statusName, src: d[6] || null });
+        }
       }
       // 禁近似令-批K: regens(engine_wiring_gaps_misc族) —— 對稱上方dots掉血, 逐回合按登記
       // 金額治療(受傷兵池/START_TROOP上限雙重夾住, 沿用heal效果既有相同clamp慣例)。

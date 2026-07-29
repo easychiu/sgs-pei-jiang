@@ -2189,19 +2189,26 @@ class Unit:
             # (施放當下main coef段已計過一次「發動」, tick本身是延續結算非重新觸發)。
             if len(d) > 5 and d[5] is not None:
                 stat_dmg(d[5], d[6] if len(d) > 6 and d[6] else (d[3] if len(d) > 3 and d[3] else "持續傷害"), dmg)
-        # 批119工單A: 藤甲兵灼燒懲罰結算(對稱engine.js同名段落, 詳細理由見其docstring) ——
-        # dot_burn_penalty標記持有者(見k=="mitig"分支e["dotBurnPenalty"] companion施加端),
-        # 若當下處於指定具名DoT狀態(灼燒), 每回合額外自損兵力。公式選型: 本文「傷害率
-        # 300%/250%」無「受X影響」修飾語, 比照k=="selfDamage"(苦肉計precedent)的「無對抗式
-        # 自傷」damage(self,self,coef,kind)公式, 非k=="dot"族(該族coef恆搭配scale消費)。
-        # 即時結算(非DoT本體「prep快照重播dots[0]」模式): 用self.dots含指定具名狀態動態判定
-        # (對稱target_has()查詢邏輯), 每回合用damage()即時算。
-        if self.dot_burn_penalty and any(len(d) > 3 and d[3] == self.dot_burn_penalty["statusName"] for d in self.dots):
-            bp = self.dot_burn_penalty
-            bp_dmg = damage(self, self, bp["coef"], bp["kind"])
-            self.troop -= bp_dmg
-            self.wounded += bp_dmg * wounded_rate(CUR_ROUND)
-            fire_self_reactive(self, "dmgThreshold", bump_dmg_accum(self, bp_dmg))
+            # 批141(user兩度裁決2026-07-29, 對稱engine.js同名段落, 徹底取代批119工單A原設計
+            # 「damage(self,self,bp["coef"],bp["kind"])自傷公式」——user原話「本來就是施放的人
+            # 灼燒DOT的倍數傷害 怎麼會用藤甲持有者」): 灼燒懲罰不是另一條獨立傷害公式, 而是
+            # 「這筆灼燒DoT本次tick已結算的傷害額(上方dmg, 已內建屬性差/克制/減傷/kind, 不
+            # 重新判定) × bp["coef"]」——300%即多損3倍。移進本迴圈逐筆判定(取代舊版any()
+            # 動態掃描+迴圈外另呼叫damage()一次): user確認同名具名狀態(灼燒/水攻/叛逃/潰逃等)
+            # 同一人只有一筆不會多筆(見k=="dot"施加端dot_key去重refresh覆蓋邏輯, for-else
+            # break/append), 迴圈中至多命中一次, 不需額外去重規則; 新灼燒覆蓋舊灼燒後
+            # d[0]/d[5]/d[6]隨entry整筆替換, 下次dot_settle()自然讀到新entry的tick額與新
+            # caster, 懲罰基準天然跟著「當下唯一那筆灼燒」走。
+            if self.dot_burn_penalty and len(d) > 3 and d[3] == self.dot_burn_penalty["statusName"]:
+                bp = self.dot_burn_penalty
+                bp_dmg = dmg * bp["coef"]
+                self.troop -= bp_dmg
+                self.wounded += bp_dmg * wounded_rate(CUR_ROUND)
+                fire_self_reactive(self, "dmgThreshold", bump_dmg_accum(self, bp_dmg))
+                # 歸屬: 與本體同一來源(該筆DoT的caster d[5]/統計tag d[6]), 與本體傷害(dmg)
+                # 分開結算(各自獨立troop扣減/wounded累計/stat_dmg呼叫), 非同一筆傷害算兩次。
+                if len(d) > 5 and d[5] is not None:
+                    stat_dmg(d[5], d[6] if len(d) > 6 and d[6] else (d[3] if len(d) > 3 and d[3] else "持續傷害"), bp_dmg)
         # 禁近似令-批K: regens(engine_wiring_gaps_misc族, 對稱engine.js同名分支) —— 對稱上方
         # dots掉血, 逐回合按登記金額治療(受傷兵池/START_TROOP上限雙重夾住, 沿用heal效果既有
         # 相同clamp慣例)。
@@ -23167,17 +23174,47 @@ def demo():
     assert tjb400_u.troop == _troop_before_400b, \
         f"400b: 無灼燒狀態時dot_settle()不應扣血, 施加前{_troop_before_400b:.2f}/施加後{tjb400_u.troop:.2f}"
 
-    # (c) 有灼燒每回合額外損兵量對公式: ally手動施加灼燒狀態(dot本身傷害量設0隔離, 僅驗證
-    # 懲罰本身), dot_settle()應精確扣除damage(self,self,3.0,"phys")(比照selfDamage/苦肉計
-    # precedent310驗證手法: 分開呼叫damage()算期望值, 與dot_settle()內部實際扣血量比對)。
-    tjb400_ally.dots.append([0.0, 5, False, "灼燒"])
+    # (c) 批141(user兩度裁決2026-07-29, 取代原「damage(self,self,coef,kind)自傷公式」設計):
+    # 灼燒懲罰=「該筆灼燒DoT本次tick已結算的傷害額 × coef」, 非另一條獨立傷害公式。手動施加
+    # 一筆帶caster/srcTag的灼燒dot(dmg=1000, 對稱真實k=="dot"施加端會帶的完整7欄結構), 驗證
+    # dot_settle()單回合總損兵精確等於dmg×(1+coef)(本體+懲罰兩段分開結算, 非同一筆算兩次),
+    # 且懲罰額精確等於dmg×coef, 並歸屬到該筆dot的caster(400c_firestarter)名下、tag用該dot
+    # 的srcTag(「測試400c縱火戰法」)——與DoT本體tick合併累加進同一統計列(user裁決tag沿用
+    # 該灼燒來源戰法名, 見dot_settle()同批註解)。
+    _dmg400c = 1000.0
+    tjb400_firestarter = _b59_mk_unit("_b400c_firestarter")
+    tjb400_ally.dots.append([_dmg400c, 5, False, "灼燒", "灼燒", tjb400_firestarter, "測試400c縱火戰法"])
     _troop_before_400c = tjb400_ally.troop
-    _expect_bp400c = damage(tjb400_ally, tjb400_ally, 3.0, "phys")
+    tjb400_firestarter.stat.pop("測試400c縱火戰法", None)
     tjb400_ally.dot_settle()
-    _actual_bp400c = _troop_before_400c - tjb400_ally.troop
-    assert _expect_bp400c > 0, "400c前置: 灼燒懲罰期望傷害量應>0(coef=3.0非零)"
-    assert abs(_actual_bp400c - _expect_bp400c) < 1e-6, \
-        f"400c: 灼燒懲罰額外損兵應精確等於damage(self,self,3.0,'phys')={_expect_bp400c:.2f}, 實得{_actual_bp400c:.2f}"
+    _actual_total400c = _troop_before_400c - tjb400_ally.troop
+    _expect_total400c = _dmg400c * (1 + 3.0)
+    assert abs(_actual_total400c - _expect_total400c) < 1e-6, \
+        f"400c: 單回合灼燒總損兵應精確等於dmg×(1+coef)={_expect_total400c:.2f}(本體{_dmg400c:.0f}+懲罰{_dmg400c * 3.0:.0f}), 實得{_actual_total400c:.2f}"
+    assert "測試400c縱火戰法" in tjb400_firestarter.stat, \
+        "400c: 灼燒懲罰應歸屬到該筆DoT的caster(縱火者)名下, 對戰列表應出現對應tag統計列"
+    assert abs(tjb400_firestarter.stat["測試400c縱火戰法"]["dmg"] - _expect_total400c) < 1e-6, \
+        (f"400c: 縱火者名下該tag累積傷害應=本體dmg+懲罰(300%)={_expect_total400c:.2f}"
+         f"(user裁決「該筆傷害應歸屬於造成該灼燒的戰法/施放者」, 非藤甲持有者自損無來源可查),"
+         f"實得{tjb400_firestarter.stat['測試400c縱火戰法']['dmg']:.2f}")
+
+    # (c2) 新灼燒覆蓋舊灼燒後, 懲罰基準跟著改用新那筆的tick額(user補充裁決: 「灼燒...同一人
+    # 只有一筆, 不會多筆」——engine.js/sgz.py既有dotKey去重refresh邏輯已保證同一單位任一時刻
+    # 至多一筆同名灼燒, dot_settle()逐筆讀取當下entry, 天然不需額外同步邏輯, 此處直接驗證)。
+    _dmg400c2 = 200.0
+    tjb400_firestarter2 = _b59_mk_unit("_b400c2_firestarter2")
+    tjb400_ally.dots = [[_dmg400c2, 5, False, "灼燒", "灼燒", tjb400_firestarter2, "測試400c2新縱火戰法"]]
+    _troop_before_400c2 = tjb400_ally.troop
+    tjb400_ally.dot_settle()
+    _actual_total400c2 = _troop_before_400c2 - tjb400_ally.troop
+    _expect_total400c2 = _dmg400c2 * (1 + 3.0)
+    assert abs(_actual_total400c2 - _expect_total400c2) < 1e-6, \
+        (f"400c2: 灼燒被新來源覆蓋後, dot_settle()應改用新entry的tick額(={_dmg400c2:.0f})計算懲罰"
+         f"基準, 精確等於{_expect_total400c2:.2f}, 實得{_actual_total400c2:.2f}(舊縱火者{_dmg400c:.0f}"
+         "基準不應殘留影響)")
+    assert tjb400_firestarter2.stat.get("測試400c2新縱火戰法", {}).get("dmg", 0) > 0 and \
+        "測試400c縱火戰法" not in tjb400_firestarter2.stat, \
+        "400c2: 懲罰應歸屬到新縱火者名下(舊縱火者的tag不應出現在新縱火者統計中)"
 
     # (d) 兀突骨統領時coef=2.5(取代3.0, 非疊加): 隊伍主將(allies[0])=兀突骨, 但實際施放/
     # 持有藤甲兵者(caster)未必是主將(TROOP型戰法, 任何盾兵武將皆可持有)——驗證判斷式讀的是
@@ -23194,9 +23231,11 @@ def demo():
     assert abs(tjb400_third.dot_burn_penalty["coef"] - 2.5) < 1e-9, \
         f"400d: 兀突骨統領時第三名隊友同樣應套用250%(取代300%基礎值, 非疊加), 實得{tjb400_third.dot_burn_penalty['coef']}"
 
-    print("    [批119工單A 400] 藤甲兵灼燒懲罰: 我軍全體(誰有減傷誰有懲罰)標記正確+mitig核心"
-          "減傷照常(a)/無灼燒零懲罰(b)/有灼燒額外損兵量精確對公式damage(self,self,coef,kind)"
-          "(c)/兀突骨統領時250%取代300%(判斷隊伍主將身分, 非施放者身分)(d) 驗證通過")
+    print("    [批119工單A/批141 400] 藤甲兵灼燒懲罰: 我軍全體(誰有減傷誰有懲罰)標記正確+"
+          "mitig核心減傷照常(a)/無灼燒零懲罰(b)/批141改版——懲罰=該筆灼燒dot本次tick傷害額×"
+          "coef(非另一條damage()自傷公式), 單回合總損兵精確等於dmg×(1+coef)且歸屬到縱火者"
+          "(該筆dot的caster)名下對應tag(c)/新灼燒覆蓋舊灼燒後懲罰基準跟著改用新entry的tick額"
+          "(c2)/兀突骨統領時250%取代300%(判斷隊伍主將身分, 非施放者身分)(d) 驗證通過")
 
     # =====================================================================
     # 批119工單B 斷言#401: 扶危定傾三病修(批118診斷產物, user令2026-07-25) ——
@@ -24495,6 +24534,106 @@ def demo():
           "(432)/圍師必闕真實資料user案例兩段皆可擋(433)/增益與控制族與屬性下降三類額外覆蓋確認"
           "(434)/既有弱體不被驅散(435)/過期後恢復正常(436); 詳見tactics_parsed.json虛實奇謀"
           "effects[2]._note完整判讀依據)")
+
+    # =========================================================================
+    # 批141 斷言#437: 藤甲兵灼燒懲罰歸屬與計算基準修正(user 2026-07-29三段裁決, 取代批119
+    # 工單A原設計「damage(self,self,coef,kind)自傷公式」) —— (1)「(藤甲灼燒懲罰)因該是算在
+    # 周瑜陸遜技能上吧...還會再額外300%傷害」(2)「本來就是施放的人灼燒DOT的倍數傷害 怎麼會用
+    # 藤甲持有者」(3)「灼燒水攻叛逃潰逃等等這些狀態同一人只有一筆 不會多筆」。端到端驗證
+    # (真實apply_effects管線串接mitig companion + k=="dot"施加, 非手動dots.append合成)。
+    # =========================================================================
+    print("\n--- 批141 斷言#437: 藤甲兵灼燒懲罰歸屬與計算基準修正驗證(端到端) ---")
+
+    tjb437_tac = TACTICS["藤甲兵"]
+    tjb437_mitig_e = tjb437_tac["effects"][0]
+
+    # (a)+(b) 端到端: 藤甲兵持有者被敵方縱火者的「灼燒」dot命中, dot_settle()單回合總損兵應
+    # 精確等於dotDmg×(1+coef)(本體+懲罰兩段分開結算,不是同一筆傷害算兩次), 且懲罰額歸屬到
+    # 縱火者(該dot的caster)名下、tag=該dot的srcTag(縱火戰法名), 與DoT本體tick合併累加進同一
+    # 統計列(user裁決「該筆傷害應歸屬於造成該灼燒的戰法/施放者」)。
+    tjb437_holder = _b59_mk_unit("_b437_holder", 統率=150)
+    apply_effects(tjb437_holder, None, {"effects": [tjb437_mitig_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [tjb437_holder], [])
+    assert tjb437_holder.dot_burn_penalty and abs(tjb437_holder.dot_burn_penalty["coef"] - 3.0) < 1e-9, \
+        "437前置: 持有藤甲兵者應標記dot_burn_penalty(coef=3.0基礎值)"
+
+    tjb437_firestarter = Unit(POOL["周瑜"], "弓")
+    tjb437_burn_tac = {"nameZh": "測試437火燒連營", "kind": "intel",
+                       "effects": [{"k": "dot", "who": "enemy", "coef": 0.5, "dur": 3, "kind": "intel", "name": "灼燒"}]}
+    apply_effects(tjb437_firestarter, None, tjb437_burn_tac, [tjb437_firestarter], [tjb437_holder], no_heal=True)
+    assert len(tjb437_holder.dots) == 1 and tjb437_holder.dots[0][3] == "灼燒", \
+        "437前置: 縱火者施放後holder應恰有1筆具名「灼燒」的dot"
+    _dot_dmg_437 = tjb437_holder.dots[0][0]
+    assert _dot_dmg_437 > 0, "437前置: 灼燒本體tick傷害應>0"
+    tjb437_firestarter.stat.pop("測試437火燒連營", None)
+    _troop_before_437 = tjb437_holder.troop
+    tjb437_holder.dot_settle()
+    _actual_total_437 = _troop_before_437 - tjb437_holder.troop
+    _expect_total_437 = _dot_dmg_437 * (1 + 3.0)
+    assert abs(_actual_total_437 - _expect_total_437) < 1e-6, \
+        (f"437a: 單回合灼燒總損兵應精確等於dotDmg×(1+coef)={_expect_total_437:.2f}"
+         f"(本體{_dot_dmg_437:.2f}+懲罰{_dot_dmg_437 * 3.0:.2f}), 實得{_actual_total_437:.2f}")
+    assert "測試437火燒連營" in tjb437_firestarter.stat, \
+        "437b: 灼燒懲罰應歸屬到縱火者(該dot的caster)名下, 而非藤甲持有者自己"
+    assert abs(tjb437_firestarter.stat["測試437火燒連營"]["dmg"] - _expect_total_437) < 1e-6, \
+        (f"437b: 縱火者名下tag累積傷害應=本體+懲罰(300%)={_expect_total_437:.2f}(user裁決"
+         f"「該筆傷害應歸屬於造成該灼燒的戰法/施放者」), 實得"
+         f"{tjb437_firestarter.stat['測試437火燒連營']['dmg']:.2f}")
+
+    # (c) 對帳鐵則(批107): 縱火者分行殺敵(單一tag)加總應精確等於holder本回合實際兵力損失
+    # (本體+懲罰全額入帳, 分行相加==總計)。
+    assert abs(sum(b["dmg"] for k, b in tjb437_firestarter.stat.items() if k == "測試437火燒連營")
+               - _actual_total_437) < 1e-6, \
+        "437c: 對帳鐵則——分行殺敵(單一tag)加總應精確等於holder本回合實際兵力損失(本體+懲罰全額入帳)"
+
+    # (d) 兀突骨統領時coef=2.5取代3.0(非疊加): 隊伍主將=兀突骨時, 單回合總損兵應改用
+    # dotDmg×(1+2.5), 驗證coefIfLeaderIs確實接線消費(非死欄位)。
+    tjb437_leader = _b59_mk_unit("兀突骨", 統率=180)
+    tjb437_holder2 = _b59_mk_unit("_b437_holder2", 統率=150)
+    apply_effects(tjb437_holder2, None, {"effects": [tjb437_mitig_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [tjb437_leader, tjb437_holder2], [])
+    assert abs(tjb437_holder2.dot_burn_penalty["coef"] - 2.5) < 1e-9, \
+        f"437d前置: 兀突骨統領時dot_burn_penalty.coef應為2.5, 實得{tjb437_holder2.dot_burn_penalty}"
+    tjb437_firestarter2 = Unit(POOL["陸遜"], "弓")
+    apply_effects(tjb437_firestarter2, None, tjb437_burn_tac, [tjb437_firestarter2], [tjb437_holder2], no_heal=True)
+    _dot_dmg_437d = tjb437_holder2.dots[0][0]
+    _troop_before_437d = tjb437_holder2.troop
+    tjb437_holder2.dot_settle()
+    _actual_total_437d = _troop_before_437d - tjb437_holder2.troop
+    _expect_total_437d = _dot_dmg_437d * (1 + 2.5)
+    assert abs(_actual_total_437d - _expect_total_437d) < 1e-6, \
+        (f"437d: 兀突骨統領時單回合總損兵應=dotDmg×(1+2.5)={_expect_total_437d:.2f}, "
+         f"實得{_actual_total_437d:.2f}(取代300%基礎值, 非疊加)")
+
+    # (e) 新灼燒覆蓋舊灼燒後, 懲罰基準跟著改用新那筆的tick額(user補充裁決「灼燒...同一人只有
+    # 一筆, 不會多筆」——引擎既有dotKey去重refresh邏輯保證同一單位任一時刻至多一筆同名灼燒,
+    # dot_settle()逐筆讀取當下entry, 天然不需額外同步邏輯)。
+    tjb437_firestarter3 = Unit(POOL["黃蓋"], "弓")
+    tjb437_burn_tac2 = {"nameZh": "測試437新縱火戰法", "kind": "intel",
+                        "effects": [{"k": "dot", "who": "enemy", "coef": 1.2, "dur": 2, "kind": "intel", "name": "灼燒"}]}
+    apply_effects(tjb437_firestarter3, None, tjb437_burn_tac2, [tjb437_firestarter3], [tjb437_holder], no_heal=True)
+    assert len(tjb437_holder.dots) == 1, "437e前置: 同名「灼燒」再次施加應覆蓋刷新, 不應共存成2筆"
+    _dot_dmg_437e = tjb437_holder.dots[0][0]
+    assert abs(_dot_dmg_437e - _dot_dmg_437) > 1, \
+        "437e前置: 新entry的tick額應顯著不同於舊值(coef差異夠大, 排除巧合相等)"
+    tjb437_firestarter3.stat.pop("測試437新縱火戰法", None)
+    _troop_before_437e = tjb437_holder.troop
+    tjb437_holder.dot_settle()
+    _actual_total_437e = _troop_before_437e - tjb437_holder.troop
+    _expect_total_437e = _dot_dmg_437e * (1 + 3.0)
+    assert abs(_actual_total_437e - _expect_total_437e) < 1e-6, \
+        (f"437e: 灼燒被新縱火者覆蓋後, 懲罰基準應改用新entry的tick額{_dot_dmg_437e:.2f}, "
+         f"精確等於{_expect_total_437e:.2f}, 實得{_actual_total_437e:.2f}")
+    assert "測試437新縱火戰法" in tjb437_firestarter3.stat and \
+        "測試437火燒連營" not in tjb437_firestarter3.stat, \
+        "437e: 懲罰應歸屬到新縱火者名下(舊縱火者的tag不應混入新縱火者統計)"
+
+    print("    [批141 437] 藤甲兵灼燒懲罰歸屬與計算基準修正(user二次裁決, 取代批119工單A"
+          "damage(self,self,...)自傷公式設計): 端到端單回合總損兵精確等於dotDmg×(1+coef), "
+          "本體/懲罰兩段分開結算不重複計算(a)/懲罰歸屬到縱火者(該dot的caster)名下, tag=縱火"
+          "戰法名(b)/對帳鐵則(分行殺敵和==實際總損兵)維持(c)/兀突骨統領時250%取代300%, "
+          "coefIfLeaderIs非死欄位(d)/新灼燒覆蓋舊灼燒後懲罰基準跟著改用新entry的tick額(e) "
+          "驗證通過")
 
     print("self-check OK")
 
