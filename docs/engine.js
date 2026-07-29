@@ -6,7 +6,10 @@
 (function (root) {
   const ROUNDS = 8, START_TROOP = 10000, MORALE = 100;
   const CITY = 20, FACTION = 1.10;                   // 城建滿(武智統速各+20) + 陣營滿(全屬性+10%), 雙方皆有
-  const CAMP = 4;                                     // 兵種營: 戰報「弓兵營全屬性提升了4」→ 全屬性平加(獨立階段, 在陣營乘算之後), 雙方皆有
+  // 批138(user權威說明2026-07-29): 兵種營不再是全兵種共用的單一常數——四兵種分流定義見下方
+  // CAMP_PCT_PER_LV/CAMP_STAT_PER_LV(緊鄰CAMP_TROOP_TACTIC, 兵種營三合一效果集中一處)。
+  // 舊 CAMP=4(全兵種全域無條件平加, 早於campLv機制存在——批4+5引入, 比campLv機制早了31個
+  // 批次才在批36出現)已移除, 見該處完整批注。
   // 批35 D: block(抵禦/警戒) 消耗門檻 —— grok查證機鑑先識原文「受到的傷害超過自身可攜帶
   // 最大兵力的6%時(最低100兵力)」才消耗1次警戒。max(START_TROOP×6%, 100) —— 本引擎
   // START_TROOP恆為10000(單一兵力池常數, 無「可攜帶最大兵力」與「當下兵力」之分), 6%=600
@@ -481,14 +484,51 @@
   const APT_PCT = { S: 1.20, A: 1.00, B: 0.85, C: 0.70, D: 0.55 };
   const APT_RANK = { S: 4, A: 3, B: 2, C: 1, D: 0 };
   const TROOPS = ["騎", "盾", "弓", "槍", "器"];
-  // 批36: 兵種營建築(Lv0~10) —— 錨點 docs/data/calibration_anchors.json → troop_camp「三合一」
-  // 拆解: (1) 全屬性+4(=既有CAMP常數, 全域已無條件套用, 非本批新增) (2) 每級+0.25%該兵種造成
-  // 傷害(本批新增, 滿級+2.5%) (3) Lv10附贈對應兵種戰法(本批新增attach邏輯)。CAMP_DMG_PER_LV
-  // 直接作用在 amp 原語(「造成傷害提升」, 與現有進階/典藏 a.amp 同慣例, 見下方 Unit 建構)。
-  const CAMP_DMG_PER_LV = 0.0025;
+  // 批36: 兵種營建築(Lv0~10) —— 錨點 docs/data/calibration_anchors.json → troop_camp「三合一」:
+  // (1) 每級一項兵種專屬效果(見批138) (2) Lv10附贈對應兵種戰法(attach邏輯, 見下方
+  // CAMP_TROOP_TACTIC/Unit建構式)。
+  //
+  // 批138(user權威說明2026-07-29, 逐字): 「盾10級-2.5%每級0.25%減傷 10級額外多第五回合恢復
+  // 我方群體(2人)一定兵力 / 騎10級移動速度不影響戰鬥 10級額外戰鬥首回合速度+20(準備階段戰法
+  // 區) / 槍10級+2.5%每級0.25%傷害 10級額外多第三回合我軍單體獲得破陣一回合 / 弓10級+10全
+  // 屬性(素質) 10級額外多駐守時首回合我軍全體對敵方額外傷害1~2次(傷害很低100~200)」——取代
+  // 批36「全兵種套用同一支+0.25%造成傷害amp」的錯誤假設(當時只查證到槍兵營一種, 誤以為四兵種
+  // 通用, 該常數原名CAMP_DMG_PER_LV, 本批拆分/更名為下方CAMP_PCT_PER_LV)。逐兵種核對結果:
+  //   盾: 受到傷害-0.25%/級(mitig, 非amp)——舊實作方向錯誤, 給盾兵隊「+2.5%造成傷害」而非
+  //       正確的「-2.5%受到傷害」(舊trace橫幅印「+2.50%盾兵傷害」, 攻防方向與user描述相反)。
+  //       此問題批137已發現但未裁決方向(見calibration_anchors.json open_questions.
+  //       camp_dmg_direction_question), 本批user一次性給出四兵種權威分流說明一併解決。
+  //   槍: 造成傷害+0.25%/級(amp)——與舊實作行為一致, 四兵種中唯一維持不變者。
+  //   弓: 全屬性(武智統速)+1/級(Lv10=+10)——與舊有全域CAMP=4常數衝突, 見下方CAMP_STAT_PER_LV
+  //       批注的釐清結論。
+  //   騎: 戰鬥中無效果(移動速度屬大地圖機制, 不影響戰鬥數值)——舊實作誤把騎兵也套用
+  //       +0.25%/級造成傷害amp, 本批移除。
+  //   器: 維持無戰鬥效果不變(負重純大地圖, 見CAMP_TROOP_TACTIC器→null; 舊實作誤套用amp,
+  //       本批一併移除——器械本就不參與常規對戰模擬, 此變更對實際模擬結果零影響, 純粹是
+  //       為了讓「僅槍/盾/弓三兵種各自有明確效果, 其餘一律無效果」語意收斂一致)。
+  //
+  // CAMP_PCT_PER_LV: 盾(mitig)/槍(amp)共用幅度, 每級0.25%(campLv=0時任一兵種皆不套用, 與
+  // 批36既有campLv門檻語意一致)。
+  const CAMP_PCT_PER_LV = 0.0025;
+  // CAMP_STAT_PER_LV: 弓專用, 每級全屬性(武智統速)+1(Lv10=+10), 直接取代舊有全域CAMP=4常數
+  // (定義於docs/engine.js檔頭, 批4+5引入——早於campLv機制存在, 該常數當時是「全兵種全域無條件
+  // 套用+4」, 依據單一戰報截圖「弓兵營全屬性提升了4」, 但截圖未記錄當時的兵種營等級, 直到批36
+  // (晚了31個批次)才出現campLv概念, 舊CAMP=4從未真正與campLv整合, 是遺留自campLv機制存在前
+  // 年代的技術債)。新資訊明確給出「Lv10=+10」精確邊界值(=每級+1), 舊+4缺乏等級脈絡(很可能
+  // 是當時未滿級的樣本, 或早期粗略估計), 予以取代, 且比照盾/槍同款「僅限對應兵種+campLv>0
+  // 才套用」的語意(舊CAMP=4連campLv=0/任何兵種都無條件套用, 與campLv機制的等級門檻精神
+  // 相悖)。詳見docs/data/calibration_anchors.json troop_camp._resolved_batch138。
+  const CAMP_STAT_PER_LV = 1;
   // 兵種(隊伍) → 該兵種營Lv10附贈戰法名稱(見 tactics_parsed.json cat/src:"BUILDING" 五筆)。
   // 器械營「負重」無戰鬥內效果(type:"none", 已被 buildPool 的 t.type!=="none" 過濾, 不進
-  // TACTICS 表), 故器械不掛(對稱書寫仍列出, 值為 null, 供 attach 邏輯統一走同一張表)。
+  // TACTICS 表), 故器械不掛(對稱書寫仍列出, 值為 null, 供 attach 邏輯統一走同一張表)。批138:
+  // 逐一核對user今日權威描述與現行四筆本文/實作(破軍/守禦/齊射/疾馳), 結論全數吻合, 無需修正
+  // ——槍「第三回合我軍單體獲得破陣一回合」=破軍(when.rounds:[3], pierce dur:1, who:self)/
+  // 盾「第五回合恢復我方群體(2人)兵力」=守禦(when.rounds:[5], heal n:2, who:ally)/騎「戰鬥
+  // 首回合速度+20」=疾馳(when.rounds:[1], stat speed add:20)/弓「駐守時首回合全體對敵方額外
+  // 傷害1~2次(100~200低傷)」=齊射(when.rounds:[1], n:1/nMax:2, coef:0.3——實測傷害量落於
+  // 100~200區間, 見sgz.py demo()批138新增斷言驗證; 「駐守限定」條件既有_todo已知未實作,
+  // 非本批範圍)。
   const CAMP_TROOP_TACTIC = { "槍": "破軍", "盾": "守禦", "弓": "齊射", "騎": "疾馳", "器": null };
   let BINGSHU = {}, MAIN_BY_CAT = {}, SUB_BY_CAT = {};  // 兵書: 名稱→效果; 類別→主/副兵書們
   let TACTICS = {};                                 // 名稱→戰法(供傳承查詢)
@@ -903,12 +943,17 @@
       const a = add || {}, sm = season || {};      // 養成加值 + 賽季修正
       const apt = (sm.aptS ? 1.20 : aptPct(g, ttype)) + (sm.aptAdd || 0);
       const scm = sm.mult || 1.0, flat = sm.flat || 0;
-      // 屬性管線(戰報結算順序 準備→士氣→適性→建築→裝備→戰法): (基礎+加點+賽季flat)×適性×賽季乘 → +城建CITY → ×陣營FACTION → +兵種營CAMP
+      // 屬性管線(戰報結算順序 準備→士氣→適性→建築→裝備→戰法): (基礎+加點+賽季flat)×適性×賽季乘 → +城建CITY → ×陣營FACTION → +兵種營(弓限定, 見下方campStat)
       // (裝備 stat "add" 平加效果由 applyEffects/prep 於本管線之後套用, 見 eff() 的 statAdds; 戰法 mult buff 又在其後, 見 eff() 的 mods)
       // 批69(user裁決2026-07-16): 陣營滿+10%須「三個同陣營才有」——混編隊科技加成歸零。
       // 過去無條件×FACTION抹掉了混陣營懲罰, 致聯賽浮出無視陣營的屬性堆疊怪隊(參考APP評T3)。
       const facMult = (teamFactions && teamFactions.length === 3 && teamFactions.every(f => f === teamFactions[0])) ? FACTION : 1.0;
-      const pipe = (base, alloc) => ((base + (alloc || 0) + flat) * apt * scm + CITY) * facMult + CAMP;
+      // 批138: 兵種營全屬性flat僅弓兵種、且僅campLv>0時套用(見CAMP_STAT_PER_LV批注), 取代舊有
+      // 全兵種無條件套用的CAMP常數。此變數與amp/mitig分支(下方)共用同一組campLv/ttype判斷,
+      // 但因屬性管線(pipe)必須在this.adds陣列存在前算完(this.force等在下面幾行已賦值), 故
+      // 獨立計算, 不透過adds機制(adds是傷害倍率, 不是四維屬性本身)。
+      const campStat = (ttype === "弓" && this.campLv > 0) ? this.campLv * CAMP_STAT_PER_LV : 0;
+      const pipe = (base, alloc) => ((base + (alloc || 0) + flat) * apt * scm + CITY) * facMult + campStat;
       this.force = pipe(g.base.force, a.force); this.intel = pipe(g.base.intel, a.intel);
       this.command = pipe(g.base.command, a.command); this.speed = pipe(g.base.speed, a.speed);
       this.charm = g.charm || 60;                  // 魅力: 城建/陣營是否加成不明, 保守用裸值不縮放(供 scale:"charm" 查表)
@@ -916,10 +961,15 @@
       this.mods = []; this.adds = []; this.dots = []; this.statAdds = [];  // statAdds: 屬性平加(裝備 stat.add, [stat, add, dur, src]); 在 eff() 中於 mods 乘算前先加
       if (a.amp) this.adds.push(["amp", a.amp, 9999]);    // 進階/典藏 攻防加成
       if (a.mitig) this.adds.push(["mitig", a.mitig, 9999]);
-      // 批36: 兵種營「每級+0.25%該兵種造成傷害」——與CAMP(全屬性flat)/Lv10附贈戰法(見上方
-      // this.tactics attach)並列的三合一第三支, 走既有amp原語(與a.amp同慣例, src標記供TRACE/
-      // 除錯辨識), campLv=0時不推入(向後相容, adds為空陣列不影響任何既有戰鬥數學)。
-      if (this.campLv > 0) this.adds.push(["amp", this.campLv * CAMP_DMG_PER_LV, 9999, "兵種營"]);
+      // 批138(取代舊批36「全兵種套用同一支+0.25%造成傷害amp」): 兵種營三合一其中一支(另兩支
+      // 見上方campStat/下方Lv10附贈戰法attach), 四兵種分流——槍造成傷害+amp/盾受到傷害-mitig/
+      // 弓全屬性(已在上方pipe以campStat套用)/騎與器戰鬥中無效果(不推入任何adds)。campLv=0時
+      // 任何兵種皆不推入(向後相容, adds為空陣列不影響任何既有戰鬥數學)。
+      if (this.campLv > 0) {
+        if (ttype === "槍") this.adds.push(["amp", this.campLv * CAMP_PCT_PER_LV, 9999, "兵種營"]);
+        else if (ttype === "盾") this.adds.push(["mitig", this.campLv * CAMP_PCT_PER_LV, 9999, "兵種營"]);
+        // 弓: 全屬性已由上方campStat套用進pipe(), 此處不重複推入adds。騎/器: 戰鬥中無效果。
+      }
       this.settle = null; this.guardian = null; this.guardShare = 0; this.guardDur = 0; this.guardNormalOnly = false;  // guardDur: 代承剩餘回合, 歸零清 guardian; guardNormalOnly: 只代承普攻傷害(如 援助), 戰法傷害不轉移
       // 時序一致化(2026-07 批次): ownRound —— 該單位自己的行動輪計數(1=第1次輪到自己), 於
       // fight() 主迴圈進入該單位這輪處理時遞增(見該處註解)。取代settle/coefFromStack一次性
@@ -7721,12 +7771,19 @@
       const facTag = us => (us.length === 3 && us.every(x => x.g.faction === us[0].g.faction)) ? `${us[0].g.faction}陣營滿 +${Math.round((FACTION - 1) * 100)}%` : "混編無陣營加成";
       lg(`〔城建滿〕全員 武智統速 各+${CITY}　〔陣營科技〕我方 ${facTag(A)}　·　敵方 ${facTag(B)}`);
       // 批36: 兵種營等級標頭 —— 僅任一方 campLv>0 才印(0=舊行為, 不多噪音); Lv10額外標註附贈戰法名(若有)
+      // 批138: campNote改分兵種正確描述(舊版無條件印「+X%該兵種傷害」, 對盾/弓/騎皆錯——盾
+      // 實際是減傷而非增傷, 弓是全屬性而非傷害%, 騎則戰鬥中完全無效果)。
       if (campLvA > 0 || campLvB > 0) {
         const campNote = (lv, tt) => {
           if (!lv) return "無";
-          const dmg = `+${(lv * CAMP_DMG_PER_LV * 100).toFixed(2)}%${tt}兵傷害`;
+          let effDesc;
+          if (tt === "槍") effDesc = `+${(lv * CAMP_PCT_PER_LV * 100).toFixed(2)}%造成傷害`;
+          else if (tt === "盾") effDesc = `-${(lv * CAMP_PCT_PER_LV * 100).toFixed(2)}%受到傷害`;
+          else if (tt === "弓") effDesc = `+${lv * CAMP_STAT_PER_LV}全屬性`;
+          else if (tt === "騎") effDesc = "戰鬥中無效果";
+          else effDesc = "無戰鬥效果";                // 器
           const tacNm = lv >= 10 ? CAMP_TROOP_TACTIC[tt] : null;
-          return `Lv${lv}（${dmg}${tacNm ? "　Lv10附贈【" + tacNm + "】" : ""}）`;
+          return `Lv${lv}（${effDesc}${tacNm ? "　Lv10附贈【" + tacNm + "】" : ""}）`;
         };
         lg(`〔兵種營〕我方 ${campNote(campLvA, troopA)}　·　敵方 ${campNote(campLvB, troopB)}`);
       }

@@ -23,7 +23,10 @@ START_TROOP = 10000
 MORALE = 100                                         # ponytail: 士氣固定滿
 CITY = 20                                            # 城建滿: 武智統速各+20(每級+2×10級)
 FACTION = 1.10                                       # 陣營滿: 全屬性+10%(每級1%×10級)
-CAMP = 4                                              # 兵種營: 戰報「弓兵營全屬性提升了4」→ 全屬性平加(獨立階段, 在陣營乘算之後), 雙方皆有
+# 批138(user權威說明2026-07-29): 兵種營不再是全兵種共用的單一常數——四兵種分流定義見下方
+# CAMP_PCT_PER_LV/CAMP_STAT_PER_LV(緊鄰CAMP_TROOP_TACTIC, 兵種營三合一效果集中一處)。舊
+# CAMP=4(全兵種全域無條件平加, 早於camp_lv機制存在——批4+5引入, 比camp_lv機制早了31個批次
+# 才在批36出現)已移除, 見該處完整批注。
 # 指揮/被動戰法: 開戰即套用其 effects(被動效果), 帶傷害 coef 的部分每回合以資料
 # 的 rate 擲骰(多數 rate=1.0 即每回合必發); rate 來自 tactics_parsed.json 的
 # activationRate 回填, 不再用發明的全域折扣常數近似。
@@ -280,14 +283,45 @@ APT_PCT = {"S": 1.20, "A": 1.00, "B": 0.85, "C": 0.70, "D": 0.55, None: 0.85}
 APT_RANK = {"S": 4, "A": 3, "B": 2, "C": 1, "D": 0, None: -1}
 SCALE_CLAMP = 1.5                                    # amp/mitig 縮放後上限保護: |val| <= 1.5
 
-# 批36: 兵種營建築(Lv0~10) —— 錨點 docs/data/calibration_anchors.json → troop_camp「三合一」
-# 拆解: (1) 全屬性+4(=既有CAMP常數, 全域已無條件套用, 非本批新增) (2) 每級+0.25%該兵種造成
-# 傷害(本批新增, 滿級+2.5%) (3) Lv10附贈對應兵種戰法(本批新增attach邏輯)。CAMP_DMG_PER_LV
-# 直接作用在 amp 原語(「造成傷害提升」, 與現有進階/典藏 a.amp 同慣例, 見下方 Unit.__init__)。
-CAMP_DMG_PER_LV = 0.0025
+# 批36: 兵種營建築(Lv0~10) —— 錨點 docs/data/calibration_anchors.json → troop_camp「三合一」:
+# (1) 每級一項兵種專屬效果(見批138) (2) Lv10附贈對應兵種戰法(attach邏輯, 見下方
+# CAMP_TROOP_TACTIC/Unit.__init__)。
+#
+# 批138(user權威說明2026-07-29, 逐字): 「盾10級-2.5%每級0.25%減傷 10級額外多第五回合恢復
+# 我方群體(2人)一定兵力 / 騎10級移動速度不影響戰鬥 10級額外戰鬥首回合速度+20(準備階段戰法
+# 區) / 槍10級+2.5%每級0.25%傷害 10級額外多第三回合我軍單體獲得破陣一回合 / 弓10級+10全
+# 屬性(素質) 10級額外多駐守時首回合我軍全體對敵方額外傷害1~2次(傷害很低100~200)」——取代
+# 批36「全兵種套用同一支+0.25%造成傷害amp」的錯誤假設(當時只查證到槍兵營一種, 誤以為四兵種
+# 通用, 該常數原名CAMP_DMG_PER_LV, 本批拆分/更名為下方CAMP_PCT_PER_LV)。逐兵種核對結果:
+#   盾: 受到傷害-0.25%/級(mitig, 非amp)——舊實作方向錯誤, 給盾兵隊「+2.5%造成傷害」而非
+#       正確的「-2.5%受到傷害」。此問題批137已發現但未裁決方向(見calibration_anchors.json
+#       open_questions.camp_dmg_direction_question), 本批user一次性給出四兵種權威分流說明
+#       一併解決。
+#   槍: 造成傷害+0.25%/級(amp)——與舊實作行為一致, 四兵種中唯一維持不變者。
+#   弓: 全屬性(武智統速)+1/級(Lv10=+10)——與舊有全域CAMP=4常數衝突, 見下方CAMP_STAT_PER_LV
+#       批注的釐清結論。
+#   騎: 戰鬥中無效果(移動速度屬大地圖機制, 不影響戰鬥數值)——舊實作誤把騎兵也套用
+#       +0.25%/級造成傷害amp, 本批移除。
+#   器: 維持無戰鬥效果不變(負重純大地圖, 見CAMP_TROOP_TACTIC器→None; 舊實作誤套用amp,
+#       本批一併移除——器械本就不參與常規對戰模擬, 此變更對實際模擬結果零影響)。
+#
+# CAMP_PCT_PER_LV: 盾(mitig)/槍(amp)共用幅度, 每級0.25%(camp_lv=0時任一兵種皆不套用)。
+CAMP_PCT_PER_LV = 0.0025
+# CAMP_STAT_PER_LV: 弓專用, 每級全屬性(武智統速)+1(Lv10=+10), 直接取代舊有全域CAMP=4常數
+# (檔頭定義, 批4+5引入——早於camp_lv機制存在, 該常數當時是「全兵種全域無條件套用+4」, 依據
+# 單一戰報截圖「弓兵營全屬性提升了4」, 但截圖未記錄當時的兵種營等級, 直到批36(晚了31個批次)
+# 才出現camp_lv概念, 舊CAMP=4從未真正與camp_lv整合, 是遺留自camp_lv機制存在前年代的技術債)。
+# 新資訊明確給出「Lv10=+10」精確邊界值(=每級+1), 舊+4缺乏等級脈絡, 予以取代, 且比照盾/槍
+# 同款「僅限對應兵種+camp_lv>0才套用」的語意。詳見docs/data/calibration_anchors.json
+# troop_camp._resolved_batch138。
+CAMP_STAT_PER_LV = 1
 # 兵種(隊伍) → 該兵種營Lv10附贈戰法名稱(見 tactics_parsed.json cat/src:"BUILDING" 五筆)。
 # 器械營「負重」無戰鬥內效果(type:"none", 已被 TACTICS 載入時的過濾排除, 不進 TACTICS 表),
-# 故器械不掛(對稱書寫仍列出, 值為 None, 供 attach 邏輯統一走同一張表)。
+# 故器械不掛(對稱書寫仍列出, 值為 None, 供 attach 邏輯統一走同一張表)。批138: 逐一核對user
+# 今日權威描述與現行四筆本文/實作(破軍/守禦/齊射/疾馳), 結論全數吻合, 無需修正——槍「第三
+# 回合我軍單體獲得破陣一回合」=破軍/盾「第五回合恢復我方群體(2人)兵力」=守禦/騎「戰鬥首
+# 回合速度+20」=疾馳/弓「駐守時首回合全體對敵方額外傷害1~2次(100~200低傷)」=齊射(coef:0.3
+# 實測傷害量落於100~200區間, 見demo()批138新增斷言驗證)。
 CAMP_TROOP_TACTIC = {"槍": "破軍", "盾": "守禦", "弓": "齊射", "騎": "疾馳", "器": None}
 
 # 批35 D: block(抵禦/警戒) 消耗門檻 —— grok查證機鑑先識原文「受到的傷害超過自身可攜帶最大
@@ -1262,12 +1296,15 @@ class Unit:
         sm = season or {}                             # 賽季修正
         apt = (1.20 if sm.get("apt_s") else g.apt_pct(ttype)) + sm.get("apt_add", 0)
         scm, flat = sm.get("mult", 1.0), sm.get("flat", 0)
-        # 屬性管線(戰報結算順序 準備→士氣→適性→建築→裝備→戰法): (基礎+加點+賽季flat)×適性×賽季乘 → +城建CITY → ×陣營FACTION → +兵種營CAMP
+        # 屬性管線(戰報結算順序 準備→士氣→適性→建築→裝備→戰法): (基礎+加點+賽季flat)×適性×賽季乘 → +城建CITY → ×陣營FACTION → +兵種營(弓限定, 見下方camp_stat)
         # (裝備 stat "add" 平加效果由 apply_effects/prep 於本管線之後套用, 見 eff() 的 stat_adds; 戰法 mult buff 又在其後, 見 eff() 的 mods)
         # 批69(user裁決2026-07-16): 陣營滿+10%須「三個同陣營才有」——混編隊科技加成歸零(對稱engine.js)。
         _fac = FACTION if (team_factions and len(team_factions) == 3 and all(f == team_factions[0] for f in team_factions)) else 1.0
+        # 批138: 兵種營全屬性flat僅弓兵種、且僅camp_lv>0時套用(見CAMP_STAT_PER_LV批注), 取代舊有
+        # 全兵種無條件套用的CAMP常數(對稱engine.js campStat)。
+        camp_stat = self.camp_lv * CAMP_STAT_PER_LV if (ttype == "弓" and self.camp_lv > 0) else 0
         def _pipe(base, alloc):
-            return ((base + alloc + flat) * apt * scm + CITY) * _fac + CAMP
+            return ((base + alloc + flat) * apt * scm + CITY) * _fac + camp_stat
         self.force = _pipe(g.base["force"], a.get("force", 0))
         self.intel = _pipe(g.base["intel"], a.get("intel", 0))
         self.command = _pipe(g.base["command"], a.get("command", 0))
@@ -1281,11 +1318,16 @@ class Unit:
             self.adds.append(["amp", a["amp"], 9999, None, None])  # 5元素(含flags=None), 與 push_add 寫入形狀一致, 避免 tick() 的 5-tuple 解包 ValueError(既有bug, 批18順手修正; engine.js 因用彈性解構未受影響)
         if a.get("mitig"):
             self.adds.append(["mitig", a["mitig"], 9999, None, None])
-        # 批36: 兵種營「每級+0.25%該兵種造成傷害」——與CAMP(全屬性flat)/Lv10附贈戰法(見上方
-        # self.tactics attach)並列的三合一第三支, 走既有amp原語(與a["amp"]同慣例, src標記供
-        # 除錯辨識), camp_lv=0時不推入(向後相容, adds為空陣列不影響任何既有戰鬥數學)。
+        # 批138(取代舊批36「全兵種套用同一支+0.25%造成傷害amp」): 兵種營三合一其中一支(另兩支
+        # 見上方camp_stat/下方Lv10附贈戰法attach), 四兵種分流——槍造成傷害+amp/盾受到傷害-mitig/
+        # 弓全屬性(已在上方pipe以camp_stat套用)/騎與器戰鬥中無效果(不推入任何adds)。camp_lv=0
+        # 時任何兵種皆不推入(向後相容, adds為空陣列不影響任何既有戰鬥數學)。
         if self.camp_lv > 0:
-            self.adds.append(["amp", self.camp_lv * CAMP_DMG_PER_LV, 9999, "兵種營", None])
+            if ttype == "槍":
+                self.adds.append(["amp", self.camp_lv * CAMP_PCT_PER_LV, 9999, "兵種營", None])
+            elif ttype == "盾":
+                self.adds.append(["mitig", self.camp_lv * CAMP_PCT_PER_LV, 9999, "兵種營", None])
+            # 弓: 全屬性已由上方camp_stat套用進pipe(), 此處不重複推入adds。騎/器: 戰鬥中無效果。
         self.dots = []                                # 持續傷害: [每回合傷害, left]
         self.settle = None                            # 結算狀態(猛毒)
         # 時序一致化(2026-07 批次): own_round —— 該單位自己的行動輪計數(1=第1次輪到自己,
@@ -9263,12 +9305,14 @@ def demo():
     apply_effects(add_force, None, pt_add, [add_force], [], no_heal=True)
     assert abs(add_force.eff("force") - (b_force.eff("force") + 8)) < 1e-6, "蠻力應使武力平加+8(flat, 非mult)"
 
-    # 19) 屬性管線重排(戰報序): 面板 = ((基礎+加點+賽季flat)×適性 + 城建CITY)×陣營 + 兵種營CAMP
+    # 19) 屬性管線重排(戰報序): 面板 = ((基礎+加點+賽季flat)×適性 + 城建CITY)×陣營 + 兵種營(弓限定)
     #     取 S 適性(騎)驗算; 呂布無加點(add=None 用預設0), flat=0, scm=1
     #     批69(user裁決2026-07-16): 陣營滿+10%須三人同陣營——雙路驗證: 純隊×FACTION/混編(或未知)×1.0
+    #     批138: 兵種營flat(舊CAMP常數)已改為弓專用+camp_lv>0門檻(見CAMP_STAT_PER_LV), 此處
+    #     troop="騎"且camp_lv=0(未傳, 預設0), 兩條件皆不成立, 故expect公式不再加CAMP項。
     apt_s = lb.apt_pct("騎")
-    expect_pure = ((lb.base["force"] + 0 + 0) * apt_s * 1.0 + CITY) * FACTION + CAMP
-    expect_mixed = ((lb.base["force"] + 0 + 0) * apt_s * 1.0 + CITY) * 1.0 + CAMP
+    expect_pure = ((lb.base["force"] + 0 + 0) * apt_s * 1.0 + CITY) * FACTION
+    expect_mixed = ((lb.base["force"] + 0 + 0) * apt_s * 1.0 + CITY) * 1.0
     assert abs(Unit(lb, "騎", team_factions=["群", "群", "群"]).eff("force") - expect_pure) < 1e-6, "批69: 三人同陣營應×FACTION"
     assert abs(Unit(lb, "騎", team_factions=["群", "蜀", "魏"]).eff("force") - expect_mixed) < 1e-6, "批69: 混編隊不應有陣營加成"
     assert abs(Unit(lb, "騎").eff("force") - expect_mixed) < 1e-6, "批69: 無隊伍陣營資訊(獨立Unit)保守不給陣營加成"
@@ -11099,11 +11143,15 @@ def demo():
         f"盾兵隊campLv=10(持有者)應自動獲得守禦, 實得{[t.get('nameZh') for t in camp_tacs98]}"
 
     # 99) campLv=10 + is_camp_holder=True 但隊伍兵種=器(器械): 負重無戰鬥效果(type:"none"已被
-    # TACTICS載入時過濾), 不應attach任何BUILDING戰法, 但傷害%加成仍應正常給予(三合一其餘兩支不受影響)
+    # TACTICS載入時過濾), 不應attach任何BUILDING戰法。批138更新: 原斷言曾預期器械仍吃
+    # +2.5%傷害amp(舊批36「全兵種通用」假設下的產物), user 2026-07-29權威說明明確只定義了
+    # 盾/槍/弓/騎四兵種各自效果, 未提及器械——器械本就不參與常規對戰模擬(見TROOPS/counterMult
+    # 註解), 修正為與騎同款「戰鬥中完全無效果」語意收斂(不應再有amp/mitig, 見下方批138新增
+    # 斷言統一驗證盾/槍/弓/騎/器五兵種完整矩陣)。
     cl99 = Unit(POOL["張飛"], "器", camp_lv=10, is_camp_holder=True)
     assert not any(t.get("_campBuilding") for t in cl99.tactics), "器械營Lv10不應attach任何戰法(負重無戰鬥效果)"
-    camp_amp99 = [a for a in cl99.adds if a[0] == "amp" and a[3] == "兵種營"]
-    assert len(camp_amp99) == 1 and abs(camp_amp99[0][1] - 0.025) < 1e-9, "器械營傷害%加成仍應正常給予(與Lv10戰法attach是獨立的兩支)"
+    camp_effects99 = [a for a in cl99.adds if a[3] == "兵種營"]
+    assert not camp_effects99, f"批138: 器械營不應貢獻任何amp/mitig(戰鬥中無效果, 與騎同款), 實得{camp_effects99}"
 
     # 100) campLv=5(未滿級, 即使is_camp_holder=True): 只有屬性%加成(1.25%), 不應attach戰法(嚴格<10門檻)
     cl100 = Unit(POOL["張飛"], "槍", camp_lv=5, is_camp_holder=True)
@@ -16483,8 +16531,9 @@ def demo():
 
     def _b60_mk_unit_exact(name, **eff_overrides):
         # 建構後直接改寫底層屬性欄位(this.force/this.intel等), 繞過Unit建構子的pipe()管線
-        # (基礎值+加點+賽季)×適性×賽季乘+CITY)×FACTION+CAMP——若透過建構子的stats傳入, 450會
-        # 被pipe算成521而非精確450, eff()讀到的是管線後的值。對稱既有測試慣例(如
+        # ((基礎值+加點+賽季)×適性×賽季乘+CITY)×FACTION(+兵種營, 批138起僅弓兵種且camp_lv>0
+        # 才貢獻, _b60_mk_unit固定troop="盾"+camp_lv=0預設故不貢獻)——若透過建構子的stats傳入
+        # 450, 會被pipe算成不同於450的管線後數值, eff()讀到的是管線後的值。對稱既有測試慣例(如
         # _wszz_caster238.force=100/_u241b.force=450等既有寫法, 見無雙CO批2 238/241), 直接
         # 覆寫可讓eff(stat)精確回傳指定值, 供scale_of()÷350曲線的整數倍率驗算(如450→精確2.0)。
         u = _b60_mk_unit(name)
@@ -22377,10 +22426,11 @@ def demo():
     # 入帳」的既有狀態(troop已+100/wounded已-100, 對稱apply_effects heal分支既有hurt.troop+=
     # actual/hurt.wounded-=actual記帳), 直接呼叫apply_effects(rate_checked=True繞過0.5機率骰,
     # reactive=True放行e.when.on閘門, heal_amt=100模擬這次觸發事件量), 對稱269b既有手法。
-    # _b59_mk_unit()走真實_pipe管線(城建CITY+20/兵種營CAMP+4皆無條件套用, 見Unit.__init__),
-    # 故欲使caster.eff("command")恰為100(scale基準點, scale_of在此點恰為1.0), 需逆運算輸入
-    # 基礎統率值=100-CITY-CAMP(本測試組態apt/賽季乘/陣營加成皆為1.0中性值, 見_pipe公式)。
-    _holder394 = _b59_mk_unit("_b112_qsjd_holder", 統率=100 - CITY - CAMP)
+    # _b59_mk_unit()走真實_pipe管線(城建CITY+20無條件套用；兵種營批138起改為弓專用+camp_lv>0
+    # 門檻, 見Unit.__init__, _b59_mk_unit固定troop="盾"且camp_lv=0預設, 兩條件皆不成立故不
+    # 貢獻), 故欲使caster.eff("command")恰為100(scale基準點, scale_of在此點恰為1.0), 需逆運算
+    # 輸入基礎統率值=100-CITY(本測試組態apt/賽季乘/陣營加成皆為1.0中性值, 見_pipe公式)。
+    _holder394 = _b59_mk_unit("_b112_qsjd_holder", 統率=100 - CITY)
     _holder394.troop = 5000.0
     _holder394.wounded = 5000.0  # 傷兵池充足, 確保自身12%治療不被clamp
     _scale394 = scale_of(_holder394, "command")
@@ -22487,7 +22537,8 @@ def demo():
 
     # (b)+(c)+(d): 統率563.12基準(user實測錨點), 強制成功(monkeypatch random.random)隔離
     # 機率雜訊, 純粹驗證增量本身的數學行為。
-    _raw395 = 563.12 - CITY - CAMP
+    # 批138: _b59_mk_unit固定troop="盾"+camp_lv=0預設, 兵種營flat(弓專用)不貢獻, 故不再減CAMP
+    _raw395 = 563.12 - CITY
     _u395b = _b59_mk_unit("_b113_qsjd_u395b", 統率=_raw395)
     _u395b.on_heal_effect_tacs = [qsjd395_tac]
     # 批114: warm_prep_scale_locks掃描範圍泛化為u.tactics(type=="command")全體(見該函式批114
@@ -24032,6 +24083,122 @@ def demo():
           "真正具名」的阻塞性缺口並一併修復(420)/觸發後遞減1/3曲線39%→26%→13%→0%(421)/叛逃"
           "dot補undispellable抗驅散(422)/謀略傷害降低有/無對照證實確實生效, 直接回應user原始"
           "提問(423))")
+
+    # =====================================================================
+    # 批138 斷言#424-431: 兵種營效果四兵種分流(user權威說明2026-07-29) ——
+    # 盾(mitig減傷)/槍(amp增傷, 迴歸批36既有行為)/弓(全屬性pipe)/騎(戰鬥中無效果)/器(戰鬥中
+    # 無效果, 修正批36舊斷言99「器械仍吃amp」的錯誤預期)四路分流+campLv=0五兵種矩陣回歸+
+    # Lv10附贈戰法(齊射)傷害量核對user描述+盾兵營mitig接入真實damage()管線的錨點交叉驗證。
+    # =====================================================================
+    print("\n--- 批138 斷言#424-431: 兵種營效果四兵種分流(user權威說明2026-07-29) ---")
+
+    # 424) 盾營: campLv=10應貢獻mitig(受到傷害-2.5%), 不應貢獻amp; 不應影響四維屬性本身(非stat pipe)
+    u424_10 = Unit(POOL["張飛"], "盾", camp_lv=10, is_camp_holder=False)
+    u424_0 = Unit(POOL["張飛"], "盾", camp_lv=0)
+    camp_adds424 = [a for a in u424_10.adds if a[3] == "兵種營"]
+    assert len(camp_adds424) == 1 and camp_adds424[0][0] == "mitig" and abs(camp_adds424[0][1] - 0.025) < 1e-9, \
+        f"424: 盾營campLv=10應恰貢獻1筆mitig=0.025(受到傷害-2.5%), 實得{camp_adds424}"
+    assert not any(a[0] == "amp" and a[3] == "兵種營" for a in u424_10.adds), "424: 盾營不應貢獻amp(舊實作方向錯誤已修正)"
+    assert not any(a[3] == "兵種營" for a in u424_0.adds), "424: 盾營campLv=0不應貢獻任何adds"
+    assert abs(u424_10.eff("force") - u424_0.eff("force")) < 1e-9, "424: 盾營不影響四維屬性本身(僅mitig, 非stat pipe)"
+
+    # 425) 槍營: campLv=10應貢獻amp(造成傷害+2.5%, 迴歸批36既有行為), 不應貢獻mitig
+    u425_10 = Unit(POOL["張飛"], "槍", camp_lv=10, is_camp_holder=False)
+    camp_adds425 = [a for a in u425_10.adds if a[3] == "兵種營"]
+    assert len(camp_adds425) == 1 and camp_adds425[0][0] == "amp" and abs(camp_adds425[0][1] - 0.025) < 1e-9, \
+        f"425: 槍營campLv=10應恰貢獻1筆amp=0.025(造成傷害+2.5%, 迴歸批36既有行為), 實得{camp_adds425}"
+    assert not any(a[0] == "mitig" and a[3] == "兵種營" for a in u425_10.adds), "425: 槍營不應貢獻mitig"
+
+    # 426) 弓營: campLv=10應使四維屬性各+10(全屬性), 不應貢獻amp/mitig; campLv=7應等比例各+7(驗證線性)
+    u426_10 = Unit(POOL["張飛"], "弓", camp_lv=10)
+    u426_0 = Unit(POOL["張飛"], "弓", camp_lv=0)
+    u426_7 = Unit(POOL["張飛"], "弓", camp_lv=7)
+    for stat426 in ("force", "intel", "command", "speed"):
+        assert abs((u426_10.eff(stat426) - u426_0.eff(stat426)) - 10.0) < 1e-9, \
+            f"426: 弓營campLv=10應使{stat426}恰+10(全屬性, Lv10=+10), 實得+{u426_10.eff(stat426) - u426_0.eff(stat426):.4f}"
+        assert abs((u426_7.eff(stat426) - u426_0.eff(stat426)) - 7.0) < 1e-9, \
+            f"426: 弓營campLv=7應使{stat426}恰+7(每級+1, 驗證線性), 實得+{u426_7.eff(stat426) - u426_0.eff(stat426):.4f}"
+    assert not any(a[3] == "兵種營" for a in u426_10.adds), "426: 弓營不應貢獻任何amp/mitig(全屬性已由pipe套用, 非adds機制)"
+
+    # 427) 騎營: 戰鬥中無效果——四維屬性應與campLv=0完全相同, 不應貢獻amp/mitig(campLv=5與10皆測)
+    u427_0 = Unit(POOL["張飛"], "騎", camp_lv=0)
+    for lv427 in (5, 10):
+        u427_lv = Unit(POOL["張飛"], "騎", camp_lv=lv427, is_camp_holder=True)
+        for stat427 in ("force", "intel", "command", "speed"):
+            assert abs(u427_lv.eff(stat427) - u427_0.eff(stat427)) < 1e-9, \
+                f"427: 騎營campLv={lv427}戰鬥中應無效果, {stat427}不應變動, 實得Δ{u427_lv.eff(stat427) - u427_0.eff(stat427):.4f}"
+        assert not any(a[3] == "兵種營" for a in u427_lv.adds), f"427: 騎營campLv={lv427}不應貢獻任何amp/mitig"
+
+    # 428) campLv=0矩陣回歸: 五兵種(盾/槍/弓/騎/器)campLv=0時應完全無兵種營相關效果(adds與屬性皆同基準)
+    for tt428 in ["盾", "槍", "弓", "騎", "器"]:
+        u428 = Unit(POOL["張飛"], tt428, camp_lv=0)
+        u428_ref = Unit(POOL["張飛"], tt428)  # 未傳camp_lv, 預設0(向後相容既有全部呼叫點)
+        assert not any(a[3] == "兵種營" for a in u428.adds), f"428: {tt428}兵campLv=0不應貢獻任何adds"
+        assert abs(u428.eff("force") - u428_ref.eff("force")) < 1e-9, f"428: {tt428}兵campLv=0(顯式)與未傳camp_lv(預設0)應完全一致"
+
+    # 429) 器械營: 戰鬥中無效果(修正批36舊斷言99「器械仍吃amp+2.5%」的錯誤預期, 見該處批138更新)
+    # ——四維屬性應與campLv=0相同(斷言99已涵蓋adds為空, 此處補齊stat pipe不受影響的驗證)
+    u429_0 = Unit(POOL["張飛"], "器", camp_lv=0)
+    u429_10 = Unit(POOL["張飛"], "器", camp_lv=10, is_camp_holder=True)
+    for stat429 in ("force", "intel", "command", "speed"):
+        assert abs(u429_10.eff(stat429) - u429_0.eff(stat429)) < 1e-9, \
+            f"429: 器械營campLv=10戰鬥中應無效果, {stat429}不應變動, 實得Δ{u429_10.eff(stat429) - u429_0.eff(stat429):.4f}"
+
+    # 430) 齊射(弓Lv10附贈戰法)傷害量核對user今日描述「駐守時首回合我軍全體對敵方額外傷害
+    # 1~2次(傷害很低100~200)」——用拒馬弓(四幻神弓代表隊)三名真實成員campLv=10(真實camp
+    # 機制, 非manual注入)實測coef=0.3傷害量, 三人×兩種kind(kindByStat:random5050)共6筆數值
+    # 皆應落於[80,220]寬鬆區間(user原話是概略描述非精確官方數字, 區間刻意留有餘裕避免過度
+    # 精確擬合單一次口頭查證)。
+    qishe430_tac = TACTICS["齊射"]
+    assert abs(qishe430_tac.get("coef", 0) - 0.3) < 1e-9, \
+        f"430前置: 齊射coef應維持0.3(現行值已核對落在user描述範圍內, 無需修改), 實得{qishe430_tac.get('coef')}"
+    jumagong430 = [("SP 董卓", ["因利制權", "剛柔並濟"]), ("SP 貂蟬", ["深藏若虛", "勠力同心"]), ("SP 盧植", ["雁行陣", "先登死士"])]
+    dmg_samples430 = []
+    for nm430, inh430 in jumagong430:
+        atk430 = Unit(POOL[nm430], "弓", None, None, None, inh430, None, None, 10, True, None)
+        tgt430 = Unit(POOL["郭嘉"], "弓")
+        for kind430 in ("phys", "intel"):
+            dmg_samples430.append((nm430, kind430, damage(atk430, tgt430, 0.3, kind430)))
+    for nm430, kind430, d430 in dmg_samples430:
+        assert 80.0 <= d430 <= 220.0, \
+            f"430: 齊射(拒馬弓{nm430}, kind={kind430}) 傷害應落於user描述『100~200(很低)』附近寬鬆區間[80,220], 實得{d430:.2f}"
+    print(f"    [批138 430] 齊射(弓Lv10附贈戰法)傷害量核對: 拒馬弓三名真實成員(campLv=10, 真實camp"
+          f"機制)×兩種kind共{len(dmg_samples430)}筆樣本介於{min(x[2] for x in dmg_samples430):.1f}~"
+          f"{max(x[2] for x in dmg_samples430):.1f}, 與user今日描述『傷害很低100~200』一致, 現行"
+          f"coef=0.3無需修改 驗證通過")
+
+    # 431) 盾兵營mitig接入真實damage()管線後與批137手算預測(calibration_anchors.json
+    # pierce_dmg_20260729.baijiduomou_anchors.anchor_fazheng)交叉驗證——同兵種(目標皆為盾,
+    # counterMult相同)前提下, 真實campLv=10盾兵營mitig應與批137手動注入mitig=0.025產生逐位元
+    # 精確相同的傷害預測(僅mitig「來源」不同: 手動push_add vs camp_lv=10自動貢獻, 其餘條件
+    # 完全相同, 隔離出「camp mitig接線是否正確」這一件事, 證明本批不只是文字修正而是真正
+    # 接線進真實傷害管線)。counterMult(弓,盾)=0.85對「若陳宮真實兵種為弓」情境的額外影響
+    # 已在報告另行記錄, 非本斷言範圍(本斷言目的是隔離驗證camp mitig本身, 兩組counterMult
+    # 皆相同故不受其干擾)。
+    def _mk_src431(intel, troop, ttype):
+        u = Unit(POOL["陳宮"], ttype)
+        u.intel = intel
+        u.troop = troop
+        return u
+    coef431 = 1.4
+    dst431_manual = Unit(POOL["郭嘉"], "盾")
+    dst431_manual.push_add("mitig", 0.025, 99, "known_mitig")
+    dmg431_manual = damage(_mk_src431(353.63, 4001, "弓"), dst431_manual, coef431, "intel", force_pierce=True)
+    dst431_real = Unit(POOL["郭嘉"], "盾", camp_lv=10, is_camp_holder=False)
+    dmg431_real = damage(_mk_src431(353.63, 4001, "弓"), dst431_real, coef431, "intel", force_pierce=True)
+    assert abs(dmg431_manual - dmg431_real) < 1e-6, \
+        f"431: 真實campLv=10盾兵營mitig應與批137手動注入mitig=0.025產生逐位元相同的傷害預測(僅mitig來源不同, 其餘條件相同), 手動={dmg431_manual:.4f} 真實={dmg431_real:.4f}"
+    assert abs(dst431_real.addbonus("mitig") - 0.025) < 1e-9, \
+        f"431: 盾兵營campLv=10 addbonus(mitig)應精確為0.025, 實得{dst431_real.addbonus('mitig')}"
+    print(f"    [批138 431] 盾兵營mitig接入真實damage()管線交叉驗證(對照calibration_anchors.json "
+          f"pierce_dmg_20260729法正錨點): campLv=10自動貢獻mitig=0.025與批137手動注入版本傷害預測"
+          f"逐位元相同({dmg431_real:.4f}), 證明camp mitig機制已正確接線(非僅文字修正) 驗證通過")
+
+    print("批138 demo自檢: 424-431全數通過(兵種營效果四兵種分流——盾mitig減傷(424)/槍amp增傷迴歸"
+          "(425)/弓全屬性pipe+1每級(426)/騎戰鬥中無效果(427)/campLv=0五兵種矩陣回歸(428)/器械"
+          "戰鬥中無效果, 修正批36舊斷言99錯誤預期(429)/齊射Lv10戰法傷害量落於user描述100~200"
+          "區間, 現行coef=0.3無需修改(430)/盾兵營mitig接線真實damage()管線與批137手算預測逐位元"
+          "相同, 證明機制正確接線(431))")
 
     print("self-check OK")
 
