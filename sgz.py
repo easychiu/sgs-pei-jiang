@@ -8770,7 +8770,18 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 弓腰姬「普攻前」傷害改綁到do_normal_attack()內每一次真正的普攻instance
                     # (見fire_normal_atk_riders()), riderOnly=True讓本戰法跳過這條每回合一次
                     # 的old dispatch, 頂層coef維持1.22僅供資訊性顯示用, 不驅動實際觸發。
-                    elif t0["type"] in ("command", "passive") and not t0.get("riderOnly") and (t0["coef"] or t0.get("choices") or t0.get("extraHits") or _has_proxy or t0.get("ratePerTarget")) \
+                    # 批142(奮矛英姿機制級重做, 對稱engine.js同批註解) —— not t0.get("everyN"):
+                    # 這條「每回合固定擲骰」old dispatch過去完全不檢查t0["everyN"], 只要
+                    # t0.get("extraHits")truthy(不論coef是否為0)就會被本條件式OR子句撈中, 對
+                    # 帶everyN(on:"attack")+extraHits組合的戰法每回合(而非每N次普攻)重複
+                    # fire_extra_hits()。node實測(scratchpad/test_everyN_passive.js, JS側)證實
+                    # 「僅將奮矛英姿type由charge改passive」不足以修正, 必須一併排除everyN戰法
+                    # 走這條old dispatch(everyN戰法一律只透過do_normal_attack()內tick_every_n()
+                    # 專屬掛點觸發)。全庫僅兵無常勢/奮矛英姿兩筆同時具備everyN+extraHits
+                    # (command/passive型), 前者過去因此每回合誤觸發「第3次普通攻擊」里程碑
+                    # (本批意外揪出的既有latent bug, 一併修正)。臨危救主everyN.on為
+                    # "allyTeamAttack"(另一條獨立掛點)且無coef/extraHits/choices, 不受影響。
+                    elif t0["type"] in ("command", "passive") and not t0.get("riderOnly") and not t0.get("everyN") and (t0["coef"] or t0.get("choices") or t0.get("extraHits") or _has_proxy or t0.get("ratePerTarget")) \
                             and not (t0.get("when") and t0["when"].get("on")) and _when_ok(t0) and not _on_cd:
                         # 批126: ratePity / rateBonusPerEnemyStatus 疊到 base rate
                         _br = _base_rate + u.rate_pity.get(id(t0), 0)
@@ -24634,6 +24645,119 @@ def demo():
           "戰法名(b)/對帳鐵則(分行殺敵和==實際總損兵)維持(c)/兀突骨統領時250%取代300%, "
           "coefIfLeaderIs非死欄位(d)/新灼燒覆蓋舊灼燒後懲罰基準跟著改用新entry的tick額(e) "
           "驗證通過")
+
+    # =========================================================================
+    # 批142 斷言#438起: 奮矛英姿機制級重做(user裁決2026-07-30「奮矛英姿不是突擊戰法,回去
+    # 重做」)——真因見docs/data/tactics_parsed.json該筆_note批142段: type:"charge"時
+    # do_normal_attack()的charge擲骰派發(t["rate"]=1恆定擲中)對頂層everyN全然無感, 擲中後
+    # 無條件呼叫fire_extra_hits(), 與本就正確的everyN專屬掛點(tick_every_n(), 每4次判定
+    # 一次)重疊, 使「每第4次普攻」的AoE段被每一次普攻都觸發(戰報實測scratchpad/
+    # 戰報_B_關張姬諸葛槍_vs法官盾.txt: 8次真實普攻卻「發動:20」, 額外段每回合皆出現而非僅
+    # 第4/8回合)。修法: type由"charge"改"passive"; 另需engine.js/sgz.py「command/passive
+    # 每回合固定擲骰」old dispatch補!t.get("everyN")排除(單改type仍不足夠, node實測見
+    # scratchpad/test_everyN_passive.js——此為全庫latent bug, 意外揪出兵無常勢同樣受影響
+    # 一併修正引擎邏輯, 未變動兵無常勢任何資料)。本組斷言端到端驗證(a)-(f)六項驗收條件。
+    # =========================================================================
+    print("\n--- 批142 斷言#438起: 奮矛英姿機制級重做驗證 ---")
+
+    fyz438_tac = TACTICS["奮矛英姿"]
+    assert fyz438_tac["type"] == "passive", \
+        f"438前置: type應由\"charge\"改為\"passive\"(user裁決), 實得{fyz438_tac['type']!r}"
+    fyz438_cmd_e = next(e for e in fyz438_tac["effects"] if e.get("stat") == "command")
+    fyz438_force_e = next(e for e in fyz438_tac["effects"] if e.get("stat") == "force")
+    assert fyz438_cmd_e.get("scale") is None and fyz438_force_e.get("scale") is None, \
+        "438前置(f): 偷取段為固定數值(本文「無『受X影響』字樣」), 兩段皆不應帶scale欄位"
+    assert fyz438_cmd_e.get("maxStacks") is None and fyz438_force_e.get("maxStacks") is None, \
+        "438前置(a): 「直到戰鬥結束」=無上限, 兩段皆不應帶maxStacks"
+    assert fyz438_tac.get("everyN") == {"count": 4, "on": "attack"}, \
+        f"438前置(b)(c): 頂層everyN應為每4次普攻觸發, 實得{fyz438_tac.get('everyN')!r}"
+
+    # (a)+(f) 永久疊加打3次=45, 且不受屬性(智力/武力)縮放——直接對真實效果段連續呼叫
+    # apply_effects(reactive=True)3次(模擬3次dealtDamage事件), 繞開回合制hit_flags節流
+    # (該節流是呼叫端dealt_damage_for()的責任, 非apply_effects()本身職責, 對稱既有268/269
+    # 號測試手法, 純粹驗證stackKey累加本身的數學)。攻擊者刻意給高智力(200), 確認偷取值不受
+    # 影響(本文明文「固定數值」)。
+    fyz438_caster = _b59_mk_unit("_b438_caster", 智力=200, 武力=50)
+    fyz438_target = _b59_mk_unit("_b438_target", 統率=150)
+    _base_force_438 = fyz438_caster.eff("force")
+    _base_cmd_438 = fyz438_target.eff("command")
+    for _i438 in range(3):
+        apply_effects(fyz438_caster, fyz438_target,
+                      {"type": "passive", "effects": fyz438_tac["effects"], "kind": "phys", "nameZh": "奮矛英姿"},
+                      [fyz438_caster], [fyz438_target], reactive=True)
+    _d_force_438 = fyz438_caster.eff("force") - _base_force_438
+    _d_cmd_438 = _base_cmd_438 - fyz438_target.eff("command")
+    assert abs(_d_force_438 - 45) < 1e-6, \
+        f"438a: 打3次自身武力應永久+45(3×15固定值), 實得+{_d_force_438:.2f}"
+    assert abs(_d_cmd_438 - 45) < 1e-6, \
+        f"438a: 打3次敵方統率應永久-45(3×15固定值), 實得-{_d_cmd_438:.2f}"
+    # 438f: 換一個智力/武力都低得多的攻擊者, 偷取數值應該逐位元相同(不受屬性縮放)
+    fyz438_caster_lo = _b59_mk_unit("_b438_caster_lo", 智力=20, 武力=20)
+    fyz438_target_lo = _b59_mk_unit("_b438_target_lo", 統率=150)
+    _base_force_438lo = fyz438_caster_lo.eff("force")
+    _base_cmd_438lo = fyz438_target_lo.eff("command")
+    for _i438b in range(3):
+        apply_effects(fyz438_caster_lo, fyz438_target_lo,
+                      {"type": "passive", "effects": fyz438_tac["effects"], "kind": "phys", "nameZh": "奮矛英姿"},
+                      [fyz438_caster_lo], [fyz438_target_lo], reactive=True)
+    assert abs((fyz438_caster_lo.eff("force") - _base_force_438lo) - _d_force_438) < 1e-6, \
+        "438f: 低智力/武力攻擊者偷取到的武力增幅應與高智力攻擊者逐位元相同(固定值不受屬性縮放)"
+    assert abs((_base_cmd_438lo - fyz438_target_lo.eff("command")) - _d_cmd_438) < 1e-6, \
+        "438f: 偷取的統率降幅同理不受屬性縮放"
+
+    # (b)(c)(d)(e) 端到端(真實fight()+expose鉤子, 對稱237/248d/252/256既有手法): 給測試單位
+    # 僅奮矛英姿一個戰法(inhA), 對手為無任何戰法的木樁, 雙方巨量兵力(避免ROUNDS內被殲滅/中控
+    # 導致普攻次數不足8次的混淆因子)。monkeypatch fire_extra_hits記錄每次真正呼叫時的
+    # own_round, 驗證額外段(每第4次普攻的100%全體傷害)只在第4/第8回合各觸發1次、其餘回合
+    # 不觸發(而非批142修復前「每回合都觸發」的bug)。
+    _raw_a438 = {"name": "_test_fyz_甲438", "faction": "test", "gender": "Male",
+                 "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                 "stats": {"武力": 100, "智力": 60, "統率": 80, "速度": 90, "魅力": 60}}
+    _raw_b438 = {"name": "_test_fyz_乙438", "faction": "test", "gender": "Male",
+                 "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                 "stats": {"武力": 60, "智力": 60, "統率": 80, "速度": 50, "魅力": 60}}
+    POOL["_test_fyz_甲438"] = General(_raw_a438)
+    POOL["_test_fyz_乙438"] = General(_raw_b438)
+
+    _fyz438_extrahits_rounds = []
+    _orig_fire_extra_hits_438 = fire_extra_hits
+
+    def _spy_fire_extra_hits_438(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None, main_hit_tgts=None):
+        if t is fyz438_tac:
+            _fyz438_extrahits_rounds.append(u.own_round)
+        return _orig_fire_extra_hits_438(u, t, tgt, allies_of, foes_of, on_hit, on_deal, main_hit_tgts)
+
+    globals()["fire_extra_hits"] = _spy_fire_extra_hits_438
+    try:
+        random.seed(20260730)
+        _expose438 = []
+        fight(["_test_fyz_甲438"], ["_test_fyz_乙438"],
+              troopA=200000, troopB=200000,
+              inhA=[["奮矛英姿"]], inhB=[None], expose=_expose438)
+    finally:
+        globals()["fire_extra_hits"] = _orig_fire_extra_hits_438
+
+    _c438 = _expose438[0][0]
+    assert _c438.own_round == ROUNDS, \
+        f"438前置: 測試單位應存活滿{ROUNDS}回合(高兵力排除死亡/控制等混淆因子), 實得{_c438.own_round}"
+    assert _fyz438_extrahits_rounds == [4, 8], \
+        (f"438(b)(c)(d): 額外段(每第4次普攻+100%全體傷害)應恰在第4/8回合各觸發1次(週期性,"
+         f" 非每回合皆觸發), 實得觸發回合序列{_fyz438_extrahits_rounds}")
+
+    # (e) 發動計數慣例: 每次真實普攻恰計2次(對照神射同型結構, 敵debuff+自buff兩效果各自
+    # 計1次), everyN觸發的額外段本身不計入發動次數(對照兵無常勢/引弦力戰既有慣例)——
+    # 8次真實普攻應恰為2×8=16, 不多不少(不因額外段2次觸發而變成18, 不因統計去重而變成8)。
+    _fires438 = _c438.stat.get("奮矛英姿", {}).get("fires", 0)
+    assert _fires438 == 16, \
+        (f"438e: 發動次數應=2×8次真實普攻=16(神射式「兩個獨立dealtDamage效果各自計1次」慣例,"
+         f" everyN額外段比照兵無常勢/引弦力戰慣例不額外計次), 實得{_fires438}")
+    assert _c438.stat.get("奮矛英姿", {}).get("dmg", 0) > 0, \
+        "438b: 額外段(全體傷害)應對敵方造成>0實際傷害(coef=1.0兵刃, n=3全體)"
+
+    print(f"    [批142 438] 奮矛英姿機制級重做(user裁決2026-07-30「不是突擊戰法,回去重做」)"
+          f": type由charge改passive(前置)/偷取段永久疊加打3次=45且不受屬性縮放(a)(f)/"
+          f"額外段僅第{_fyz438_extrahits_rounds}回合觸發(週期性b/c/d, 修前bug為每回合皆觸發)/"
+          f"發動計數={_fires438}=2×8次真實普攻(e, 比照神射/兵無常勢/引弦力戰既有慣例) 驗證通過")
 
     print("self-check OK")
 

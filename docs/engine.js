@@ -8109,7 +8109,25 @@
           // command/passive coef派發模型。riderOnly:true(頂層旗標)讓本戰法完全跳過這條每回合
           // 一次的old dispatch(即使t0.coef維持1.22供app.js等既有UI「傷害率」顯示不受影響——
           // 兩者刻意解耦, coef純資訊性欄位, 實際觸發改由k=="normalRider"效果的e.coef驅動)。
-          else if ((t0.type === "command" || t0.type === "passive") && !t0.riderOnly && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy || t0.ratePerTarget) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) {
+          // 批142(奮矛英姿機制級重做, user裁決2026-07-30「不是突擊戰法,回去重做」發現的連帶
+          // 系統性缺口): !t0.everyN —— 這條「每回合固定擲骰」old dispatch過去完全不檢查
+          // t0.everyN, 只要t0.extraHits.length truthy(不論coef是否為0)就會被本條件式的OR
+          // 子句撈中, 對帶t0.extraHits+t0.everyN(on:"attack")組合的戰法(如本戰法奮矛英姿「每
+          // 第4次普通攻擊時...」+兵無常勢「累積第3次普通攻擊時」)每回合(而非每N次普攻)重複
+          // fireExtraHits()——與applyOwnTurnEffects()既有的三處!t0.everyN排除(見上方(3)/(5)/
+          // healOnly通道)是同一族缺口, 但那三處排除的是ownTurn/healOnly「常駐效果」通道, 從未
+          // 排除到這條「主coef+choices+extraHits」的old dispatch。node實測(scratchpad/
+          // test_everyN_passive.js, 複刻奮矛英姿改type:passive後的資料形狀跑5回合真實fight()):
+          // 額外段每回合皆觸發(含第4回合因兩條路徑重疊而觸發2次), 而非僅第4回合觸發1次——證實
+          // 「僅將奮矛英姿type由charge改passive」不足以修正本任務, 必須一併補上此處排除, everyN
+          // 戰法一律只能透過doNormalAttack()/do_normal_attack()內的專屬everyN掛點(見tickEveryN()
+          // 呼叫點)觸發, 不應被這條「每回合固定擲骰」通道重複派發。全庫目前僅兵無常勢/奮矛英姿
+          // 兩筆同時具備t0.everyN+extraHits(且type屬command/passive), 前者過去因此每回合誤觸發
+          // 「第3次普通攻擊」里程碑(未曾被本批之前的任何斷言覆蓋到, 屬本批意外揪出的既有latent
+          // bug, 一併修正; 對稱sgz.py同批段落)。臨危救主雖亦帶everyN但on:"allyTeamAttack"(走
+          // 另一條獨立掛點, 見doNormalAttack()「臨危救主等」段落)且coef=0/無extraHits/無choices,
+          // 本就不會被下方OR子句撈中, 加此排除對其零回歸。
+          else if ((t0.type === "command" || t0.type === "passive") && !t0.riderOnly && !t0.everyN && (t0.coef || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length) || hasProxy || t0.ratePerTarget) && !(t0.when && t0.when.on) && whenOk(t0) && !onCd) {
             // 批125(R32補實作, 對稱sgz.py _fire_tactic_exec()同批段落——此前JS完全缺席,
             // 南蠻渠魁/江天長焰/火神英風三戰法的ratePity/rateBonusPerEnemyStatus/
             // ratePerTarget/rateStatusBonus/targetSelIfLeader在網頁與聯賽端從未生效):
