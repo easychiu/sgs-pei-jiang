@@ -20,10 +20,22 @@
 //      富貴騎/法官盾, meta定稿三將+兵種+傳承)當「固定隊」塞進隊池, 標記 fixed:true+label,
 //      去重時meta配置優先覆寫(見 injectFixedTeams)。用途: 外部真實基準錨點, 供異常偵測——
 //      這三隊理論上應在全池聯賽勝率名列前茅, 若明顯偏低即管線systematic bias警訊。
-//   B) 聯賽 —— 隊池內(含新增客串隊+三幻神固定隊)隨機配對(每隊 vs K 個隨機對手, 固定種子),
-//      每對局 n=150 模擬, 用 SGZ.simulate 真實對戰(非啟發式), 統計場次加權勝率。
+//   B0) 建構固定參考隊 gauntlet(批143新增, 取代舊「隨機K個池內對手」) —— user裁決
+//      2026-07-30「先把網頁推薦的T0跟幻神隊伍 當作你的天梯對戰參考隊伍」: 自建隊(anchor/guest)
+//      品質不可信(matchmaker決選管線的主將/兵書挑選已實錘系統性偏誤), 聯賽評分基準改為「vs
+//      固定參考隊集」而非「vs隨機抽樣的自建隊」。參考隊來源=scratchpad/meta_t0_teams.js
+//      loadAllFixedTeams()(四幻神user校正定稿 + sgsdeck站版T0全套), 每個cfg視為獨立參考隊
+//      (不依成員名單去重——同名單不同配書如「富貴騎」/「富貴騎site」仍是2個獨立參考點, user
+//      裁決保留兩者: 「配置不同=不同參考點」), 過濾成員名單有人不在POOL的參考隊(見
+//      buildRefGauntlet+meta_t0_teams.js批143新增的filterFixedTeamsByPool)。詳見 buildRefGauntlet。
+//   B) 聯賽(批143改造) —— 隊池內每一隊 vs 全部可用參考隊(gauntlet, 非隨機抽樣), 每對局 n=150
+//      模擬, 用 SGZ.simulate 真實對戰(非啟發式), 統計場次加權勝率。池內若有隊本身即某參考隊
+//      (同teamKey, 因A3已把參考隊注入池中當challenger)則對gauntlet評分時跳過該筆自打, 分母
+//      對應減一。詳見 runLeague。
 //   C) 評分 —— 武將分 = combine(anchorWinRate, guestWinRate), 取兩者較高者(該將「最強表現」,
-//      無論是當隊長或當客串), 樣本量不足時退回可用的那個。詳見 aggregateGeneralScore。
+//      無論是當隊長或當客串), 樣本量不足時退回可用的那個。詳見 aggregateGeneralScore。批143後
+//      anchorWinRate/guestWinRate的分母對象已從「隨機K個池內對手」變成「全部參考隊gauntlet」,
+//      評分方法論(取max)本身不變, 但數字與批143前的ratings.json不可直接比較(見metadata註記)。
 //
 // 查證(2026-07-09): raw docs/data/generals.json 193 筆, SGZ.buildPool 後 POOL 仍為 193 筆
 // (Object.keys(POOL).length === 193, 逐一比對 generals.json 每筆 name 均在 POOL 內), 故本批
@@ -34,14 +46,18 @@
 // 與「戰鬥本身的隨機性」兩者都可重現, 本腳本啟動時整體 monkey-patch globalThis.Math.random 為
 // mulberry32 固定種子 PRNG(僅本離線 Node 進程內生效, 不影響瀏覽器端 app.js/engine.js 本體)。
 //
-// 用法: node docs/league.js [--gen=N] [--k=N] [--n=N] [--topPerGeneral=N] [--seed=N] [--quick]
-//   [--guestCand=N] [--guestComboN=N] [--out=path]
+// 用法: node docs/league.js [--gen=N] [--n=N] [--topPerGeneral=N] [--seed=N] [--quick]
+//   [--guestCand=N] [--guestComboN=N] [--out=path] [--refN=N]
 //   --quick: 大幅縮小規模的煙霧測試模式(供開發驗證管線正確性, 非正式評分產出)。
 //   --out: 輸出路徑覆寫(預設 docs/data/ratings.json 或 --quick 時 docs/data/ratings.quick.json)。
 //   批101新增, 供驗證/測試時導到 scratchpad/ 之類的路徑, 避免蓋掉正式產物。
+//   --refN: 參考隊gauntlet大小覆寫(預設: 正式模式用全部可用參考隊, --quick用前6支), 供測試時
+//   進一步縮小/放大gauntlet規模。批143新增。
+//   批143移除 --k(舊「每隊vs K個隨機池內對手」參數)——聯賽對手抽樣已改為固定參考隊gauntlet
+//   (全部可用參考隊, 非隨機抽樣), K已無意義, 見下方 buildRefGauntlet/runLeague。
 const fs = require("fs");
 const path = require("path");
-const { loadMetaT0Teams, loadAllFixedTeams, paramsForFixedTeam } = require(path.join(__dirname, "..", "scratchpad", "meta_t0_teams.js"));  // 批116: 全套注入; 批120: 固定隊實戰兵書
+const { loadMetaT0Teams, loadAllFixedTeams, paramsForFixedTeam, filterFixedTeamsByPool } = require(path.join(__dirname, "..", "scratchpad", "meta_t0_teams.js"));  // 批116: 全套注入; 批120: 固定隊實戰兵書; 批143: 過濾工具(gauntlet建構用)
 
 // ---- 參數(可由 CLI 覆寫) ----
 const ARGS = process.argv.slice(2).reduce((a, s) => {
@@ -52,8 +68,8 @@ const ARGS = process.argv.slice(2).reduce((a, s) => {
 const QUICK = !!ARGS.quick;
 const SEED = ARGS.seed ? +ARGS.seed : 20260709;                 // 固定亂數種子(對稱本專案批50慣例日期式種子)
 const TOP_PER_GENERAL = ARGS.topPerGeneral ? +ARGS.topPerGeneral : (QUICK ? 1 : 2);   // 每將取top-N隊
-const K_OPPONENTS = ARGS.k ? +ARGS.k : (QUICK ? 6 : 70);         // 每隊聯賽場次: vs K個隨機對手
 const LEAGUE_N = ARGS.n ? +ARGS.n : (QUICK ? 20 : 150);          // 每對局模擬局數
+const REF_N_OVERRIDE = ARGS.refN ? +ARGS.refN : null;            // 批143: gauntlet大小手動覆寫(測試用)
 const GEN_LIMIT = ARGS.gen ? +ARGS.gen : (QUICK ? 12 : Infinity); // 建隊池只處理前N名武將(quick模式用)
 // 建隊管線參數(批48-49精算決選的縮小版——全池跑193次, 精度可略降但需守住「找得到能打的隊」)
 const MM_OPTS = QUICK
@@ -321,73 +337,120 @@ function injectFixedTeams(ctx, teamMap, perGeneralTeams) {
   return injected;
 }
 
-// ---- B. 聯賽: 隨機配對制 ----
-// 每隊 vs K 個隨機對手(從隊池抽樣, 允許重複抽到同一對手不同場次以外——這裡做「不重複對手」
-// 抽樣, 若隊池小於K+1則對手取「除自己外全部」)。用固定種子 rng 抽樣, 對局結果雙向記入雙方
-// 的 wins/losses/matches 累計(對稱記帳: A vs B 的結果同時是 B vs A 的結果, 只需模擬一次)。
-function shuffleInPlace(arr) {                       // Fisher-Yates, 用全局(已被種子覆寫的) Math.random
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+// ---- B0. 建構固定參考隊 gauntlet(批143新增) ----
+// 動機見檔案頭註解: user裁決2026-07-30「先把網頁推薦的T0跟幻神隊伍 當作你的天梯對戰參考隊伍」。
+// 來源: scratchpad/meta_t0_teams.js loadAllFixedTeams()(四幻神user校正定稿+sgsdeck站版T0全套)。
+// 每個cfg視為獨立參考隊——刻意不依成員名單(teamKey)去重, 因為同名單不同配書(如「富貴騎」與
+// 「富貴騎site」member相同但bs不同)在user規格下仍是「配置不同=不同參考點」, 各自代表一種
+// 「這3人的其中一種強度上限」, 都該讓池內隊挑戰。bs/inh一律用該cfg自己的定稿配置
+// (paramsForFixedTeam+meta inh), 不像池內challenger隊用defaultParamsFor自動配——參考隊是
+// 「已知強度的權威基準」, 不該被自動配置邏輯稀釋。
+// 過濾: 成員名單有任一不在POOL的參考隊(如T0·蘇信神火弓/陳翊神火弓, 劇本自創將蘇信/陳翊不在
+// docs/data/generals.json)一律跳過並記WARN(filterFixedTeamsByPool, 純過濾工具無副作用)。
+const FOUR_GODS_KEYS = ["皇馬槍", "富貴騎", "法官盾", "拒馬弓"];   // 供teamOutRec.vsRef.fourGods識別
+function buildRefGauntlet(ctx) {
+  const { POOL, Matchmaker } = ctx;
+  let raw;
+  try {
+    raw = loadAllFixedTeams();
+  } catch (e) {
+    log(`  [WARN] 參考隊集讀取失敗(docs/app.js META_T0_TEAMS 或 sgsdeck_t0_teams.json), gauntlet將為空: ${e.message}`);
+    return [];
   }
+  const { teams: filtered, skipped } = filterFixedTeamsByPool(raw, POOL);
+  for (const sk of skipped) log(`  [WARN] 參考隊「${sk.key}」缺武將資料(${sk.missing.join("、")}), 跳過此參考隊`);
+  const gauntlet = [];
+  for (const [key, cfg] of Object.entries(filtered)) {
+    const names = cfg.members.map(m => m.name);
+    const inh = cfg.members.map(m => (m.inh || []).slice());
+    const params = paramsForFixedTeam(POOL, Matchmaker, cfg);   // bs優先用cfg定稿, 缺者退回defaultParamsFor
+    gauntlet.push({
+      key, title: cfg.title || key, team: names, troop: cfg.troop,
+      bs: params.bs, eq: params.eq, ad: params.ad, inh,
+      teamKey: names.slice().sort().join("|"),
+      isFourGod: FOUR_GODS_KEYS.includes(key),
+    });
+  }
+  const finalGauntlet = REF_N_OVERRIDE ? gauntlet.slice(0, REF_N_OVERRIDE)
+    : (QUICK ? gauntlet.slice(0, 6) : gauntlet);
+  log(`B0. 參考隊gauntlet建構完成 — 全套${Object.keys(raw).length}隊, 過濾${skipped.length}隊, 可用${gauntlet.length}隊` +
+    ((REF_N_OVERRIDE || QUICK) ? `, 本次取前${finalGauntlet.length}隊` : "") +
+    ` — (${finalGauntlet.map(g => g.key).join("、")})`);
+  return { gauntlet: finalGauntlet, fullAvailableSize: gauntlet.length, skipped };
 }
+
+// ---- B. 聯賽: 固定參考隊gauntlet制(批143取代舊「隨機K個池內對手」抽樣) ----
+// 每一池內隊 vs 全部可用參考隊(gauntlet), 非隨機抽樣(user規格: 「網頁推薦的T0跟幻神隊伍 當作
+// 天梯對戰參考隊伍」——評分基準是固定、可重現、外部可信的隊伍集, 不是matchmaker自建隊互打的
+// 自我循環)。若池內隊本身即某參考隊(同teamKey, 因A3已把參考隊注入池中當challenger), 對該筆
+// gauntlet評分時跳過自打, 分母對應減一(不對自己評分)。
 // 批117: 戰損比一級指標(user判準2026-07-24: 「幻神的意思當然是戰損比優秀」——幻神vs一般T0的
 // 區別是交換比(贏且損兵極少), 非單純名次)。exchangeRatioOf(s)=lossAgainst總和/lossFor總和
 // (敵損/我損, >1=賺; 防除零用Math.max(lossFor,1)墊底分母, 對稱docs/engine.js simulate()同款
-// Math.max(lossA,1)處理), 供aggregateGeneralScore()/main()兩處讀取共用同一條公式。
+// Math.max(lossA,1)處理), 供aggregateGeneralScore()/main()兩處讀取共用同一條公式。「總對總」
+// (先加總全部lossFor/lossAgainst再相除)與「逐參考隊比值取平均」是不同算法, exchangeRatioOf
+// 用前者(user規格「exchangeRatio照舊算(總對總)」), vsRef分項內的單筆exchangeRatio用後者
+// (SGZ.simulate()直接回傳的r.exchange, 該筆對局自己的敵損/我損, 見下方)。
 function exchangeRatioOf(s) {
   if (!s || !s.matches) return null;
   return s.lossAgainst / Math.max(s.lossFor, 1);
 }
-function runLeague(teamMap) {
+// 批143: teamOutRec.vsRef 分項——體積考量(523隊×最多36參考隊, 三位隊員各複製一份teamsOut,
+// 若逐參考隊全存會讓ratings.json暴增), 只保留「供報告分欄」實際會用到的精簡摘要而非全部
+// 明細: fourGods(四幻神各自的[winRate,n,exchangeRatio]三元組, 供UI四幻神4欄)、t0Avg(除四幻神外
+// 其餘參考隊的平均勝率/戰損比, 供「vs T0平均」一欄)、worst3(勝率最低的3個參考隊, 供「剋星
+// Top3」一欄)。原始逐參考隊明細不保留(如需要, 重新用quick/refN縮小gauntlet後重跑即可取得)。
+function deriveVsRefSummary(refResults) {
+  const fourGods = {};
+  for (const r of refResults) if (r.isFourGod) fourGods[r.key] = [r.winRate, r.n, r.exchangeRatio];
+  const others = refResults.filter(r => !r.isFourGod);
+  let t0Avg = null;
+  if (others.length) {
+    const wrSum = others.reduce((s, r) => s + r.winRate, 0);
+    const xrSum = others.reduce((s, r) => s + (r.exchangeRatio == null ? 0 : r.exchangeRatio), 0);
+    t0Avg = { winRate: +(wrSum / others.length).toFixed(3), exchangeRatio: +(xrSum / others.length).toFixed(3), count: others.length };
+  }
+  const worst3 = refResults.slice().sort((a, b) => a.winRate - b.winRate).slice(0, 3)
+    .map(r => ({ key: r.key, winRate: r.winRate, exchangeRatio: r.exchangeRatio }));
+  return { fourGods, t0Avg, worst3 };
+}
+function runLeague(teamMap, gauntlet) {
   const teamKeys = Array.from(teamMap.keys());
   const nTeams = teamKeys.length;
-  log(`B. 聯賽開始 — ${nTeams}隊, 每隊vs${K_OPPONENTS}個隨機對手, 每對局n=${LEAGUE_N}`);
+  const gSize = gauntlet.length;
+  log(`B. 聯賽開始(批143: 固定參考隊gauntlet制) — ${nTeams}隊 vs 全部${gSize}支參考隊, 每對局n=${LEAGUE_N}`);
   // 批117: stats新增lossFor(我方累計損兵)/lossAgainst(敵方累計損兵, 即我方造成的損失——方向
   // 刻意對調命名, lossAgainst越大代表「我方讓敵人流血越多」), 供聯賽結束後算exchangeRatio。
-  const stats = new Map();     // teamKey -> {wins, matches, lossFor, lossAgainst}
-  teamKeys.forEach(k => stats.set(k, { wins: 0, matches: 0, lossFor: 0, lossAgainst: 0 }));
-
-  // 生成配對排程: 每隊抽K個不同對手(排除自己); 用 pairSeen 避免同一對(A,B)雙向重複模擬。
-  const pairSeen = new Set();
-  const schedule = [];
-  for (const key of teamKeys) {
-    const others = teamKeys.filter(k => k !== key);
-    shuffleInPlace(others);
-    const k = Math.min(K_OPPONENTS, others.length);
-    for (let i = 0; i < k; i++) {
-      const opp = others[i];
-      const pairKey = [key, opp].sort().join("~~");
-      if (pairSeen.has(pairKey)) continue;
-      pairSeen.add(pairKey);
-      schedule.push([key, opp]);
-    }
-  }
-  log(`  配對排程共 ${schedule.length} 場對局(去重雙向), 預估總模擬局數 ${schedule.length * LEAGUE_N}`);
-
+  // 批143: 新增vsRef(見deriveVsRefSummary, 逐隊算完整套gauntlet後才彙整寫入)。
+  const stats = new Map();     // teamKey -> {wins, matches, lossFor, lossAgainst, vsRef}
   const t0 = Date.now();
-  for (let i = 0; i < schedule.length; i++) {
-    const [keyA, keyB] = schedule[i];
-    const recA = teamMap.get(keyA), recB = teamMap.get(keyB);
-    const r = SGZ.simulate(POOL, recA.team, recB.team, LEAGUE_N, recA.troop, recB.troop,
-      recA.bs, recB.bs, recA.eq, recB.eq, recA.ad, recB.ad, recA.inh, recB.inh,
-      ctx.scenario, 10, 10);
-    const sA = stats.get(keyA), sB = stats.get(keyB);
-    sA.wins += r.winA * LEAGUE_N; sA.matches += LEAGUE_N;
-    sB.wins += r.winB * LEAGUE_N; sB.matches += LEAGUE_N;
-    // 批117: r.lossA/r.lossB(SGZ.simulate LEAGUE_N場的雙方平均損兵)×LEAGUE_N還原成本對局累計
-    // 損兵量, 對稱既有wins累計慣例(場次加權)。A隊視角: 自己損兵=lossA(lossFor), 敵方(B)損兵=
-    // lossB(lossAgainst); B隊視角方向相反。
-    sA.lossFor += r.lossA * LEAGUE_N; sA.lossAgainst += r.lossB * LEAGUE_N;
-    sB.lossFor += r.lossB * LEAGUE_N; sB.lossAgainst += r.lossA * LEAGUE_N;
-    if ((i + 1) % 500 === 0 || i === schedule.length - 1) {
+  let totalMatchups = 0, totalSelfSkipped = 0, processed = 0;
+  for (const key of teamKeys) {
+    const rec = teamMap.get(key);
+    const s = { wins: 0, matches: 0, lossFor: 0, lossAgainst: 0 };
+    const refResults = [];
+    for (const g of gauntlet) {
+      if (g.teamKey === key) { totalSelfSkipped++; continue; }   // user規則: 自己在池內時跳過自打
+      const r = SGZ.simulate(POOL, rec.team, g.team, LEAGUE_N, rec.troop, g.troop,
+        rec.bs, g.bs, rec.eq, g.eq, rec.ad, g.ad, rec.inh, g.inh,
+        ctx.scenario, 10, 10);
+      s.wins += r.winA * LEAGUE_N; s.matches += LEAGUE_N;
+      // 批117: A隊(我方rec)視角: 自己損兵=lossA(lossFor), 敵方(g)損兵=lossB(lossAgainst)。
+      s.lossFor += r.lossA * LEAGUE_N; s.lossAgainst += r.lossB * LEAGUE_N;
+      refResults.push({ key: g.key, isFourGod: g.isFourGod, winRate: r.winA, n: LEAGUE_N, exchangeRatio: r.exchange });
+      totalMatchups++;
+    }
+    s.vsRef = deriveVsRefSummary(refResults);
+    stats.set(key, s);
+    processed++;
+    if (processed % 50 === 0 || processed === nTeams) {
       const elapsed = Date.now() - t0;
-      const etaMs = (elapsed / (i + 1)) * (schedule.length - i - 1);
-      log(`  進度 ${i + 1}/${schedule.length} — 已花 ${fmtMs(elapsed)}, 預估剩餘 ${fmtMs(etaMs)}`);
+      const etaMs = (elapsed / processed) * (nTeams - processed);
+      log(`  進度 ${processed}/${nTeams}隊 — 已花 ${fmtMs(elapsed)}, 預估剩餘 ${fmtMs(etaMs)}, 累計對局 ${totalMatchups}`);
     }
   }
-  log(`B. 聯賽完成 — 耗時 ${fmtMs(Date.now() - t0)}, 總模擬局數 ${schedule.length * LEAGUE_N}`);
-  return stats;
+  log(`B. 聯賽完成 — 耗時 ${fmtMs(Date.now() - t0)}, 總對局 ${totalMatchups}場(略過自打 ${totalSelfSkipped}場, 應為${nTeams * gSize}扣除自打), 總模擬局數 ${totalMatchups * LEAGUE_N}`);
+  return { stats, totalMatchups, totalSelfSkipped };
 }
 
 // ---- C. 評分(批52修正) ----
@@ -408,7 +471,7 @@ function runLeague(teamMap) {
 //     使用者可同時看到「自己扛隊能打多少」與「客串能打多少」, 不是黑盒單一數字。
 // isAnchor 判定沿用批51: sourceAnchors.includes(name)(涵蓋「自己的隊先被別的anchor產出過
 // (去重碰撞)」的歸屬情況, 比 sourceAnchors[0]===name 更準確)。
-const MIN_SAMPLE_MATCHES = LEAGUE_N;   // 至少一場對局(K_OPPONENTS=1個對手×LEAGUE_N局)的樣本量才採信
+const MIN_SAMPLE_MATCHES = LEAGUE_N;   // 至少一場對局(批143: 1支參考隊×LEAGUE_N局)的樣本量才採信
 
 function aggregateGeneralScore(teamMap, stats, perGeneralTeams) {
   const ratings = {};
@@ -431,6 +494,9 @@ function aggregateGeneralScore(teamMap, stats, perGeneralTeams) {
         exchangeRatio: (() => { const e = exchangeRatioOf(s); return e == null ? null : +e.toFixed(3); })(),
         avgLossFor: +(s.lossFor / s.matches).toFixed(1),
         avgLossAgainst: +(s.lossAgainst / s.matches).toFixed(1),
+        // 批143: vsRef分項(fourGods/t0Avg/worst3, 見deriveVsRefSummary註解)——供報告分欄
+        // (scratchpad/gen_ladder_report.js), 不含逐參考隊完整明細(體積考量)。
+        vsRef: s.vsRef,
       };
       // 批101: 三幻神固定隊旗標/標籤保留到 teams 記錄(供報告頁識別——app.js buildLadderTeams/
       // gen_ladder_report.js 的隊伍去重皆直接複製此物件, fixed/label 會隨之保留到顯示層)。
@@ -489,11 +555,12 @@ function assignTiers(ratings, { sTop = 0.10, aTop = 0.25, bTop = 0.50 } = {}) {
 // ---- main ----
 async function main() {
   const t0 = Date.now();
-  log(`批52 客串評分修正 開始 — seed=${SEED} quick=${QUICK} topPerGeneral=${TOP_PER_GENERAL} K=${K_OPPONENTS} n=${LEAGUE_N} guestCand=${GUEST_CAND_ANCHORS} guestComboN=${GUEST_COMBO_N}`);
+  log(`批143 固定參考隊gauntlet制 開始 — seed=${SEED} quick=${QUICK} topPerGeneral=${TOP_PER_GENERAL} n=${LEAGUE_N} guestCand=${GUEST_CAND_ANCHORS} guestComboN=${GUEST_COMBO_N} refN覆寫=${REF_N_OVERRIDE || "(無, 用預設)"}`);
   const { teamMap, perGeneralTeams } = await buildTeamPool();
   await buildGuestTeams(teamMap, perGeneralTeams);
   const fixedTeamsInjected = injectFixedTeams(ctx, teamMap, perGeneralTeams);
-  const stats = runLeague(teamMap);
+  const { gauntlet, fullAvailableSize: gauntletFullSize, skipped: gauntletSkipped } = buildRefGauntlet(ctx);
+  const { stats, totalMatchups, totalSelfSkipped } = runLeague(teamMap, gauntlet);
   const ratings = aggregateGeneralScore(teamMap, stats, perGeneralTeams);
   const tierStats = assignTiers(ratings);
   const fixedTeamsSummary = fixedTeamsInjected.map(f => {
@@ -521,26 +588,35 @@ async function main() {
 
   const out = {
     metadata: {
-      batch: "批E",
-      generation: 3,                                  // 批51=1(anchor-primary), 批52=2(客串修正), 批E=3(戰法定稿對齊後重跑)
+      batch: "批143",
+      generation: 4,                                  // 批51=1(anchor-primary), 批52=2(客串修正), 批E=3(戰法定稿對齊), 批143=4(固定參考隊gauntlet制)
       seed: SEED,
-      date: "2026-07-09",                              // 固定字串(非硬編當前系統時間, user規格)
-      poolSize: teamMap.size,                          // 隊池規模(含A建隊池+A2客串隊)
+      date: "2026-07-30",                              // 固定字串(非硬編當前系統時間, user規格)
+      poolSize: teamMap.size,                          // 隊池規模(含A建隊池+A2客串隊+A3參考隊注入)
       teamPoolSize: teamMap.size,                       // 相容批51欄位名(供舊程式碼/文件對照)
       generalsCovered: Object.keys(ratings).filter(n => ratings[n]).length,
       generalsTotal: Object.keys(POOL).length,
-      matchCount: Array.from(stats.values()).reduce((s, x) => s + x.matches, 0) / 2 / LEAGUE_N,
+      matchCount: totalMatchups,                        // 批143: 「隊vs參考隊」配對數(見runLeague回傳, 已扣除自打)
       params: {
-        topPerGeneral: TOP_PER_GENERAL, K: K_OPPONENTS, kOpponents: K_OPPONENTS, n: LEAGUE_N, leagueN: LEAGUE_N,
+        topPerGeneral: TOP_PER_GENERAL, n: LEAGUE_N, leagueN: LEAGUE_N,
         tierCut: { sTop: 0.10, aTop: 0.25, bTop: 0.50 },
         mmOpts: MM_OPTS,
         guestCandAnchors: GUEST_CAND_ANCHORS, guestComboN: GUEST_COMBO_N,
         minSampleMatches: MIN_SAMPLE_MATCHES,
+        // 批143: K/kOpponents(舊「每隊vs K個隨機池內對手」)已移除——聯賽對手抽樣改為固定
+        // 參考隊gauntlet(全部可用參考隊, 非隨機抽樣), 詳見下方 gauntlet 欄位。
       },
-      // stats.matches 以「模擬局」為單位累計(每對局加 LEAGUE_N, 雙向各記一次), 故:
-      // 總對局(隊vs隊配對數) = sum/2/LEAGUE_N; 總模擬局數 = sum/2。
-      totalMatchups: Array.from(stats.values()).reduce((s, x) => s + x.matches, 0) / 2 / LEAGUE_N,
-      totalSimRounds: Array.from(stats.values()).reduce((s, x) => s + x.matches, 0) / 2,
+      // 批143新增: 固定參考隊gauntlet摘要(取代舊「隨機K個池內對手」的抽樣參數)。
+      gauntlet: {
+        size: gauntlet.length,                          // 本次實際使用的參考隊數(quick/refN覆寫後)
+        fullAvailableSize: gauntletFullSize,             // 過濾後全部可用參考隊數(未被quick/refN縮小前)
+        refKeys: gauntlet.map(g => g.key),
+        fourGodKeys: gauntlet.filter(g => g.isFourGod).map(g => g.key),
+        skippedRefTeams: gauntletSkipped,                // 缺武將資料而跳過的參考隊(如T0·蘇信神火弓/陳翊神火弓)
+        totalSelfSkipped,                                // 池內隊剛好等同某參考隊(同teamKey)而跳過自打的場次數
+      },
+      totalMatchups,                                     // 批143: 「隊vs參考隊」配對總數(已扣除自打)
+      totalSimRounds: totalMatchups * LEAGUE_N,
       elapsedMs: totalMs,
       tierSplit: tierStats,
       winRateDistribution: { min: winRates[0], p25: pctile(0.25), median: pctile(0.5), p75: pctile(0.75), max: winRates[winRates.length - 1] },
@@ -556,13 +632,26 @@ async function main() {
         "嘗試頂替進全池前六強方陣, 取最佳一支)兩者合計的客串隊場次加權勝率。取max而非平均, 理由: 回答「這位武將" +
         "以他最擅長的方式加入隊伍, 真實整體勝率是多少」——輸出核通常自己當隊長最強(anchor胜出), 輔助/治療/謀士" +
         "核往往要進別人的強隊才發揮得出來(guest胜出), 取max讓兩類角色都用各自的最佳代表隊評分, 不被另一半的" +
-        "結構性短板拖累; 純內政/無戰法建模的白板卡兩邊皆弱, 仍會落在低分區, 不受此修正影響。",
-      note: "批E: 戰法定稿對齊(批A-D, 全面改實作貼合data/tactics.json本文)+troopLimit接線" +
-        "(matchmaker.js pickInheritTactics/troopMismatch改讀本文權威troopLimit, 取代批49" +
-        "22條手工兵種對照表, 35筆有實質限制的戰法現正確過濾非法傳承指派)後重跑, generation:3。" +
-        "沿用批52聯賽參數(topPerGeneral/K/n/seed皆同, 見params/seed)不變, 評分公式" +
-        "(scoringMethod)本身未改動——本次評分差異全部來自「戰法定稿對齊」與「傳承合法性過濾」" +
-        "兩項底層資料/邏輯變動, 而非評分方法論本身的調整。",
+        "結構性短板拖累; 純內政/無戰法建模的白板卡兩邊皆弱, 仍會落在低分區, 不受此修正影響。" +
+        " 批143重要變更: anchorWinRate/guestWinRate的分母對象(對手母體)已從「隨機抽樣的K個池內" +
+        "自建隊」改為「固定參考隊gauntlet」(見metadata.gauntlet)——user裁決2026-07-30: 自建隊" +
+        "(matchmaker決選/客串管線)強制主將/兵書選擇的品質不可信, 評分基準須改用「網頁推薦的T0" +
+        "跟幻神隊伍」(四幻神user校正定稿+sgsdeck站版T0全套, 過濾缺武將資料者)。取max的評分方法論" +
+        "本身不變, 但winRate的絕對數值意義已改變(現在的0.7代表「vs全部參考隊平均7成勝率」, 不是" +
+        "「vs隨機池內對手7成」), 批143前後的ratings.json winRate/tier不可直接比較——若見到某將" +
+        "分數與舊資料差異大, 優先懷疑是母體改變而非戰力突變。app.js讀取的欄位(winRate/teams[]/" +
+        "scoreSource/dataComplete等)結構與語意(0~1勝率)本身未變, 僅背後對手母體改變, 顯示邏輯" +
+        "不需修改, 但數字解讀基準已不同。teamsOut每筆新增vsRef分項(fourGods四幻神各自勝率/戰損比" +
+        "三元組、t0Avg除四幻神外其餘參考隊平均、worst3勝率最低的3個剋星參考隊)供報告分欄" +
+        "(scratchpad/gen_ladder_report.js), 完整逐參考隊明細未保留(體積考量, 見docs/league.js " +
+        "deriveVsRefSummary註解)。",
+      note: "批143: 天梯評分基準改為固定參考隊gauntlet(user裁決2026-07-30「先把網頁推薦的T0跟" +
+        "幻神隊伍 當作你的天梯對戰參考隊伍」)——Phase B(聯賽)不再隨機抽樣K個池內對手, 改為每隊" +
+        "vs全部可用參考隊(scratchpad/meta_t0_teams.js loadAllFixedTeams(), 四幻神+sgsdeck站版T0" +
+        "全套, 過濾成員名單有人不在POOL者如T0·蘇信神火弓/陳翊神火弓)。參考隊若同時也在池內" +
+        "(同teamKey)則評分時跳過自打, 分母對應減一。exchangeRatio算法不變(總對總)。詳見" +
+        "scoringMethod。承批E(戰法定稿對齊)之後, 底層戰法實作/傳承合法性過濾邏輯本次未變動——" +
+        "本次數字差異全部來自「評分對手母體改變」, 非戰法數值調整。",
     },
     generals: ratings,
   };

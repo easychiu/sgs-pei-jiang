@@ -147,4 +147,25 @@ function loadAllFixedTeams(appJsPath) {
   return teams;
 }
 
-module.exports = { loadMetaT0Teams, loadAllFixedTeams, paramsForFixedTeam };
+// 批143 純過濾工具(user裁決2026-07-30「天梯評分基準改為固定參考隊gauntlet」新增) —— 從
+// loadAllFixedTeams()/loadMetaT0Teams() 回傳的原始物件中, 濾除任何成員名單有人不在 POOL 內的
+// 參考隊。動機: sgsdeck_t0_teams.json 內 T0·蘇信神火弓 / T0·陳翊神火弓 兩隊含劇本自創將
+// (蘇信/陳翊), 這兩人不在 docs/data/generals.json(POOL), 若照常組裝配置, 下游
+// Matchmaker.defaultParamsFor(經 paramsForFixedTeam)會直接 throw(POOL[name] undefined 連鎖
+// 存取)。純函式、無副作用(不在此處 console.log, 由呼叫端決定log格式與時機), 回傳
+// { teams: 過濾後物件(保留原key), skipped: [{key, missing:[缺的武將名,...]}] }。
+// 只新增此工具函式, 不改動既有 loadMetaT0Teams/loadAllFixedTeams/paramsForFixedTeam 的行為
+// (既有呼叫端如 docs/league.js injectFixedTeams 已有自己的缺將判斷, 不受影響)。
+function filterFixedTeamsByPool(teams, POOL) {
+  const kept = {};
+  const skipped = [];
+  for (const [key, cfg] of Object.entries(teams || {})) {
+    const names = (cfg.members || []).map(m => m.name);
+    const missing = names.filter(n => !POOL[n]);
+    if (missing.length) { skipped.push({ key, missing }); continue; }
+    kept[key] = cfg;
+  }
+  return { teams: kept, skipped };
+}
+
+module.exports = { loadMetaT0Teams, loadAllFixedTeams, paramsForFixedTeam, filterFixedTeamsByPool };
