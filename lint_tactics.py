@@ -569,6 +569,10 @@ KNOWN_EFFECT_FIELDS = {
     "undispellable", "_est", "_todo", "_note", "_note2", "_approx", "_src",
     "n", "nMax", "rate", "ifLeader",  # ifLeader: 批26 B1, 施放者須為隊伍主將(index 0)才套用該效果段
     "ifLeaderIs",  # 批44 A: 施放者須為隊伍主將(index 0)且武將名匹配指定值(字串或陣列OR)才套用該效果段, 對稱ifLeader, 跨所有k種類通用
+    "nIfLeaderIs",  # 批146(重啟檢查chunk2): {names,n}——對稱既有coefLeader/coefIfLeaderIs
+    # 「主將時採用不同值」家族, 但覆寫的是e.n(目標人數)而非傷害率/係數。實作於通用dests解析
+    # hasEN分支(見sgz.py/engine.js applyEffects同段落), 跨所有讀e.n的k種類通用(非dot專屬,
+    # 無當飛軍dot效果首次使用僅是第一個實例)。
     "stackTopup",  # 批91: CRIT_KINDS(amp/mitig/critUp/critDmgUp)專用的dtSrc topup尾碼旗標,
     # 對稱既有ifLeader/ifLeaderIs同族「base+topup共用dtSrc互相覆蓋」修法, 但topup來源是
     # k=="stackCounter"的e["onMaxStacks"]子效果(血刃爭鋒「消耗酣斗額外提高普攻傷害」, 見
@@ -654,6 +658,8 @@ KNOWN_EFFECT_FIELDS = {
     "ifGender",  # 批52: 效果級「施放者性別須匹配Male/Female(或中文男/女)」條件閘門
     "scaleIfSub", "scaleIfLeader",  # 批52/52c: 「僅副將/主將身份時才套用e.scale縮放」旗標,
     # heal與非heal效果(如義膽雄心)各自有一份實作但欄位語意/名稱相同
+    "scaleIfGender",  # 批146(重啟檢查chunk2): 對稱scaleIfSub/scaleIfLeader但依施放者性別判定,
+    # 見sgz.py _scale_ok_for_e()/engine.js scaleOkE()同批新增分支, 梳妝擲戟首次使用
     "ifStatCompare",  # 批I(禁近似令-scale/比較族): 比較「參照方(施放者/我軍主將)vs目標」同一
     # 屬性大小, 決定效果段是否生效(布林gate, 對稱ifTargetHas但比較的是「屬性大小」而非「狀態
     # 有無」), 見sgz.py/engine.js stat_compare_ok()/statCompareOk()。跨所有k種類通用(k派發
@@ -819,7 +825,11 @@ KNOWN_EFFECT_FIELDS = {
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
-             "stackKey", "perStack", "maxStacks", "stackId", "dmgFromStatus", "triggerDecayRounds"},
+             "stackKey", "perStack", "maxStacks", "stackId", "dmgFromStatus", "triggerDecayRounds",
+             "bonusStackIfTargetHas"},
+    # 批146(重啟檢查chunk2): bonusStackIfTargetHas({statuses,rate}, 僅k=="amp"+stackKey) ——
+    # 江天長焰「若敵軍已處於灼燒或水攻狀態, 則有50%機率額外疊加1層」首次使用, 見sgz.py
+    # k=="amp"分支/engine.js同名分支消費端(bonusAdd邏輯)。
     # 批136工單B: triggerDecayRounds(int, 僅k=="amp") —— 圍師必闕「(壓制)觸發後每回合遞減
     # 1/3」本文明字。值=線性衰減到0所需的回合數(3=遞減1/3, 即每回合掉1/N原值), 起算點=
     # 「這個(caster,效果物件參照)組合第一次通過本效果全部前置閘門(確定要套用)」的那個
@@ -3739,6 +3749,19 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 個別登記別名。
     "coefLeader", "rateLeader", "rateSub", "ifGender", "ifSub",
     "scaleIfLeader", "scaleIfSub", "requireDmg",
+    # 批146(重啟檢查chunk2): scaleIfGender——與scaleIfLeader/scaleIfSub同一家族(「僅特定身份
+    # 時才套用e.scale縮放」的窄用旗標), 理由同上(暫列入忽略清單, 梳妝擲戟首次使用)。
+    "scaleIfGender",
+    # 批146(重啟檢查chunk2): bonusStackIfTargetHas({statuses,rate}, 僅k=="amp"+stackKey) ——
+    # 江天長焰「若敵軍已處於灼燒或水攻狀態,則有50%機率額外疊加1層」窄用旗標(僅本戰法使用),
+    # 無常見的固定中文措辭可登記別名(不同於「單次格擋」/「狀態免疫」等常見泛用描述), 暫列入
+    # 忽略清單, 待未來有更多戰法使用同款「若目標已有狀態X,額外機率多觸發一次Y」語意時再評估
+    # 個別登記別名。
+    "bonusStackIfTargetHas",
+    # 批146(重啟檢查chunk2): nIfLeaderIs({names,n})——與coefIfLeaderIs/rateIfLeaderIs同一家族
+    # 「若XX統領則採用不同值」, 但覆寫目標人數而非傷害率/係數, 全庫僅無當飛軍使用「若王平統領」
+    # 措辭, 暫列入忽略清單(理由同上, 樣本數低)。
+    "nIfLeaderIs",
     # 批52e: 效果級「同回合可多次觸發」旗標(文武雙全專屬場景), 窄用。
     "everyHit",
     # 批52g: dot具名狀態(供ifTargetHas按名稱匹配), 窄用欄位, 非「新能力」語意(dot本身早已

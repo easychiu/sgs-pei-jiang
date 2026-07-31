@@ -3259,14 +3259,17 @@
     // k==="normalLock"分支)。
     if (forcedTgt == null && u.normalLock && fo.length) {
       const nl = u.normalLock;
-      if (rnd() < (nl.rate ?? 0.68)) {
+      // 批146(重啟檢查chunk2): nl.scale/nl.scaleDiv(可選)——槊血縱橫「受武力影響」首次需要
+      // 動態縮放的鎖定機率(既有唯一precedent陷陣突襲rate:0.68為固定值), 對稱sgz.py同批段落。
+      let nlRate = nl.rate ?? 0.68;
+      if (nl.scale) nlRate = Math.max(0, Math.min(1, nlRate * rateScaleOf(u, nl.scale, nl.scaleDiv)));
+      if (rnd() < nlRate) {
         // 批125(R9補實作): nl.target 真正讀值分支——取代無條件fo[0]的隱性假設(欄位存入卻
-        // 從未被讀取的孤兒狀態, 見lint R9)。現行全庫唯一值"enemyLeader"對應既有fo[0](隊伍
-        // 主將慣例), 零回歸; 未來若需其他鎖定準則可在此擴充新分支。
-        if ((nl.target || "enemyLeader") === "enemyLeader") {
-          const el = (fo[0] && fo[0].alive) ? fo[0] : null;
-          if (el) { forcedTgt = el; if (TRACE) lg(`　▸ ${u.nm} 普攻鎖定敵方主將 ${el.nm}`); }
-        }
+        // 從未被讀取的孤兒狀態, 見lint R9)。批146: 泛化非"enemyLeader"分支改用pickByCriterion
+        // (對稱targetSel既有選標準則庫), 取代先前「僅enemyLeader一種硬編碼」的缺口。
+        const nlTarget = nl.target || "enemyLeader";
+        const el = nlTarget === "enemyLeader" ? ((fo[0] && fo[0].alive) ? fo[0] : null) : pickByCriterion(fo, nlTarget);
+        if (el) { forcedTgt = el; if (TRACE) lg(`　▸ ${u.nm} 普攻鎖定 ${el.nm}`); }
       }
     }
     let tgt = (forcedTgt && forcedTgt.alive) ? forcedTgt : pickTargetChaos(u, al, foAtk);   // 批66: forcedTgt優先(見簽名註解)
@@ -5454,7 +5457,8 @@
       // 檢查)——只有施放者恰為隊伍主將(allies[0])時才武裝此標記。
       if (k === "normalLock") {
         if (e.ifLeader && !(allies && allies[0] === caster)) { continue; }
-        caster.normalLock = { rate: e.rate ?? 0.68, target: e.target || "enemyLeader" };
+        // 批146: scale/scaleDiv透傳(見doNormalAttack()消費端, 槊血縱橫「受武力影響」首次使用)。
+        caster.normalLock = { rate: e.rate ?? 0.68, target: e.target || "enemyLeader", scale: e.scale, scaleDiv: e.scaleDiv };
         if (TRACE) lg(`　▸ ${caster.nm} 普攻將有${Math.round((caster.normalLock.rate) * 100)}%機率鎖定敵方主將`);
         continue;
       }
@@ -5830,7 +5834,14 @@
           // 設計, independentTarget專指本次新增的單體active預設)。
           dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget && !e.independentTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
         } else if (hasEN) {                            // 批23 A1: 非CTRL效果讀 e.n/e.nMax
-          const cnt = e.nMax ? e.n + Math.floor(rnd() * (e.nMax - e.n + 1)) : e.n;
+          // 批146(重啟檢查chunk2): e.nIfLeaderIs({names,n}) —— 對稱sgz.py同批段落, 無當飛軍
+          // 「若王平統領,則改為對敵軍全體施加中毒」首次使用。
+          let nEff = e.n;
+          if (e.nIfLeaderIs && allies && allies[0] === caster && caster.g) {
+            const nilNames = Array.isArray(e.nIfLeaderIs.names) ? e.nIfLeaderIs.names : [e.nIfLeaderIs.names];
+            if (nilNames.includes(caster.g.name)) nEff = e.nIfLeaderIs.n;
+          }
+          const cnt = e.nMax ? nEff + Math.floor(rnd() * (e.nMax - nEff + 1)) : nEff;
           dests = cnt <= 1 ? ((tgt && tgt.alive && !e.randomTarget && !e.independentTarget) ? [tgt] : pickTargets(enemyPool, 1)) : pickTargets(enemyPool, cnt);
           // 批45 A: 若本效果本身是「首次」命中群體(cnt>1)的來源(無 coef 段可沿用時, 如誘敵深入
           // coef=0, dot+amp 兩個效果皆為 effects 陣列內的同層 sibling), 就地更新 opt.mainHitTgts,
@@ -5941,6 +5952,15 @@
         if (!e.scale) return false;
         if (e.scaleIfSub && !(allies && allies[0] !== caster)) return false;
         if (e.scaleIfLeader && !(allies && allies[0] === caster)) return false;
+        // 批146(重啟檢查chunk2): scaleIfGender —— 對稱sgz.py同名分支(見其docstring)。梳妝擲戟
+        // 「智力降低50→100點(自身為女性時, 受魅力影響)」首次使用: 非女性施放者仍降智力固定
+        // 100點, 只是不受魅力縮放(對比e.ifGender整段效果binary開關, 這裡只影響scale是否生效)。
+        if (e.scaleIfGender) {
+          const gmap = { "男": "Male", "女": "Female", male: "Male", female: "Female", Male: "Male", Female: "Female" };
+          const want = gmap[e.scaleIfGender] || e.scaleIfGender;
+          const got = gmap[(caster.g && caster.g.gender) || ""] || ((caster.g && caster.g.gender) || "");
+          if (got !== want) return false;
+        }
         return true;
       };
       // 批67: e.scaleDiv/e.capVal 透傳(取代舊版只傳 e.scale, 曲線除數恆用全域預設350的缺口)
@@ -6069,7 +6089,13 @@
           if (!u.ampLayers) u.ampLayers = new Map();
           const already = u.ampLayers.get(e) || 0;
           if (e.maxStacks == null || already < e.maxStacks) {
-            const layers = already + 1;
+            // 批146(重啟檢查chunk2): e.bonusStackIfTargetHas({statuses,rate}) —— 江天長焰
+            // 「若敵軍已處於灼燒或水攻狀態, 則有50%機率額外疊加1層」, 對稱sgz.py同批段落。
+            let bonusAdd = 0;
+            const bsith = e.bonusStackIfTargetHas;
+            if (bsith && targetHas(u, bsith.statuses) && rnd() < (bsith.rate ?? 0.5)) bonusAdd = 1;
+            let layers = already + 1 + bonusAdd;
+            if (e.maxStacks != null) layers = Math.min(layers, e.maxStacks);
             u.ampLayers.set(e, layers);
             const perStack = e.perStack ?? svVal(e.val);
             const totalVal = perStack * layers;
