@@ -2264,35 +2264,22 @@
   "rate": 0.75,
   "n": 1,
   "prep": 0,
-  "effects": [
-   {
-    "k": "insight",
-    "who": "self",
-    "dur": 1,
-    "ifLeader": true,
-    "when": {
-     "rounds": [
-      1
-     ]
-    },
-    "rate": 0.75,
-    "_note": "批A(批53): 主將首回合行動前三選一(連擊/洞察/必中)近似為單一insight代表buff, 精確承接批52b既有落地。"
-   }
-  ],
+  "effects": [],
   "_src": "https://sgz.ejoy.com/xuzhi/detail-4847.html",
-  "_real": "戰鬥中，自身及友軍單體成功發動普通攻擊後，自身有75%機率隨機獲得連擊/洞察/先攻/必中/破陣狀態之一，持續2回合，優先獲得不同狀態；自身為主將時，首回合行動前有75%機率獲得連擊/洞察/必中之一，持續1回合。無直接傷害，effects欄以speed stat近似表示「先攻」加速屬性，但核心機制（隨機5種狀態）引擎暫無法完整表達。",
+  "_real": "2024-07-03更新版本: 戰鬥中，自身及友軍單體成功發動普通攻擊後，自身有 37.5%→75% 機率隨機獲得連擊、洞察、先攻、必中、破陣狀態的 1 種，優先獲得不同的狀態，持續 2 回合，自身為主將時，首回合行動前自身有 37.5%→75% 機率隨機獲得連擊、洞察、必中狀態的一種，持續 1 回合。批144(重啟檢查旗艦案例)已完整建模五選一狀態+優先不同+主將獨立第二觸發, 詳見_note, 無_todo殘留。",
   "_conf": "high",
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_todo": "批26 B1全庫掃描: 「自身為主將時，首回合行動前自身有37.5%→75%機率隨機獲得連擊/洞察/必中的一種，持續1回合」——這是主將限定的獨立第二次觸發(不同時機/不同機率/不同狀態候選池, 首回合行動前而非普攻後), 現有ifLeader(批26新增)只能閘控effects[]常駐效果段本身是否生效, 無法表達「主將時多一次獨立時機/獨立機率的觸發判定」這種複合語意(需要額外的when+ifLeader組合再疊加一次獨立rate判定, 現有單一insight效果段無法承載兩種不同時機/機率的觸發規則於同一效果物件)。且本戰法核心的「5選1隨機狀態」機制本身已是既有已知限制(見_diff), 主將加成分支疊加在這個本就未完整建模的機制之上, 維持未建模, 誠實揭露。",
   "when": {
    "on": "dealtDamage",
-   "who": "ally"
+   "who": "ally",
+   "normalOnly": true
   },
   "choices": [
    {
     "weight": 1,
+    "statusKey": "extra",
     "effects": [
      {
       "k": "extra",
@@ -2304,6 +2291,7 @@
    },
    {
     "weight": 1,
+    "statusKey": "insight",
     "effects": [
      {
       "k": "insight",
@@ -2314,6 +2302,7 @@
    },
    {
     "weight": 1,
+    "statusKey": "first",
     "effects": [
      {
       "k": "first",
@@ -2324,6 +2313,7 @@
    },
    {
     "weight": 1,
+    "statusKey": "surehit",
     "effects": [
      {
       "k": "surehit",
@@ -2334,17 +2324,55 @@
    },
    {
     "weight": 1,
+    "statusKey": "pierce",
     "effects": [
      {
       "k": "pierce",
       "who": "self",
-      "val": 0.5,
+      "val": 1.0,
       "dur": 2
      }
     ]
    }
   ],
-  "_note": "批A(11筆高嚴重重建): 本文「自身及友軍單體成功發動普通攻擊後,75%機率隨機獲得連擊/洞察/先攻/必中/破陣其中一種,持續2回合」→ when:{on:\"dealtDamage\",who:\"ally\"}(監聽自身+友軍任一人造成傷害)觸發5-way choices[](extra=連擊近似/insight=洞察/first=先攻/surehit=必中/pierce=破陣近似, 各weight均等對應「隨機」語意), rate由t.rate(0.75滿級值)控制choices整體是否發動。本文「自身為主將時,首回合行動前75%機率隨機獲得連擊/洞察/必中其中一種,持續1回合」→ effects[0]的ifLeader+when.rounds:[1]+rate:0.75單獨insight近似(3選1只取代表值)。近似差異: (1)5選1與3選1皆為均勻隨機choices/單一代表值,「優先獲得不同的狀態」(去重機制,避免重複拿到同一種)未建模, 現行為每次獨立重擲可能連續拿到同一種; (2)主將分支3選1(連擊/洞察/必中)簡化為單一insight代表值,而非真choices(因該分支只有1次判定機會,建choices意義有限,維持既有近似); (3)pierce(0.5)代表「破陣」語意為近似(pierce=無視部分減傷, 與破陣的「無視統率智力」定位相近但非完全等價)。此correction修復reparse_effects.py的冪等bug: 過去此結構只存在於docs/data/tactics_parsed.json的手工patch(scratchpad/_patch_batch52b.py), 未寫回corrections.json, 導致重跑reparse會退回到舊的insight-only粗糙近似(見下方_bucket歷史記錄), 現已搬入corrections.json成為reparse的真實冪等輸出。",
+  "leaderFirstRoundChoice": {
+   "rate": 0.75,
+   "choices": [
+    {
+     "weight": 1,
+     "effects": [
+      {
+       "k": "extra",
+       "who": "self",
+       "val": 1,
+       "dur": 1
+      }
+     ]
+    },
+    {
+     "weight": 1,
+     "effects": [
+      {
+       "k": "insight",
+       "who": "self",
+       "dur": 1
+      }
+     ]
+    },
+    {
+     "weight": 1,
+     "effects": [
+      {
+       "k": "surehit",
+       "who": "self",
+       "dur": 1
+      }
+     ]
+    }
+   ],
+   "_note": "主將限定, 首回合行動前獨立觸發(見引擎leaderFirstRoundChoiceFor()/leader_first_round_choice_for()), 候選僅連擊/洞察/必中三種(本文明確列出, 不含先攻/破陣), 持續1回合。"
+  },
+  "_note": "批144(user 2026-07-30令「孫權自帶戰法在幾次的戰法本文實作檢查都逃過, 表示有很多戰法肯定都不符合, 重啟檢查一遍」旗艦案例, 禁近似令: 零近似交付)——重啟檢查發現三處真錯+一處系統性引擎缺口: (1)觸發條件錯: 舊版when:{on:\"dealtDamage\",who:\"ally\"}監聽「自身/友軍造成任意傷害」(含戰法傷害), 本文明確限定「成功發動普通攻擊後」——補normalOnly:true(對稱奮矛英姿「普攻後」既有原語, dealtDamageFor()既有t.when.normalOnly支援), 戰法傷害/DoT等非普攻來源不再誤觸發。(2)choices從未真正被消費(引擎缺口, 非本戰法資料獨有錯誤): dealtDamageFor()(dealtDamage反應式戰法級通道)過去完全不解析t0.choices(對稱onHitFor()批27 C早已支援的pickChoice解析, 唯獨dealtDamage方向這條通道漏掉)——舊版靠t.effects[0]的ifLeader+when.rounds:[1]單一insight近似才是過去唯一真正被applyEffects讀到的內容(因choices從未解析, t恆等於t0, t.effects讀到頂層effects陣列); 5-way choices陣列雖存在於資料卻是死欄位, 從未真正發動過。本批修復engine.js/sgz.py: dealtDamageFor()/dealt_damage_for()新增choices解析(呼叫pickChoicePreferUnheld/pick_choice_prefer_unheld), 5選1機制首次真正生效, 全庫掃描僅本戰法在dealtDamage形狀使用choices, 零回歸。(3)「優先獲得不同的狀態」未建模: 新增pickChoicePreferUnheld/pick_choice_prefer_unheld(對稱pickChoice, choices分支可選填statusKey, 抽選前先剔除u已持有的狀態, 五種全持有時退回全池)+choices各分支補statusKey(extra/insight/first/surehit/pierce, 對應引擎既有狀態存儲欄位: extra/pierce走addbonus加成清單, insight/first是剩餘回合數整數欄位, surehit是u.surehitDur, 見statusKeyHeld()/status_key_held()逐一核對)。(4)破陣val:0.5違反user鐵則「沒特別寫的破陣都是100%」(批137定則)——改1.0(=100%無視dst統率/智力減傷, damage()的mit計算式`dst.addbonus(\"mitig\")*(1-min(1,src.addbonus(\"pierce\")))`, val=1.0使乘數歸零)。(5)主將分支機制級重建: 「自身為主將時,首回合行動前自身有37.5%→75%機率隨機獲得連擊/洞察/必中其中一種,持續1回合」是與主段完全獨立的第二個觸發(不同時機/機率/候選池), 舊版塞進同一組t.effects, 即使(2)的choices解析修好後這段也會變成死代碼(choices合成視圖Object.assign覆寫effects鍵整段吃掉)。新增頂層欄位t.leaderFirstRoundChoice({rate,choices})+專屬引擎函式leaderFirstRoundChoiceFor()/leader_first_round_choice_for()(對稱overflowStrikeFor同款「繞過t.when本身, 專職掃描command/passive戰法效果」設計), 掛在fight()主迴圈resolveEnemyLeaderAction()之後、stun/captured判定之前(精確對應「行動前」時點), 僅主將(alliesOf(u)[0]===u)+own_round===1才判定, 候選池3選1(見leaderFirstRoundChoice._note)。詮釋揭露(禁近似令: 逐項列出無法從文字100%機械推導、需工程判斷的兩處決定): (a)「優先獲得不同的狀態」在現行(2024-07-03)文本結構中緊接主段5選1候選池之後, 主將分支已被改寫成全新獨立句子且未重複此修飾語——對照data/tactics.json歷史文本(2020-01-08舊版把此修飾語掛在「自身為主將時」分支上, 現版本已把主將分支重寫成獨立句), 本批採現版本字面結構, 只在主段套用「優先不同」邏輯, 主將分支(leaderFirstRoundChoice)使用裸pickChoice/pick_choice(不排除已持有狀態); (b)dealtDamage事件在dst完全規避(dodge)時不觸發(hit()於dodge分支提前return, 不呼叫onDeal), 完全格擋(block)時仍觸發(dmg可能因block歸零但onDeal仍呼叫)——「成功發動普通攻擊」採此既有全庫「普攻後」反應式戰法共用的既有語意(奮矛英姿/監統震軍同款), 非本戰法獨有近似。驗證: sgz.py斷言#444起端到端驗證(a)普攻後才觸發/戰法傷害不觸發(b)友軍普攻觸發且受益者是自身(c)75%單層機率(萬次抽樣±3pp內)(d)已持有連擊時再中獎必不再是連擊(e)主將首回合行動前獨立判定, 候選僅連擊/洞察/必中三種, 持續1回合(f)非主將無此判定(g)破陣段val=1.0。五種狀態k對應之引擎語意逐一核對: extra=連擊(額外攻擊次數)/insight=洞察(免疫控制, 施加時解除既有控制)/first=先攻(行動順序優先於速度)/surehit=必中(無視對方規避)/pierce=破陣(無視統率智力減傷), 五者與遊戲語意皆吻合, 無需重新映射。舊_todo(批26 B1「主將分支無法表達複合觸發語意」)已由(5)徹底解決, 予以刪除。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

@@ -3547,6 +3547,33 @@
     for (let i = 0; i < choices.length; i++) { x -= ws[i]; if (x <= 0) return choices[i]; }
     return choices[choices.length - 1];
   }
+  // 批144(坐斷東南精確重建): statusKeyHeld —— 查詢 u 目前是否持有 choices 分支所代表的
+  // 「五選一狀態候選池」其中一種(連擊/洞察/先攻/必中/破陣), 供 pickChoicePreferUnheld
+  // 落地本文「優先獲得不同的狀態」語意(已持有的種類優先從候選池剔除)。五個key各自對應
+  // 既有原語的實際存儲欄位(逐一讀原始碼核對, 非猜測): 連擊(extra)/破陣(pierce)皆走
+  // pushAdd/addbonus 加成清單(見 k==="extra"/"pierce" 分支), 洞察(insight)/先攻(first)是
+  // u 上的剩餘回合數整數欄位(applyControlDur 遞增), 必中是 u.surehitDur。與 targetHas()
+  // 刻意分開(不擴充該泛用函式): targetHas 是「檢查敵我任一單位的通用狀態」語意, 這裡是
+  // 本戰法choices自身candidate pool的專屬對應表, 只需覆蓋這5個key, 未來若有其他戰法需要
+  // 同款「持有查詢」可再評估併入targetHas。
+  function statusKeyHeld(u, key) {
+    if (!u) return false;
+    if (key === "extra") return u.addbonus("extra") > 0;
+    if (key === "insight") return u.insight > 0;
+    if (key === "first") return u.first > 0;
+    if (key === "surehit") return (u.surehitDur || 0) > 0;
+    if (key === "pierce") return u.addbonus("pierce") > 0;
+    return false;
+  }
+  // 批144: pickChoicePreferUnheld —— 對稱pickChoice, 但若choices分支帶e.statusKey, 優先從
+  // 「u尚未持有該狀態」的分支中加權抽選(本文「優先獲得不同的狀態」); 若候選池內帶statusKey
+  // 的分支全數已持有(或分支本身無statusKey), 退回全池抽選(不會因為五種都持有就直接不給,
+  // 語意上仍是「隨機獲得一種」, 只是這次無法避免重複)。對既有choices戰法(魅惑/桃園結義等,
+  // 分支皆無statusKey)零行為差異——filter條件`!c.statusKey`恆真, fresh===choices。
+  function pickChoicePreferUnheld(u, choices) {
+    const fresh = choices.filter(c => !c.statusKey || !statusKeyHeld(u, c.statusKey));
+    return pickChoice(fresh.length ? fresh : choices);
+  }
   // 批13: extraHits —— 多段傷害(兵刃+謀略雙段/主傷+補刀等單一 coef/kind/n 無法表達的戰法)。
   // 戰法欄 "extraHits":[{coef,kind,n,nMax,rate,who,_note}]: 主 coef 結算後逐段獨立處理,
   // 每段各自 rate 擲骰(預設1必發)、選目標、hit()。who 可選: "sameTarget"(沿用主 coef 段已
@@ -7258,6 +7285,41 @@
         }
       }
     };
+    // 批144新原語: leaderFirstRoundChoiceFor —— own_round首回合行動前(u即將行動, 但尚未真正
+    // 行動), 若u是自己隊伍主將, 檢查u身上帶頂層t.leaderFirstRoundChoice({rate,choices})的
+    // passive/command戰法, 獨立於t.when判定一次「首回合行動前」機率骰。坐斷東南「自身為
+    // 主將時, 首回合行動前自身有37.5%→75%機率隨機獲得連擊/洞察/必中其中一種, 持續1回合」
+    // ——這是與戰法主體(「自身及友軍單體成功發動普通攻擊後...」, 掛t.when:{on:"dealtDamage",
+    // who:"ally",normalOnly:true})完全獨立的第二個觸發時機/機率/候選池。若沿用同一組
+    // t.effects/t.choices欄位表達, 會被dealtDamageFor()的choices合成視圖(Object.assign
+    // 覆寫effects鍵)整段吃掉, 二者無法共存於同一組欄位——故獨立開一個頂層欄位, 由本函式
+    // (對稱overflowStrikeFor同款「繞過t.when本身, 專職掃描command/passive戰法效果」設計)在
+    // u自己「首回合、行動前」的固定時間點(fight()主迴圈resolveEnemyLeaderAction之後、
+    // stun/captured判定之前, 精確對應原文「行動前」)結算, 不受戰法本身t.when是否存在/為何
+    // 值影響。fakeReportDur/captured比照fight()主迴圈「偽報/捕獲禁用指揮與被動」既有慣例,
+    // 本欄位邏輯上是同一枚passive戰法的一部分, 應共享同一組「戰法本身是否可發動」閘門。
+    // 「優先獲得不同的狀態」語意(見pickChoicePreferUnheld)刻意只用在主段(t.choices), 不
+    // 套用在這裡: 對照data/tactics.json歷史版本(2020-01-08舊版「自身為主將時,優先獲得不同
+    // 的狀態」把此修飾語掛在主將分支上; 現行2024-07-03版本把「優先獲得不同的狀態」移到主
+    // 5選1候選池那句話的句尾, 主將的「首回合行動前」已被改寫成完全獨立的新句子, 不再重複
+    // 這句修飾語), 現行本文的字面結構顯示此修飾語只屬於主段, 主將分支改用裸pickChoice較
+    // 貼近本文字面(禁近似令: 不擅自把主段的修飾語延伸套用到未明文提及的分支)。
+    const leaderFirstRoundChoiceFor = (u) => {
+      if (u.ownRound !== 1) return;
+      if (u.fakeReportDur || u.captured) return;
+      if (!(alliesOf(u) && alliesOf(u)[0] === u)) return;   // 僅主將
+      for (const t of u.tactics) {
+        if (!(t.type === "passive" || t.type === "command")) continue;
+        const cfg = t.leaderFirstRoundChoice;
+        if (!cfg || !cfg.choices || !cfg.choices.length) continue;
+        if (rnd() >= (cfg.rate ?? 1)) continue;
+        const pick = pickChoice(cfg.choices);
+        if (!pick || !pick.effects || !pick.effects.length) continue;
+        if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t.nameZh}】（首回合行動前）發動`);
+        statFire(u, t.nameZh);  // 批107
+        applyEffects(u, null, { effects: pick.effects, kind: t.kind || "phys", nameZh: t.nameZh }, alliesOf(u), foesOf(u), { noHeal: true });
+      }
+    };
     // 批115新原語: overflowStrikeFor —— own_round行動結算尾(u這回合的完整行動, 含全部戰法
     // 派發+普通攻擊, 皆已結束後才呼叫; 對稱applyOwnTurnEffects的「行動前」掛點但方向相反,
     // 見fight()主迴圈doNormalAttack()之後、decayDurations()之前的呼叫點), 對敵軍單體造成
@@ -7538,25 +7600,36 @@
         // (造成本次傷害的那個單位), 與holder(廣播後的持有者, 可能是隊友)分開; 密計誅逆「我軍
         // 主將造成傷害」要求src本身是其隊伍主將, 而非holder是主將。
         const casterIsLeaderOk = w => !w.casterIsLeader || (alliesOf(src)[0] === src);
-        for (const t of holder.onDealTacs) {           // 戰法級: 整個戰法都是「造成傷害時」反應式(如白衣渡江拆成兩個獨立戰法段時可用此形式)
-          if (!whoOk(t.when)) continue;
-          if (!dmgTypeOk(t.when.dmgType)) continue;
-          if (!dmgAboveOk(t.when)) continue;
-          if (!casterIsLeaderOk(t.when)) continue;
-          if (t.when.normalOnly && !isNormal) continue; // 批37 B: when.normalOnly —— 限「普通攻擊」造成的傷害才觸發(如奮突「普通攻擊之後」; dmgType:"phys" 無法區分普攻與兵刃戰法傷害, 需獨立旗標)
+        for (const t0 of holder.onDealTacs) {           // 戰法級: 整個戰法都是「造成傷害時」反應式(如白衣渡江拆成兩個獨立戰法段時可用此形式)
+          if (!whoOk(t0.when)) continue;
+          if (!dmgTypeOk(t0.when.dmgType)) continue;
+          if (!dmgAboveOk(t0.when)) continue;
+          if (!casterIsLeaderOk(t0.when)) continue;
+          if (t0.when.normalOnly && !isNormal) continue; // 批37 B: when.normalOnly —— 限「普通攻擊」造成的傷害才觸發(如奮突「普通攻擊之後」; dmgType:"phys" 無法區分普攻與兵刃戰法傷害, 需獨立旗標)
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
-          if (!roundOk(t, holder.ownRound)) continue;
-          if (holder.hitFlags.has(t)) continue;        // 同回合每單位每戰法最多觸發1次(防無限鏈), 與 onHit 共用同一 hitFlags(不同方向的觸發各自用不同t/e鍵, 不會互相誤判)
+          if (!roundOk(t0, holder.ownRound)) continue;
+          if (holder.hitFlags.has(t0)) continue;        // 同回合每單位每戰法最多觸發1次(防無限鏈), 與 onHit 共用同一 hitFlags(不同方向的觸發各自用不同t/e鍵, 不會互相誤判); 鍵用t0(原始戰法物件), 不受choices合成視圖影響
           // 批59: t.rateLeader/t.rateScale —— 對稱onHitTacs既有寫法(該處已支援, 見onHitFor()),
           // 過去onDealTacs(戰法級dealtDamage反應式)完全不讀這兩個欄位(lint_tactics.py
           // PER_SHAPE_TOP_FIELDS["reactive:dealtDamage"]註解明確標記此缺口「若未來新增必須
           // 同步在此登記+補dealtDamageFor()讀取」), 全庫目前無戰法使用(坐斷東南/監統震軍皆
           // 未設rateLeader/rateScale), 純粹補齊通道完整性, 對既有資料零回歸。
-          let dealRate = t.rate;
-          if (t.rateLeader != null && alliesOf(holder) && alliesOf(holder)[0] === holder) dealRate = t.rateLeader;
-          if (t.rateScale) dealRate = Math.max(0, Math.min(1, dealRate * rateScaleOf(holder, t.rateScale, t.rateScaleDiv)));
+          let dealRate = t0.rate;
+          if (t0.rateLeader != null && alliesOf(holder) && alliesOf(holder)[0] === holder) dealRate = t0.rateLeader;
+          if (t0.rateScale) dealRate = Math.max(0, Math.min(1, dealRate * rateScaleOf(holder, t0.rateScale, t0.rateScaleDiv)));
           if (rnd() >= dealRate) continue;
-          holder.hitFlags.add(t);
+          holder.hitFlags.add(t0);
+          // 批144(坐斷東南重建發現的系統性引擎缺口): choices(擇一分支) —— 過去 dealtDamageFor()
+          // 完全不讀 t0.choices(對稱onHitFor()批27 C已支援的pickChoice解析, 唯獨dealtDamage方向
+          // 這條戰法級通道被漏掉), 使坐斷東南「普攻後隨機獲得連擊/洞察/先攻/必中/破陣其中一種」
+          // 的5-way choices從未真正被消費(過去這裡的t恆等於t0, t.effects讀到的是頂層effects,
+          // choices整段死欄位, 見坐斷東南_note批144詳細發現)。這裡補上同一套解析, 並用
+          // pickChoicePreferUnheld取代裸pickChoice——坐斷東南本文「優先獲得不同的狀態」需要
+          // 「已持有的狀態從候選池剔除後再骰」語意(見其定義docstring)。全庫僅坐斷東南choices
+          // 分支帶e.statusKey, 對其餘既有dealtDamage+choices戰法(目前無, 見R32 lint)/其餘
+          // choices戰法(魅惑/桃園結義等, 走onHit/main dispatch, 皆無statusKey)零行為差異
+          // (pickChoicePreferUnheld在無statusKey時完全等同pickChoice)。
+          const t = t0.choices ? Object.assign({}, t0, pickChoicePreferUnheld(holder, t0.choices)) : t0;
           if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】（${holder === src ? "造成傷害觸發" : "友軍/敵軍造成傷害觸發"}）發動`);
           statFire(holder, t.nameZh);  // 批107
           // 批32 B: targetSel(依準則選標) —— 過去 dealtDamage 的 coef 傷害段固定命中 dst(觸發
@@ -7979,6 +8052,10 @@
         // alive覆核, 死亡不行動(與DoT/settle致死同語意)。
         resolveEnemyLeaderAction(u, alliesOf(u), foesOf(u));
         if (!u.alive) continue;
+        // 批144: 坐斷東南「自身為主將時, 首回合行動前...」獨立觸發(見leaderFirstRoundChoiceFor
+        // 定義docstring), 精確對應「行動前」時點——置於stun/captured判定之前(是否能真正行動
+        // 與此buff授予無關, 授予本身不受控制狀態影響, 對稱本區塊其餘「行動前」掛點)。
+        leaderFirstRoundChoiceFor(u);
         if (u.stun || u.captured) {
           if (TRACE) lg(`【${u.side}】${u.nm} 被控制(${u.captured ? "捕獲" : "震懾"})，無法行動`);
           u.decayDurations();  // 雖跳過行動, 持續仍需遞減(否則震懾永不解除)

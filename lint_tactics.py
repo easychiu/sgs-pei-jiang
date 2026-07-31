@@ -4834,6 +4834,14 @@ R32_UNIVERSAL_TOP_FIELDS = {
     # 本身從未透過 active/command/passive/charge 任何一種方式成功 fire 過, everyN 仍會被
     # 這個獨立的、每回合對 u.tactics 全體掃描的迴圈掃到), 全域安全。
     "everyN",
+    # 批144: leaderFirstRoundChoice —— leader_first_round_choice_for()/
+    # leaderFirstRoundChoiceFor() 對 u.tactics 做「無條件全體passive/command掃描」(對稱
+    # 上方everyN的設計慣例, 見fight()主迴圈resolveEnemyLeaderAction()之後、stun/captured
+    # 判定之前的呼叫點), 與該戰法本身的 type/when.on dispatch shape 完全無關(即使戰法帶
+    # t.when.on 走完全獨立的reactive通道, 本欄位仍會被這個獨立的、u own_round===1時對
+    # u.tactics全體掃描的函式掃到)。坐斷東南「自身為主將時,首回合行動前...」首次使用此
+    # 欄位, 全域安全。
+    "leaderFirstRoundChoice",
 }
 
 # 依 dispatch shape 分類的白名單(對稱 R9 的 PER_KIND_FIELDS, 但 key 換成 shape 字串而非 k)。

@@ -3142,6 +3142,41 @@ def pick_choice(choices):
     return choices[-1]
 
 
+def status_key_held(u, key):
+    """批144(坐斷東南精確重建): 查詢 u 目前是否持有 choices 分支所代表的「五選一狀態候選池」
+    其中一種(連擊/洞察/先攻/必中/破陣), 供 pick_choice_prefer_unheld 落地本文「優先獲得不同的
+    狀態」語意(已持有的種類優先從候選池剔除)。五個key各自對應既有原語的實際存儲欄位(逐一讀
+    原始碼核對, 非猜測): 連擊(extra)/破陣(pierce)皆走addbonus加成清單(見k=="extra"/"pierce"
+    分支), 洞察(insight)/先攻(first)是u上的剩餘回合數整數欄位(apply_control_dur遞增), 必中是
+    u.surehit_dur。與target_has()刻意分開(不擴充該泛用函式): target_has是「檢查敵我任一單位
+    的通用狀態」語意, 這裡是本戰法choices自身candidate pool的專屬對應表, 只需覆蓋這5個key,
+    未來若有其他戰法需要同款「持有查詢」可再評估併入target_has。對稱engine.js statusKeyHeld。"""
+    if not u:
+        return False
+    if key == "extra":
+        return u.addbonus("extra") > 0
+    if key == "insight":
+        return u.insight > 0
+    if key == "first":
+        return u.first > 0
+    if key == "surehit":
+        return (u.surehit_dur or 0) > 0
+    if key == "pierce":
+        return u.addbonus("pierce") > 0
+    return False
+
+
+def pick_choice_prefer_unheld(u, choices):
+    """批144: 對稱pick_choice, 但若choices分支帶e["statusKey"], 優先從「u尚未持有該狀態」的
+    分支中加權抽選(本文「優先獲得不同的狀態」); 若候選池內帶statusKey的分支全數已持有(或
+    分支本身無statusKey), 退回全池抽選(不會因為五種都持有就直接不給, 語意上仍是「隨機獲得
+    一種」, 只是這次無法避免重複)。對既有choices戰法(魅惑/桃園結義等, 分支皆無statusKey)
+    零行為差異——filter條件`not c.get("statusKey")`恆真, fresh==choices。對稱engine.js
+    pickChoicePreferUnheld。"""
+    fresh = [c for c in choices if not c.get("statusKey") or not status_key_held(u, c["statusKey"])]
+    return pick_choice(fresh if fresh else choices)
+
+
 def not_ud(entry):
     """批J(禁近似令-transfer轉移族): 從 dispel_unit() 內部提出成模組層級共用函式(原僅
     dispel_unit 本地閉包), 供新增的 collect_debuff_tokens() 一併重用同一份「是否可被驅散/
@@ -7802,6 +7837,49 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 apply_effects(u, None, t, allies_of(u), foes_of(u), own_turn=True, only_recheck=True)
                 apply_effects(u, None, t, allies_of(u), foes_of(u), broadcast_only=True, only_recheck=True)
 
+    # 批144新原語: leader_first_round_choice_for —— own_round首回合行動前(u即將行動, 但尚未
+    # 真正行動), 若u是自己隊伍主將, 檢查u身上帶頂層t["leaderFirstRoundChoice"]({rate,choices})
+    # 的passive/command戰法, 獨立於t["when"]判定一次「首回合行動前」機率骰。坐斷東南「自身為
+    # 主將時, 首回合行動前自身有37.5%→75%機率隨機獲得連擊/洞察/必中其中一種, 持續1回合」——
+    # 這是與戰法主體(「自身及友軍單體成功發動普通攻擊後...」, 掛t["when"]={"on":"dealtDamage",
+    # "who":"ally","normalOnly":True})完全獨立的第二個觸發時機/機率/候選池。若沿用同一組
+    # t["effects"]/t["choices"]欄位表達, 會被dealt_damage_for()的choices合成視圖(dict(t0,**...)
+    # 覆寫effects鍵)整段吃掉, 二者無法共存於同一組欄位——故獨立開一個頂層欄位, 由本函式(對稱
+    # overflow_strike_for同款「繞過t["when"]本身, 專職掃描command/passive戰法效果」設計)在u
+    # 自己「首回合、行動前」的固定時間點(fight()主迴圈resolve_enemy_leader_action之後、
+    # stun/captured判定之前, 精確對應原文「行動前」)結算, 不受戰法本身t["when"]是否存在/為
+    # 何值影響。fake_report_dur/captured比照fight()主迴圈「偽報/捕獲禁用指揮與被動」既有慣例,
+    # 本欄位邏輯上是同一枚passive戰法的一部分, 應共享同一組「戰法本身是否可發動」閘門。
+    # 「優先獲得不同的狀態」語意(見pick_choice_prefer_unheld)刻意只用在主段(t["choices"]),
+    # 不套用在這裡: 對照data/tactics.json歷史版本(2020-01-08舊版「自身為主將時,優先獲得
+    # 不同的狀態」把此修飾語掛在主將分支上; 現行2024-07-03版本把「優先獲得不同的狀態」移到
+    # 主5選1候選池那句話的句尾, 主將的「首回合行動前」已被改寫成完全獨立的新句子, 不再重複
+    # 這句修飾語), 現行本文的字面結構顯示此修飾語只屬於主段, 主將分支改用裸pick_choice較
+    # 貼近本文字面(禁近似令: 不擅自把主段的修飾語延伸套用到未明文提及的分支)。對稱engine.js
+    # leaderFirstRoundChoiceFor。
+    def leader_first_round_choice_for(u):
+        if u.own_round != 1:
+            return
+        if u.fake_report_dur or u.captured:
+            return
+        al = allies_of(u)
+        if not (al and al[0] is u):
+            return                                        # 僅主將
+        for t in u.tactics:
+            if t["type"] not in ("passive", "command"):
+                continue
+            cfg = t.get("leaderFirstRoundChoice")
+            if not cfg or not cfg.get("choices"):
+                continue
+            if random.random() >= cfg.get("rate", 1):
+                continue
+            pick = pick_choice(cfg["choices"])
+            if not pick or not pick.get("effects"):
+                continue
+            stat_fire(u, t.get("nameZh"))  # 批107
+            apply_effects(u, None, {"effects": pick["effects"], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
+                         allies_of(u), foes_of(u), no_heal=True)
+
     # 批115新原語: overflow_strike_for —— own_round行動結算尾(u這回合的完整行動, 含全部戰法
     # 派發+普通攻擊, 皆已結束後才呼叫; 對稱apply_own_turn_effects的「行動前」掛點但方向相反,
     # 見fight()主迴圈do_normal_attack()之後、decay_durations()之前的呼叫點), 對敵軍單體造成
@@ -8118,21 +8196,21 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     return True
                 al = allies_of(src)
                 return bool(al and al[0] is src)
-            for t in holder.on_deal_tacs:                # 戰法級: 整個戰法都是「造成傷害時」反應式(如白衣渡江拆成兩個獨立戰法段時可用此形式)
-                if not who_ok(t.get("when")):
+            for t0 in holder.on_deal_tacs:               # 戰法級: 整個戰法都是「造成傷害時」反應式(如白衣渡江拆成兩個獨立戰法段時可用此形式)
+                if not who_ok(t0.get("when")):
                     continue
-                if not _dmg_type_ok((t.get("when") or {}).get("dmgType")):
+                if not _dmg_type_ok((t0.get("when") or {}).get("dmgType")):
                     continue
-                if not _dmg_above_ok(t.get("when")):
+                if not _dmg_above_ok(t0.get("when")):
                     continue
-                if not _caster_is_leader_ok(t.get("when")):
+                if not _caster_is_leader_ok(t0.get("when")):
                     continue
-                if (t.get("when") or {}).get("normalOnly") and not is_normal:
+                if (t0.get("when") or {}).get("normalOnly") and not is_normal:
                     continue                            # 批37 B: when.normalOnly —— 限「普通攻擊」造成的傷害才觸發(如奮突「普通攻擊之後」; dmgType:"phys" 無法區分普攻與兵刃戰法傷害, 需獨立旗標)
                 # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
-                if not round_ok(t, holder.own_round):
+                if not round_ok(t0, holder.own_round):
                     continue
-                if id(t) in holder.hit_flags:            # 同回合每單位每戰法最多觸發1次(防無限鏈), 與 on_hit 共用同一 hit_flags(不同方向的觸發各自用不同id(t)/id(e)鍵, 不會互相誤判)
+                if id(t0) in holder.hit_flags:            # 同回合每單位每戰法最多觸發1次(防無限鏈), 與 on_hit 共用同一 hit_flags(不同方向的觸發各自用不同id(t)/id(e)鍵, 不會互相誤判); 鍵用t0(原始戰法物件), 不受choices合成視圖影響
                     continue
                 # 批59: t["rateLeader"]/t["rateScale"] —— 對稱on_hit_for()既有寫法(該處已支援,
                 # 見上方), 過去on_deal_tacs(戰法級dealtDamage反應式)完全不讀這兩個欄位
@@ -8140,14 +8218,26 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 缺口「若未來新增必須同步在此登記+補dealt_damage_for()讀取」), 全庫目前無戰法
                 # 使用(坐斷東南/監統震軍皆未設rateLeader/rateScale), 純粹補齊通道完整性, 對
                 # 既有資料零回歸。
-                _deal_rate = t["rate"]
-                if t.get("rateLeader") is not None and allies_of(holder) and allies_of(holder)[0] is holder:
-                    _deal_rate = t["rateLeader"]
-                if t.get("rateScale"):
-                    _deal_rate = max(0.0, min(1.0, _deal_rate * rate_scale_of(holder, t["rateScale"], t.get("rateScaleDiv"))))
+                _deal_rate = t0["rate"]
+                if t0.get("rateLeader") is not None and allies_of(holder) and allies_of(holder)[0] is holder:
+                    _deal_rate = t0["rateLeader"]
+                if t0.get("rateScale"):
+                    _deal_rate = max(0.0, min(1.0, _deal_rate * rate_scale_of(holder, t0["rateScale"], t0.get("rateScaleDiv"))))
                 if random.random() >= _deal_rate:
                     continue
-                holder.hit_flags.add(id(t))
+                holder.hit_flags.add(id(t0))
+                # 批144(坐斷東南重建發現的系統性引擎缺口): choices(擇一分支) —— 過去
+                # dealt_damage_for()完全不讀t0["choices"](對稱on_hit_for()批27 C已支援的
+                # pick_choice解析, 唯獨dealtDamage方向這條戰法級通道被漏掉), 使坐斷東南「普攻
+                # 後隨機獲得連擊/洞察/先攻/必中/破陣其中一種」的5-way choices從未真正被消費
+                # (過去這裡的t恆等於t0, t["effects"]讀到的是頂層effects, choices整段死欄位,
+                # 見坐斷東南_note批144詳細發現)。這裡補上同一套解析, 並用
+                # pick_choice_prefer_unheld取代裸pick_choice——坐斷東南本文「優先獲得不同的
+                # 狀態」需要「已持有的狀態從候選池剔除後再骰」語意(見其定義docstring)。全庫僅
+                # 坐斷東南choices分支帶statusKey, 對其餘既有choices戰法(魅惑/桃園結義等, 走
+                # on_hit/main dispatch, 皆無statusKey)零行為差異(pick_choice_prefer_unheld在
+                # 無statusKey時完全等同pick_choice)。
+                t = dict(t0, **pick_choice_prefer_unheld(holder, t0["choices"])) if t0.get("choices") else t0
                 stat_fire(holder, t.get("nameZh"))  # 批107
                 if t["coef"]:
                     # 批32 B: targetSel(依準則選標) —— 過去 dealtDamage 的 coef 傷害段固定命中
@@ -8650,6 +8740,11 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
             resolve_enemy_leader_action(u, allies_of(u), foes_of(u))
             if not u.alive:
                 continue
+            # 批144: 坐斷東南「自身為主將時, 首回合行動前...」獨立觸發(見
+            # leader_first_round_choice_for定義docstring), 精確對應「行動前」時點——置於
+            # stun/captured判定之前(是否能真正行動與此buff授予無關, 授予本身不受控制狀態
+            # 影響, 對稱本區塊其餘「行動前」掛點)。
+            leader_first_round_choice_for(u)
             if u.stun or getattr(u, "captured", 0):
                 u.decay_durations()  # 批52j: 捕獲同震懾無法行動, 但持續仍需遞減(否則永不解除)
                 continue
