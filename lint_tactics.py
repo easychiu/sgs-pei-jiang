@@ -679,6 +679,11 @@ KNOWN_EFFECT_FIELDS = {
     # 隊伍兵種類型分支」條目。
     "ifCasterStackAtLeast",  # 施放者k=="stack"疊層數達門檻(對稱既有ifStackMaxed但門檻可調),
     # 見上方別名「疊加次數作為觸發條件」條目(目前資料尚未實際使用, 已建之engine capability)。
+    "ifStackIdAtLeast",  # 批145(重啟檢查戰役chunk1): {id,n} —— 讀k=="stat"/"amp"/"mitig"+
+    # e["stackKey"]家族寫入的具名疊層計數器(caster.ampLayersById/caster.amp_layers_by_id[id],
+    # 批K既有e["stackId"]消費端), 與ifCasterStackAtLeast讀的caster.stack(k=="stack"族)是不同
+    # 儲存, 對稱既有別名精神但橋接stackKey家族。一身是膽2026-06-03官方機制改版「主將觸發滿7次
+    # 後每回合可執行以下之一」首次落地, 跨所有k種類通用(k派發之前的共用前置檢查段)。
     "ifArmed",  # once_consumable族: caster.armedConsume.active為真才放行, 十二奇策首次落地
     # (若使用, 見上方別名「消耗態狀態機」條目)。
     "ifTargetIsRank", "ifTargetIsRankNot",  # target_rank_branch族: 已選定目標是否恰為
@@ -2845,6 +2850,18 @@ ENGINE_CAPABILITY_ALIASES = {
                 "對稱既有e.ifStackMaxed(僅認已疊滿特例), 這裡是通用門檻caster.stack.n是否"
                 "達到指定層數(水淹七軍第三/四次施放觸發settle/extraHits), 見applyEffects/"
                 "apply_effects效果級閘門。",
+    "具名疊層是否達標作為觸發條件": "e.ifStackIdAtLeast({id,n})(批145新增, 重啟檢查戰役"
+                "chunk1)——讀k==\"stat\"/\"amp\"/\"mitig\"+e.stackKey家族寫入的具名疊層計數器"
+                "(caster.ampLayersById[id]/caster.amp_layers_by_id[id], 見e.stackId消費端),"
+                "與ifCasterStackAtLeast讀的caster.stack(k==\"stack\"族)是不同儲存, 一身是膽"
+                "「主將觸發滿7次後每回合可執行以下之一」首次落地, 見applyEffects/"
+                "apply_effects效果級閘門。",
+    "代打普攻命中目標是否為敵軍主將": "e.ifProxyTargetIsLeader(批145新增)——k==\"proxyNormal\""
+                "處理端接住doNormalAttack()/do_normal_attack()回傳的命中目標, 若該目標為"
+                "enemies[0](敵方主將)則廣播\"proxyNormal\"事件, 供同戰法內when.on:"
+                "\"proxyNormal\"效果段以reactive呼叫方式讀取此旗標判斷是否放行, 垂心萬物"
+                "「若目標為敵軍主將則額外造成一次兵刃傷害」首次落地, 見k==\"proxyNormal\""
+                "分支。",
     "他方單位血量條件": "e.ifTargetHpAbove/e.ifTargetHpBelow(批K新增)——已選定的效果目標"
                 "(受益者)自己兵力百分比條件(肉身鐵壁當友軍兵力高於70%時), 與既有when.hpAbove/"
                 "hpBelow(只認caster自身)方向不同, 見applyEffects/apply_effects的dests"
@@ -4872,6 +4889,12 @@ _ACPA_SHARED = {
     # u.rateDecayCount, 見engine.js/sgz.py同名段落), active/command/passive三形狀共用同一段
     # baseRate計算(不分type), 故比照既有rateScale同層級登記進_ACPA_SHARED。
     "rateDecayStep",
+    # 批145(重啟檢查戰役chunk1): rateIfLeaderIs({names,rate}) —— 對稱既有頂層coefIfLeaderIs
+    # (charge型主coef專屬, 見_fire_charge_once()), 但這裡是active/command/passive三形狀共用
+    # 的baseRate計算段(隊伍主將武將名匹配時整段覆寫baseRate), 大戟士「若張郃統領,發動機率
+    # 提高為40%」首次於頂層使用, 見fight()主迴圈baseRate計算段(rateLeader之後、rateScale
+    # 之前)。
+    "rateIfLeaderIs",
     # 批75: kindByStat(頂層) —— fireTacticExec()/主coef分派段既有讀取(engine.js「英雄命世:
     # 主coef kindByStat + forcePierce 透傳」/ sgz.py同名註解, active/command/passive三形狀
     # 共用同一段coef_eff/hit_kind計算), 過去全庫無戰法在頂層使用此欄位(僅extraHits/counter

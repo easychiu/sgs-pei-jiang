@@ -1473,6 +1473,13 @@
       this.lockedTargets = new Map();               // 批12 ModeG: lockTarget:true 戰法的鎖定目標, 鍵=戰法物件本身(同一戰法物件跨回合重用同一 Map)
       // 批16: 原語擴充包 —— 新增狀態欄位(現有資料無新欄位, 皆維持0/null預設值, 行為零變化)
       this.atkCount = new Map();                     // everyN: 自身普攻次數計數器, 鍵=戰法物件本身(同一戰法物件跨回合重用同一 Map)
+      // 批145(重啟檢查戰役chunk1): atkedNCount —— 「被攻擊次數」計數器(方向與atkCount相反,
+      // 見tickAtkedN()), 鍵=效果物件本身(非戰法物件, 因同一戰法可能有多個各自獨立計數的
+      // effects段)。南蠻渠魁「自身受到7次普攻後進入1回合震懾狀態」發現e.when.everyN欄位資料
+      // 已存在(批126寫入)但engine.js/sgz.py從未真正消費(onHitFor()/on_hit_for()的
+      // onHitEffectTacs段落完全未讀取此欄位, 導致該效果實際上以t.rate=0.49的機率「每次」受
+      // 普攻都可能觸發震懾, 而非精確的「恰好第7次」, 嚴重偏離原文語意)。
+      this.atkedNCount = new Map();
       // 皇馬槍定稿: jiuJiUntil —— 急救授予窗(草船借箭等 active 成功發動後掛在受益單位上)。
       // 語意: 該單位 ownRound 在 jiuJiUntil 以內(含)時, 可被 requireJiuJi 的反應式 heal 放行;
       // 0 表示未授予。相二 ownRound(非全局 CUR_R)。
@@ -1817,6 +1824,18 @@
       const cnt = prev + 1;
       if (cnt >= (cfg.count || 1)) { this.atkCount.set(t, cfg.once ? -1 : 0); return true; }
       this.atkCount.set(t, cnt); return false;
+    }
+    // 批145(重啟檢查戰役chunk1): tickAtkedN(e, n) —— tickEveryN()的鏡像(「被攻擊次數」而非
+    // 「自身攻擊次數」), 供 onHitEffectTacs(見 onHitFor())的 e.when.everyN 欄位消費。鍵用
+    // 效果物件e本身(對稱atkCount鍵用t, 但這裡每個effects段各自獨立累計, 非整戰法共用一份計
+    // 數)。無 cfg.once milestone 變體(南蠻渠魁等現行用例皆為「每滿N次重觸發」的重複計數器
+    // 語意, 且 e.when.everyN 現行資料形狀是裸數字非物件, 與 t.everyN 的 {on,count,once} 物件
+    // 形狀不同, 保持最小化, 待未來若有 once 語意需求再擴充為物件形狀)。
+    tickAtkedN(e, n) {
+      const prev = this.atkedNCount.get(e) || 0;
+      const cnt = prev + 1;
+      if (cnt >= (n || 1)) { this.atkedNCount.set(e, 0); return true; }
+      this.atkedNCount.set(e, cnt); return false;
     }
     // 批26 B2: stack.stackPer=="cast" 專用遞增入口 —— 原文常見「每次發動後傷害率提升X」(如
     // 水淹七軍/陷陣突襲), 是「本戰法每次成功發動」才+1層, 與回合數無關。round模式(預設)沿用
@@ -4644,6 +4663,19 @@
       // extraHits, hit_count_stage_trigger族——stack.n 本身已由 stackPer:"cast" 於每次成功
       // 發動時遞增, 只是過去無「讀取層數作為另一段效果觸發條件」的原語)。
       if (e.ifCasterStackAtLeast != null && !(caster.stack && caster.stack.n >= e.ifCasterStackAtLeast)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限疊層達${e.ifCasterStackAtLeast}〕${caster.nm}僅${caster.stack ? caster.stack.n : 0}層, 未觸發`); continue; }
+      // 批145(重啟檢查戰役chunk1): e.ifStackIdAtLeast({id,n}) —— 對稱既有e.ifCasterStackAtLeast,
+      // 但讀的是k=="stat"/"amp"/"mitig"+e.stackKey家族寫入的具名疊層計數器(caster.ampLayersById
+      // [id], 批K既有e.stackId消費端, 見上方k=="stat"+stackKey分支)而非caster.stack.n(k=="stack"
+      // 那套獨立計數器)。一身是膽2026-06-03官方機制改版「自身為主將時,觸發滿7次後,每回合可
+      // 執行以下之一...」需要「另一個效果(k=="either"的每回合選擇動作)是否放行」讀取「戰鬥屬性
+      // 提升」那組stackKey疊層是否已達7層——ifCasterStackAtLeast讀的是k=="stack"族(stackPer
+      // 驅動的單一全域計數器), 與exploitLayers/ampLayersById(批42/43per-target/per-caster具名
+      // 疊層族)是完全不同的兩套儲存, 過去無橋接兩者的條件閘門。caster.ampLayersById缺席(從未
+      // 疊過層)時視為0層, 不觸發(safe-false, 對稱ifCasterStackAtLeast同款「未達標視為false」)。
+      if (e.ifStackIdAtLeast != null) {
+        const _sidLv = (caster.ampLayersById && caster.ampLayersById[e.ifStackIdAtLeast.id]) || 0;
+        if (_sidLv < e.ifStackIdAtLeast.n) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限具名疊層${e.ifStackIdAtLeast.id}達${e.ifStackIdAtLeast.n}〕${caster.nm}僅${_sidLv}層, 未觸發`); continue; }
+      }
       // 禁近似令-批K: e.ifEnemyTroop(兵種字串, "騎"/"盾"/"弓"/"槍"/"器") —— 兵種由「隊伍」
       // 決定(非個別武將), enemies[0].ttype 即代表整支敵隊的兵種, 只在敵隊兵種恰好符合指定
       // 值時本效果才生效(左右開弓「如果目標為騎兵則額外造成潰逃狀態」, engine_wiring_gaps_misc
@@ -5353,13 +5385,20 @@
             if ((e.immune || []).includes("stun")) uu.stun = 0;
           }
           const firstEnemy = e.first === "enemy";  // 批125(R9補實作): 真正讀值, 取代先前寫死self先攻
+          // 批145(重啟檢查戰役chunk1): 補傳forcedTgt(doNormalAttack簽名第9參數, 見其定義
+          // 「forcedTgt優先」註解) —— 過去兩側呼叫皆未傳第9參數, 使雙方各自走pickTargetChaos()
+          // 獨立隨機選標(3v3以上混戰時, caster/tgtD這rd輪實際各打到誰皆為隨機, 非鎖定彼此互
+          // 打), 與原文「雙方輪流向對方普通攻擊」的「向對方」字面語意不符(舊_todo(批125)誠實
+          // 揭露此殘留近似)。forcedTgt在對方存活時優先於隨機選標(doNormalAttack內
+          // `let tgt = (forcedTgt && forcedTgt.alive) ? forcedTgt : pickTargetChaos(...)`),
+          // 使caster攻擊時強制打tgtD、tgtD攻擊時強制打caster, 精確表達「向對方」。
           for (let i = 0; i < rd; i++) {
             if (!firstEnemy) {
-              if (caster.alive && tgtD.alive) doNormalAttack(caster, allies, enemies, undefined, undefined, undefined, true, !!e.allowCharge);
-              if (caster.alive && tgtD.alive) doNormalAttack(tgtD, enemies, allies, undefined, undefined, undefined, true, !!e.allowCharge);
+              if (caster.alive && tgtD.alive) doNormalAttack(caster, allies, enemies, undefined, undefined, undefined, true, !!e.allowCharge, tgtD);
+              if (caster.alive && tgtD.alive) doNormalAttack(tgtD, enemies, allies, undefined, undefined, undefined, true, !!e.allowCharge, caster);
             } else {
-              if (caster.alive && tgtD.alive) doNormalAttack(tgtD, enemies, allies, undefined, undefined, undefined, true, !!e.allowCharge);
-              if (caster.alive && tgtD.alive) doNormalAttack(caster, allies, enemies, undefined, undefined, undefined, true, !!e.allowCharge);
+              if (caster.alive && tgtD.alive) doNormalAttack(tgtD, enemies, allies, undefined, undefined, undefined, true, !!e.allowCharge, caster);
+              if (caster.alive && tgtD.alive) doNormalAttack(caster, allies, enemies, undefined, undefined, undefined, true, !!e.allowCharge, tgtD);
             }
           }
           for (const [uu, d, s] of saved) { uu.disarm = d; uu.stun = s; }
@@ -5636,7 +5675,29 @@
         const atk = e.srcSel ? pickByCriterion(allies, e.srcSel) : caster;
         if (atk && atk.alive) {
           const ex = atk.addbonus("extra");
-          if (!(e.ifNoExtra && ex > 0) && !(e.ifHasExtra && ex <= 0)) doNormalAttack(atk, allies, enemies);
+          if (!(e.ifNoExtra && ex > 0) && !(e.ifHasExtra && ex <= 0)) {
+            const hitTgt = doNormalAttack(atk, allies, enemies);
+            // 批145(重啟檢查戰役chunk1, 真bug發現+修復): when.on:"proxyNormal"事件廣播 ——
+            // 批126已在垂心萬物新增k:"strike"+when.on:"proxyNormal"+e.ifProxyTargetIsLeader
+            // 效果段(意圖表達「proxyNormal代打命中敵軍主將後,額外100%兵刃傷害」), 但
+            // doNormalAttack()呼叫端過去從未接住其回傳值(命中的目標單位), 也從未有任何程式碼
+            // 廣播"proxyNormal"這個事件名——換言之when.on:"proxyNormal"是完全死資料(對稱
+            // 南蠻渠魁when.everyN同批發現的「資料寫了但引擎端漏接」模式), applyEffects()通用
+            // 閘門要求非opt.reactive呼叫時任何帶e.when.on的效果一律continue跳過, 使批126原意
+            // 的strike效果段自寫入以來從未真正觸發過。修復: 接住hitTgt, 對同一戰法effects[]內
+            // 其餘帶when.on==="proxyNormal"的效果段以reactive:true呼叫applyEffects, tgt=hitTgt
+            // (供e.sameTarget沿用), 供caster=atk(代打的那個人, 而非orchestrator本身, 對應「這
+            // 一下攻擊」的延伸動作)。e.ifProxyTargetIsLeader(新條件旗標, 僅本k消費, 未使用泛用
+            // 通道): hitTgt必須就是enemies[0](敵方主將)才放行, 否則跳過(對應「若目標為敵軍
+            // 主將」)。
+            if (hitTgt) {
+              for (const pe of (t.effects || [])) {
+                if (!(pe.when && pe.when.on === "proxyNormal")) continue;
+                if (pe.ifProxyTargetIsLeader && hitTgt !== enemies[0]) continue;
+                applyEffects(atk, hitTgt, { effects: [pe], kind: t.kind || "phys", nameZh: t.nameZh }, allies, enemies, { reactive: true });
+              }
+            }
+          }
         }
         continue;
       }
@@ -5780,9 +5841,15 @@
         } else dests = enemies.filter(x => x.alive);
       }
       else if (hasEN) {                                 // 批23 A1: who="ally"(含預設) 非CTRL效果讀 e.n/e.nMax(如「我軍2人」「自己及友軍單體」)
-        const allyPool = gatePool(allies, e, caster, allies, enemies);  // 批B: filter-then-pick(見gatePool頂層註解)
+        let allyPool = gatePool(allies, e, caster, allies, enemies);  // 批B: filter-then-pick(見gatePool頂層註解)
+        // 批145(重啟檢查戰役chunk1): e.excludeSelf —— 過去只有 targetSel 分支(見上方)接線此
+        // 旗標, hasEN(e.n/e.nMax)分支從未讀取, 導致「自身及友軍單體」這類措辭(自身已由另一個
+        // who:"self"效果段涵蓋, 本段who:"ally"應限定「另一名隊友」)在3人隊有1/3機率誤選回
+        // caster自己(刀出如霆「自身及友軍單體獲得倒戈」, 若ally段誤中caster自身, 會與self段
+        // 的倒戈重複疊加, 高估自身增益)。零回歸: 既有全部 hasEN+who:"ally" 資料皆未設此旗標。
+        if (e.excludeSelf) allyPool = allyPool.filter(u => u !== caster);
         const cnt = e.nMax ? e.n + Math.floor(rnd() * (e.nMax - e.n + 1)) : e.n;
-        dests = cnt <= 1 ? ((tgt && tgt.alive && allies.includes(tgt) && !e.randomTarget) ? [tgt] : pickTargets(allyPool, 1)) : pickTargets(allyPool, cnt);
+        dests = cnt <= 1 ? ((tgt && tgt.alive && allies.includes(tgt) && !e.randomTarget && !(e.excludeSelf && tgt === caster)) ? [tgt] : pickTargets(allyPool, 1)) : pickTargets(allyPool, cnt);
       }
       else dests = allies.filter(a => a.alive);
       // 批16: ifTargetHas —— 效果段條件, 只對「已有該狀態」的目標生效; 選目標後過濾(不影響選目標邏輯本身)
@@ -7484,6 +7551,14 @@
             }
             // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
+            // 批145(重啟檢查戰役chunk1): e.when.everyN —— 「被攻擊第N次」計數器方向(與
+            // t.everyN.on=="attack"自身攻擊方向相反, 見Unit.tickAtkedN()), 確定性計數觸發
+            // (未達N次不觸發, 恰好第N次保證觸發, 觸發後歸零重計)。南蠻渠魁「自身受到7次普攻
+            // 後進入1回合震懾狀態」資料早已帶此欄位(批126)但engine.js/sgz.py從未真正讀取消費
+            // ——過去evRate回退t.rate(該戰法主段49%發動機率, 與本句語意完全無關)使此效果變成
+            // 「每次受普攻都有49%機率」觸發, 而非精確「恰好第7次」保證觸發, 是完全誤讀機率
+            // 語意來源的真bug(非近似), 本批修復。
+            if (e.when.everyN) { if (!holder.tickAtkedN(e, e.when.everyN)) continue; }
             if (holder.hitFlags.has(e)) continue;
             // 禁近似令-批K: e.once(反應式on:damaged/on:dealtDamage/on:activeFired/on:healed
             // 皆共用此效果級迴圈) —— hitFlags只提供「同回合節流」(見holder.hitFlags每回合
@@ -7492,7 +7567,11 @@
             // whenFired(見Unit建構式)是「效果物件去重, 不隨回合重置」的既有欄位(既有when.rounds
             // /e.once等機制早已使用), 借用同一份持久化去重狀態表達reactive路徑的一次性消耗。
             if (e.once && holder.whenFired.has(e)) continue;
-            let evRate = e.rate ?? t.rate ?? 1;
+            // 批145: e.when.everyN 存在時, evRate 不應回退 t.rate(母戰法主段機率, 語意不同的
+            // 另一件事) —— 計數已在上方 tickAtkedN() 精確判定「是否恰好第N次」, 這裡預設視為
+            // 保證觸發(evRate=1), 除非效果自己另外明確帶 e.rate(允許「第N次時仍有X%機率」的
+            // 複合語意, 為未來擴充預留, 現行南蠻渠魁無此複合需求)。
+            let evRate = e.when.everyN ? (e.rate ?? 1) : (e.rate ?? t.rate ?? 1);
             // 批59: e.rateScale —— onHitEffectTacs效果級反應式派發(獨立於applyEffects()通用
             // eRate前置區塊, 呼叫applyEffects時rateChecked:true, 見下方), 過去完全未消費此
             // 欄位。承天靖世「機率(受統帥影響)威懾隨機敵軍」/蕙質蘭心「機率(受智力影響)治療」
@@ -8084,6 +8163,22 @@
           const isLeader = !!(alliesOf(u)[0] === u);
           let baseRate = t0.rate;
           if (isLeader && t0.rateLeader != null) baseRate = t0.rateLeader;
+          // 批145(重啟檢查戰役chunk1): t0.rateIfLeaderIs({names,rate}) —— 對稱既有
+          // t0.coefIfLeaderIs(批134, charge型主coef專屬)/效果級ifLeaderIs(批44), 這裡是
+          // COMMAND/PASSIVE/ACTIVE型戰法頂層發動率(t0.rate)依「隊伍主將是否為特定武將」切換。
+          // 大戟士「若張郃統領,則發動機率提高為40%(較無條件版本35%)」首次落地——過去
+          // ifLeaderIs只在效果級/extraHits段級生效, 沒有對應「頂層t.rate依主將身份切換」的
+          // 判斷點(fire=rnd()<baseRate發生在效果層級擲骰之前, 當下effects[]尚未進入applyEffects
+          // 迴圈), batch44(engine_limitations.md§42)當時評估為8筆TROOP家族3筆未解缺口之一,
+          // 此為其中之一(大戟士「部分落地」殘留段)。放在rateLeader(泛用「任一主將」加成)之後、
+          // rateScale(屬性縮放乘數)之前——rateIfLeaderIs是「特定武將」比rateLeader更窄的覆寫,
+          // 覆寫後仍可再被rateScale等比例縮放(零回歸: 未帶此欄位的既有全部戰法不受影響)。
+          if (t0.rateIfLeaderIs) {
+            const ril = t0.rateIfLeaderIs;
+            const rilNames = Array.isArray(ril.names) ? ril.names : [ril.names];
+            const ldr145 = alliesOf(u)[0];
+            if (ldr145 && ldr145.g && rilNames.includes(ldr145.g.name)) baseRate = ril.rate;
+          }
           // 批52i: rateScale 頂層發動率受屬性縮放
           // 批77: t0.rateScaleBase(頂層, 新增) —— 過去這裡從未forward第4參數(base), 全庫既有
           // 頂層t0.rateScale資料皆用固定屬性字串+預設base:100足夠。眾志成城「發動率受我軍全體

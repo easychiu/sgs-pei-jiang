@@ -1,0 +1,1329 @@
+{
+ "generated": "批144前置",
+ "total": 189,
+ "items": [
+  {
+   "nameZh": "一力拒守",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "一身是膽",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "一騎當千",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "三勢陣",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "三軍之眾",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "丹陽兵",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "乘勝長驅",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "乘敵不虞",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "仁德載世",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "以寡敵眾",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "以逸待勞",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "偽書相間",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "傲睨王侯",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "傾國傾城",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "先登死士",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "克敵制勝",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "刀出如霆",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "刮骨療毒",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "剛柔並濟",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "功不唐捐",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "勇者得前",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "勠力同心",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "十面埋伏",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "南蠻渠魁",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "古之惡來",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "同戰身先",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "國士將風",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "圍師必闕",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "坐斷東南",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "垂心萬物",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "士爭先赴",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "大戟士",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "天下無雙",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "奇兵間道",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "奇計良謀",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "奉令平虜",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "奪魂挾魄",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "奮矛英姿",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "威武並昭",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "守而必固",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "定謀貴決",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "定軍討將",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "密計誅逆",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "將門虎女",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "弓腰姬",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "引弦力戰",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "形一陣",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "忠勇義烈",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "才辯機捷",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "扶危定傾",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "承天靖世",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "折衝禦侮",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "抬棺決戰",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "挫銳",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "捨身救主",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "揮兵謀勝",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "摧鋒斷刃",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "擊其惰歸",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "整軍經武",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "文武雙全",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "智計",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "暗箭難防",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "暴戾無仁",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "校勝帷幄",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "桃園結義",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "梳妝擲戟",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "槊血縱橫",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "槍舞如風",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "機鑑先識",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "橫掃千軍",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "權僭九鼎",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "武鋒陣",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "毒泉拒蜀",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "水淹七軍",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "江天長焰",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "江東猛虎",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "決水潰城",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "沉斷機謀",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "淑懿之德",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "深藏若虛",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "深謀遠慮",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "淵然難測",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "溯江搖櫓",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "潛龍陣",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "濟貧好施",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "火熾原燎",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "無當飛軍",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "燕人咆哮",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "獅子奮迅",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "用武通神",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "當鋒摧決",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "疾風驟雨",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "白毦兵",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "白衣渡江",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "白馬義從",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "百步穿楊",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "百計多謀",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "益其金鼓",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "監統震軍",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "眾志成城",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "瞋目橫矛",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "神射",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "神機妙算",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "神機莫測",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "神火計",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "移花接木",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "竊幸乘寵",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "竭忠盡智",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "符命自立",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "箕形陣",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "結盟",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "絕地反擊",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "經天緯地",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "義心昭烈",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "義膽雄心",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "聚石成金",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "肉身鐵壁",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "臨機制勝",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "臨鋒決敵",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "至柔動剛",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "臻於至善",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "舌戰群儒",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "苦肉計",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "萬軍取將",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "萬軍奪帥",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "蕙質蘭心",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "藏器待時",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "藤甲兵",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "虎侯",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "虎痴",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "虎衛軍",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "虎踞鷹揚",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "處茲不惑",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "虛實奇謀",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "裸衣血戰",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "西涼鐵騎",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "解煩衛",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "象兵",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "赴湯蹈火",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "連環計",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "酒池肉林",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "金丹秘術",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "金城湯池",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "錦囊妙計",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "錦帆軍",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "鎮扼防拒",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "鐵騎驅馳",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "長驅直入",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "陷陣營",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "陷陣突襲",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "雁行陣",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "離月",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "雲聚影從",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "靈機一動",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "青囊",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "青州兵",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "非攻制勝",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "韜心惑敵",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "顧盼生姿",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "風助火勢",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "飛沙走石",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "飛熊軍",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "高櫓連營",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "鬼神霆威",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "魅惑",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "魚鱗陣",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "鴆毒",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "鴟苕鳳姿",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "黃天泰平",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "偃旗息鼓",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "出其不意",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "奮突",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "威風凜凜",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "左右開弓",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "挾勢弄權",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "暗藏玄機",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "矢志不移",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "腹背受敵",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "落雷",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "騎虎難下",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "挑釁",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "援救",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "橫掃",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "毒氣",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "談心",
+   "cls": [
+    "B_approx"
+   ],
+   "hasSrc": true
+  },
+  {
+   "nameZh": "破軍",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": false
+  },
+  {
+   "nameZh": "守禦",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": false
+  },
+  {
+   "nameZh": "齊射",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": false
+  },
+  {
+   "nameZh": "疾馳",
+   "cls": [
+    "A_todo"
+   ],
+   "hasSrc": false
+  }
+ ]
+}
