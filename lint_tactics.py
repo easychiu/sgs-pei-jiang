@@ -1022,13 +1022,17 @@ PER_KIND_FIELDS = {
     # 同一組val/step/max/hits既表達「受到傷害降低」(dst迴圈消費, 既有)也表達「造成傷害降低」
     # (src迴圈新增消費, 只讀不遞增hits), 見damage()/engine.js同名分支docstring。
     # 批K: pre_damage_intercept族, 消費於damage()內, 見上方別名「傷害結算前攔截」條目。
-    # 批125(R9登記, 資料端已用但引擎未消費, 誠實揭露非孤兒清除): afterSteps(捨身救主
-    # hookKind:"doubleTrigger"「降低5次後...35%機率將該次傷害視為2次」的門檻步數)——引擎
-    # 反應式事件廣播(onHit等)每次傷害固定觸發一次, 無「同一次傷害重複廣播兩次」的原語, 該
-    # 戰法_todo已詳細記錄此為結構性缺口(需要「事件重播」新機制), 禁近似令下不臆造。此處
-    # 登記純粹是「資料層已宣告此欄位(供未來若擴充該機制時直接讀取), 但目前無消費端」的
-    # 誠實狀態, 與同族stepMitig/probMitig/deferSettle(已消費)不同——若未來真正實作afterSteps
-    # 消費邏輯, 應同步移除本則註解, 改寫為與其餘hookKind一致的「已消費」描述。
+    # 批125(R9登記) → 批156(消費端補上, 重啟檢查戰役收尾技術債專批): afterSteps(捨身救主
+    # hookKind:"doubleTrigger"「降低5次後...35%機率將該次傷害視為2次」的門檻步數)——過去
+    # 引擎反應式事件廣播每次傷害固定觸發一次, 無「同一次傷害重複廣播」的原語, 是資料寫了
+    # 引擎沒接的死資料(批145誠實揭露)。批156新增: push端(preDmgHook註冊)補傳afterSteps/
+    # scale/scaleDiv/base四欄位(過去只複製val/step/max/hits/rate/dmgType/pct/delayRounds/
+    # reducePct/dur/selfAmp), hit()尾端(counterGuards段之後、return dmg之前, 對稱engine.js/
+    # sgz.py)新增doubleTrigger消費: afterSteps門檻(讀同preDmgHooks陣列裡本戰法自己的
+    # non-selfAmp stepMitig掛鉤hits)通過後, rate×rateScaleOf(dst,scale)擲骰命中則重播
+    # onEvent(急救等on:"damaged"反應式)+fireCounters/fire_counters(反擊, 抽出既有反擊迴圈為
+    # 共用函式), 不重複扣troop、不重播onDeal。現與同族stepMitig/probMitig/deferSettle一致,
+    # 已消費, 非死資料。
     "strike": {"sameTarget", "coef", "kind", "thenAmp", "ifProxyTargetIsLeader"},  # 批K: once_consumable族消費端(十二
     # 奇策)/engine_wiring_gaps_misc族(驍健神行沿用tgt同目標追加攻擊)——coef/kind為本k實際
     # 使用的傷害參數(對稱dot/counter等其他k各自登記coef/kind的既有慣例, 非全域欄位);
@@ -2780,8 +2784,10 @@ ENGINE_CAPABILITY_ALIASES = {
                 "\"probMitig\"(防禦方自己掛, 每次受到傷害時機率額外折減)/\"stepMitig\"(防禦方"
                 "自己掛, 每次受擊按目前hits數遞減折減比例, 捨身救主/蕙質蘭心)/\"deferSettle\""
                 "(防禦方自己掛, 每次受到傷害時pct比例移出, 以reducePct打折後分delayRounds"
-                "回合攤還, 象兵),"
-                "皆消費於damage()內(見engine.js/sgz.py對應段落), 見Unit.preDmgHooks/"
+                "回合攤還, 象兵)/\"doubleTrigger\"(防禦方自己掛, 批156接線: afterSteps門檻"
+                "〔配對同陣列裡本戰法自己的stepMitig hits〕通過後, rate×rateScaleOf(scale)"
+                "機率將本次傷害事件重播一次, 消費於hit()尾端而非damage()內, 捨身救主),"
+                "皆消費於damage()/hit()內(見engine.js/sgz.py對應段落), 見Unit.preDmgHooks/"
                 "self.pre_dmg_hooks + deferredDmg/deferred_dmg。「無法在傷害結算前修改本次"
                 "dmg數值, 只有事後廣播」這類措辭是preDmgHook落地前的舊架構限制說明, 落地後"
                 "應改寫。",

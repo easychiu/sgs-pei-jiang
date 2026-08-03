@@ -485,13 +485,35 @@
     const troopA = troopAOverride || SGZ.teamTroop(POOL, team);
     let totalWin = 0, count = 0;
     for (const foe of gauntlet) {
-      const fp = defaultParamsFor(POOL, foe.names);
-      const troopB = SGZ.teamTroop(POOL, foe.names);
-      const r = SGZ.simulate(POOL, team, foe.names, n, troopA, troopB,
+      // 批81: 若 foe 已預武裝完整配置(names/troop/bs/ad/inh), 直接用；否則維持舊「兵書滿紅、空傳承」行為。
+      let foeNames, troopB, fp;
+      if (foe.team && foe.params) {
+        foeNames = foe.team;
+        troopB = foe.troop || SGZ.teamTroop(POOL, foeNames);
+        fp = foe.params;
+      } else {
+        foeNames = foe.names || foe.team;
+        fp = defaultParamsFor(POOL, foeNames);
+        troopB = foe.troop || SGZ.teamTroop(POOL, foeNames);
+      }
+      const r = SGZ.simulate(POOL, team, foeNames, n, troopA, troopB,
         params.bs, fp.bs, params.eq, fp.eq, params.ad, fp.ad, params.inh, fp.inh, scenario, 10, 10);
       totalWin += r.winA; count++;
     }
     return count ? totalWin / count : 0;
+  }
+
+  /** 批81: 武裝 gauntlet — 每隊補齊 troop + pickInherit 傳承 + 滿紅兵書（TOP5 鑑別用） */
+  function armGauntlet(POOL, TAC_DATA, TAC_TIER, NONEQUIP, shells) {
+    return (shells || []).map(s => {
+      const team = s.names || s.team;
+      const troop = s.troop || SGZ.teamTroop(POOL, team);
+      const factions = team.map(n => POOL[n] && POOL[n].faction);
+      const inh = s.inh || pickInheritTactics(POOL, TAC_DATA, TAC_TIER, NONEQUIP, team, troop, factions);
+      const params = defaultParamsFor(POOL, team);
+      params.inh = inh;
+      return { team, names: team, troop, params, inh, label: s.label || team.join("+") };
+    });
   }
 
   // ---- 批49 B: 兵種雙方案 —— 「隊伍適性加權」前2名兵種(主將適性加權高一點, 主將S優先於
@@ -509,6 +531,19 @@
     const out = [ranked[0].troop];
     if (ranked[1] && ranked[1].troop !== ranked[0].troop) out.push(ranked[1].troop);
     return out;
+  }
+
+  // 批80/81: 反協同原語提升為模組級, 供 pickInheritTactics 與 TOP5 管線共用（避免腳本複本漂移）。
+  function isAtkProc(t) {
+    if (!t) return false;
+    if (t.type === "charge") return true;
+    if (t.everyN && t.everyN.on === "attack") return true;
+    if (t.when && t.when.on === "dealtDamage" && t.when.normalOnly) return true;
+    return (t.effects || []).some(e => e.when && e.when.on === "dealtDamage" && e.when.normalOnly);
+  }
+  function hasNoBasic(t) {
+    return !!(t && (t.effects || []).some(e =>
+      e.k === "noBasicAttack" || (e.k === "disarm" && (e.who === "self" || e.who == null))));
   }
 
   // ---- 決選: 貪心配傳承戰法 —— 按 quality S>A>B 優先 + type 與隊伍現有戰法互補(避免同隊重複 command/charge 過量) + 不與自帶衝突(同名) ----
@@ -531,10 +566,20 @@
   function pickInheritTactics(POOL, TAC_DATA, TAC_TIER, NONEQUIP, team, troop, teamFactions) {
     const tierRank = { S: 0, A: 1, B: 2 };
     const factions = teamFactions || team.map(n => POOL[n] && POOL[n].faction);
+    // 批156(重啟檢查戰役收尾技術債專批工項B): teamGateOkLocal過去只查gate.factions, 不查
+    // gate.apt(批76起engine.js已支援)也不查gate.leaderTypes(批148新增), 使武鋒陣/三勢陣這類
+    // 帶apt/leaderTypes前提的陣法戰法在配將推薦端(這裡)過度樂觀放行——engine.js端(teamGateOk,
+    // 見其定義處)戰鬥時仍會依真實apt/leaderType正確過濾掉, 但matchmaker決選當下不知道會被
+    // 擋, 可能把名額浪費在事後才發現不生效的陣法上。apts/leaderType對稱engine.js fight()呼叫
+    // 端(aptsA/leaderTypeA, 見teamGateOk定義處註解)的計算方式: apts=隊伍全體對「本輪troop」
+    // 各自的兵種適性字母(POOL[n].apt[troop]), leaderType=隊伍主將(team[0])自帶(native)戰法
+    // 的type值。此處POOL/team/troop三者皆為pickInheritTactics既有參數, 非額外資料流變動。
+    const apts = team.map(n => (POOL[n] && POOL[n].apt || {})[troop]);
+    const leaderType = team.length ? ((POOL[team[0]] && POOL[team[0]].tactic) || {}).type : undefined;
     const names = Object.keys(TAC_DATA).filter(nm => !NONEQUIP.has(nm));
     const pool = names.map(nm => ({ nm, t: TAC_DATA[nm], tier: TAC_TIER[nm] || "C" }))
       .filter(x => x.t && x.t.type !== "none")
-      .filter(x => !(x.t.teamGate && !teamGateOkLocal(x.t.teamGate, factions)))     // (1) teamGate 不滿足整條排除
+      .filter(x => !(x.t.teamGate && !teamGateOkLocal(x.t.teamGate, factions, apts, leaderType)))     // (1) teamGate 不滿足整條排除(apt/leaderTypes同批補齊, 對稱engine.js teamGateOk三閘)
       .filter(x => !troopMismatch(x.t, troop));                                    // (2) troopLimit 兵種不符整條排除(批E)
     // 依「此武將」算戰法適配度(閉包引用 team 供 leaderIsUndeployed 判斷)。分數越高越適合。
     const tacticFit = (g, t) => {
@@ -559,10 +604,7 @@
         const g = POOL[team[i]];
         if (!g) continue;
         const nativeName = g.tacticName;
-        // 批71: 反協同互斥(user抓錯: fit曾把先成其慮(普攻觸發)配給帶士別三日(前3回合禁普攻)的法正)
-        // ——攻擊觸發類(charge/everyN on:attack)與禁普攻類(noBasicAttack效果)不得同kit(雙向檢查)。
-        const isAtkProc = t => !!(t && (t.type === "charge" || (t.everyN && t.everyN.on === "attack")));
-        const hasNoBasic = t => !!(t && (t.effects || []).some(e => e.k === "noBasicAttack"));
+        // 批71/80/81: 反協同見模組級 isAtkProc/hasNoBasic
         const kitTactics = [g.tactic, ...inhNames[i].map(nm => TAC_DATA[nm])].filter(Boolean);
         const kitHasNoBasic = kitTactics.some(hasNoBasic);
         const kitHasAtkProc = kitTactics.some(isAtkProc);
@@ -586,11 +628,33 @@
     }
     return inh.map(a => a.filter(Boolean));
   }
-  function teamGateOkLocal(gate, factions) {          // 對稱 engine.js teamGateOk(不 import 內部函式, 這裡自帶一份供指派前置過濾)
-    if (!gate || !gate.factions) return true;
-    const uniq = new Set(factions).size;
-    if (gate.factions === "allDiff") return uniq === factions.length;
-    if (gate.factions === "allSame") return uniq === 1;
+  function teamGateOkLocal(gate, factions, apts, leaderType) {          // 對稱 engine.js teamGateOk(不 import 內部函式, 這裡自帶一份供指派前置過濾)
+    if (!gate) return true;
+    if (gate.factions) {
+      const uniq = new Set(factions).size;
+      if (gate.factions === "allDiff" && uniq !== factions.length) return false;
+      if (gate.factions === "allSame" && uniq !== 1) return false;
+    }
+    // 批156(重啟檢查戰役收尾技術債專批工項B, 對稱engine.js teamGateOk批76): gate.apt——「隊伍
+    // 全體對本輪troop的兵種適性字母均不相同/均相同」前提(武鋒陣)。apts由呼叫端(見
+    // pickInheritTactics)備妥, 理論上恆有值(POOL/team/troop皆為既有參數); 若某呼叫端日後
+    // 真的傳入undefined/空陣列(輸入缺失), 這裡保守通過不擋(對稱engine.js「未知gate種類/皆無:
+    // 保守放行」既有慣例, 不為了湊資料改動matchmaker既有資料流)。
+    if (gate.apt) {
+      const a = apts || [];
+      if (a.length) {
+        const uniqA = new Set(a).size;
+        if (gate.apt === "allDiff" && uniqA !== a.length) return false;
+        if (gate.apt === "allSame" && uniqA !== 1) return false;
+      }
+    }
+    // 批156(對稱engine.js teamGateOk批148): gate.leaderTypes——「隊伍主將自帶突擊或主動戰法
+    // 時」前提(三勢陣)。leaderType由呼叫端備妥(team[0]自帶戰法type, 可能為undefined=主將
+    // 自帶被動/指揮戰法或無自帶戰法), includes(undefined)恆為false, 與engine.js同一段行為
+    // 一致(白名單語意, 非「輸入缺失保守放行」情形——leaderType就是「查得到但不在白名單內」)。
+    if (gate.leaderTypes) {
+      if (!gate.leaderTypes.includes(leaderType)) return false;
+    }
     return true;
   }
   function leaderIsUndeployed(t, team) {              // true = 此戰法 ifLeaderIs 指名的武將都不在隊上(統領加成必吃不到, 只剩 base 段)
@@ -743,6 +807,9 @@
 
   root.Matchmaker = {
     run, buildGauntlet, stage1Heuristic, heuristicScore, tacticRoles, generalRoles, defaultParamsFor, pickInheritTactics, GAUNTLET_DEF,
+    // 批156: teamGateOkLocal供E2E測試腳本直接驗證factions/apt/leaderTypes三閘各自擋人(對稱本
+    // 段既有troopMismatch/holderHasActiveTactic等匯出理由, 見下方批49註解)
+    teamGateOkLocal,
     // 批49: 供 E2E 測試腳本直接驗證語意約束
     isGuardLeaderTactic, leaderFitness, leaderPermutations, leaderSeekingInfo, namedLeaderInTeam,
     troopMismatch, requiresOwnActive, holderHasActiveTactic, weightedTroopRanking, top2Troops, buildReason,
@@ -750,6 +817,8 @@
     requiresNativePrepActive, holderHasNativePrepActive,
     // 批50: 供漏斗驗證實驗腳本(scratchpad/funnel_validate.js)直接呼叫, 與 stage2 用同一支勝率函式(口徑一致)
     vsGauntletWinRate,
+    // 批81: 完整對手池武裝 + 反協同原語 export（TOP5 管線共用）
+    armGauntlet, isAtkProc, hasNoBasic,
     // 批53: 「M為拼圖」路徑, 供 E2E 測試腳本直接驗證(如檢查華雄的候選是否含SP法正/關銀屏強核)
     stage1Guest, seedSquadsFromRatings,
     // 批54: 強天梯, 供 league.js/驗證腳本直接檢視組成或重跑診斷

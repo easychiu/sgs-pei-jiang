@@ -2241,6 +2241,45 @@
     }
     return amt - shared + perShare;  // dst自己: (1-ratio)份 + 自己那一份perShare
   }
+  // 批156(重啟檢查戰役收尾, 捨身救主doubleTrigger接線): fireCounters() —— 從 hit() 抽出的
+  // 反擊(dst.counters多實例清單)結算段, 抽出理由: 捨身救主doubleTrigger消費端(見 hit() 尾端)
+  // 需要「同一下傷害事件」把反擊結算再跑一次(第二次獨立擲prob/maxPerRound判定, 傷害數值dmg
+  // 不重算, 只是多一次觸發機會), 抽成獨立函式讓正常路徑與doubleTrigger重播路徑共用同一份邏輯,
+  // 避免複製貼上兩份日後各自漂移。行為與抽出前逐行等價(純搬移, 零回歸)。
+  function fireCounters(dst, src, dmg, isNormal, kind, onDeal) {
+    for (const c of dst.counters.slice()) {
+      if (!(dst.alive && src.alive)) break;   // 前一個反擊實例可能已把 src 打死, 死者不再被反擊
+      if (c.normalOnly && !isNormal) continue;  // 批G: normalOnly限定只在普攻(isNormal=true)時觸發, 省略時向後相容
+      // 批58: c.maxPerRound(選填) —— 「每回合最多觸發N次」上限(千里走單騎「每回合最多觸發1次」
+      // user抓錯: 舊版完全無此上限)。省略時向後相容(無上限, 全庫既有counter資料行為不變)。
+      // 用 counterFireCount(Map, 鍵=counter實例c本身, 每回合於decayDurations()隨hitFlags同cadence
+      // 重置)計數已觸發次數, 達上限則跳過(不擲prob, 不計入額外嘗試), 未達上限才繼續往下擲prob。
+      if (c.maxPerRound != null && (dst.counterFireCount.get(c) || 0) >= c.maxPerRound) continue;
+      if (rnd() >= (c.prob ?? 1)) continue;
+      // 行為稽核修復(批M): c.dynamicKind —— 原文「對應類型的傷害(受對應屬性影響)」(溯江搖櫓)
+      // 意指反擊傷害類型應與「這次受到的傷害類型」動態一致(被兵刃打→兵刃反擊, 被謀略打→
+      // 謀略反擊), 取代舊有counter固定用grant時儲存的kind值(不隨每次觸發的來襲傷害類型變動)。
+      // 帶dynamicKind時直接用本次hit()呼叫傳入的kind參數(來襲攻擊的實際類型), 省略時向後
+      // 相容維持原行為(c.kind固定值)。kind本身已決定傷害縮放屬性(phys用武力/intel用智力,
+      // 內建於damage()公式), 不需額外scale欄位。
+      const ck = c.dynamicKind ? kind
+        : (c.kindByStat === "maxForceIntel" ? (dst.eff("force") >= dst.eff("intel") ? "phys" : "intel")
+          : (c.kind || "phys"));
+      // 禁近似令-批K: c.ofDamage(engine_wiring_gaps_misc族) —— 對稱heal既有e.ofDamage慣例
+      // (依本次觸發事件的實際傷害量比例輸出), 取代反擊固定用coef重新計算一次全新damage()的
+      // 舊近似(裝備「受到普通攻擊時,反彈5%傷害」——反彈的是「這一下實際承受的傷害量」的5%,
+      // dmg是本次已經過block/shield折算後的實際傷害量)。
+      const cd = c.ofDamage != null ? dmg * c.ofDamage : damage(dst, src, c.coef ?? 1, ck); src.troop -= cd; src.wounded += cd * woundedRate(CUR_R);
+      fireSelfReactive(src, "dmgThreshold", bumpDmgAccum(src, cd));  // 禁近似令-批L
+      statFire(dst, c.srcName || "反擊"); statDmg(dst, c.srcName || "反擊", cd);  // 批107
+      if (TRACE) lg(`　↩ ${dst.nm} 反擊 ${src.nm} 損兵 ${Math.round(cd)}，剩餘 ${Math.max(0, Math.round(src.troop))}`);
+      // 批52e/f: 反擊亦計「造成傷害」(文武雙全等); 零傷(抵禦/虛弱)仍觸發
+      if (onDeal && dst.alive) onDeal(dst, src, false, ck, cd);
+      // 批58: 本次反擊已成功結算(通過normalOnly/maxPerRound/prob三道閘門), 若有maxPerRound
+      // 上限才計數(省略時不建立Map條目, 避免無上限的既有counter資料無謂增長Map)。
+      if (c.maxPerRound != null) dst.counterFireCount.set(c, (dst.counterFireCount.get(c) || 0) + 1);
+    }
+  }
   function hit(src, dst, coef, kind, isNormal, onEvent, onDeal, isActive, isCharge, forcePierce, srcTag) {  // 批31 A: isActive(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: isCharge(可選, 對稱isActive)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: forcePierce(可選, 第10參)透傳damage; 批107: srcTag(可選, 第11參, 尾端新增, 向後相容既有全部呼叫點)—— 本次傷害歸屬的統計來源名(戰法名/"普攻"等), 供對戰列表統計層(見hit()尾端 statDmg 呼叫點)
     // 禁近似令-批K: wasAlive(engine_wiring_gaps_misc族, on-kill事件) —— 記錄本次命中前dst是否
     // 存活, 供下方「本次命中後dst.troop<=0」的擊殺判定精準抓「這一下才是致命一擊」(而非對已死
@@ -2435,38 +2474,7 @@
     // 判定 prob/結算傷害, 全部生效(不像過去單一 dst.counter 只有一份, 多來源時後者覆蓋前者)。
     // 先淺拷貝快照(.slice())再迭代, 對稱 counterGuards/absorbGuards 既有防禦性快照慣例,
     // 避免結算過程中(理論上不會, 但保留彈性)增刪 counters 造成迭代期間清單變動的不確定行為。
-    for (const c of dst.counters.slice()) {
-      if (!(dst.alive && src.alive)) break;   // 前一個反擊實例可能已把 src 打死, 死者不再被反擊
-      if (c.normalOnly && !isNormal) continue;  // 批G: normalOnly限定只在普攻(isNormal=true)時觸發, 省略時向後相容
-      // 批58: c.maxPerRound(選填) —— 「每回合最多觸發N次」上限(千里走單騎「每回合最多觸發1次」
-      // user抓錯: 舊版完全無此上限)。省略時向後相容(無上限, 全庫既有counter資料行為不變)。
-      // 用 counterFireCount(Map, 鍵=counter實例c本身, 每回合於decayDurations()隨hitFlags同cadence
-      // 重置)計數已觸發次數, 達上限則跳過(不擲prob, 不計入額外嘗試), 未達上限才繼續往下擲prob。
-      if (c.maxPerRound != null && (dst.counterFireCount.get(c) || 0) >= c.maxPerRound) continue;
-      if (rnd() >= (c.prob ?? 1)) continue;
-      // 行為稽核修復(批M): c.dynamicKind —— 原文「對應類型的傷害(受對應屬性影響)」(溯江搖櫓)
-      // 意指反擊傷害類型應與「這次受到的傷害類型」動態一致(被兵刃打→兵刃反擊, 被謀略打→
-      // 謀略反擊), 取代舊有counter固定用grant時儲存的kind值(不隨每次觸發的來襲傷害類型變動)。
-      // 帶dynamicKind時直接用本次hit()呼叫傳入的kind參數(來襲攻擊的實際類型), 省略時向後
-      // 相容維持原行為(c.kind固定值)。kind本身已決定傷害縮放屬性(phys用武力/intel用智力,
-      // 內建於damage()公式), 不需額外scale欄位。
-      const ck = c.dynamicKind ? kind
-        : (c.kindByStat === "maxForceIntel" ? (dst.eff("force") >= dst.eff("intel") ? "phys" : "intel")
-          : (c.kind || "phys"));
-      // 禁近似令-批K: c.ofDamage(engine_wiring_gaps_misc族) —— 對稱heal既有e.ofDamage慣例
-      // (依本次觸發事件的實際傷害量比例輸出), 取代反擊固定用coef重新計算一次全新damage()的
-      // 舊近似(裝備「受到普通攻擊時,反彈5%傷害」——反彈的是「這一下實際承受的傷害量」的5%,
-      // dmg是本次已經過block/shield折算後的實際傷害量)。
-      const cd = c.ofDamage != null ? dmg * c.ofDamage : damage(dst, src, c.coef ?? 1, ck); src.troop -= cd; src.wounded += cd * woundedRate(CUR_R);
-      fireSelfReactive(src, "dmgThreshold", bumpDmgAccum(src, cd));  // 禁近似令-批L
-      statFire(dst, c.srcName || "反擊"); statDmg(dst, c.srcName || "反擊", cd);  // 批107
-      if (TRACE) lg(`　↩ ${dst.nm} 反擊 ${src.nm} 損兵 ${Math.round(cd)}，剩餘 ${Math.max(0, Math.round(src.troop))}`);
-      // 批52e/f: 反擊亦計「造成傷害」(文武雙全等); 零傷(抵禦/虛弱)仍觸發
-      if (onDeal && dst.alive) onDeal(dst, src, false, ck, cd);
-      // 批58: 本次反擊已成功結算(通過normalOnly/maxPerRound/prob三道閘門), 若有maxPerRound
-      // 上限才計數(省略時不建立Map條目, 避免無上限的既有counter資料無謂增長Map)。
-      if (c.maxPerRound != null) dst.counterFireCount.set(c, (dst.counterFireCount.get(c) || 0) + 1);
-    }
+    fireCounters(dst, src, dmg, isNormal, kind, onDeal);
     // 批28 B1: 守護式反擊(counterGuards) —— dst(如隊伍主將)受到普攻時, 由登記在
     // dst.counterGuards 裡的其他單位(如副將)代為反擊 src, 而非 dst 自己還手(見虎衛軍
     // 「我軍主將即將受到普攻時, 副將...對攻擊者造成兵刃傷害」)。只在普攻(isNormal=true)
@@ -2511,6 +2519,38 @@
               gu.pushStatAdd(ss.statField || "force", total, ss.dur ?? 99, "counterGuard:selfStack");
               if (TRACE) lg(`　▸ ${gu.nm} 守護反擊疊層 第${layers}層（累計${STAT_ZH[ss.statField] || ss.statField || "武力"}+${total.toFixed(1)}）`);
             }
+          }
+        }
+      }
+    }
+    // 批156(重啟檢查戰役收尾, 捨身救主doubleTrigger死資料接線, 批145誠實揭露至今): dst.preDmgHooks
+    // 若有 hookKind:"doubleTrigger"(捨身救主本文「該效果降低5次後...有17.5%→35%機率〔受統率
+    // 影響〕將該次傷害視為2次〔傷害數值不變〕, 以額外觸發反擊、急救等效果」) —— 無此掛鉤時
+    // dst.preDmgHooks 陣列裡不會有任何 hookKind==="doubleTrigger" 的項目, find() 恆回傳
+    // undefined, 本段直接早退, 對全庫其餘單位(絕大多數preDmgHooks為空陣列或只有其他hookKind)
+    // 零行為差、零額外開銷(熱路徑一次find()+短路)。afterSteps 門檻讀同一份preDmgHooks陣列裡
+    // 屬於本戰法自己的 stepMitig 掛鉤(批126同一戰法push端依序註冊, 見push端註解——選non-selfAmp
+    // 的stepMitig, 避免誤讀蕙質蘭心那款selfAmp旗標的異種stepMitig), 其 hits 在上方 damage()
+    // 呼叫內就地遞增(見 damage() dst.preDmgHooks 消費段), 此刻讀到的已是「這一下」計入後的值。
+    // rate 語意沿用批149裁定的「preDmgHook消費端內部per-hit機率」慣例(h.rate, 非額外閘門)。
+    // 只重播「反擊」(fireCounters, 抽出後與正常路徑共用同一份邏輯, 各自獨立重新擲prob/
+    // maxPerRound判定)與「受到傷害」事件廣播(onEvent, 驅動 onHitEffectTacs 的急救類 on:"damaged"
+    // 反應式heal——同回合每單位每戰法仍受 hitFlags 節流最多觸發1次, 這次重播只是給第一次未命中
+    // 機率骰的戰法「多一次獨立骰的機會」, 不會使已成功觸發者重複觸發), 不重播 onDeal(src的
+    // dealtDamage反應, 本文未提及)、不重複扣 troop(dmg數值不變, 只重放事件觸發, 對應本文
+    // 「傷害數值不變」明文)。
+    if (dst.preDmgHooks && dst.preDmgHooks.length && dst.alive) {
+      const dtHook = dst.preDmgHooks.find(h => h.hookKind === "doubleTrigger");
+      if (dtHook) {
+        const stepHook = dst.preDmgHooks.find(h => h.hookKind === "stepMitig" && !h.selfAmp);
+        const stepsSoFar = stepHook ? Math.min(stepHook.hits, stepHook.max ?? 30) : 0;
+        const stepsOk = dtHook.afterSteps == null || stepsSoFar >= dtHook.afterSteps;
+        if (stepsOk) {
+          const dtRate = (dtHook.rate || 0) * rateScaleOf(dst, dtHook.scale, dtHook.scaleDiv, dtHook.base);
+          if (rnd() < dtRate) {
+            if (TRACE) lg(`　▸ ${dst.nm} 捨身救主觸發, 本次傷害視為2次（額外觸發反擊/急救等效果）`);
+            if (onEvent) onEvent(dst, src, isNormal, dmg, kind);
+            fireCounters(dst, src, dmg, isNormal, kind, onDeal);
           }
         }
       }
@@ -6839,6 +6879,13 @@
             hookKind: e.hookKind, val: e.val, step: e.step, max: e.max, hits: 0,
             rate: e.rate, dmgType: e.dmgType, pct: e.pct, delayRounds: e.delayRounds,
             reducePct: e.reducePct, dur: e.dur ?? 99, selfAmp: e.selfAmp,
+            // 批156(重啟檢查戰役收尾, 捨身救主doubleTrigger接線): afterSteps/scale/scaleDiv/base
+            // —— 過去只有hookKind:"doubleTrigger"這一個消費者需要這四個欄位(見hit()尾端消費端),
+            // 其餘既有hookKind(probVoid/probMitig/stepMitig/deferSettle)完全不讀取, 新增這幾個
+            // 欄位對它們是undefined的no-op, 零回歸。afterSteps=需先累積滿的stepMitig步數門檻
+            // (捨身救主「該效果降低5次後」), scale/scaleDiv/base=供rateScaleOf()「受統率影響」
+            // 觸發率縮放(見push端註冊時e.scale原樣透傳, 同preAttackHook既有e.scale慣例)。
+            afterSteps: e.afterSteps, scale: e.scale, scaleDiv: e.scaleDiv, base: e.base,
           });
           if (TRACE) lg(`　▸ ${u.nm} 獲得傷害結算前攔截〔${e.hookKind}〕`);
         }

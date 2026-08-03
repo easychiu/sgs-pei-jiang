@@ -4425,14 +4425,13 @@
     "rate": 0.35,
     "scale": "command",
     "dur": 99,
-    "_note": "批126: 減傷步數≥5 後 35% 將傷害事件重播一次(數值不雙倍)。批145(重啟檢查戰役chunk1, 真發現): 複查engine.js/sgz.py全文, hookKind===\"doubleTrigger\"從未在任何地方被讀取消費(preDmgHooks消費端(damage()內)只認probVoid/probMitig/stepMitig/deferSettle四種hookKind, doubleTrigger完全不在白名單內)——本效果目前是完全惰性的死資料(註冊了一個沒有任何consumer的hook, 對戰鬥結果零影響), 與批126同批發現的南蠻渠魁when.everyN/垂心萬物proxyNormal同型「資料寫了、引擎沒接」模式。本批範圍評估: 真正實作需要修改hit()核心函式(全庫傷害計算共用路徑)在onEvent/onDeal廣播處插入「重播判定」, 屬影響面最廣的高風險改動, 與本chunk其餘判①修復(新增獨立閘門/事件廣播, 影響範圍侷限於單一k分支)風險量級不同, 保留現狀+於頂層_todo誠實揭露死資料事實, 不在本次動手(見頂層_todo)。"
+    "_note": "批126: 減傷步數≥5 後 35% 將傷害事件重播一次(數值不雙倍)。批145(重啟檢查戰役chunk1, 真發現): 複查engine.js/sgz.py全文, hookKind===\"doubleTrigger\"從未在任何地方被讀取消費(preDmgHooks消費端(damage()內)只認probVoid/probMitig/stepMitig/deferSettle四種hookKind, doubleTrigger完全不在白名單內)——本效果目前是完全惰性的死資料(註冊了一個沒有任何consumer的hook, 對戰鬥結果零影響), 與批126同批發現的南蠻渠魁when.everyN/垂心萬物proxyNormal同型「資料寫了、引擎沒接」模式。本批範圍評估: 真正實作需要修改hit()核心函式(全庫傷害計算共用路徑)在onEvent/onDeal廣播處插入「重播判定」, 屬影響面最廣的高風險改動, 與本chunk其餘判①修復(新增獨立閘門/事件廣播, 影響範圍侷限於單一k分支)風險量級不同, 保留現狀+於頂層_todo誠實揭露死資料事實, 不在本次動手(見頂層_todo)。批156(重啟檢查戰役收尾技術債專批): 接線完成——push端(k===\"preDmgHook\"註冊)新增afterSteps/scale/scaleDiv/base四欄位透傳(過去只複製val/step/max/hits/rate/dmgType/pct/delayRounds/reducePct/dur/selfAmp, 唯獨doubleTrigger需要的afterSteps/scale漏傳, 是本效果死資料成因之一, 非只差消費端); hit()尾端(counterGuards段之後、return dmg之前)新增消費: 讀同一preDmgHooks陣列裡屬本戰法的stepMitig掛鉤(非selfAmp款)之hits判afterSteps門檻, 過門檻後rate×rateScaleOf(dst,\"command\")擲骰命中則重播onEvent(驅動急救類on:\"damaged\"反應式heal, 受hitFlags同回合最多1次節流, 重播即為多一次獨立骰的機會)+fireCounters(反擊, 抽出既有反擊迴圈為獨立函式供正常路徑與此重播路徑共用), 不重複扣troop(dmg數值不變, 對應本文「傷害數值不變」明文)、不重播onDeal(src的dealtDamage反應, 本文未提及)。雙引擎(engine.js/sgz.py)對稱實作。斷言#485起(a)無掛鉤單位N場行為與HEAD一致, (b)有掛鉤時mutation test證明消費端真的接上。"
    }
   ],
   "_src": " +整批重解(15原語)",
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INNATE",
-  "_todo": "批145(重啟檢查戰役chunk1, 銳化+真發現): 「降低5次後17.5%→35%機率視為2次傷害(觸發反擊/急救等被動的次數判定)」——舊_todo「engine反應式事件廣播每次傷害固定觸發一次, 無重複廣播原語, 需新增事件重播機制」的技術診斷本身正確, 但effects[1]的hookKind:\"doubleTrigger\"註冊(批126)容易讓人誤以為此機制已用preDmgHook落地——複查確認\"doubleTrigger\"從未被damage()內的preDmgHooks消費迴圈讀取(該迴圈白名單僅probVoid/probMitig/stepMitig/deferSettle四種), 是完全惰性的死資料, 對戰鬥結果零影響。真正實作需要修改hit()核心函式(全庫傷害計算共用路徑)本身, 在dmg=damage(...)算出後、onEvent/onDeal廣播之前設置重播旗標, 廣播完成後視旗標決定是否對同一dst/src再呼叫一次onEvent/onDeal(傷害數值不重算, 只重播事件觸發)——影響面是全庫最核心共用函式, 風險遠高於本chunk其餘「新增獨立閘門」等局部修復, 誠實維持未建模, 待未來獨立批次專門處理hit()時序改動並完整回歸測試。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

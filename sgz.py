@@ -2596,6 +2596,46 @@ def apply_team_split(dst, amt, wr):
     return amt - shared + per_share  # dst自己: (1-ratio)份 + 自己那一份per_share
 
 
+def fire_counters(dst, src, dmg, is_normal, kind, on_deal):
+    """批156(重啟檢查戰役收尾, 捨身救主doubleTrigger接線): 從 hit() 抽出的反擊(dst.counters
+    多實例清單)結算段, 對稱engine.js同批fireCounters()抽出。抽出理由: 捨身救主doubleTrigger
+    消費端(見hit()尾端)需要「同一下傷害事件」把反擊結算再跑一次(第二次獨立擲prob/maxPerRound
+    判定, 傷害數值dmg不重算, 只是多一次觸發機會), 抽成獨立函式讓正常路徑與doubleTrigger重播
+    路徑共用同一份邏輯。行為與抽出前逐行等價(純搬移, 零回歸)。"""
+    for c in list(dst.counters):
+        if not (dst.alive and src.alive):    # 前一個反擊實例可能已把 src 打死, 死者不再被反擊
+            break
+        if c.get("normalOnly") and not is_normal:  # 批G: normalOnly限定只在普攻(is_normal=True)時觸發, 省略時向後相容(任意傷害皆可觸發)
+            continue
+        # 批58: c["maxPerRound"](選填) —— 「每回合最多觸發N次」上限。用 counter_fire_count
+        # (dict, 鍵=id(counter實例c))計數已觸發次數, 達上限則跳過。
+        if c.get("maxPerRound") is not None and dst.counter_fire_count.get(id(c), 0) >= c["maxPerRound"]:
+            continue
+        if random.random() >= c.get("prob", 1.0):
+            continue
+        # 英雄命世: kindByStat maxForceIntel —— 依反擊者武/智較高決定類型
+        if c.get("dynamicKind"):
+            ck = kind
+        elif c.get("kindByStat") == "maxForceIntel":
+            ck = "phys" if dst.eff("force") >= dst.eff("intel") else "intel"
+        else:
+            ck = c.get("kind", "phys")
+        cd = dmg * c["ofDamage"] if c.get("ofDamage") is not None else damage(dst, src, c["coef"], ck)
+        src.troop -= cd
+        src.wounded += cd * wounded_rate(CUR_ROUND)
+        fire_self_reactive(src, "dmgThreshold", bump_dmg_accum(src, cd))  # 禁近似令-批L
+        _ctag = c.get("src_name") or "反擊"
+        stat_fire(dst, _ctag); stat_dmg(dst, _ctag, cd)  # 批107
+        # 批52e/f: 反擊也是「造成傷害」—— 帶文武雙全等 dealtDamage 疊層應計入;
+        # 抵禦/虛弱等使實際傷害歸零時仍算「打出這一擊」(與 hit 主段 on_deal 語意一致)
+        if on_deal and dst.alive:
+            on_deal(dst, src, False, ck, cd)
+        # 批58: 本次反擊已成功結算(通過normalOnly/maxPerRound/prob三道閘門), 若有maxPerRound
+        # 上限才計數。
+        if c.get("maxPerRound") is not None:
+            dst.counter_fire_count[id(c)] = dst.counter_fire_count.get(id(c), 0) + 1
+
+
 def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_active=None, is_charge=None, force_pierce=False, src_tag=None):  # 造成傷害(含規避/護盾/代承轉移/反擊), 累積結算層數; 批31 A: is_active(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: is_charge(可選, 對稱is_active)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: force_pierce(可選)透傳damage; 批107: src_tag(可選, 尾端新增, 向後相容既有全部呼叫點)—— 本次傷害歸屬的統計來源名, 對稱engine.js同名參數
     # 禁近似令-批K: was_alive(engine_wiring_gaps_misc族, on-kill事件, 對稱engine.js同名變數)
     # —— 記錄本次命中前dst是否存活, 供下方擊殺判定精準抓「這一下才是致命一擊」, 見虎痴
@@ -2784,51 +2824,7 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
     # 判定 prob/結算傷害, 全部生效(不像過去單一 dst.counter 只有一份, 多來源時後者覆蓋前者)。
     # 先淺拷貝快照(list(...))再迭代, 對稱 counter_guards/absorb_guards 既有防禦性快照慣例,
     # 避免結算過程中(理論上不會, 但保留彈性)增刪 counters 造成迭代期間清單變動的不確定行為。
-    for c in list(dst.counters):
-        if not (dst.alive and src.alive):    # 前一個反擊實例可能已把 src 打死, 死者不再被反擊
-            break
-        if c.get("normalOnly") and not is_normal:  # 批G: normalOnly限定只在普攻(is_normal=True)時觸發, 省略時向後相容(任意傷害皆可觸發)
-            continue
-        # 批58: c["maxPerRound"](選填) —— 「每回合最多觸發N次」上限(千里走單騎「每回合最多
-        # 觸發1次」user抓錯: 舊版完全無此上限)。省略時向後相容(無上限, 全庫既有counter資料
-        # 行為不變)。用 counter_fire_count(dict, 鍵=id(counter實例c), 每回合於
-        # decay_durations()隨hit_flags同cadence重置)計數已觸發次數, 達上限則跳過(不擲prob,
-        # 不計入額外嘗試), 未達上限才繼續往下擲prob。
-        if c.get("maxPerRound") is not None and dst.counter_fire_count.get(id(c), 0) >= c["maxPerRound"]:
-            continue
-        if random.random() >= c.get("prob", 1.0):
-            continue
-        # 行為稽核修復(批M): c["dynamicKind"] —— 原文「對應類型的傷害(受對應屬性影響)」
-        # (溯江搖櫓)意指反擊傷害類型應與「這次受到的傷害類型」動態一致(被兵刃打→兵刃反擊,
-        # 被謀略打→謀略反擊), 取代舊有counter固定用grant時儲存的kind值。帶dynamicKind時
-        # 直接用本次hit()呼叫傳入的kind參數(來襲攻擊的實際類型), 省略時向後相容維持原行為
-        # (c["kind"]固定值)。對稱engine.js同名分支。
-        # 英雄命世: kindByStat maxForceIntel —— 依反擊者武/智較高決定類型
-        if c.get("dynamicKind"):
-            ck = kind
-        elif c.get("kindByStat") == "maxForceIntel":
-            ck = "phys" if dst.eff("force") >= dst.eff("intel") else "intel"
-        else:
-            ck = c.get("kind", "phys")
-        # 禁近似令-批K: c["ofDamage"](engine_wiring_gaps_misc族) —— 對稱 heal 既有 e["ofDamage"]
-        # 慣例(依本次觸發事件的實際傷害量比例輸出), 取代反擊固定用coef重新計算一次全新damage()
-        # 的舊近似(裝備「受到普通攻擊時,反彈5%傷害」——反彈的是"這一下實際承受的傷害量"的5%,
-        # 而非重新算一次以c["coef"]為傷害率的獨立攻擊)。dmg是本次已經過block/shield折算後的
-        # 實際傷害量。
-        cd = dmg * c["ofDamage"] if c.get("ofDamage") is not None else damage(dst, src, c["coef"], ck)
-        src.troop -= cd
-        src.wounded += cd * wounded_rate(CUR_ROUND)
-        fire_self_reactive(src, "dmgThreshold", bump_dmg_accum(src, cd))  # 禁近似令-批L
-        _ctag = c.get("src_name") or "反擊"
-        stat_fire(dst, _ctag); stat_dmg(dst, _ctag, cd)  # 批107
-        # 批52e/f: 反擊也是「造成傷害」—— 帶文武雙全等 dealtDamage 疊層應計入;
-        # 抵禦/虛弱等使實際傷害歸零時仍算「打出這一擊」(與 hit 主段 on_deal 語意一致)
-        if on_deal and dst.alive:
-            on_deal(dst, src, False, ck, cd)
-        # 批58: 本次反擊已成功結算(通過normalOnly/maxPerRound/prob三道閘門), 若有maxPerRound
-        # 上限才計數(省略時不建立dict條目, 避免無上限的既有counter資料無謂增長dict)。
-        if c.get("maxPerRound") is not None:
-            dst.counter_fire_count[id(c)] = dst.counter_fire_count.get(id(c), 0) + 1
+    fire_counters(dst, src, dmg, is_normal, kind, on_deal)
     # 批28 B1: 守護式反擊(counter_guards) —— dst(如隊伍主將)受到普攻時, 由登記在
     # dst.counter_guards 裡的其他單位(如副將)代為反擊 src, 而非 dst 自己還手(見虎衛軍
     # 「我軍主將即將受到普攻時, 副將...對攻擊者造成兵刃傷害」)。只在普攻(is_normal=True)
@@ -2880,9 +2876,30 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
                         gu.guard_stack_n[gkey] = layers_ss
                         total_ss = (ss.get("perVal") or 0) * layers_ss
                         gu.push_stat_add(ss.get("statField", "force"), total_ss, ss.get("dur", 99), "counterGuard:selfStack")
-    # 禁近似令-批K: hit() 補 return dmg(對稱engine.js同名補丁)—— 供 fire_extra_hits 的
-    # eh["lifesteal"](engine_wiring_gaps_misc族)讀取這一段extraHits自己造成的實際傷害量計算
-    # 自我回血, 純新增不影響任何既有呼叫端(過去全部呼叫點皆未讀取hit()回傳值)。
+    # 批156(重啟檢查戰役收尾, 捨身救主doubleTrigger死資料接線, 批145誠實揭露至今, 對稱engine.js
+    # 同批新增): dst.pre_dmg_hooks 若有 hook_kind:"doubleTrigger"(捨身救主本文「該效果降低5次後
+    # ...有17.5%→35%機率〔受統率影響〕將該次傷害視為2次〔傷害數值不變〕, 以額外觸發反擊、急救
+    # 等效果」) —— 無此掛鉤時 next(...) 恆回傳 None, 本段直接早退, 對全庫其餘單位零行為差。
+    # after_steps 門檻讀同一份pre_dmg_hooks陣列裡屬於本戰法自己的stepMitig掛鉤(選non-self_amp
+    # 的那款, 避免誤讀蕙質蘭心selfAmp旗標的異種stepMitig), 其hits已在上方damage()呼叫內就地
+    # 遞增。rate語意沿用批149裁定的「preDmgHook消費端內部per-hit機率」慣例。只重播「反擊」
+    # (fire_counters, 與正常路徑共用同一份邏輯獨立重新擲prob/maxPerRound)與「受到傷害」事件
+    # 廣播(on_event, 驅動急救類on:"damaged"反應式heal——同回合每單位每戰法仍受hit_flags節流
+    # 最多觸發1次, 重播只是給第一次未命中機率骰的戰法多一次獨立骰的機會), 不重播on_deal(src的
+    # dealtDamage反應, 本文未提及)、不重複扣troop(dmg數值不變, 對應本文「傷害數值不變」明文)。
+    if dst.pre_dmg_hooks and dst.alive:
+        dt_hook = next((h for h in dst.pre_dmg_hooks if h.get("hook_kind") == "doubleTrigger"), None)
+        if dt_hook is not None:
+            step_hook = next((h for h in dst.pre_dmg_hooks if h.get("hook_kind") == "stepMitig" and not h.get("self_amp")), None)
+            steps_so_far = min(step_hook.get("hits", 0), step_hook.get("max") if step_hook.get("max") is not None else 30) if step_hook else 0
+            after_steps = dt_hook.get("after_steps")
+            steps_ok = after_steps is None or steps_so_far >= after_steps
+            if steps_ok:
+                dt_rate = (dt_hook.get("rate") or 0) * rate_scale_of(dst, dt_hook.get("scale"), dt_hook.get("scale_div"), dt_hook.get("base"))
+                if random.random() < dt_rate:
+                    if on_event:
+                        on_event(dst, src, is_normal, dmg, kind)
+                    fire_counters(dst, src, dmg, is_normal, kind, on_deal)
     return dmg
 
 
@@ -7283,6 +7300,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     "dmg_type": e.get("dmgType"), "pct": e.get("pct"),
                     "delay_rounds": e.get("delayRounds"), "reduce_pct": e.get("reducePct"),
                     "dur": e.get("dur", 99) or 99, "self_amp": e.get("selfAmp"),
+                    # 批156(重啟檢查戰役收尾, 捨身救主doubleTrigger接線, 對稱engine.js同批新增):
+                    # after_steps/scale/scale_div/base —— 目前唯一消費者是hookKind:"doubleTrigger"
+                    # (見hit()尾端消費端), 其餘既有hookKind完全不讀, 對它們是None的no-op, 零回歸。
+                    "after_steps": e.get("afterSteps"), "scale": e.get("scale"),
+                    "scale_div": e.get("scaleDiv"), "base": e.get("base"),
                 })
             # 禁近似令-批K: k=="preAttackHook" 註冊(對稱engine.js同名分支) —— 見 Unit.__init__
             # pre_attack_hooks 詳細註解與 do_normal_attack() 消費端。hook_kind: "redirectPre"
@@ -26821,6 +26843,137 @@ def demo():
           "sources:[司馬懿]metadata結構完整, 批15當時判定未經user確認——比照批147萬軍取將"
           "除名precedent(除名/降級皆須user最終裁決, 非agent單方推論), 本批不unilaterally變更"
           "其type, 列入卡住待裁項。")
+
+    print("\n--- 批156(重啟檢查戰役收尾技術債專批) 斷言#485起: 捨身救主doubleTrigger死資料接線 ---")
+
+    # 485) 捨身救主doubleTrigger死資料接線前置(批145誠實揭露至今): 本文子句「該效果降低5次後
+    # ...有17.5%→35%機率（受統率影響）將該次傷害視為2次（傷害數值不變）,以額外觸發反擊、急救
+    # 等效果」逐字核對data/tactics.json effectText確認存在(非杜撰), 資料層afterSteps:5/
+    # rate:0.35/scale:"command"三欄自批126起即已存在。過去缺口: 引擎push端(k=="preDmgHook"
+    # 註冊)連afterSteps/scale都沒透傳給實際掛鉤物件, hit()核心也完全不讀hookKind:
+    # "doubleTrigger"(preDmgHooks消費端白名單僅probVoid/probMitig/stepMitig/deferSettle)——
+    # 雙重死資料(push端欄位漏傳+consumer完全缺席), 非只差消費端一半。
+    _sszj_tac485 = TACTICS["捨身救主"]
+    _sszj_dt_e485 = next(e for e in _sszj_tac485["effects"] if e.get("k") == "preDmgHook" and e.get("hookKind") == "doubleTrigger")
+    assert _sszj_dt_e485.get("afterSteps") == 5 and abs(_sszj_dt_e485.get("rate", 0) - 0.35) < 1e-9 and _sszj_dt_e485.get("scale") == "command", \
+        f"485前置: 捨身救主doubleTrigger資料應afterSteps:5+rate:0.35+scale:command, 實得{_sszj_dt_e485}"
+
+    # 485a(push端欄位透傳mutation檢定): 過去k=="preDmgHook"註冊只複製val/step/max/hits/rate/
+    # dmgType/pct/delayRounds/reducePct/dur/self_amp, 唯獨doubleTrigger需要的after_steps/scale
+    # 未透傳——即使hit()尾端加了消費邏輯, 若push端沒把這兩個欄位放進實際掛鉤物件, dt_hook
+    # .get("after_steps")/.get("scale")仍會是None, 使afterSteps門檻形同虛設(None門檻恆放行,
+    # 提早觸發)且scale縮放失效(退化成純h.rate, 不受統率影響)。
+    _holder485 = _b59_mk_unit("_b485_holder")
+    _foe485 = _b59_mk_unit("_b485_foe")
+    apply_effects(_holder485, None, _sszj_tac485, [_holder485], [_foe485], no_heal=True)
+    _dt_hook485 = next(h for h in _holder485.pre_dmg_hooks if h.get("hook_kind") == "doubleTrigger")
+    assert _dt_hook485.get("after_steps") == 5 and abs(_dt_hook485.get("rate", 0) - 0.35) < 1e-9 and _dt_hook485.get("scale") == "command", \
+        f"485a: 註冊後doubleTrigger掛鉤物件應帶after_steps:5+rate:0.35+scale:command(push端透傳), 實得{_dt_hook485}"
+    print("    [批156 485] 捨身救主doubleTrigger資料層+push端欄位透傳驗證通過(afterSteps/scale不再於註冊時遺漏)")
+
+    # 486(回歸不變性, user令(a)): 無doubleTrigger掛鉤的一般單位, hit()呼叫N次, onEvent/onDeal
+    # 都應恰好各觸發1次(不因hit()尾端新增的doubleTrigger消費段而意外重播)、troop扣減量恰為
+    # dmg。N=50次獨立呼叫(每次全新src/dst避免累積效應干擾), 逐一驗證與HEAD既有行為一致。
+    _N486 = 50
+    for _i486 in range(_N486):
+        _events486 = []
+        _src486 = _b59_mk_unit(f"_b486_src{_i486}")
+        _dst486 = _b59_mk_unit(f"_b486_dst{_i486}")
+        assert not _dst486.pre_dmg_hooks, "486前置: 一般單位不應帶任何pre_dmg_hooks(零回歸對照組前提)"
+        _before486 = _dst486.troop
+        _dmg486 = hit(_src486, _dst486, 1.0, "phys", is_normal=True,
+                      on_event=lambda dst, src, is_normal, dmg, kind: _events486.append("event"),
+                      on_deal=lambda src, dst, is_normal, kind, dmg: _events486.append("deal"))
+        assert _events486.count("event") == 1, f"486第{_i486}次: 無doubleTrigger掛鉤單位onEvent應恰觸發1次(零回歸), 實得{_events486.count('event')}次"
+        assert _events486.count("deal") == 1, f"486第{_i486}次: 無doubleTrigger掛鉤單位onDeal應恰觸發1次(零回歸), 實得{_events486.count('deal')}次"
+        assert abs((_before486 - _dst486.troop) - _dmg486) < 1e-6, f"486第{_i486}次: dst.troop扣減量應恰為dmg(未被doubleTrigger新分支意外重複扣), 差={(_before486 - _dst486.troop) - _dmg486}"
+    print(f"    [批156 486] 回歸不變性驗證: N={_N486}場獨立hit()呼叫(無doubleTrigger掛鉤的一般單位), "
+          f"onEvent/onDeal皆恰觸發1次、troop扣減量恰為dmg, 與HEAD既有行為一致(零回歸) 驗證通過")
+
+    # 487(mutation test, user令(b)): 捨身救主持有者, stepMitig步數以5次真實受擊餵到afterSteps
+    # 門檻(對稱457精確手法, damage()直接呼叫不含隨機性——crit_rate預設0), 並額外掛一枚合成
+    # counter(ofDamage:0.1, prob:1.0, 無maxPerRound)——random.random monkeypatch為恆0.0(必過
+    # doubleTrigger本身rate擲骰與counter prob擲骰; 一般單位無其餘會呼叫random()的分支, 見486
+    # 驗證的乾淨基準)。驗證hit()呼叫後onEvent應被重播1次(共2次)、合成counter因fireCounters
+    # 重播而觸發2次(src.troop減損量=dmg×0.1×2), 而dst.troop僅被扣dmg一次(傷害數值不變, 只
+    # 重播事件觸發)。此斷言若拿掉hit()尾端doubleTrigger消費端(或push端after_steps/scale透傳)
+    # 必炸。
+    _holder487 = _b59_mk_unit("_b487_holder")
+    _foe487 = _b59_mk_unit("_b487_foe")
+    apply_effects(_holder487, None, TACTICS["捨身救主"], [_holder487], [_foe487], no_heal=True)
+    for _ in range(5):
+        damage(_foe487, _holder487, 1.0, "phys")  # 5次真實受擊→stepMitig.hits=5, 恰afterSteps門檻(非低估4/高估6的邊界模糊)
+    _step_hook487 = next(h for h in _holder487.pre_dmg_hooks if h.get("hook_kind") == "stepMitig" and not h.get("self_amp"))
+    assert _step_hook487["hits"] == 5, f"487前置: 5次真實受擊後stepMitig.hits應為5(恰afterSteps門檻), 實得{_step_hook487['hits']}"
+    _holder487.counters.append({"coef": 1.0, "kind": "phys", "prob": 1.0, "ofDamage": 0.1, "srcName": "_b487_synthetic_counter"})
+    _events487 = []
+    _src487 = _b59_mk_unit("_b487_src")
+    _before_src_troop487 = _src487.troop
+    _before_dst_troop487 = _holder487.troop
+    _real_random487 = random.random
+    random.random = lambda: 0.0
+    try:
+        _dmg487 = hit(_src487, _holder487, 1.0, "phys", is_normal=True,
+                      on_event=lambda dst, src, is_normal, dmg, kind: _events487.append("event"),
+                      on_deal=None)
+    finally:
+        random.random = _real_random487
+    assert _events487.count("event") == 2, \
+        (f"487: doubleTrigger門檻達成+rate擲骰恆命中(mock 0.0)時, onEvent應被重播1次(共2次)——"
+         f"若拿掉hit()尾端doubleTrigger消費端此斷言必炸, 實得{_events487.count('event')}次")
+    _counter_fires487 = _before_src_troop487 - _src487.troop
+    assert abs(_counter_fires487 - _dmg487 * 0.1 * 2) < 1e-3, \
+        (f"487: 合成counter(ofDamage:0.1)應因doubleTrigger重播fireCounters而觸發2次, src.troop"
+         f"應減損dmg×0.1×2={_dmg487 * 0.1 * 2:.3f}, 實得減損{_counter_fires487:.3f}(僅1次應為{_dmg487 * 0.1:.3f})")
+    assert abs((_before_dst_troop487 - _holder487.troop) - _dmg487) < 1e-3, \
+        (f"487: 傷害數值不應因doubleTrigger翻倍(本文明文「傷害數值不變」)——dst.troop扣減量應"
+         f"恰為dmg一次, 實得{(_before_dst_troop487 - _holder487.troop):.3f} vs dmg={_dmg487:.3f}")
+    print(f"    [批156 487] mutation test: stepMitig步數達afterSteps門檻(5)+rate擲骰命中時, "
+          f"onEvent重播1次(共2次)/合成counter觸發2次(src.troop減損{_counter_fires487:.1f}≈"
+          f"dmg×0.1×2={_dmg487 * 0.1 * 2:.1f})/dst.troop僅扣dmg一次(傷害數值不變) 驗證通過")
+
+    # 488(afterSteps門檻gating, 對稱487但hits未達5): stepMitig步數僅2次真實受擊(未達afterSteps:5
+    # 門檻), 即使rate擲骰恆命中(mock 0.0)doubleTrigger仍不應觸發——onEvent應僅1次、合成counter
+    # 僅觸發1次。防止afterSteps門檻本身被誤刪或誤判(如None-safe誤寫成恆放行)的回歸。
+    _holder488 = _b59_mk_unit("_b488_holder")
+    _foe488 = _b59_mk_unit("_b488_foe")
+    apply_effects(_holder488, None, TACTICS["捨身救主"], [_holder488], [_foe488], no_heal=True)
+    for _ in range(2):
+        damage(_foe488, _holder488, 1.0, "phys")
+    _step_hook488 = next(h for h in _holder488.pre_dmg_hooks if h.get("hook_kind") == "stepMitig" and not h.get("self_amp"))
+    assert _step_hook488["hits"] == 2, f"488前置: 2次真實受擊後stepMitig.hits應為2(未達afterSteps:5門檻), 實得{_step_hook488['hits']}"
+    _holder488.counters.append({"coef": 1.0, "kind": "phys", "prob": 1.0, "ofDamage": 0.1, "srcName": "_b488_synthetic_counter"})
+    _events488 = []
+    _src488 = _b59_mk_unit("_b488_src")
+    _before_src_troop488 = _src488.troop
+    _real_random488 = random.random
+    random.random = lambda: 0.0
+    try:
+        _dmg488 = hit(_src488, _holder488, 1.0, "phys", is_normal=True,
+                      on_event=lambda dst, src, is_normal, dmg, kind: _events488.append("event"),
+                      on_deal=None)
+    finally:
+        random.random = _real_random488
+    assert _events488.count("event") == 1, \
+        f"488: afterSteps門檻未達成(hits=2<5)時, 即使rate擲骰恆命中doubleTrigger仍不應觸發, onEvent應僅1次, 實得{_events488.count('event')}次"
+    _counter_fires488 = _before_src_troop488 - _src488.troop
+    assert abs(_counter_fires488 - _dmg488 * 0.1) < 1e-3, \
+        f"488: afterSteps門檻未達成時合成counter應僅觸發1次, src.troop應減損dmg×0.1={_dmg488 * 0.1:.3f}, 實得{_counter_fires488:.3f}"
+    print("    [批156 488] afterSteps門檻gating驗證: stepMitig步數未達5(僅2)時, 即使rate擲骰恆命中, "
+          "doubleTrigger仍不觸發(onEvent僅1次/counter僅1次) 驗證通過")
+
+    print("批156(重啟檢查戰役收尾技術債專批工項A) demo自檢: 485-488全數通過——捨身救主"
+          "doubleTrigger死資料接線(批145誠實揭露→批156接線): push端補傳afterSteps/scale/"
+          "scaleDiv/base四欄位(485a, 過去僅這兩個真正被doubleTrigger消費的欄位漏傳)+hit()尾端"
+          "(counterGuards段之後、return dmg之前)新增消費, 讀afterSteps門檻(配對同preDmgHooks"
+          "陣列裡本戰法自己的non-selfAmp stepMitig hits)通過後rate×rateScaleOf(scale)擲骰命中"
+          "則重播onEvent(急救等on:\"damaged\"反應式)+fireCounters/fire_counters(反擊, 抽出既有"
+          "反擊迴圈為共用函式供正常路徑與此重播路徑共用, 零額外複製貼上); 486回歸不變性(N=50"
+          "無掛鉤單位onEvent/onDeal恆1次)+487 mutation test(達門檻時onEvent重播/counter觸發2次,"
+          "拿掉消費端必炸)+488門檻gating(未達afterSteps時不觸發)三層驗證閉環; 雙引擎(engine.js/"
+          "sgz.py)對稱實作, tactics_parsed.json捨身救主._note/_todo同步更新, lint_tactics.py"
+          "PER_KIND_FIELDS[\"preDmgHook\"]afterSteps註解與R20別名表(「傷害結算前攔截」)同步"
+          "改寫為「已消費」。")
 
 
 def _team(s):
