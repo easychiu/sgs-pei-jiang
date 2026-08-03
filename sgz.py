@@ -26011,6 +26011,274 @@ def demo():
           "「疊滿5次額外獲得10%心攻/倒戈」完全未建模缺口, 已升格頂層_todo, 缺k==stat+stackKey"
           "疊層對外查詢原語非現有原語可拼出, 不動code)")
 
+    # --- 批150 斷言#465起: 重啟檢查戰役chunk6 B_approx池第51-75筆判①修復驗證 ---
+
+    # 465) 獅子奮迅: dot段補kindByStat:"maxForceIntel"(取代死欄位scale:"force") —— pass1(第
+    #      一棒)判①候選建議scale→"maxForceIntel", 第二棒覆核engine.js/sgz.py k=="dot"分支
+    #      (批68已撤銷e.scale消費, 全域死欄位)後改用dot分支既有支援的kindByStat(批87, 十面
+    #      埋伏/圍師必闕precedent)精確表達「受武力或智力最高一項影響」——依caster當下武/智
+    #      較高一項動態決定該次dot走phys或intel傷害公式(而非死板fallback成t.kind="phys")。
+    snfj465_tac = TACTICS["獅子奮迅"]
+    snfj465_dot = next(e for e in snfj465_tac["effects"] if e["k"] == "dot")
+    assert snfj465_dot.get("kindByStat") == "maxForceIntel" and not snfj465_dot.get("scale"), \
+        f"465前置: 獅子奮迅dot段應帶kindByStat:\"maxForceIntel\"且無scale死欄位, 實得{snfj465_dot}"
+    _caster465_force = _b59_mk_unit("_b465_force", 武力=400, 智力=100)
+    _caster465_intel = _b59_mk_unit("_b465_intel", 武力=100, 智力=400)
+    _u465a = _b59_mk_unit("_b465_dst_a", 統率=80)
+    _u465b = _b59_mk_unit("_b465_dst_b", 統率=80)
+    apply_effects(_caster465_force, _u465a, {"effects": [snfj465_dot], "kind": "phys", "nameZh": "獅子奮迅"},
+                  [_caster465_force], [_u465a], rate_checked=True, main_hit_tgts=[_u465a])
+    apply_effects(_caster465_intel, _u465b, {"effects": [snfj465_dot], "kind": "phys", "nameZh": "獅子奮迅"},
+                  [_caster465_intel], [_u465b], rate_checked=True, main_hit_tgts=[_u465b])
+    assert _u465a.dots and _u465b.dots, "465前置b: 兩castor皆應成功掛上dot(叛逃)"
+    _tick465_force = _u465a.dots[0][0]
+    _tick465_intel = _u465b.dots[0][0]
+    _exp465_force = max(DMG_A * math.sqrt(_caster465_force.troop) + DMG_B * _caster465_force.eff("force"),
+                         DMG_FLOOR * math.sqrt(_caster465_force.troop)) * snfj465_dot["coef"]
+    _exp465_intel = max(DMG_A * math.sqrt(_caster465_intel.troop) + DMG_B * _caster465_intel.eff("intel"),
+                         DMG_FLOOR * math.sqrt(_caster465_intel.troop)) * snfj465_dot["coef"]
+    _wrong465_intel = max(DMG_A * math.sqrt(_caster465_intel.troop) + DMG_B * _caster465_intel.eff("force"),
+                          DMG_FLOOR * math.sqrt(_caster465_intel.troop)) * snfj465_dot["coef"]  # 若kindByStat失效, 死板fallback成phys(atk=武力100)會得到的錯誤值
+    assert abs(_tick465_force - _exp465_force) < 1.0, \
+        f"465a: 武力較高caster(武力400/智力100)的dot每回合傷害應走phys公式(atk=武力,pierce無視統率), 精確等於{_exp465_force:.2f}, 實得{_tick465_force:.2f}"
+    assert abs(_tick465_intel - _exp465_intel) < 1.0, \
+        f"465b: 智力較高caster(武力100/智力400)的dot每回合傷害應走intel公式(atk=智力=400), 精確等於{_exp465_intel:.2f}, 實得{_tick465_intel:.2f}"
+    assert _tick465_intel > _wrong465_intel * 1.3, \
+        f"465c(mutation檢定): 智力較高caster的dot傷害應遠高於「kindByStat失效時死板fallback成phys(atk=武力100)」的錯誤值{_wrong465_intel:.2f}, 實得{_tick465_intel:.2f}"
+    print(f"    [批150 465] 獅子奮迅dot段kindByStat:\"maxForceIntel\"取代死欄位scale:\"force\": "
+          f"武力較高caster dot傷害{_tick465_force:.1f}精確等於phys公式(a)/智力較高caster dot傷害{_tick465_intel:.1f}"
+          f"精確等於intel公式而非死板phys的{_wrong465_intel:.1f}(b/c, 證明kindByStat確實動態擇高) 驗證通過")
+
+    # 466) 益其金鼓: preAttackHook.healAllyPre.scale由"force"升級為"maxForceIntel" —— 本文
+    #      「受武力或智力最高一項影響」, 批20舊近似只取force單維。覆核do_normal_attack()確認
+    #      healAllyPre分支確實消費h["scale"](非死欄位, 與dot族不同)。透過apply_effects()
+    #      k=="preAttackHook"分支正常註冊u.pre_attack_hooks(對稱真實prep流程), forced_tgt
+    #      鎖定攻擊目標=holder本人(觸發即將受擊掛鉤), 比較武力較高vs智力較高兩種holder的
+    #      實際治療量。
+    yqjg466_tac = TACTICS["益其金鼓"]
+    yqjg466_hook = next(e for e in yqjg466_tac["effects"] if e["k"] == "preAttackHook")
+    assert yqjg466_hook.get("scale") == "maxForceIntel", \
+        f"466前置: 益其金鼓preAttackHook應帶scale:maxForceIntel, 實得{yqjg466_hook.get('scale')}"
+
+    def _b466_run(holder_stats):
+        # 批67既有陷阱(見15870/18570一帶既有測試precedent註解): _FIGHT_CTX 由 fight() 設定後
+        # 從未自動重置, do_normal_attack() 優先讀 _FIGHT_CTX.allies_of/foes_of, 若不手動清空會
+        # 忽略本函式明確傳入的 allies/enemies, 誤用殘留的舊隊伍閉包。孤立呼叫前必須重置五欄位。
+        _FIGHT_CTX["on_hit"] = None
+        _FIGHT_CTX["on_deal"] = None
+        _FIGHT_CTX["allies_of"] = None
+        _FIGHT_CTX["foes_of"] = None
+        _FIGHT_CTX["active_fired"] = None
+        _atk = _b59_mk_unit("_b466_atk")
+        _holder = _b59_mk_unit("_b466_holder", **holder_stats)
+        _mate = _b59_mk_unit("_b466_mate")
+        _mate.wounded = START_TROOP * 0.5
+        _mate.troop = START_TROOP - _mate.wounded
+        _initial_troop = _mate.troop
+        apply_effects(_holder, None, {"effects": [yqjg466_hook], "kind": "phys", "nameZh": "益其金鼓"},
+                      [_holder, _mate], [], no_heal=True, skip_when_effects=True)
+        do_normal_attack(_atk, [_atk], [_holder, _mate], lambda *a, **k: None, lambda *a, **k: None,
+                          forced_tgt=_holder)
+        return _mate.troop - _initial_troop  # 實際回補量
+
+    random.seed(46601)
+    _healed466_force = _b466_run({"武力": 400, "智力": 100})
+    random.seed(46601)
+    _healed466_intel = _b466_run({"武力": 100, "智力": 400})
+    # 兩者理論上「較高屬性」皆為400(force holder用武力400/intel holder用智力400), scale:
+    # maxForceIntel取兩者各自最高值後應完全相等(對稱驗證: 若不等代表scale未正確取maxForceIntel)。
+    assert abs(_healed466_intel - _healed466_force) < 1.0, \
+        (f"466前置: scale:maxForceIntel應使兩種holder(各自較高屬性同為400)的healAllyPre回補量相等,"
+         f"實得force holder={_healed466_force:.2f} intel holder={_healed466_intel:.2f}")
+    # mutation檢定: 手動推算「若scale死板停在force」時intel holder(武力100/智力400)的回補量——
+    # 應顯著低於現行實得值(因為會誤用偏低的武力100而非智力400), 直接證明scale:maxForceIntel
+    # 確實動態消費、非死欄位。
+    _probe466 = _b59_mk_unit("_b466_probe", 武力=100, 智力=400)
+    _wrong_sc466 = scale_of(_probe466, "force")
+    _right_sc466 = scale_of(_probe466, "maxForceIntel")
+    _wrong_want466 = 0.75 * _wrong_sc466 * (_probe466.troop * HEAL_TROOP_C)
+    _wrong_actual466 = max(0.0, min(_wrong_want466, START_TROOP * 0.5, START_TROOP * 0.5))
+    assert _right_sc466 > _wrong_sc466 * 1.5, \
+        f"466前置b: scale_of(intel較高單位,\"maxForceIntel\")={_right_sc466:.4f}應遠高於scale_of(同單位,\"force\")={_wrong_sc466:.4f}(驗證測試治具本身的屬性設計確實形成明顯反差)"
+    assert _healed466_intel > _wrong_actual466 * 1.3, \
+        (f"466(mutation檢定): intel holder(武力100/智力400)實得healAllyPre回補量{_healed466_intel:.2f}"
+         f"應顯著高於「scale死板停在force」時的推算值{_wrong_actual466:.2f}(=0.75×scale_of(force)×troop×"
+         f"{HEAL_TROOP_C}並clamp)——證明scale:maxForceIntel確實動態消費, 非死欄位")
+    print(f"    [批150 466] 益其金鼓preAttackHook.scale升級maxForceIntel: force holder回補"
+          f"{_healed466_force:.1f}≈intel holder回補{_healed466_intel:.1f}(兩者較高屬性皆400, scale取值"
+          f"相等, a)/intel holder實得顯著高於「scale死板停在force」推算值{_wrong_actual466:.1f}"
+          f"(b, 證明maxForceIntel確實動態消費) 驗證通過")
+
+    # 467) 白馬義從: 新增effects[k=="first"帶ifLeaderIs:"公孫瓚"]dur:4 + 既有公孫瓚rateup段
+    #      dur由2改4 —— 本文「若公孫瓚統領…效果持續時間改為戰鬥開始後4回合」, 過去first/
+    #      rateup皆固定dur:2, 半邊缺失。驗證: 公孫瓚統領時first/rateup皆延長為4回合(靠
+    #      apply_control_dur「同等或更強擋新」語意疊在base之上); 非公孫瓚統領時維持基礎2回合。
+    bmyc467_tac = TACTICS["白馬義從"]
+    bmyc467_first_leader = next(e for e in bmyc467_tac["effects"] if e["k"] == "first" and e.get("ifLeaderIs"))
+    assert bmyc467_first_leader.get("dur") == 4 and bmyc467_first_leader.get("ifLeaderIs") == "公孫瓚", \
+        f"467前置: 白馬義從應有effects[k==first]帶ifLeaderIs:\"公孫瓚\"+dur:4, 實得{bmyc467_first_leader}"
+    bmyc467_rateup_leader = next(e for e in bmyc467_tac["effects"] if e["k"] == "rateup" and e.get("ifLeaderIs"))
+    assert bmyc467_rateup_leader.get("dur") == 4, \
+        f"467前置b: 白馬義從公孫瓚rateup段dur應為4, 實得{bmyc467_rateup_leader.get('dur')}"
+
+    def _b467_run(leader_name):
+        _c = _b59_mk_unit(leader_name)
+        apply_effects(_c, None, bmyc467_tac, [_c], [], no_heal=True, skip_when_effects=True)
+        _ru = [a for a in _c.adds if a[0] == "rateup"]
+        return _c.first, (_ru[0][2] if _ru else None)
+
+    _first467_gz, _ru467_gz = _b467_run("公孫瓚")
+    _first467_other, _ru467_other = _b467_run("趙雲")
+    assert _first467_gz == 4, f"467a: 公孫瓚統領時first應延長為4回合, 實得{_first467_gz}"
+    assert _first467_other == 2, f"467b: 非公孫瓚統領時first應維持基礎2回合, 實得{_first467_other}"
+    assert _ru467_gz == 4, f"467c(mutation檢定): 公孫瓚統領時rateup段dur應為4回合, 實得{_ru467_gz}"
+    assert _ru467_other == 2, f"467d: 非公孫瓚統領時rateup段dur應維持2回合, 實得{_ru467_other}"
+    print(f"    [批150 467] 白馬義從公孫瓚統領時效果持續時間延長為4回合: first={_first467_gz}(a)/"
+          f"非公孫瓚first={_first467_other}(b)/rateup dur={_ru467_gz}(c)/非公孫瓚rateup dur="
+          f"{_ru467_other}(d) 驗證通過")
+
+    # 468) 神射: 移除effects[2](force debuff段, 疑似舊版殘影) —— 現行本文僅「普通攻擊目標
+    #      統率降低5→25,可疊加」, 無「武力」子句。驗證: 資料層只剩command debuff段, 無force段。
+    sy468_tac = TACTICS["神射"]
+    _sy468_force_effs = [e for e in sy468_tac["effects"] if e.get("k") == "stat" and e.get("stat") == "force"]
+    assert not _sy468_force_effs, \
+        f"468(mutation檢定): 神射effects不應含stat.force debuff段(本文查無「武力」子句, 疑似舊版殘影), 實得{_sy468_force_effs}"
+    _sy468_cmd_effs = [e for e in sy468_tac["effects"] if e.get("k") == "stat" and e.get("stat") == "command"]
+    assert len(_sy468_cmd_effs) == 1 and _sy468_cmd_effs[0].get("perStack") == -25, \
+        f"468b: 神射應保留恰1段command debuff(perStack:-25), 實得{_sy468_cmd_effs}"
+    print(f"    [批150 468] 神射移除force debuff段(舊版殘影/誤植): effects中stat.force段數={len(_sy468_force_effs)}"
+          f"(a, 應為0)/保留command段perStack={_sy468_cmd_effs[0].get('perStack')}(b) 驗證通過")
+
+    # 469) 竊幸乘寵: heal效果補stealFromHealed:true —— 本文「使其恢復量降低20%,自身恢復這
+    #      部分兵力」, 過去只落地「自身額外獲得20%」半句(鏡像加成, 不扣主將)。透過真實
+    #      healed_for()反應式路徑(對稱權僭九鼎批112既有測試precedent, 12008行一帶)驗證: 主將
+    #      (leader)被外部來源真實治療觸發竊幸乘寵holder的on:"healed"監聽後, 主將troop應被
+    #      真實扣減(steal), 而非維持鏡像加成前的滿額回補。
+    qxcc469_tac = TACTICS["竊幸乘寵"]
+    qxcc469_heal = next(e for e in qxcc469_tac["effects"] if e["k"] == "heal")
+    assert qxcc469_heal.get("stealFromHealed") is True, \
+        f"469前置: 竊幸乘寵heal效果應帶stealFromHealed:true, 實得{qxcc469_heal.get('stealFromHealed')}"
+    def _b469_run(steal_on):
+        _leader = _b59_mk_unit("_b469_leader")
+        _leader.wounded = START_TROOP * 0.5
+        _leader.troop = START_TROOP - _leader.wounded
+        _holder = _b59_mk_unit("_b469_holder")  # 副將(非主將), ifSub:true才生效; allies[1]非allies[0]
+        _holder.wounded = START_TROOP * 0.5     # holder亦須有傷兵池空間, 否則actual(其自身治療量)恆clamp成0, steal連帶恆為0(自身已滿編無法再回補)
+        _holder.troop = START_TROOP - _holder.wounded
+        _heal_e = dict(qxcc469_heal)
+        if not steal_on:
+            _heal_e.pop("stealFromHealed", None)  # 對照組: 模擬mutation撤除stealFromHealed(=舊鏡像加成行為)
+        _test_tac = dict(qxcc469_tac, effects=[_heal_e])
+        _holder.tactics = [_test_tac]  # 注入測試戰法後重算預篩陣列(對稱權僭九鼎既有測試手法)
+        _holder.on_heal_effect_tacs = [_test_tac]
+        _healer = _b59_mk_unit("_b469_healer")
+        _heal_tac = {"effects": [{"k": "heal", "who": "ally", "coef": 0.5, "dur": 99}],
+                     "kind": "phys", "nameZh": "測試治療來源469"}
+        random.seed(46901)
+        # allies=[_leader,_holder]: allies[0]=leader(供healed_for() who=="leader"組判定hurt is
+        # allies[0]); healer本身不放進allies(不參與治療池選標, 避免min-troop誤選到healer自己)。
+        apply_effects(_healer, None, _heal_tac, [_leader, _holder], [])
+        return _leader.troop, _holder.troop
+
+    _troop469_steal_leader, _troop469_steal_holder = _b469_run(True)
+    _troop469_nosteal_leader, _troop469_nosteal_holder = _b469_run(False)
+    assert _troop469_nosteal_leader > START_TROOP * 0.5, \
+        "469前置b: 對照組(無steal)主將troop應因外部治療來源先增加(確認治具本身有效)"
+    assert _troop469_steal_leader < _troop469_nosteal_leader, \
+        (f"469a(mutation檢定): 帶stealFromHealed組主將最終troop({_troop469_steal_leader:.1f})應顯著低於"
+         f"不帶stealFromHealed對照組({_troop469_nosteal_leader:.1f})——若stealFromHealed失效(退回舊"
+         f"鏡像加成行為), 兩組主將troop應相同")
+    # holder自身增量(actual)不受stealFromHealed影響(steal只決定leader是否被連帶扣減, 不影響
+    # holder收到的量, 兩組holder troop理論上相同——holder增量本身已由effects[0].ofDamage/heal
+    # 公式獨立決定, stealFromHealed是"另外"從leader扣一筆, 非"從holder的量分一部分過去")。
+    # 真正該驗證的是zero-sum: 帶steal組「主將+holder」合計增量應精確等於健康來源這一次治療的
+    # 毛額(無中生有的部分被steal完全抵銷); 不帶steal組合計增量應顯著超出毛額(舊鏡像加成憑空
+    # 多產生holder那份, 未從leader扣回)。
+    _gross469 = _troop469_nosteal_leader - START_TROOP * 0.5  # 對照組主將troop增量=healer這次治療的毛額(未受steal干擾)
+    _combined469_steal = (_troop469_steal_leader - START_TROOP * 0.5) + (_troop469_steal_holder - START_TROOP * 0.5)
+    _combined469_nosteal = (_troop469_nosteal_leader - START_TROOP * 0.5) + (_troop469_nosteal_holder - START_TROOP * 0.5)
+    assert abs(_combined469_steal - _gross469) < 1.0, \
+        (f"469b(mutation檢定, zero-sum守恆): 帶stealFromHealed組「主將+holder」合計增量"
+         f"{_combined469_steal:.2f}應精確等於healer這次治療的毛額{_gross469:.2f}(真轉移, 無中生有部分"
+         f"被steal完全抵銷)")
+    assert _combined469_nosteal > _gross469 + 10, \
+        (f"469c: 不帶stealFromHealed對照組「主將+holder」合計增量{_combined469_nosteal:.2f}應顯著超出"
+         f"毛額{_gross469:.2f}(舊鏡像加成憑空多產生holder那份, 未從主將扣回)")
+    print(f"    [批150 469] 竊幸乘寵heal補stealFromHealed:true(真實healed_for()反應式路徑驗證): "
+          f"帶steal組主將troop={_troop469_steal_leader:.1f} 顯著低於無steal對照組{_troop469_nosteal_leader:.1f}"
+          f"(a)/帶steal組「主將+holder」合計增量{_combined469_steal:.1f}精確等於毛額{_gross469:.1f}"
+          f"(b, zero-sum真轉移)/無steal對照組合計增量{_combined469_nosteal:.1f}顯著超出毛額(c, 舊鏡像"
+          f"加成憑空多產) 驗證通過")
+
+    # 470) 竭忠盡智: stat.mult由0.7改0.85 —— 本文「速度降低15%（受智力影響）」為固定值(無→
+    #      箭頭), sv_mult()公式1+(mult-1)*sc下, mult:0.7在scale=1基準時得-30%(誤植雙倍), 應
+    #      為mult:0.85(基準時得-15%)。驗證: 低智力caster的速度降幅應精確等於15%附近而非30%。
+    jzjz470_tac = TACTICS["竭忠盡智"]
+    jzjz470_stat = next(e for e in jzjz470_tac["effects"] if e["k"] == "stat" and e.get("stat") == "speed")
+    assert abs(jzjz470_stat.get("mult", 1.0) - 0.85) < 1e-9, \
+        f"470前置(mutation檢定): 竭忠盡智speed debuff段mult應為0.85, 實得{jzjz470_stat.get('mult')}"
+    _u470 = _b59_mk_unit("_b470_tgt", 智力=100)  # scale基準點(intel=100 → scale_of=1.0)
+    apply_effects(_b59_mk_unit("_b470_caster", 智力=100), _u470,
+                  {"effects": [jzjz470_stat], "kind": "intel", "nameZh": "竭忠盡智"},
+                  [_b59_mk_unit("_b470_caster2", 智力=100)], [_u470], rate_checked=True)
+    assert _u470.mods, "470前置b: 目標應成功掛上speed mods"
+    _mult470 = _u470.mods[0][1]
+    assert abs(_mult470 - 0.85) < 0.03, \
+        f"470a: 基準智力(100, scale=1.0)caster的速度debuff應精確等於15%降幅(mult≈0.85), 實得mult={_mult470:.4f}(降幅{(1 - _mult470) * 100:.1f}%)"
+    print(f"    [批150 470] 竭忠盡智mult由0.7改0.85: 基準智力caster速度降幅mult={_mult470:.4f}"
+          f"≈0.85即-15%(對齊本文, 取代舊mult:0.7的-30%誤植) 驗證通過")
+
+    # 471) 藏器待時: effects[k=="rateup"對應「第3回合起+8%」]補when:{from:3} —— 過去常駐無
+    #      回合窗(dur:99從prep起就生效), 對稱sibling pierce段已用when.from:3。驗證: round1
+    #      (窗口外)不應套用, round3起(窗口內)才套用。
+    cqdc471_tac = TACTICS["藏器待時"]
+    cqdc471_rateup = next(e for e in cqdc471_tac["effects"] if e["k"] == "rateup")
+    assert cqdc471_rateup.get("when") == {"from": 3}, \
+        f"471前置(mutation檢定): 藏器待時rateup段應帶when:{{from:3}}, 實得{cqdc471_rateup.get('when')}"
+
+    def _b471_prep_round1(u):
+        # prep階段(模擬fight()開場apply_passives(no_heal=True,skip_when_effects=True)):
+        # 帶e.when且母戰法無t.when的效果應被skip_when_effects閘門跳過(不在round1套用)。
+        apply_effects(u, None, cqdc471_tac, [u], [], no_heal=True, skip_when_effects=True)
+
+    def _b471_channel5(u, rnd):
+        # channel(5) e.when泛化通道(apply_own_turn_effects同款邏輯, 對稱形一陣批149 precedent
+        # 的孤立測試手法): 掃描帶e.when的效果, round_ok通過即套用。批464precedent: apply_effects
+        # 內部(5318行elif e.get("when")分支)另有一道用caster.own_round(非本函式外傳的rnd參數)
+        # 的二次防禦閘門, 孤立呼叫前必須同步設定u.own_round, 否則會被這道內部閘門攔下(own_round
+        # 預設值與rnd不符)。
+        u.own_round = rnd
+        for e in cqdc471_tac["effects"]:
+            if e["k"] == "heal" or e.get("everyRound") or e.get("broadcast") or not e.get("when"):
+                continue
+            if not round_ok({"when": e["when"]}, rnd):
+                continue
+            apply_effects(u, None, {"effects": [e], "kind": cqdc471_tac.get("kind", "phys"),
+                                    "nameZh": cqdc471_tac.get("nameZh")}, [u], [], no_heal=True,
+                          tac_type=cqdc471_tac["type"])
+
+    _u471 = _b59_mk_unit("_b471_u")
+    _b471_prep_round1(_u471)
+    _ru471_round1 = [a for a in _u471.adds if a[0] == "rateup"]
+    assert not _ru471_round1, \
+        f"471a(mutation檢定): round1(prep, 窗口外)不應套用rateup(when.from:3應擋下), 實得adds={_ru471_round1}"
+    _b471_channel5(_u471, 3)
+    _ru471_round3 = [a for a in _u471.adds if a[0] == "rateup"]
+    assert _ru471_round3, f"471b: round3(窗口內)應成功套用rateup, 實得adds={_ru471_round3}"
+    print(f"    [批150 471] 藏器待時rateup補when:{{from:3}}: round1(窗口外)未套用(a, adds為空)/"
+          f"round3(窗口內)成功套用(b, {_ru471_round3}) 驗證通過")
+
+    print("批150 demo自檢: 465-471全數通過(重啟檢查戰役chunk6, B_approx池第51-75筆逐筆重審——"
+          "獅子奮迅dot段scale死欄位改kindByStat:maxForceIntel(pass1建議scale升級經第二棒覆核為"
+          "偽修復, dot分支批68已撤銷scale消費, 改用既有kindByStat精確落地, 465)/益其金鼓"
+          "preAttackHook.scale升級maxForceIntel(healAllyPre確實消費scale, 非死欄位, 466)/"
+          "白馬義從公孫瓚統領時first+rateup延長為4回合(半邊缺失修復, 467)/神射移除本文查無出處"
+          "的force debuff段(疑似舊版殘影, 468)/竊幸乘寵heal補stealFromHealed:true(從鏡像加成"
+          "改真轉移, 469)/竭忠盡智mult由0.7改0.85(數值誤植修復, -30%→-15%, 470)/藏器待時"
+          "rateup補when.from:3(常駐近似升級為精確回合窗, 471); 另白毦兵extraHits pass1判①候選"
+          "經第二棒覆核否決(cnt<=1無who時既有向後相容分支已沿用主段目標, 非資料缺口, 詳見"
+          "tactics_parsed.json白毦兵_note))")
+
 
 def _team(s):
     return [x.strip() for x in re.split(r"[,/\s]+", s) if x.strip()]
