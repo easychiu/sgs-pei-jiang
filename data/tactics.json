@@ -5985,29 +5985,6 @@
   ]
  },
  {
-  "id": "cmo17535m0007u8f8u898p6xv",
-  "slug": "萬軍取將",
-  "nameZh": "萬軍取將",
-  "source": "EVENT",
-  "kind": "ACTIVE",
-  "quality": "S",
-  "effectText": "待補充",
-  "troopLimit": [],
-  "activationRate": 0.4,
-  "cooldown": null,
-  "maxUsers": 1,
-  "pointCost": null,
-  "releaseSeason": null,
-  "effectType": null,
-  "effectTarget": null,
-  "conflictsWith": null,
-  "inheritedFrom": null,
-  "exchangeCondition": null,
-  "sources": [
-   "事件戰法"
-  ]
- },
- {
   "id": "cmo0lisqb000g64f84tmmuak4",
   "slug": "萬軍奪帥",
   "nameZh": "萬軍奪帥",
@@ -9148,29 +9125,6 @@
   "exchangeCondition": null,
   "sources": [
    "管亥"
-  ]
- },
- {
-  "id": "cmnzuqc7y000f3wf8wmtxaca8",
-  "slug": "鷹視",
-  "nameZh": "鷹視",
-  "source": "INHERITANCE",
-  "kind": "COMMAND",
-  "quality": "A",
-  "effectText": "戰鬥前4回合，自身發動主動戰法時，有50% → 100%概率使我軍全體獲得1次1回合80%攻心；第5回合起，每回合有80%概率對1→2個敵軍單體造成謀略傷害（傷害率77% → 154%，受智力影響）；自身為主將時，獲得8% → 16%奇謀幾率",
-  "troopLimit": [],
-  "activationRate": 1,
-  "cooldown": null,
-  "maxUsers": 1,
-  "pointCost": null,
-  "releaseSeason": null,
-  "effectType": null,
-  "effectTarget": null,
-  "conflictsWith": null,
-  "inheritedFrom": null,
-  "exchangeCondition": null,
-  "sources": [
-   "司馬懿"
   ]
  },
  {
