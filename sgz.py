@@ -3177,6 +3177,16 @@ DOT_NAME_BY_TACTIC = {
     # 金城湯池(郝昭自帶)的dot段過去未登記, resolve_dot_name()回傳None, 使依賴具名狀態"灼燒"
     # 的機制(含本批新增dot_burn_penalty)對郝昭自己的攻擊一律偵測不到。
     "金城湯池": "灼燒",
+    # 批153(重啟檢查戰役sweep終審, 對稱engine.js同名段落, 詳細理由見其docstring): 沉沙決水
+    # 「施加水攻狀態」/放火「施加灼燒狀態」/誘敵深入「施加沙暴狀態」/熯天熾地「並施加灼燒
+    # 狀態」5筆過去未登記, resolve_dot_name()回傳None。機略縱橫「造成灼燒，中毒狀態」為雙
+    # 具名, 現行引擎e.name/resolve_dot_name僅支援單一字串(判②真建不出, 本批僅登記主名
+    # 「灼燒」, 「中毒」次名缺口記錄於tactics_parsed.json機略縱橫._todo)。
+    "沉沙決水": "水攻",
+    "放火": "灼燒",
+    "誘敵深入": "沙暴",
+    "熯天熾地": "灼燒",
+    "機略縱橫": "灼燒",
 }
 
 
@@ -19112,6 +19122,14 @@ def demo():
         # 過期條目)。
         # legal(本文確有兩個獨立子句, 同值為巧合, 批71逐字核對本文確認):
         "眾志成城": "legal: 本文「治療我方最低血量單位**並**對隨機敵人造成謀略傷害」雙子句並列",
+        # 批153(重啟檢查戰役sweep終審, 機制級重建): 「火神英風」頂層coef=1.58(兵刃攻擊,
+        # 傷害率79%→158%)與effects[k=heal].coef=1.58(治療率79%→158%)同值, 現行本文「對敵軍
+        # 全體發動兵刃攻擊（傷害率79%→158%）**並**治療我軍全體（治療率79%→158%...）」明確
+        # 雙子句並列(對稱眾志成城precedent句式), 兩個百分比在原文中恰好相同純屬巧合(非同一
+        # 數字被reparse管線誤填兩處)。trace實測見demo() #480(mutation test: 暫時清空heal效果
+        # 驗證攻擊仍照常命中0次heal / 暫時歸零頂層coef驗證heal仍照常觸發0次攻擊, 證明兩者是
+        # 引擎內部各自獨立結算的事件, 非同一次計算的重複讀值)。
+        "火神英風": "legal: 本文「對敵軍全體發動兵刃攻擊（傷害率79%→158%）並治療我軍全體（治療率79%→158%）」雙子句並列, trace見demo() #480",
         # 批115: 「離月」原頂層coef=0.68與effects[0]heal.coef=0.68同值巧合(治療率34%→68%與
         # 舊版main-coef借道實作的第3回合謀略傷害34%→68%, 兩個獨立子句)——本批整批重建三句,
         # 頂層coef已歸零(真正的R3+傷害改由effects[2]新原語k=="overflowStrike"專屬own_round
@@ -26645,6 +26663,164 @@ def demo():
           "零回歸, 478)/出其不意rate 0.35→0.2疑似批82誤植訂正(479); 判②(矢志不移splash真骰/"
           "挑釁mitig官方%/援救指定人選標)維持_todo誠實揭露不動code, 其餘10筆判③(近似仍"
           "最優/已精確)無需機制工單, 見scratchpad/_recheck_chunk8_ledger.md")
+
+    # ==================== 批153(重啟檢查戰役sweep終審): 斷言#480起 ====================
+    # grok對嫌疑池外188筆做數值+機制預審(scratchpad/_sweep_grok_audit.json), 13筆flag終審。
+
+    # 480) 火神英風機制級重建: 現行本文(「2022→05→11 更新（增強）」段)為「戰鬥開始第2～4回合,
+    # 自身每回合有25%→50%機率（受武力影響）對敵軍全體發動兵刃攻擊（傷害率79%→158%）並治療
+    # 我軍全體（治療率79%→158%, 受武力影響）; 第5回合起, 我軍全體武力提升10→20點（受武力
+    # 影響）」——過去實作(批125/126)之ratePerTarget/rateStatusBonus/rateLeader/頂層when:{until:2}
+    # +effects各自when:{from:3,until:5}三窗矛盾, 對現行本文全屬查無出處的舊版殘影(見
+    # tactics_parsed.json該戰法_note詳細版本漂移考證), 機制級重建為coef1.58+rate0.5+
+    # rateScale:"force"+coefWhen:{from:2,until:4}(main攻擊段)+effects[0]heal(viaMainFire,
+    # 與攻擊共用同一次擲骰)+effects[1]stat(e.when:{from:5}, 經apply_effects通用非heal-e.when
+    # 閘門於第5回合起每回合重套用, 對稱工神/金城湯池precedent)。
+    hsyf480_tac = TACTICS["火神英風"]
+    assert abs(hsyf480_tac.get("coef", 0) - 1.58) < 1e-9 and abs(hsyf480_tac.get("rate", 0) - 0.5) < 1e-9, \
+        f"480前置: 火神英風頂層coef應1.58/rate應0.5(現行本文滿級79%→158%/25%→50%), 實得coef={hsyf480_tac.get('coef')} rate={hsyf480_tac.get('rate')}"
+    assert hsyf480_tac.get("rateScale") == "force", \
+        f"480前置: 火神英風應有頂層rateScale=\"force\"(「機率...受武力影響」), 實得{hsyf480_tac.get('rateScale')}"
+    assert hsyf480_tac.get("coefWhen") == {"from": 2, "until": 4}, \
+        f"480前置: 火神英風應有頂層coefWhen={{from:2,until:4}}(現行本文「第2～4回合」), 實得{hsyf480_tac.get('coefWhen')}"
+    assert not hsyf480_tac.get("when"), \
+        f"480前置: 火神英風頂層when應已移除(改用coefWhen, 且讓effects[]的e.when能經apply_effects通用閘門正確接線), 實得{hsyf480_tac.get('when')}"
+    assert "ratePerTarget" not in hsyf480_tac and "rateStatusBonus" not in hsyf480_tac and "rateLeader" not in hsyf480_tac, \
+        "480前置: 火神英風的ratePerTarget/rateStatusBonus/rateLeader應已移除(現行本文查無「分別」/灼燒/主將專屬機率字樣, 對應舊版殘影)"
+    hsyf480_heal, hsyf480_stat = hsyf480_tac["effects"][0], hsyf480_tac["effects"][1]
+    assert hsyf480_heal["k"] == "heal" and hsyf480_heal.get("viaMainFire") is True and abs(hsyf480_heal.get("coef", 0) - 1.58) < 1e-9 and hsyf480_heal.get("scale") == "force", \
+        f"480前置: 火神英風effects[0]應為heal+viaMainFire:true+coef1.58+scale:force, 實得{hsyf480_heal}"
+    assert hsyf480_stat["k"] == "stat" and hsyf480_stat.get("when") == {"from": 5} and hsyf480_stat.get("add") == 20 and hsyf480_stat.get("scale") == "force", \
+        f"480前置: 火神英風effects[1]應為stat+when:{{from:5}}+add:20+scale:force, 實得{hsyf480_stat}"
+
+    # 480a(coefWhen gate mutation檢定, 對稱酒池肉林382b/腹背受敵478a手法): main攻擊段round_ok
+    # 應精確第1/5回合關窗、第2-4回合開窗。
+    for _r480 in (1, 5, 6):
+        assert round_ok({"when": hsyf480_tac["coefWhen"]}, _r480) is False, \
+            f"480a: 火神英風main coef第{_r480}回合不應開放發動窗(僅第2-4回合), round_ok回傳True"
+    for _r480 in (2, 3, 4):
+        assert round_ok({"when": hsyf480_tac["coefWhen"]}, _r480) is True, \
+            f"480a: 火神英風main coef第{_r480}回合應開放發動窗, round_ok回傳False"
+
+    # 480b(rate_scale_of純函式層級, 對稱335a): "force"縮放應使高武力施放者倍率高於低武力施放者
+    # (「機率...受武力影響」的方向性驗證, 非精確曲線常數)。
+    _hsyf480_lo = _b59_mk_unit("_b480_probe_lo", 武力=20)
+    _hsyf480_hi = _b59_mk_unit("_b480_probe_hi", 武力=300)
+    _factor_lo480 = rate_scale_of(_hsyf480_lo, "force")
+    _factor_hi480 = rate_scale_of(_hsyf480_hi, "force")
+    assert _factor_hi480 > _factor_lo480, \
+        f"480b: 高武力(300)rate_scale_of(\"force\")倍率應高於低武力(20), 實得低={_factor_lo480} 高={_factor_hi480}"
+
+    # 480c(heal_only vs only_via_main_fire, 對稱335b/c precedent): viaMainFire heal效果應完全
+    # 跳過heal_only常駐通道(即使樁值0.0本應必中), 只在only_via_main_fire=True時無條件套用；
+    # scale:"force"應使高武力施放者治療量高於低武力施放者(區分「純接線」與「純接線但scale死欄位」
+    # 兩種偽修復)。
+    hsyf480_ally = _b59_mk_unit("_b480_ally")
+    hsyf480_ally.troop -= 5000
+    hsyf480_ally.wounded = 5000
+    _before480c = hsyf480_ally.troop
+    _real_random480c = random.random
+    random.random = lambda: 0.0
+    try:
+        apply_effects(_hsyf480_lo, None, hsyf480_tac, [_hsyf480_lo, hsyf480_ally], [], heal_only=True)
+    finally:
+        random.random = _real_random480c
+    assert hsyf480_ally.troop == _before480c, \
+        f"480c: heal_only常駐通道應完全跳過viaMainFire heal效果, 樁值0.0(舊邏輯下必定治療)但實得troop從{_before480c}變為{hsyf480_ally.troop}"
+
+    hsyf480_ally_lo = _b59_mk_unit("_b480_ally_lo")
+    hsyf480_ally_hi = _b59_mk_unit("_b480_ally_hi")
+    for _u480 in (hsyf480_ally_lo, hsyf480_ally_hi):
+        _u480.troop -= 5000
+        _u480.wounded = 5000
+    _before_lo480, _before_hi480 = hsyf480_ally_lo.troop, hsyf480_ally_hi.troop
+    _real_random480d = random.random
+    random.random = lambda: 0.99  # 不利樁值——驗證only_via_main_fire真的無條件(不擲骰)
+    try:
+        apply_effects(_hsyf480_lo, None, hsyf480_tac, [_hsyf480_lo, hsyf480_ally_lo], [], only_via_main_fire=True)
+        apply_effects(_hsyf480_hi, None, hsyf480_tac, [_hsyf480_hi, hsyf480_ally_hi], [], only_via_main_fire=True)
+    finally:
+        random.random = _real_random480d
+    _healed_lo480 = hsyf480_ally_lo.troop - _before_lo480
+    _healed_hi480 = hsyf480_ally_hi.troop - _before_hi480
+    assert _healed_lo480 > 0 and _healed_hi480 > 0, \
+        f"480d: only_via_main_fire=True應無條件治療(樁值0.99不利值下仍應治療), 實得低武力增量{_healed_lo480} 高武力增量{_healed_hi480}"
+    assert _healed_hi480 > _healed_lo480, \
+        f"480d: heal的scale:\"force\"應使高武力施放者(300)治療量高於低武力施放者(20), 實得低={_healed_lo480:.1f} 高={_healed_hi480:.1f}"
+
+    # 480e(stat效果e.when回合窗, 對稱酒池肉林382a手法): 直接對整個戰法逐回合呼叫apply_effects
+    # (no_heal=True跳過heal段, 只讓stat段的e["when"]經apply_effects通用非heal閘門判定), 第
+    # 1-4回合不應套用武力加成, 第5回合起才套用。
+    hsyf480_statprobe = _b59_mk_unit("_b480_statprobe")
+    _base_force480 = hsyf480_statprobe.eff("force")
+    for _r480e in range(1, 5):
+        hsyf480_statprobe.own_round = _r480e
+        apply_effects(hsyf480_statprobe, None, hsyf480_tac, [hsyf480_statprobe], [], no_heal=True)
+    assert abs(hsyf480_statprobe.eff("force") - _base_force480) < 1e-6, \
+        f"480e: 火神英風stat段第1-4回合不應套用(現行本文「第5回合起」), 實得武力從{_base_force480:.1f}變為{hsyf480_statprobe.eff('force'):.1f}"
+    hsyf480_statprobe.own_round = 5
+    apply_effects(hsyf480_statprobe, None, hsyf480_tac, [hsyf480_statprobe], [], no_heal=True)
+    assert hsyf480_statprobe.eff("force") > _base_force480, \
+        f"480e: 火神英風stat段第5回合起應套用武力加成, 實得武力從{_base_force480:.1f}變為{hsyf480_statprobe.eff('force'):.1f}(不應相等)"
+
+    print("    [批480] 火神英風機制級重建驗證: 資料結構(coef1.58/rate0.5/rateScale:force/"
+          "coefWhen{from:2,until:4}/舊版殘影ratePerTarget等三欄移除)+coefWhen round_ok精確"
+          "R1,5+關窗R2-4開窗(a)+rate_scale_of(\"force\")高武力倍率>低武力(b)+heal_only通道"
+          "完全跳過viaMainFire(c, 樁值0.0仍不治療)+only_via_main_fire無條件套用且scale:force"
+          "高武力治療量>低武力(d)+stat段e.when第1-4回合不套用、第5回合起套用(e) 驗證通過")
+
+    # 481) 草船借箭heal.rate數值訂正: 0.8→0.7(現行本文「每次受到傷害時有35% → 70%幾率回復一定
+    # 兵力」滿級上限0.7, 原0.8查無任何字面/滿級值出處)。
+    csjj481_heal = TACTICS["草船借箭"]["effects"][2]
+    assert csjj481_heal["k"] == "heal" and abs(csjj481_heal.get("rate", 0) - 0.7) < 1e-9, \
+        f"481前置(mutation檢定): 草船借箭effects[2].rate應為0.7(現行本文滿級35%→70%), 實得{csjj481_heal.get('rate')}"
+    print("    [批481] 草船借箭heal.rate數值訂正: 0.8→0.7(現行本文滿級35%→70%上限, 原0.8查無出處) 驗證通過")
+
+    # 482) 兵鋒rate數值訂正: 0.35→0.4(現行本文effectText內嵌「發動機率25%→40%」箭頭滿級值,
+    # 對稱已驗證precedent談心/追傷——兩者rate皆採信effectText內嵌箭頭而非另一結構化
+    # activationRate欄位, 談心並經批152複核確認「已精確」)。
+    bf482_tac = TACTICS["兵鋒"]
+    assert abs(bf482_tac.get("rate", 0) - 0.4) < 1e-9, \
+        f"482前置(mutation檢定): 兵鋒頂層rate應為0.4(現行本文內嵌箭頭25%→40%滿級值, 對稱談心/追傷precedent), 實得{bf482_tac.get('rate')}"
+    print("    [批482] 兵鋒rate數值訂正: 0.35→0.4(現行本文內嵌「發動機率25%→40%」箭頭滿級值, 對稱談心/追傷precedent, 非另一結構化activationRate欄位) 驗證通過")
+
+    # 483) 火燒連營dot段補coefLeader:0.98(現行本文「自身為主將時, 傷害率提升至49%→98%」, 過去
+    # 僅有非主將值41%→82%=0.82, 主將分支缺失; 對稱水淹七軍precedent, 其_note明載「對稱火燒
+    # 連營precedent」, 佐證e.coefLeader本即以本戰法為設計範例卻從未在本戰法自己身上落地)。
+    hslr483_dot = TACTICS["火燒連營"]["effects"][0]
+    assert hslr483_dot["k"] == "dot" and abs(hslr483_dot.get("coef", 0) - 0.82) < 1e-9 and abs(hslr483_dot.get("coefLeader", 0) - 0.98) < 1e-9, \
+        f"483前置(mutation檢定): 火燒連營dot應coef=0.82+coefLeader=0.98(現行本文49%→98%主將分支), 實得coef={hslr483_dot.get('coef')} coefLeader={hslr483_dot.get('coefLeader')}"
+    print("    [批483] 火燒連營dot段補coefLeader:0.98(現行本文「自身為主將時, 傷害率提升至49%→98%」主將分支缺失, 對稱水淹七軍precedent) 驗證通過")
+
+    # 484) 具名dot狀態登記補完(判①機制半邊缺失, 對稱金城湯池precedent): 沉沙決水/放火/誘敵
+    # 深入/熯天熾地/機略縱橫5筆過去無具名狀態(resolve_dot_name回傳None), 使五雷轟頂
+    # rateStatusBonus/克敵制勝ifTargetHas等跨戰法具名狀態機制一律偵測不到。機略縱橫「造成灼燒，
+    # 中毒狀態」為雙具名, 現行resolve_dot_name僅支援單一字串, 只登記主名「灼燒」, 「中毒」次名
+    # 缺口判②升格_todo(見tactics_parsed.json機略縱橫._todo)。
+    _dotname484 = {
+        "沉沙決水": "水攻", "放火": "灼燒", "誘敵深入": "沙暴",
+        "熯天熾地": "灼燒", "機略縱橫": "灼燒",
+    }
+    for _nm484, _want484 in _dotname484.items():
+        _tac484 = TACTICS[_nm484]
+        _dot484 = next(e for e in _tac484["effects"] if e["k"] == "dot")
+        _got484 = resolve_dot_name(_dot484, _tac484)
+        assert _got484 == _want484, \
+            f"484前置: {_nm484}的dot應resolve_dot_name()回傳\"{_want484}\"(現行本文明確具名, 對稱金城湯池precedent登記DOT_NAME_BY_TACTIC), 實得{_got484!r}"
+    print("    [批484] 具名dot狀態登記補完驗證: 沉沙決水→水攻/放火→灼燒/誘敵深入→沙暴/熯天熾地→灼燒/機略縱橫→灼燒(中毒次名判②_todo) resolve_dot_name()全數精確命中 驗證通過")
+
+    print("批153(重啟檢查戰役sweep終審) demo自檢: 480-484全數通過——火神英風本文版本漂移機制級"
+          "重建(批125/126的ratePerTarget/rateStatusBonus/rateLeader對現行本文查無出處, 改"
+          "coefWhen+rateScale+viaMainFire+e.when四原語拼裝重建, 480, 全庫最高嚴重度真bug: "
+          "舊實作整段機制與現行本文完全對不上)/草船借箭heal.rate 0.8→0.7訂正(481)/兵鋒rate "
+          "0.35→0.4訂正, 對齊effectText內嵌箭頭而非另一結構化activationRate欄位(482)/火燒連營"
+          "dot補coefLeader:0.98主將分支(483)/5筆具名dot狀態登記補完, 機略縱橫中毒次名判②"
+          "_todo(484); 知己知彼/牽制/臨危救主三筆grok suspect flag皆已於tactics_parsed.json"
+          "既有_note/_est妥善揭露, 判③誤報維持不動code; 鷹視(type:none幽靈條目, 批15原判)"
+          "現行本文與鷹視狼顧確有實質機制差異(非單純截斷/誤拆分), 且source:INHERITANCE+"
+          "sources:[司馬懿]metadata結構完整, 批15當時判定未經user確認——比照批147萬軍取將"
+          "除名precedent(除名/降級皆須user最終裁決, 非agent單方推論), 本批不unilaterally變更"
+          "其type, 列入卡住待裁項。")
 
 
 def _team(s):

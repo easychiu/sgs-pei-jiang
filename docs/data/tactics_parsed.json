@@ -1099,7 +1099,7 @@
     "type": "active",
     "kind": "phys",
     "coef": 0,
-    "rate": 0.35,
+    "rate": 0.4,
     "n": 2,
     "prep": 0,
     "effects": [
@@ -1121,7 +1121,7 @@
     "quality": "S",
     "cat": "ACTIVE",
     "src": "INHERITANCE",
-    "_note": "批23 A1: extra(who:ally)段補e.n=1, 修正過去全體友軍高估。",
+    "_note": "批23 A1: extra(who:ally)段補e.n=1, 修正過去全體友軍高估。 || 批153(重啟檢查sweep終審, 判①數值訂正): 頂層rate原0.35查無出處(與另一結構化欄位data/tactics.json activationRate:0.35巧合相等, 但現行本文effectText明確內嵌「發動機率25%→40%」箭頭, 對稱已驗證precedent談心/追傷——兩者皆是rate採信effectText內嵌箭頭滿級值而非另一結構化activationRate欄位, 談心並經批152複核確認「已精確」, 追傷同批90修正——本戰法比照同一慣例, rate訂正為現行本文箭頭滿級值0.4。",
     "troopLimit": [
       "CAVALRY",
       "SHIELD",
@@ -6117,13 +6117,14 @@
         "who": "enemy",
         "coef": 1.4,
         "dur": 2,
-        "n": 2
+        "n": 2,
+        "_note": "批153(重啟檢查sweep終審, 判①機制半邊缺失): 過去無具名狀態, 現行本文「施加水攻狀態」已登記DOT_NAME_BY_TACTIC[\"沉沙決水\"]=\"水攻\"(engine.js/sgz.py), 使五雷轟頂rateStatusBonus等檢查「水攻狀態」的跨戰法機制可正確命中。"
       }
     ],
     "quality": "S",
     "cat": "ACTIVE",
     "src": "INHERITANCE",
-    "_note": "批23 R13: amp/dot兩段補e.n=2(原文「敵軍群體2人」, 對齊t.n=2; 過去無e.n時皆套用到全體敵軍, 高估覆蓋人數)。 | 批45 B: 核對原文後確認為純持續傷害描述(僅「施加XX狀態,每回合持續造成傷害」單一DoT機制,無「造成一次...攻擊」之類的獨立即時攻擊動詞, 與放火/毒氣「造成謀略攻擊(一次性)+並使其陷入XX狀態每回合持續造成傷害(DoT)」的合法雙動詞結構不同), 頂層coef與dot.coef數值相同純屬前期reparse管線把原文唯一的傷害率百分比同時誤填進coef與dot.coef兩處造成的雙重計算bug(伤害被算了兩次: 一次即時+一次持續, 高估約2倍), set coef:0歸零, 只保留dot段。",
+    "_note": "批23 R13: amp/dot兩段補e.n=2(原文「敵軍群體2人」, 對齊t.n=2; 過去無e.n時皆套用到全體敵軍, 高估覆蓋人數)。 | 批45 B: 核對原文後確認為純持續傷害描述(僅「施加XX狀態,每回合持續造成傷害」單一DoT機制,無「造成一次...攻擊」之類的獨立即時攻擊動詞, 與放火/毒氣「造成謀略攻擊(一次性)+並使其陷入XX狀態每回合持續造成傷害(DoT)」的合法雙動詞結構不同), 頂層coef與dot.coef數值相同純屬前期reparse管線把原文唯一的傷害率百分比同時誤填進coef與dot.coef兩處造成的雙重計算bug(伤害被算了兩次: 一次即時+一次持續, 高估約2倍), set coef:0歸零, 只保留dot段。 || 批153: dot段補水攻具名(見effects[1]._note)。",
     "troopLimit": [
       "CAVALRY",
       "SHIELD",
@@ -6632,10 +6633,11 @@
         "k": "dot",
         "who": "enemy",
         "coef": 0.82,
+        "coefLeader": 0.98,
         "dur": 3,
         "n": 1,
         "name": "灼燒",
-        "_note": "批126: hitsRepeat 每段灼燒"
+        "_note": "批126: hitsRepeat 每段灼燒 || 批153(重啟檢查sweep終審, 判①機制半邊缺失): 補coefLeader:0.98——現行本文「自身為主將時, 傷害率提升至49%→98%」(非主將41%→82%滿級0.82), 過去僅有非主將值, 主將分支完全缺失。對稱既有precedent水淹七軍(其_note明載「對稱火燒連營precedent」, 顯示e.coefLeader本即設計為以本戰法為範例的既有欄位, 過去卻從未在本戰法自己身上落地), coefLeader為「整段替代值」非疊加差額, 填入完整滿級值0.98。"
       },
       {
         "k": "stun",
@@ -6685,50 +6687,45 @@
     "nameZh": "火神英風",
     "type": "command",
     "kind": "phys",
-    "coef": 1.42,
-    "rate": 0.15,
+    "coef": 1.58,
+    "rate": 0.5,
+    "rateScale": "force",
     "n": 3,
     "prep": 0,
+    "coefWhen": {
+      "from": 2,
+      "until": 4
+    },
     "effects": [
+      {
+        "k": "heal",
+        "who": "ally",
+        "coef": 1.58,
+        "dur": 1,
+        "scale": "force",
+        "n": 3,
+        "viaMainFire": true,
+        "_note": "批153(重啟檢查sweep終審, 機制級重建): 現行本文(data/tactics.json「2022→05→11 更新（增強）」段, 版本較effectText內並存的「原始版本」段新)為「戰鬥開始第2～4回合, 自身每回合有25%→50%機率（受武力影響）對敵軍全體發動兵刃攻擊（傷害率79%→158%）並治療我軍全體（治療率79%→158%, 受武力影響）」——攻擊與治療是同一次擲骰的兩個並發結果(「並」字, 非各自獨立判定), 對稱既有viaMainFire precedent(眾志成城「有O%機率...治療...並...造成謀略傷害」, 見其effects[0]._note), 改heal不再走healOnly常駐通道獨立擲骰, 改由main coef段(頂層coef+coefWhen+rateScale)本次fire成功時經fireTacticExec()的opt.onlyViaMainFire補套用, 與攻擊共用同一次骰。n改3(現行本文「我軍全體」=固定3人全隊, 非舊版「我軍群體(2人)」)。"
+      },
       {
         "k": "stat",
         "who": "ally",
         "stat": "force",
         "add": 20,
-        "dur": 3,
-        "n": 2,
-        "nMax": 3,
+        "dur": 2,
+        "n": 3,
         "scale": "force",
         "scaleAtPrep": true,
         "when": {
-          "from": 3,
-          "until": 5
+          "from": 5
         },
-        "_note": "批13 ModeA修正: 原文「武力提升10→20(受武力影響)」為flat平加,非mult係數,stat.mult:1.1→stat.add:20。批37 A(R13): 原文「使我軍群體（2-3人）武力提升」明確群體2-3人, 補e.n=2/e.nMax=3(過去無e.n時stat套用到全體我軍, 高估覆蓋人數, 見批23 A1; 頂層n:2/nMax:3只被CTRL_K效果讀到, stat屬非CTRL效果需要自己的e.n/e.nMax, 過去遺漏)。 || 批90工程A(全庫靜默回退掃描): 補回批76三合一修正(5f1bcf6快照回退victim, note文字聲稱已修但欄位實已丟失): (a)when:{from:3,until:5}對應本文「第3回合...持續3回合」視窗; (b)scale:\"force\"對應「受武力影響」; (c)dur由99改回3, 與when視窗一致(非常駐)。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"stat\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
-      },
-      {
-        "k": "heal",
-        "who": "ally",
-        "coef": 1.58,
-        "dur": 3,
-        "scale": "force",
-        "n": 2,
-        "when": {
-          "from": 3,
-          "until": 5
-        },
-        "_note": "批17: 新增效果級e.when:{from:3,until:5}, 使heal獨立於戰法級t.when:{until:2}(僅gating前2回合攻擊段)的視窗, 精確對應原文「第3回合時...自身每回合行動前會治療...持續3回合」(第3-5回合); 修正前heal因healOnly通道的hw=e.when||t.when退回沿用戰法級until:2, 只在第1回合(t.when窗口首次開啟時)套用一次且錯誤延續前2回合視窗, 與原文第3回合起、持續3回合的語意不符(時間窗錯位, 且理論上heal完全未在正確回合觸發)。批37 A: 原文「治療我軍群體（2人...）」為固定2人(非2-3範圍), 與stat的2-3人群體是不同的目標數描述, 補n=2(heal走「我方兵力最低者」單體選標通道, e.n目前未被heal讀取而影響實際選標, 此處補上僅為誠實記錄原文目標數, 供未來heal選標邏輯若擴充群體支援時有正確依據)。"
+        "_note": "批153(重啟檢查sweep終審, 機制級重建): 現行本文「第5回合起, 我軍全體武力提升10→20點（受武力影響）」為第5回合起無條件常駐buff(非機率, 與上方heal/主coef攻擊段的25%→50%機率段是本戰法內兩個完全獨立的機制, 時間窗亦不重疊), 需要獨立於main coef擲骰之外的觸發路徑——比照金城湯池precedent(批91: 「移除頂層t.when, 讓dot改依自己的e.when.parity走clause(5)逐回合重新套用...main coef段改用新增的頂層coefWhen」)/工神precedent(「amp when:{from:4}」, 母戰法無頂層t.when時e.when泛化clause(5)逐回合視窗重判, 見applyOwnTurnEffects channel(5)docstring「母戰法有t.when的走clause(3)一次性視窗」), 本戰法頂層t.when本身已移除(改用coefWhen僅限制main coef段), 使本stat效果的e.when:{from:5}(無until, 對應「起」=持續到戰鬥結束)可正確經clause(5)在第5回合起每回合重新套用(from/until範圍視窗不去重, 窗內每回合都會重新套用/刷新, 對稱工神amp precedent dur:2留緩衝)。n改3(「我軍全體」)。add/scale/scaleAtPrep維持批13/批114既有裁決(flat平加+受武力影響+指揮戰法增減益prep鎖定定則)不動。"
       }
     ],
     "_src": " +整批重解(15原語)",
     "quality": "S",
     "cat": "COMMAND",
     "src": "INNATE",
-    "nMax": 3,
-    "when": {
-      "until": 2
-    },
-    "rateLeader": 0.25,
     "troopLimit": [
       "CAVALRY",
       "SHIELD",
@@ -6736,14 +6733,7 @@
       "SPEAR",
       "SIEGE"
     ],
-    "_note": "|| 批125(自帶審計): prep:0(本文無準備); rateLeader:0.25; 灼燒條件率仍待引擎 per-target rate || 批126(全文一次修): ratePerTarget+灼燒+55pp; n:3 全體",
-    "ratePerTarget": true,
-    "rateStatusBonus": {
-      "statuses": [
-        "灼燒"
-      ],
-      "bonus": 0.55
-    }
+    "_note": "批153(重啟檢查戰役sweep終審, 高嚴重度機制級重建, 取代批125/126): grok預審flag頂層coef1.42/rate0.15「疑似杜撰」+50%缺出處, 逐句核對後定性為本文版本漂移——批125/126當時依據的「自身分別有X%機率」+「灼燒觸發加成55pp」+「主將時rateLeader0.25」措辭, 現行data/tactics.json effectText全文查無「分別」「灼燒」字樣、亦無任何主將專屬機率分支(見engine.js/sgz.py batch125註解自陳「南蠻渠魁/江天長焰/火神英風三戰法的ratePerTarget/rateStatusBonus/targetSelIfLeader」係針對chunk06審核時代的舊版文案, chunk06 note原文「對敵軍全體武將分別獨立判定機率」/「灼燒目標機率加倍已誠實揭露於_todo」佐證舊版確有「分別」+灼燒措辭, 現行本文已改版為單一全域擲骰的「對敵軍全體發動兵刃攻擊」, 無灼燒相關描述)——ratePerTarget/rateStatusBonus/rateLeader三欄位對現行本文而言是查無出處的舊版殘影, 予以移除; 頂層when:{until:2}與effects[]內heal/stat各自e.when:{from:3,until:5}三窗互相矛盾(when.until:2代表前2回合, 但效果視窗卻是3-5回合, 且heal被錯誤綁在原始版「戰鬥第3回合起」的舊版時窗而非現行版「第2-4回合機率觸發、與攻擊同次擲骰」), 亦一併訂正。coef 1.58/rate 0.5均取現行本文「傷害率79%→158%」/「機率25%→50%」滿級值; rateScale:\"force\"對應「受武力影響」修飾語(僅修飾機率本身, 現行本文「傷害率79%→158%」該分句本身無「受武力影響」字樣, coef維持flat不縮放, 與heal/rate的「受武力影響」是文本中三個各自獨立的修飾語, 不可混用同一縮放)。coefWhen:{from:2,until:4}取代舊頂層when, 僅限制main coef段觸發窗; 移除頂層when後effects[]內各自e.when改經clause(5)/viaMainFire正確接線(見兩效果各自_note)。"
   },
   {
     "nameZh": "焚輜營壘",
@@ -6871,12 +6861,14 @@
         "who": "enemy",
         "coef": 0.72,
         "dur": 2,
-        "scale": "intel"
+        "scale": "intel",
+        "_note": "批153(重啟檢查sweep終審, 判①機制半邊缺失): 過去無具名狀態, 現行本文「並施加灼燒狀態」已登記DOT_NAME_BY_TACTIC[\"熯天熾地\"]=\"灼燒\"(engine.js/sgz.py, 對稱火燒連營precedent), 使克敵制勝「潰逃、中毒或灼燒狀態」等跨戰法機制可正確命中。"
       }
     ],
     "quality": "S",
     "cat": "ACTIVE",
     "src": "INHERITANCE",
+    "_note": "批153(重啟檢查sweep終審): dot段補灼燒具名(見effects[0]._note)。",
     "troopLimit": [
       "CAVALRY",
       "SHIELD",
@@ -9355,8 +9347,8 @@
           "on": "damaged",
           "who": "ally"
         },
-        "rate": 0.8,
-        "_note": "定稿: 使我軍群體(2人)獲得急救2回合; 受傷時80%機率回復傷害量ofDamage(受統率scale)。when.who:ally廣播+who:eventTarget治受傷者; requireJiuJi要求eventTarget在授予窗內(k:jiuJi於active成功發動時挑2友軍設jiuJiUntil=ownRound+2)。",
+        "rate": 0.7,
+        "_note": "批153(重啟檢查sweep終審, 判①數值訂正): 原rate:0.8查無出處——現行本文「每次受到傷害時有35% → 70%幾率回復一定兵力」滿級35%→70%上限為0.7, 0.8無任何字面/滿級值對應(疑批76-90間某次改版時誤植), 訂正為0.7。定稿: 使我軍群體(2人)獲得急救2回合; 受傷時70%機率回復傷害量ofDamage(受統率scale)。when.who:ally廣播+who:eventTarget治受傷者; requireJiuJi要求eventTarget在授予窗內(k:jiuJi於active成功發動時挑2友軍設jiuJiUntil=ownRound+2)。",
         "ofDamage": 0.2716,
         "scale": "command",
         "scaleDiv": 266.3,
@@ -9368,7 +9360,7 @@
     "src": "EVENT",
     "cd": 1,
     "troopLimit": [],
-    "_note": "定稿: 移除我軍群體(2-3)負面+使我軍群體(2人)急救2回合(受傷80%回傷害量28%級ofDamage受統率), 發動後cd:1。急救授予走k:jiuJi+requireJiuJi, 非開戰即掛反應。"
+    "_note": "定稿: 移除我軍群體(2-3)負面+使我軍群體(2人)急救2回合(受傷70%回傷害量28%級ofDamage受統率, 批153訂正: 原80%無出處, 現行本文滿級35%→70%), 發動後cd:1。急救授予走k:jiuJi+requireJiuJi, 非開戰即掛反應。"
   },
   {
     "nameZh": "萬箭齊發",
@@ -10335,7 +10327,8 @@
         "coef": 1.4,
         "dur": 2,
         "scale": "intel",
-        "n": 2
+        "n": 2,
+        "_note": "批153(重啟檢查sweep終審, 判①機制半邊缺失): 過去無具名狀態, 現行本文「施加沙暴狀態」已登記DOT_NAME_BY_TACTIC[\"誘敵深入\"]=\"沙暴\"(engine.js/sgz.py, 對稱飛沙走石precedent), 使五雷轟頂rateStatusBonus等檢查「沙暴狀態」的跨戰法機制可正確命中。"
       },
       {
         "k": "amp",
@@ -10353,7 +10346,7 @@
     "quality": "S",
     "cat": "ACTIVE",
     "src": "INHERITANCE",
-    "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=amp] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批45 A: 補effects[1](amp)的e['sameTargets']=True——本戰法coef=0無main coef段可沿用, dot段(effects[0], e.n=2)為本戰法內首個命中群體的效果, 就地成為main_hit_tgts來源(見apply_effects新增邏輯), amp段沿用同一批目標而非各自獨立pick_targets。",
+    "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=amp] 缺 e['n'], 原文目標為「群體(2人)」, 補 e['n']=2。 | 批45 A: 補effects[1](amp)的e['sameTargets']=True——本戰法coef=0無main coef段可沿用, dot段(effects[0], e.n=2)為本戰法內首個命中群體的效果, 就地成為main_hit_tgts來源(見apply_effects新增邏輯), amp段沿用同一批目標而非各自獨立pick_targets。 || 批153: dot段補沙暴具名(見effects[0]._note)。",
     "troopLimit": [
       "CAVALRY",
       "SHIELD",
@@ -13391,13 +13384,15 @@
         "who": "enemy",
         "coef": 0.58,
         "dur": 2,
-        "n": 2
+        "n": 2,
+        "_note": "批153(重啟檢查sweep終審, 判①機制半邊缺失): 過去無具名狀態(e.name/DOT_NAME_BY_TACTIC皆缺), 現行本文「造成灼燒，中毒狀態」為雙具名同時施加, 已登記DOT_NAME_BY_TACTIC[\"機略縱橫\"]=\"灼燒\"(engine.js/sgz.py, 對稱金城湯池precedent), 使克敵制勝「潰逃、中毒或灼燒狀態」/五雷轟頂等OR語意ifTargetHas可命中。「中毒」次名缺口見頂層_todo(判②真建不出, 現行e.name/resolve_dot_name僅支援單一字串, 無雙態欄位原語)。"
       }
     ],
     "quality": "A",
     "cat": "ACTIVE",
     "src": "INHERITANCE",
-    "_note": "批23 R13: dot段補e.n=2(原文「敵軍群體2人」, 對齊t.n=2; 過去無e.n套用到全體敵軍, 高估覆蓋人數)。 || 批89(全庫重查chunk05 finding-05-06, 資料衛生): e.scale:\"intel\"為批68「撤銷dot縮放雙重計算」(commit dd0b01a, 郝昭五點錨定)後的死欄位殘留——kind=intel已透過atk-def公式天然提供「受智力影響」語意, engine.js/sgz.py k===\"dot\"分支批68後已不再consume e.scale, 本欄位純殘留、不影響輸出正確性。本批清空以求資料一致性(比照同批次已清理的據水斷橋)。",
+    "_note": "批23 R13: dot段補e.n=2(原文「敵軍群體2人」, 對齊t.n=2; 過去無e.n套用到全體敵軍, 高估覆蓋人數)。 || 批89(全庫重查chunk05 finding-05-06, 資料衛生): e.scale:\"intel\"為批68「撤銷dot縮放雙重計算」(commit dd0b01a, 郝昭五點錨定)後的死欄位殘留——kind=intel已透過atk-def公式天然提供「受智力影響」語意, engine.js/sgz.py k===\"dot\"分支批68後已不再consume e.scale, 本欄位純殘留、不影響輸出正確性。本批清空以求資料一致性(比照同批次已清理的據水斷橋)。 || 批153(重啟檢查sweep終審): dot段補灼燒具名(見effects[0]._note), 中毒次名判②升格_todo。",
+    "_todo": "批153: 現行本文「造成灼燒，中毒狀態」為單一dot同時具備兩個具名狀態, 現有e.name/DOT_NAME_BY_TACTIC/resolve_dot_name()僅支援單一字串, 只能登記其一(本批選「灼燒」, 較常見且較多下游消費端); 若未來有機制特定檢查「中毒」(而非灼燒/中毒任一皆可的OR語意)才會漏接本戰法。真建不出項: 需新增雙態/多態dot具名欄位原語(如e.names陣列, u.dots[3]同步存陣列或以逗號分隔的複合鍵, targetHas()/countNamedStatuses()配合改寫), 屬正交引擎能力擴充, 待user裁決是否值得為此單一戰法新增架構。",
     "troopLimit": []
   },
   {
@@ -14606,13 +14601,14 @@
         "who": "enemy",
         "coef": 0.7,
         "dur": 3,
-        "n": 1
+        "n": 1,
+        "_note": "批153(重啟檢查sweep終審, 判①機制半邊缺失): 過去無具名狀態, 現行本文「施加灼燒狀態」已登記DOT_NAME_BY_TACTIC[\"放火\"]=\"灼燒\"(engine.js/sgz.py, 對稱火燒連營precedent), 使克敵制勝「潰逃、中毒或灼燒狀態」等跨戰法機制可正確命中。"
       }
     ],
     "quality": "B",
     "cat": "ACTIVE",
     "src": "INHERITANCE",
-    "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。批H1(2026-07-10, user官方卡截圖權威確認): 舊_evidence(50%→100%,1回合)與官方卡不符(疑為舊批次臆測/與其他DoT戰法混淆的錯誤數值), 已更正為官方卡數值(35%→70%,3回合); 同步補 set.coef=0 清除頂層幽靈直傷係數(本戰法為純DoT, 官方卡全文無獨立直傷段描述, 舊版頂層coef=1會在dot之外額外多算一次100%直傷, 屬雙重計傷bug, 一併修正)。 || 批89(全庫重查chunk05 finding-05-06, 資料衛生): e.scale:\"intel\"為批68「撤銷dot縮放雙重計算」(commit dd0b01a, 郝昭五點錨定)後的死欄位殘留——kind=intel已透過atk-def公式天然提供「受智力影響」語意, engine.js/sgz.py k===\"dot\"分支批68後已不再consume e.scale, 本欄位純殘留、不影響輸出正確性。本批清空以求資料一致性(比照同批次已清理的據水斷橋)。",
+    "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=dot] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。批H1(2026-07-10, user官方卡截圖權威確認): 舊_evidence(50%→100%,1回合)與官方卡不符(疑為舊批次臆測/與其他DoT戰法混淆的錯誤數值), 已更正為官方卡數值(35%→70%,3回合); 同步補 set.coef=0 清除頂層幽靈直傷係數(本戰法為純DoT, 官方卡全文無獨立直傷段描述, 舊版頂層coef=1會在dot之外額外多算一次100%直傷, 屬雙重計傷bug, 一併修正)。 || 批89(全庫重查chunk05 finding-05-06, 資料衛生): e.scale:\"intel\"為批68「撤銷dot縮放雙重計算」(commit dd0b01a, 郝昭五點錨定)後的死欄位殘留——kind=intel已透過atk-def公式天然提供「受智力影響」語意, engine.js/sgz.py k===\"dot\"分支批68後已不再consume e.scale, 本欄位純殘留、不影響輸出正確性。本批清空以求資料一致性(比照同批次已清理的據水斷橋)。 || 批153: dot段補灼燒具名(見effects[0]._note)。",
     "troopLimit": [
       "CAVALRY",
       "SHIELD",
