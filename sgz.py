@@ -1827,6 +1827,13 @@ class Unit:
         # 逐回合tick(dot_settle())時累加want-actual差值, overflow_strike_for()於own_round
         # 行動結算尾讀取後歸零, 對稱engine.js同名欄位。全域欄位(非離月專屬)。
         self.heal_overflow_accum = 0.0
+        # 批147(飛熊軍, 重啟檢查chunk3): heal_done_accum —— 自身累計「實際造成的治療量」
+        # (非溢出/浪費那部分, 是actual本身), 對稱heal_overflow_accum姊妹欄位但語意不同
+        # (overflow=想治卻沒治到的浪費量; done=真正治到的總量)。供k=="overflowStrike"新增
+        # accumScope:"teamHeal"模式消費(飛熊軍「受我軍全體累計造成治療量影響」——是team-wide
+        # 總治療量, 非離月式的self-only溢出量): 觸發時對alliesOf(u)逐一加總heal_done_accum,
+        # 成功觸發後歸零全隊(非僅caster自己)。全域欄位(非飛熊軍專屬, 未來可供其他戰法共用)。
+        self.heal_done_accum = 0.0
 
     @property
     def alive(self):
@@ -2238,6 +2245,10 @@ class Unit:
                 # 累加到rg[4](施放這筆regen狀態的caster)身上。
                 if len(rg) > 4 and rg[4] is not None and rg[0] > actual:
                     rg[4].heal_overflow_accum = (rg[4].heal_overflow_accum or 0.0) + (rg[0] - actual)
+                # 批147: heal_done_accum累計(regen逐tick版, 對稱k=="heal"分支) —— actual本身
+                # (真正治到的量, 非浪費量), 供overflowStrike的accumScope:"teamHeal"消費。
+                if len(rg) > 4 and rg[4] is not None and actual > 0:
+                    rg[4].heal_done_accum = (rg[4].heal_done_accum or 0.0) + actual
                 # 批107: regen逐tick治療歸來源(rg[4]=施放caster, rg[3]=統計來源名)。
                 if len(rg) > 4 and rg[4] is not None:
                     stat_heal(rg[4], rg[3] if len(rg) > 3 and rg[3] else "休整", actual)
@@ -2481,6 +2492,16 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
             continue
         if h.get("hook_kind") == "probVoid" and random.random() < (h.get("rate") or 0):
             base *= max(0.0, 1 - (h.get("val") if h.get("val") is not None else 1))
+        elif h.get("hook_kind") == "stepMitig" and h.get("self_amp"):
+            # 批147(蕙質蘭心): self_amp旗標——同一組val/step/max/hits既表達「受到傷害降低」(dst
+            # 迴圈消費, 每次受擊遞增hits)也表達「造成傷害降低」(此處src迴圈消費, 只讀不遞增,
+            # 避免同一層數被雙重消耗), 對應原文「每層使自身造成和受到傷害降低5%→10%」單一疊層
+            # 同時影響雙方向。與捨身救主(同款hook_kind:"stepMitig"但無self_amp旗標, 純防禦方向)
+            # 互不干擾。
+            eff_hits = min(h.get("hits", 0), h.get("max") if h.get("max") is not None else 30)
+            cur = max(0.0, (h.get("val") or 0) + (h.get("step") or 0) * eff_hits)
+            if cur > 0:
+                base *= max(0.0, 1 - cur)
     for h in (dst.pre_dmg_hooks or []):
         if h.get("dmg_type") and h["dmg_type"] != kind:
             continue
@@ -5471,6 +5492,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # 皆計入, 不限特定戰法)。
                     if want > actual:
                         caster.heal_overflow_accum = (caster.heal_overflow_accum or 0.0) + (want - actual)
+                    # 批147: heal_done_accum累計 —— actual本身(真正治到的量), 供overflowStrike
+                    # 的accumScope:"teamHeal"消費(飛熊軍「受我軍全體累計造成治療量影響」)。
+                    if actual > 0:
+                        caster.heal_done_accum = (caster.heal_done_accum or 0.0) + actual
                     # 批112: e["stealFromHealed"] —— 對稱engine.js同名旗標(見其詳細註解)。
                     # 權僭九鼎「敵軍受到治療時...將其中12%轉移到自身」的「轉移」語意補全: 過去
                     # (批J)只落地「自身獲得12%」半句, 敵方那次治療完全未被扣減(單純鏡像複製,
@@ -7203,7 +7228,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     "max": e.get("max"), "hits": 0, "rate": e.get("rate"),
                     "dmg_type": e.get("dmgType"), "pct": e.get("pct"),
                     "delay_rounds": e.get("delayRounds"), "reduce_pct": e.get("reducePct"),
-                    "dur": e.get("dur", 99) or 99,
+                    "dur": e.get("dur", 99) or 99, "self_amp": e.get("selfAmp"),
                 })
             # 禁近似令-批K: k=="preAttackHook" 註冊(對稱engine.js同名分支) —— 見 Unit.__init__
             # pre_attack_hooks 詳細註解與 do_normal_attack() 消費端。hook_kind: "redirectPre"
@@ -7614,7 +7639,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     u.push_add("chargeup", extra, e["dur"], lb_src)
             # 批16: healBoost(受到的治療×(1+val)) / healGiven(施放的治療×(1+val)) —— 掛加成值, 實際套用在 heal 結算處(apply_effects 開頭 heal 分支)
             elif k == "healBoost":
-                u.push_add("healBoost", e["val"], e["dur"], src)
+                # 批147(飛熊軍): e.get("ifLeaderIs") topup —— 對稱engine.js同名分支, healBoost
+                # 不屬CRIT_KINDS家族無自動dtSrc加尾碼機制, 手動加尾碼避免base+topup同src互相覆蓋。
+                hb_src = (src + ":ifLeaderIs") if (e.get("ifLeaderIs") and src) else ("ifLeaderIs" if e.get("ifLeaderIs") else src)
+                u.push_add("healBoost", e["val"], e["dur"], hb_src)
             elif k == "healGiven":
                 u.push_add("healGiven", e["val"], e["dur"], src)
             # 批G: lifestealGiven(倒戈效果量×(1+val)) —— 對稱healGiven, 實際套用在hit()倒戈結算處
@@ -8008,15 +8036,38 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 if not round_ok({"when": e.get("when")}, u.own_round):
                     continue
+                # 批147(飛熊軍): e.get("ifLeader") —— 「我軍主將每回合行動時」, 對稱engine.js
+                # 同名分支, 本函式逐u掃描(u未必是隊伍主將)。
+                if e.get("ifLeader") and not (allies_of(u) and allies_of(u)[0] is u):
+                    continue
+                # 批147: e.get("rate") —— 飛熊軍「有60%機率」獨立擲骰閘門, 對稱engine.js同名
+                # 分支; 失手時直接continue不歸零累計(只有真正觸發才重置)。
+                if e.get("rate") is not None and random.random() >= e["rate"]:
+                    continue
+                # 批147: e.get("accumScope")=="teamHeal" —— team-wide總治療量(heal_done_accum
+                # 逐盟友加總), 對稱engine.js同名分支; 未帶此欄位維持既有self-only溢出量行為。
+                team_mode = e.get("accumScope") == "teamHeal"
+                accum_units = allies_of(u) if team_mode else [u]
+                if team_mode:
+                    overflow = sum(max(0.0, a.heal_done_accum or 0.0) for a in accum_units)
+                else:
+                    overflow = max(0.0, u.heal_overflow_accum or 0.0)
                 div = e.get("overflowDiv") or 10000
-                overflow = max(0.0, u.heal_overflow_accum or 0.0)
                 mult = 1 + overflow / div
                 dmg_coef = (e.get("coef") or 0) * mult
-                v = pick_target(foes_of(u), u)
-                if v and dmg_coef > 0:
+                n = e.get("n") or 1
+                targets = pick_targets(foes_of(u), n) if n > 1 else [t2 for t2 in [pick_target(foes_of(u), u)] if t2]
+                if targets and dmg_coef > 0:
                     stat_fire(u, t.get("nameZh"))
-                    hit(u, v, dmg_coef, e.get("kind") or t.get("kind") or "intel", False, on_hit, dealt_damage, src_tag=t.get("nameZh"))
-                u.heal_overflow_accum = 0.0  # 觸發後累計歸零(user本文明文, 不論本次overflow是否>0皆歸零)
+                    for v in targets:
+                        hit(u, v, dmg_coef, e.get("kind") or t.get("kind") or "intel", False, on_hit, dealt_damage, src_tag=t.get("nameZh"))
+                # 觸發後累計歸零(user本文明文, 不論本次傷害是否命中皆歸零, 只要視窗開啟+機率
+                # 通過+未被計窮/偽報阻擋)。team_mode歸零全隊各自的heal_done_accum。
+                for a in accum_units:
+                    if team_mode:
+                        a.heal_done_accum = 0.0
+                    else:
+                        a.heal_overflow_accum = 0.0
 
     # 批38 A: 跨單位事件廣播 —— e["when"]["who"]/t["when"]["who"](選填, 預設None=向後相容
     # "self"零變化)。過去 on_hit/dealt_damage/active_fired 只掃描「事件發生的那個單位自己」
@@ -11751,10 +11802,14 @@ def demo():
     for nm109 in ("丹陽兵", "白毦兵", "白馬義從", "先登死士", "藤甲兵"):
         tac109 = TACTICS[nm109]
         todo109 = tac109.get("_todo", "") or ""
-        has_ili109 = any(e.get("ifLeaderIs") or e.get("maxStackIfLeaderIs") for e in tac109.get("effects", []) or []) or \
+        # 批147(重啟檢查chunk3, 藤甲兵): dotBurnPenalty.coefIfLeaderIs(批119工單A/批141落地)
+        # 是ifLeaderIs同族但巢狀掛在k=="mitig"效果的companion欄位下(非頂層effects[].ifLeaderIs),
+        # has_ili109原判斷式漏收此形式——藤甲兵「若兀突骨統領則250%」已真實落地(斷言#437覆蓋),
+        # _todo因此於本批(judgment③)清空, 若不補收會誤判退回「文字揭露」分支而失敗。
+        has_ili109 = any(e.get("ifLeaderIs") or e.get("maxStackIfLeaderIs") or (e.get("dotBurnPenalty") or {}).get("coefIfLeaderIs") for e in tac109.get("effects", []) or []) or \
                      any(eh.get("ifLeaderIs") for eh in tac109.get("extraHits", []) or [])
         assert has_ili109 or "統領" in todo109, \
-            f"{nm109} 應「有ifLeaderIs/maxStackIfLeaderIs落地」或「含統領條件的_todo揭露」二擇一(批39 B/R26, 批44放寬, 批L再放寬)"
+            f"{nm109} 應「有ifLeaderIs/maxStackIfLeaderIs/dotBurnPenalty.coefIfLeaderIs落地」或「含統領條件的_todo揭露」二擇一(批39 B/R26, 批44放寬, 批L/批147再放寬)"
 
     # 110) onHit dmgType 過濾(剛勇無前真實資料): 原文「受到兵刃傷害後」限定, when.dmgType應為
     # "phys"。用 inherit=["剛勇無前"] 走真實 Unit 建構(正確填 on_hit_tacs), 搭配與正式 on_hit()
@@ -25595,6 +25650,119 @@ def demo():
     print(f"    [批146 456] 肉身鐵壁真建得出: ifLeaderIs+ifTargetHpAbove並存驗證——孫權主將時"
           f"友軍amp加成{_amp_sq456:.2f}(18%+12%topup=30%, 對應本文孫權版滿級值) vs 非孫權主將"
           f"{_amp_ot456:.2f}(維持base 18%) 驗證通過")
+
+    # ========== 批147: 重啟檢查戰役chunk3(嫌疑池A類第51-76筆) ==========
+
+    # 457) 蕙質蘭心: preDmgHook selfAmp旗標 —— 「每層使自身造成和受到傷害降低5%→10%」單一
+    # 疊層計數器(stepMitig, val:0.7, step:-0.1, max:7)過去只有dst側(受到傷害降低)接線, 本批
+    # 新增src側(造成傷害降低)消費, 兩者共用同一hits計數器(只在dst側遞增, src側只讀不增)。
+    _hzlx_tac = TACTICS["蕙質蘭心"]
+    _hzlx_hook_e = next(e for e in _hzlx_tac["effects"] if e.get("k") == "preDmgHook" and e.get("hookKind") == "stepMitig")
+    assert _hzlx_hook_e.get("selfAmp") is True, f"457前置: 蕙質蘭心preDmgHook應帶selfAmp:true, 實得{_hzlx_hook_e}"
+    _hzlx_holder = _b60_mk_unit("_hzlx_holder457")
+    _hzlx_foe = _b60_mk_unit("_hzlx_foe457")
+    apply_effects(_hzlx_holder, None, _hzlx_tac, [_hzlx_holder], [_hzlx_foe], no_heal=True)
+    _hook457 = next(h for h in _hzlx_holder.pre_dmg_hooks if h.get("hook_kind") == "stepMitig")
+    assert _hook457.get("self_amp") is True and _hook457["hits"] == 0, \
+        f"457前置: 註冊後hook應帶self_amp:true+hits=0, 實得{_hook457}"
+    # 第1刀: 尚未受過擊(hits=0), 對外造成傷害不應被自身stepMitig削弱(cur=0.7+(-0.1)*0=0.7?
+    # 不對, hits=0時cur=val+step*0=0.7, 這是7層滿層應削70%——但層數語意是「受到傷害時消耗1層」,
+    # 初始即滿7層(未消耗過), 故第1次「造成傷害」時cur應為0.7(未受擊過, 滿層削減仍生效)。
+    _base_full457 = damage(_hzlx_holder, _hzlx_foe, 1.0, "phys")
+    # 讓對方揮砍蕙質蘭心持有者7次, 每次消耗1層(hits遞增), 直到層數耗盡(hits>=7, cur<=0)
+    for _ in range(7):
+        damage(_hzlx_foe, _hzlx_holder, 1.0, "phys")
+    assert _hook457["hits"] == 7, f"457: 受擊7次後hits應為7, 實得{_hook457['hits']}"
+    _base_empty457 = damage(_hzlx_holder, _hzlx_foe, 1.0, "phys")
+    assert _base_empty457 > _base_full457 * 1.5, \
+        (f"457: 層數耗盡(受擊7次)後造成的傷害應顯著高於滿層時(層數耗盡=無削減, 滿層=-70%削減), "
+         f"滿層{_base_full457:.1f} vs 耗盡{_base_empty457:.1f}")
+    # 交叉驗證: 捨身救主(同款hookKind:stepMitig但無selfAmp)不應受此新分支影響(零回歸)。
+    _sszj_tac457 = TACTICS["捨身救主"]
+    _sszj_e457 = next(e for e in _sszj_tac457["effects"] if e.get("k") == "preDmgHook" and e.get("hookKind") == "stepMitig")
+    assert not _sszj_e457.get("selfAmp"), "457: 捨身救主不應帶selfAmp(純防禦方向, 零回歸對照組)"
+    _sszj_holder457 = _b60_mk_unit("_sszj457")
+    apply_effects(_sszj_holder457, None, _sszj_tac457, [_sszj_holder457], [_hzlx_foe], no_heal=True)
+    _sszj_dmg457 = damage(_sszj_holder457, _hzlx_foe, 1.0, "phys")
+    _plain457 = _b60_mk_unit("_plain457")
+    _plain_dmg457 = damage(_plain457, _hzlx_foe, 1.0, "phys")
+    assert abs(_sszj_dmg457 - _plain_dmg457) < 1e-6, \
+        (f"457: 捨身救主持有者造成的傷害應與無此戰法的普通單位相同(selfAmp未生效, 零回歸), "
+         f"{_sszj_dmg457:.2f} vs {_plain_dmg457:.2f}")
+    print(f"    [批147 457] 蕙質蘭心真建得出: preDmgHook selfAmp雙向消費——滿層(未受擊)造成傷害"
+          f"{_base_full457:.1f} vs 層數耗盡(受擊7次)後{_base_empty457:.1f}(顯著提升, 削減確實隨"
+          f"受擊層數解除); 捨身救主(同款hookKind無selfAmp)零回歸對照{_sszj_dmg457:.1f}≈"
+          f"{_plain_dmg457:.1f} 驗證通過")
+
+    # 458) 飛熊軍: overflowStrike泛化accumScope:\"teamHeal\" —— 「受我軍全體累計造成治療量
+    # 影響,觸發後重置累計進度」, healDoneAccum(team-wide總治療量)+e.rate/e.ifLeader/e.n新讀取。
+    _fxj_tac = TACTICS["飛熊軍"]
+    assert _fxj_tac["coef"] == 0, f"458前置: 飛熊軍頂層coef應歸零(避免與新overflowStrike hook重複派發), 實得{_fxj_tac['coef']}"
+    _fxj_ovf_e = next(e for e in _fxj_tac["effects"] if e.get("k") == "overflowStrike")
+    assert _fxj_ovf_e.get("accumScope") == "teamHeal" and _fxj_ovf_e.get("ifLeader") is True \
+        and abs(_fxj_ovf_e.get("rate") - 0.6) < 1e-9 and _fxj_ovf_e.get("n") == 2, \
+        f"458前置: 飛熊軍overflowStrike應帶accumScope:teamHeal+ifLeader:true+rate:0.6+n:2, 實得{_fxj_ovf_e}"
+    _fxj_hb_e = next(e for e in _fxj_tac["effects"] if e.get("k") == "healBoost" and e.get("ifLeaderIs"))
+    assert _fxj_hb_e["ifLeaderIs"] == "董卓" and abs(_fxj_hb_e["val"] - 0.04) < 1e-9, \
+        f"458前置: 飛熊軍healBoost topup應為董卓+4%(與base16%相加=20%), 實得{_fxj_hb_e}"
+    # 董卓統領healBoost 20% vs 非董卓統領16%(base+ifLeaderIs topup, 對稱肉身鐵壁batch146家族)
+    _dongzhuo458 = Unit(POOL["董卓"], "騎", inherit=["飛熊軍"])
+    _other458 = Unit(POOL["張飛"], "騎", inherit=["飛熊軍"])
+    apply_effects(_dongzhuo458, None, _fxj_tac, [_dongzhuo458], [], no_heal=True)
+    apply_effects(_other458, None, _fxj_tac, [_other458], [], no_heal=True)
+    _hb_dz458 = sum(a[1] for a in _dongzhuo458.adds if a[0] == "healBoost")
+    _hb_ot458 = sum(a[1] for a in _other458.adds if a[0] == "healBoost")
+    assert abs(_hb_dz458 - 0.20) < 1e-6, f"458: 董卓統領healBoost應為0.20(16%+4%topup), 實得{_hb_dz458}"
+    assert abs(_hb_ot458 - 0.16) < 1e-6, f"458: 非董卓統領healBoost應維持0.16(僅base), 實得{_hb_ot458}"
+    # team-wide累計+ifLeader閘門端到端驗證(overflow_strike_for是fight()內部closure, 無法
+    # 直接呼叫, 對稱397c-f既有做法改走fight()端到端): 合成巨量治療戰法製造team-wide累計,
+    # counterfactual比較(a)持有者是否為隊伍主將 (b)團隊治療量大小, 兩者對overflowStrike觸發
+    # /傷害輸出的影響。
+    def _run458(leader_holds, with_healer, seed):
+        _exposed458 = []
+        if with_healer:
+            # 批147除錯訂正: heal_coef需維持「小額不飽和」(對稱397的『小溢出』設定, 非397的
+            # 『巨額200製造overflow』方向)——accumScope:"teamHeal"讀的是actual已治到的量
+            # (heal_done_accum), 若coef過大會在1次tick內就把wounded池打滿, 之後每次want>0
+            # 但actual永遠clamp成0(池已滿), 反而使『大治療』的累計team accum低於『小治療』
+            # (小額每回合都還沒治滿, 能持續累積actual)——此為批147實測踩到的真實clamp動態,
+            # 非bug, 但代表「治療係數越大team accum越大」的直覺假設不成立, 故counterfactual
+            # 改比較「有無healer」(有=team accum持續>0, 無=team accum恆0/mult恆1.0基準)而非
+            # 比較healer係數大小。
+            _synth458 = {
+                "nameZh": "_test458_healer", "type": "command", "kind": "phys", "coef": 0,
+                "rate": 1, "n": 1, "prep": 0,
+                "effects": [{"k": "heal", "who": "subs", "coef": 1.0, "dur": 99}],
+            }
+            TACTICS["_test458_healer"] = _synth458
+        random.seed(seed)
+        inhA = ([["飛熊軍", "_test458_healer"], None] if with_healer else [["飛熊軍"], None]) if leader_holds \
+            else ([["_test458_healer"], ["飛熊軍"]] if with_healer else [[], ["飛熊軍"]])
+        try:
+            fight(["董卓", "李儒"], ["張飛", "呂布"], troopA="騎", troopB="騎",
+                  inhA=inhA, expose=_exposed458)
+        finally:
+            if with_healer:
+                del TACTICS["_test458_healer"]
+        _holder = _exposed458[0][0] if leader_holds else _exposed458[0][1]
+        return _holder.stat.get("飛熊軍", {}).get("dmg", 0.0)
+
+    _dmg458_withheal = _run458(True, True, 458001)
+    _dmg458_noheal = _run458(True, False, 458001)
+    assert _dmg458_withheal > 0.0, \
+        f"458: 隊伍主將持有飛熊軍+team治療量>0時, overflowStrike應成功觸發並造成傷害, 實得{_dmg458_withheal}"
+    assert _dmg458_withheal > _dmg458_noheal, \
+        (f"458(counterfactual): 有healer(team累計治療量持續>0, mult>1)時overflowStrike總傷害應高於"
+         f"無healer(累計恆0, mult恆1.0基準)的情形(同seed排除其餘隨機性干擾), 有healer={_dmg458_withheal} "
+         f"vs 無healer={_dmg458_noheal}")
+    _dmg458_notleader = _run458(False, True, 458001)
+    assert _dmg458_notleader == 0.0, \
+        (f"458(ifLeader閘門): 飛熊軍持有者非隊伍主將時(即使team累計治療量>0), "
+         f"overflowStrike不應觸發, 實得傷害標籤={_dmg458_notleader}")
+    print(f"    [批147 458] 飛熊軍真建得出: healBoost董卓topup{_hb_dz458:.2f} vs 非董卓{_hb_ot458:.2f}; "
+          f"overflowStrike(accumScope:teamHeal) 主將持有+有healer{_dmg458_withheal:.1f} > "
+          f"無healer基準{_dmg458_noheal:.1f}(counterfactual確認team累計治療量驅動mult提升傷害); "
+          f"非主將持有者{_dmg458_notleader:.1f}(=0, ifLeader閘門正確攔截) 驗證通過")
 
 
 def _team(s):

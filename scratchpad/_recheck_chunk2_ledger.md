@@ -68,3 +68,6 @@
 2. **`sameTargets:true` + `hitsRepeat` + `effectsPerHit` 組合的系統性死路徑**(疾風驟雨真bug, 高嚴重): main_hit_tgts要整個hitsRepeat迴圈跑完才被賦值, 但per-hit呼叫(fight()主迴圈`elif t.get("hitsRepeat")`分支)在迴圈進行中就呼叫apply_effects(且從未傳遞main_hit_tgts), 使`e.get("sameTargets")`的dests解析恆讀到空集合。用N=200場真實fight()端到端模擬首次以實際對局規模量化證實此類bug的真實影響(而非僅程式碼推理), 修復方式是移除sameTargets(該戰法的e.n:1本身已可通過has_en+cnt<=1分支的tgt-fallback達成相同效果, 走另一條正常運作的路徑)。已知全庫至少另有1筆(摧鋒斷刃)使用同款欄位組合但type是charge(不同分派函式`_fire_charge_once()`), 是否同款缺陷未經本批查證, 已用spawn_task(task_f924fbb6)標記為獨立追蹤項, 建議後續chunk或user優先排查此task, 也建議後續chunk逐筆核對data/tactics_parsed.json中所有`sameTargets:true`且同時帶`hitsRepeat`+`effectsPerHit`的組合(本chunk僅核對經過2筆, 全庫掃描見上方grep結果還有其他潛在案例未逐一查證dispatch路徑)。
 
 3. **版本漂移(batch132 wiki回寫)不只影響單一戰法**: chunk1已發現1筆(一身是膽), 本chunk再發現1筆(江天長焰, 機制級重建規模更大——三個頂層欄位全數作廢, 新增兩個全新子句其中一個因操作化語意分歧仍需user裁決)。batch132「113筆wiki回寫」是一次全庫規模的文字更新, 但實作同步率不明, 建議專門排查一輪「batch132前後effectText差異 vs 對應tactics_parsed.json是否同步更新」, 而非依賴逐筆_todo/_note是否主動揭露(江天長焰的舊_todo/_note完全沒有提及版本落後, 是逐字比對本文才發現)。
+
+---
+**批147補記(user裁決2026-08-03)**: item 3 槊血縱橫的「主將60%」提法應是**舊版殘影非憑空杜撰**——user指出最近改版取消了該主將功能,60%很可能是改版前的真實數值,批89採集時仍有效,後續改版移除後才變成「本文查無出處」。批146的修復方向不變(現行本文無主將分流,val:0.54+normalLock正確對齊現行版),但逃逸類型學新增第五型:**(e)舊版殘影**——實作數值在現行本文查無出處時,先考慮是否為改版前舊值,不逕判杜撰。

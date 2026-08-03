@@ -954,7 +954,12 @@ PER_KIND_FIELDS = {
     "regen": {"coef", "scale"},
     # 批K7: engine_wiring_gaps_misc族 —— 對稱dot的傷害版但方向是治療, 每回合各自結算, 消費
     # 於tick(), 乘敵不虞首次落地, 見上方別名「每回合恢復持續N回合」條目。
-    "overflowStrike": {"coef", "kind", "overflowDiv"},
+    "overflowStrike": {"coef", "kind", "overflowDiv", "accumScope"},
+    # 批147(飛熊軍, 重啟檢查chunk3): accumScope:"teamHeal" —— 累計來源切換為team-wide
+    # healDoneAccum(alliesOf(u)逐一加總, 觸發後歸零全隊), 區別於預設self-only
+    # healOverflowAccum(離月既有用法, 未帶此欄位維持零回歸)。n/rate/ifLeader已在
+    # KNOWN_EFFECT_FIELDS全域註冊(跨k通用), overflowStrikeFor()/overflow_strike_for()本批
+    # 新增對三者的讀取消費, 見其docstring。
     # 批115新原語: own_round行動結算尾(自身完整行動——含全部戰法+普通攻擊——結束後才觸發,
     # 對稱applyOwnTurnEffects「行動前」但方向相反的新掛點overflowStrikeFor()/
     # overflow_strike_for()), 對敵軍單體造成傷害, 傷害率=coef×(1+healOverflowAccum/
@@ -1009,7 +1014,10 @@ PER_KIND_FIELDS = {
     "taunt": {"tauntTarget"},  # 批K: tauntTarget(force_attack_reverse族) —— "leader"/"select",
     # 定謀貴決/武鋒陣首次落地, 見上方別名「反向taunt」條目。
     "preDmgHook": {"hookKind", "val", "step", "max", "dmgType", "pct", "delayRounds", "reducePct",
-                   "afterSteps"},
+                   "afterSteps", "selfAmp"},
+    # 批147(蕙質蘭心, 重啟檢查chunk3): selfAmp(true/省略) —— hookKind:"stepMitig"專屬旗標,
+    # 同一組val/step/max/hits既表達「受到傷害降低」(dst迴圈消費, 既有)也表達「造成傷害降低」
+    # (src迴圈新增消費, 只讀不遞增hits), 見damage()/engine.js同名分支docstring。
     # 批K: pre_damage_intercept族, 消費於damage()內, 見上方別名「傷害結算前攔截」條目。
     # 批125(R9登記, 資料端已用但引擎未消費, 誠實揭露非孤兒清除): afterSteps(捨身救主
     # hookKind:"doubleTrigger"「降低5次後...35%機率將該次傷害視為2次」的門檻步數)——引擎
@@ -3762,6 +3770,15 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 「若XX統領則採用不同值」, 但覆寫目標人數而非傷害率/係數, 全庫僅無當飛軍使用「若王平統領」
     # 措辭, 暫列入忽略清單(理由同上, 樣本數低)。
     "nIfLeaderIs",
+    # 批147(重啟檢查chunk3): selfAmp(preDmgHook專屬旗標, hookKind:"stepMitig"限定) —— 蕙質
+    # 蘭心「每層使自身造成和受到傷害降低」單向計數器雙向消費開關, 全庫僅本戰法使用, 無常見固定
+    # 中文措辭可登記別名(內部機制切換旗標, 非戰法撰寫者會誤稱「引擎不支援」的自然語言描述),
+    # 暫列入忽略清單, 待未來有更多戰法使用同款「同一疊層同時影響雙方向」語意時再評估個別登記。
+    "selfAmp",
+    # 批147(重啟檢查chunk3): accumScope(overflowStrike專屬旗標, "teamHeal"為目前唯一值) ——
+    # 飛熊軍「受我軍全體累計造成治療量影響」切換累計來源(self-only溢出量 vs team-wide總治療
+    # 量), 全庫僅本戰法使用「team-wide累計」語意, 理由同上暫列入忽略清單。
+    "accumScope",
     # 批52e: 效果級「同回合可多次觸發」旗標(文武雙全專屬場景), 窄用。
     "everyHit",
     # 批52g: dot具名狀態(供ifTargetHas按名稱匹配), 窄用欄位, 非「新能力」語意(dot本身早已

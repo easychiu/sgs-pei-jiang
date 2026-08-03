@@ -1500,6 +1500,12 @@
       // 行動結算尾讀取後歸零, 見該處呼叫端。全域欄位(非離月專屬), 供未來其餘「溢出XX量」戰法
       // 共用同一累計原語。
       this.healOverflowAccum = 0;
+      // 批147(飛熊軍, 重啟檢查chunk3): healDoneAccum —— 自身累計「實際造成的治療量」(actual
+      // 本身, 非healOverflowAccum的浪費/溢出量), 供k=="overflowStrike"新增accumScope:
+      // "teamHeal"模式消費(飛熊軍「受我軍全體累計造成治療量影響」是team-wide總治療量, 非
+      // 離月式self-only溢出量): 觸發時對alliesOf(u)逐一加總healDoneAccum, 成功觸發後歸零
+      // 全隊。全域欄位(非飛熊軍專屬)。
+      this.healDoneAccum = 0;
 
     }
     // 狀態疊加語意對齊批: counter 向後相容捷徑 —— 反擊已改為 this.counters(清單, 支援多實例
@@ -1909,6 +1915,9 @@
           // —— rg[0]是本次tick「原本想回復」的量, actual是傷兵池/滿編clamp後的實得量, 差值
           // 累加到rg[4](施放這筆regen狀態的caster)身上。
           if (rg[4] && rg[0] > actual) rg[4].healOverflowAccum = (rg[4].healOverflowAccum || 0) + (rg[0] - actual);
+          // 批147: healDoneAccum累計(regen逐tick版, 對稱k=="heal"分支) —— actual本身(真正
+          // 治到的量, 非浪費量), 供overflowStrike的accumScope:"teamHeal"消費。
+          if (rg[4] && actual > 0) rg[4].healDoneAccum = (rg[4].healDoneAccum || 0) + actual;
           // 遊戲式戰報批: 逐回合治療過去無TRACE, 用既有rg[2]/rg[3](狀態名/來源名, 見k==="regen"
           // 施加處註解)組成user指定格式「執行來自【來源】的【狀態】」。
           if (TRACE && actual >= 1) lg(`　▸ ${this.nm} 執行來自【${rg[3] || "?"}】的【${rg[2] || "持續治療"}】, 回復+${Math.round(actual)}`, { etype: "heal", status: rg[2] || null, src: rg[3] || null });
@@ -2129,6 +2138,15 @@
         if (h.hookKind === "probVoid" && rnd() < (h.rate || 0)) {
           base *= Math.max(0, 1 - (h.val ?? 1));
           if (TRACE) lg(`　▸ ${src.nm} 攻擊結算前被攔截, 本次傷害降低${Math.round((h.val ?? 1) * 100)}%`);
+        } else if (h.hookKind === "stepMitig" && h.selfAmp) {
+          // 批147(蕙質蘭心): selfAmp旗標——同一組val/step/max/hits既表達「受到傷害降低」(dst
+          // 迴圈消費, 每次受擊遞增hits)也表達「造成傷害降低」(此處src迴圈消費, 只讀不遞增,
+          // 避免同一層數被雙重消耗), 對應原文「每層使自身造成和受到傷害降低5%→10%」單一疊層
+          // 同時影響雙方向。與捨身救主(同款hookKind:"stepMitig"但無selfAmp旗標, 純防禦方向)
+          // 互不干擾。
+          const effHits = Math.min(h.hits, h.max ?? 30);
+          const cur = Math.max(0, (h.val ?? 0) + (h.step ?? 0) * effHits);
+          if (cur > 0) base *= Math.max(0, 1 - cur);
         }
       }
     }
@@ -4997,6 +5015,9 @@
           // 事件就累加到誰(勠力同心/深藏若虛等她主動施放的一切治療皆計入, 對稱user本文「她為
           // 施療者的所有heal事件」全稱範圍)。
           if (want > actual) caster.healOverflowAccum = (caster.healOverflowAccum || 0) + (want - actual);
+          // 批147: healDoneAccum累計 —— actual本身(真正治到的量), 供overflowStrike的
+          // accumScope:"teamHeal"消費(飛熊軍「受我軍全體累計造成治療量影響」)。
+          if (actual > 0) caster.healDoneAccum = (caster.healDoneAccum || 0) + actual;
           // 批112: e.stealFromHealed —— 權僭九鼎「敵軍受到治療時...將其中12%轉移到自身」的
           // 「轉移」語意補全: 過去(批J)只落地「自身獲得12%」半句, 敵方那次治療完全未被扣減
           // (單純鏡像複製, 非「轉移」)。本效果只能經healedFor()/healed_for()的on:"healed"
@@ -6748,7 +6769,7 @@
           u.preDmgHooks.push({
             hookKind: e.hookKind, val: e.val, step: e.step, max: e.max, hits: 0,
             rate: e.rate, dmgType: e.dmgType, pct: e.pct, delayRounds: e.delayRounds,
-            reducePct: e.reducePct, dur: e.dur ?? 99,
+            reducePct: e.reducePct, dur: e.dur ?? 99, selfAmp: e.selfAmp,
           });
           if (TRACE) lg(`　▸ ${u.nm} 獲得傷害結算前攔截〔${e.hookKind}〕`);
         }
@@ -7095,7 +7116,10 @@
           }
         }
         // 批16: healBoost(受到的治療×(1+val)) / healGiven(施放的治療×(1+val)) —— 掛加成值, 實際套用在 heal 結算處(applyEffects 開頭 heal 分支)
-        else if (k === "healBoost") u.pushAdd("healBoost", e.val, e.dur, src);
+        // 批147(飛熊軍): e.ifLeaderIs topup —— healBoost不屬CRIT_KINDS(amp/mitig/critUp/
+        // critDmgUp)家族, 無既有dtSrc自動加尾碼機制(見上方ifLeaderIsTopup), 手動加尾碼避免
+        // base(16%常駐)+topup(董卓統領+4%=20%)兩段同src互相覆蓋(比照leaderBonus同款手法)。
+        else if (k === "healBoost") u.pushAdd("healBoost", e.val, e.dur, e.ifLeaderIs ? (src ? src + ":ifLeaderIs" : "ifLeaderIs") : src);
         else if (k === "healGiven") u.pushAdd("healGiven", e.val, e.dur, src);
         // 批G: lifestealGiven(倒戈效果量×(1+val)) —— 對稱healGiven, 實際套用在hit()倒戈結算處。
         else if (k === "lifestealGiven") u.pushAdd("lifestealGiven", e.val, e.dur, src);
@@ -7441,18 +7465,34 @@
         for (const e of (t.effects || [])) {
           if (e.k !== "overflowStrike") continue;
           if (!roundOk({ when: e.when }, u.ownRound)) continue;
+          // 批147(飛熊軍): e.ifLeader —— 「我軍主將每回合行動時」, 本函式逐u掃描(u未必是
+          // 隊伍主將, 兵種戰法可能掛在任意持有者身上), 補與全庫既有ifLeader慣例一致的閘門。
+          if (e.ifLeader && !(alliesOf(u)[0] === u)) continue;
+          // 批147: e.rate —— 離月本段(唯一既有用例)無機率(每回合必定觸發), 飛熊軍「有60%
+          // 機率」需要獨立擲骰閘門; 失手時直接continue不歸零累計(「觸發後重置累計進度」隱含
+          // 只有真正觸發才重置, 失手則保留累計延續到下回合)。
+          if (e.rate != null && rnd() >= e.rate) continue;
+          // 批147: e.accumScope:"teamHeal" —— 飛熊軍「受我軍全體累計造成治療量影響」是
+          // team-wide總治療量(healDoneAccum, 逐盟友加總), 區別於離月「受自身造成溢出治療量
+          // 影響」的self-only healOverflowAccum(預設行為, 未帶此欄位時零回歸)。
+          const teamMode = e.accumScope === "teamHeal";
+          const accumUnits = teamMode ? alliesOf(u) : [u];
+          const overflow = teamMode
+            ? accumUnits.reduce((s, a) => s + Math.max(0, a.healDoneAccum || 0), 0)
+            : Math.max(0, u.healOverflowAccum || 0);
           const div = e.overflowDiv || 10000;
-          const overflow = Math.max(0, u.healOverflowAccum || 0);
           const mult = 1 + overflow / div;
           const dmgCoef = (e.coef || 0) * mult;
           const foes = foesOf(u);
-          const v = pickTarget(foes, u);
-          if (v && dmgCoef > 0) {
-            if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t.nameZh}】行動結算(累計溢出治療${Math.round(overflow)}, 傷害率${Math.round(dmgCoef * 10000) / 100}%)`);
+          const targets = e.n && e.n > 1 ? pickTargets(foes, e.n) : [pickTarget(foes, u)].filter(Boolean);
+          if (targets.length && dmgCoef > 0) {
+            if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t.nameZh}】行動結算(累計${teamMode ? "我軍全體" : "溢出"}治療${Math.round(overflow)}, 傷害率${Math.round(dmgCoef * 10000) / 100}%, ${targets.length}目標)`);
             statFire(u, t.nameZh);
-            hit(u, v, dmgCoef, e.kind || t.kind || "intel", false, onHit, dealtDamage, undefined, undefined, undefined, t.nameZh);
+            for (const v of targets) hit(u, v, dmgCoef, e.kind || t.kind || "intel", false, onHit, dealtDamage, undefined, undefined, undefined, t.nameZh);
           }
-          u.healOverflowAccum = 0;  // 觸發後累計歸零(user本文明文, 不論本次overflow是否>0皆歸零, 只要視窗開啟且未被計窮/偽報阻擋)
+          // 觸發後累計歸零(user本文明文, 不論本次傷害是否命中皆歸零, 只要視窗開啟+機率通過
+          // +未被計窮/偽報阻擋)。teamMode歸零全隊各自的healDoneAccum, 非僅u自己。
+          for (const a of accumUnits) { if (teamMode) a.healDoneAccum = 0; else a.healOverflowAccum = 0; }
         }
       }
     };

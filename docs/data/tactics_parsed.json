@@ -64,7 +64,12 @@
    {
     "k": "stat",
     "who": "self",
-    "stats": ["force", "intel", "command", "speed"],
+    "stats": [
+     "force",
+     "intel",
+     "command",
+     "speed"
+    ],
     "stackKey": true,
     "add": true,
     "perStack": 7,
@@ -5880,7 +5885,10 @@
     "stackKey": true,
     "perStack": 0.04,
     "bonusStackIfTargetHas": {
-     "statuses": ["灼燒", "水攻"],
+     "statuses": [
+      "灼燒",
+      "水攻"
+     ],
      "rate": 0.5
     },
     "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
@@ -9366,36 +9374,6 @@
   "_note": " || 批K(A): prob-ev拆回真rate:0.75+coef:1.2(定稿本文「75%機率」, 修正舊_approx誤用50%的資料謬誤——50%×120%=60%只是巧合湊出同一個coef值, 機率本身錯誤, 現用真75%機率+真120%傷害率)。"
  },
  {
-  "nameZh": "萬軍取將",
-  "type": "none",
-  "kind": "phys",
-  "coef": 0,
-  "rate": 0.4,
-  "n": 1,
-  "prep": 0,
-  "effects": [
-   {
-    "k": "surehit",
-    "who": "self",
-    "dur": 1
-   },
-   {
-    "k": "pierce",
-    "who": "self",
-    "val": 0.2,
-    "dur": 1,
-    "_est": true,
-    "_note": "原文「破陣」無具體數值,暫以20%近似"
-   }
-  ],
-  "quality": "S",
-  "cat": "ACTIVE",
-  "src": "EVENT",
-  "_todo": "原文「鎖定敵方最弱目標並使其陷入降傷狀態」完全缺乏數值(無倍率/機率/持續時間),且「降傷」語意不明(降低目標輸出傷害或提高目標受到傷害均可能),engine無「降低目標輸出傷害」原語,未表達。批D(R32): lockTarget:true經lint R32自動掃描確認為孤兒欄位並移除——本戰法type==\"active\"+coef==0, 讀取lockTarget的唯一程式碼路徑(fight()主迴圈「if t['coef']:」區塊)因coef為假值根本不會進入(與虎痴同病); 且本戰法effects[]兩段(surehit/pierce)皆who:\"self\"(施放者自身增益), 從頭到尾不存在任何「對敵方目標」的coef傷害或effect會消費這個鎖定, 比虎痴更徹底——不僅讀不到, 連寫這個欄位的原始動機(近似「鎖定敵方最弱目標」)都沒有對應的消費端。移除後,「鎖定最弱目標並降傷」這句原文的兩個語意成分(鎖定/降傷)均維持誠實揭露為未實現(降傷早已如此, 鎖定現在也是), 不再用不會生效的欄位製造「已部分實現」的錯覺。",
-  "_note": "(bucket6原標記tactic-level _est: 部分數值為估計,詳見_diff/effects內個別_est/_note)。批H0(2026-07-10): 移除本條目的_evidence欄位——原內容其實是舊批次的工程稽核備註(非遊戲原文摘錄), 曾被誤同步寫回root data/tactics.json的effectText造成該筆污染; grok+agy雙查證均查無「萬軍取將」對應此組合(S/主動/EVENT/40%/單體1人/phys)的真實戰法, 判定查證失敗, root effectText改回「待補充」誠實揭露(見source_text_gaps.md)。移除_evidence可避免下次sync_tactics_effecttext.py再次把這段工程備註誤判為「可取代全文的原文摘錄」寫回root。批H1(2026-07-10): user最終確認「萬軍取將」非三國志戰略版真實戰法名稱(僅有「萬軍奪帥」, 不同戰法), 幽靈條目; 已於tactics_overrides.json標記invalid:true(取代批H0的「查證失敗」暫定狀態), reparse強制type:none, 不再視為待查證項目。",
-  "troopLimit": []
- },
- {
   "nameZh": "萬軍奪帥",
   "type": "active",
   "kind": "phys",
@@ -9568,7 +9546,9 @@
     "val": 0.7,
     "step": -0.1,
     "max": 7,
-    "dur": 99
+    "dur": 99,
+    "selfAmp": true,
+    "_note": "批147(重啟檢查chunk3): 「每層使自身造成和受到傷害降低5%→10%」進攻方向(自身造成傷害降低)過去缺對稱原語——engine.js/sgz.py新增preDmgHook selfAmp旗標: damage()的src迴圈(原僅消費probVoid)新增對hookKind:\"stepMitig\"+selfAmp:true的讀取(只讀當前cur值套用於本次造成的傷害, 不遞增hits, 避免與dst迴圈的既有遞增重複消耗同一層), 使同一組val/step/max/hits(單一疊層計數器)天然同時驅動「受到傷害降低」(dst側, 既有)與「造成傷害降低」(src側, 新增)兩個方向, 精確對應原文單一疊層雙向影響的語意。與捨身救主(同款hookKind:\"stepMitig\"但無selfAmp旗標, 純防禦方向)零回歸互不干擾。真建得出, 見斷言#457。"
    },
    {
     "k": "heal",
@@ -9617,7 +9597,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_todo": "批91(chunk09 finding-09-4): 移除舊表述「『蘭心首次降至4層時,敵我全體造成的兵刃傷害降低10%→20%』均未建模」——與effects[3]/[4](who:ally/enemy兩段mitig)的既有近似實作矛盾, 該句其實已有常駐近似落地(非零實作)。殘留未解決項: (1)「蘭心每層使自身造成的傷害也降低5%→10%」(進攻方向, 與已建的防禦方向stepMitig同一計數器但反向消費點, engine無對稱「stepAmp」原語可讀取同一計數器); (2)「首次降至4層時」的閾值觸發本身仍是常駐近似(非真正的一次性條件觸發), 見effects[3]/[4]._note。"
+  "_todo": "批91(chunk09 finding-09-4)+批147(重啟檢查chunk3, 進攻方向真建得出見effects[1]._note): 「首次降至4層時」的閾值觸發本身誠實維持常駐近似, 尚未真正建模為一次性條件觸發(現行mitig兩段who:ally/enemy恆定生效, 不判定疊層數)——preDmgHook.stepMitig的hits計數器雖可讀(h.hits), 但damage()消費迴圈與applyEffects的mitig消費點分屬不同函式/不同時機(mitig在戰前prep已鎖定加成量, stepMitig在每次傷害結算時才知道當下hits), 兩者間缺乏「stepMitig的hits累計數量達成某值時, 觸發另一個獨立效果(mitig)開始生效」的跨機制通用橋接原語(既有ifStackIdAtLeast讀的是k==\"amp\"家族的ampLayersById, 非preDmgHook的hits計數器, 不可直接套用), 未建模, 銳化維持。"
  },
  {
   "nameZh": "藏器待時",
@@ -9706,8 +9686,7 @@
   "quality": "S",
   "cat": "TROOP",
   "src": "INHERITANCE",
-  "_note": "嚴重誤植修正: 「傷害率300%」是自軍處於灼燒狀態時的額外自損懲罰(條件觸發, 且承受方為我軍), 原coef 3+n 3+rate 1會讓藤甲兵每回合對敵全體造成300%兵刃傷害——完全反向且巨量。懲罰面(僅敵方施放灼燒時生效)無條件分支原語, 保守不建模; 核心價值mitig 0.24常駐保留。 批25 R19: mitig補dmgType:phys(見效果_note)。 批119工單A: 灼燒懲罰面已補建(見effects[0].dotBurnPenalty與其_note), 此節「保守不建模」歷史結論不再成立, 保留原文供沿革記錄。",
-  "_todo": "批44 A複核(批119工單A已清償, 保留供沿革記錄): 「若兀突骨統領，則處於灼燒狀態時的損失兵力降低（傷害率250%, 較無條件版本300%略降）」的特定武將條件加成過去仍未建模。批44新增的ifLeaderIs原語可精確表達「持有者=兀突骨時」的條件判斷本身(engine.js/sgz.py applyEffects已支援), 但本效果(effects[0] mitig)對應的是核心減傷值(12%→24%常駐, 對兵刃傷害), 與「灼燒狀態自損懲罰(300%→250%)」是完全不同的兩個效果段——自損懲罰面本身從批12起就保守不建模(承受方是我軍自己, 且需要「敵方是否對我方施放灼燒」的條件分支原語, 見上方_note), ifLeaderIs能表達的是「條件判斷」本身, 但沒有已建模的「懲罰效果」可供其top-up, 巧婦難為無米之炊——兀突骨條件缺口的根因是「上游懲罰效果本身缺失」, 非「條件判斷缺失」。批119工單A: 已補建dotBurnPenalty(見effects[0]), coefIfLeaderIs子欄位精確表達「兀突骨統領時250%, 否則300%」, 缺口清償。",
+  "_note": "嚴重誤植修正: 「傷害率300%」是自軍處於灼燒狀態時的額外自損懲罰(條件觸發, 且承受方為我軍), 原coef 3+n 3+rate 1會讓藤甲兵每回合對敵全體造成300%兵刃傷害——完全反向且巨量。懲罰面(僅敵方施放灼燒時生效)無條件分支原語, 保守不建模; 核心價值mitig 0.24常駐保留。 批25 R19: mitig補dmgType:phys(見效果_note)。 批119工單A: 灼燒懲罰面已補建(見effects[0].dotBurnPenalty與其_note), 此節「保守不建模」歷史結論不再成立, 保留原文供沿革記錄。 || 批147(重啟檢查chunk3)複核: 舊_todo內容本身已是批119工單A/批141的自我宣告已解決文字(結尾『缺口清償』), 直接grep消費端(engine.js/sgz.py dotBurnPenalty/dot_burn_penalty全鏈路施加+dotSettle()結算+coefIfLeaderIs兀突骨判定)+既有斷言#437(a-e)證實為真解決, 非stale虛驚陷阱。清空_todo欄位, 內容併入本note。",
   "troopLimit": [
    "SHIELD"
   ]
@@ -9737,7 +9716,7 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_note": "批38 A: 引擎新增when.who(\"ally\"/\"enemy\")跨單位事件廣播, 本戰法「友軍群體發動或受到普通攻擊時」是OR的兩個事件(dealtDamage方向「友軍發動普通攻擊」+ attacked方向「友軍受到普通攻擊」), 但單一t.when只能指定一個on值, 無法同時掛兩個事件——選擇attacked方向(「受到普通攻擊」)遷移為t.when:{on:\"attacked\",who:\"ally\",normalOnly由attacked語意本身即限普攻,無需額外欄位}, 傷害段coef=0.66/kind=phys/n=1(對敵軍單體, 沿用批20既有修正值)一併掛在同一t.when下精確觸發; dealtDamage方向(「友軍發動普通攻擊」)維持未建模, 見_todo。批43 A/B: 統率+15點的疊加5次語意已用add型stackKey原語遷移完成(見effects[0]_note), 過去「stat原語無疊層計數能力」的舊限制不再成立。 || 批126(全文一次修): when.on 陣列 發動或受普攻",
+  "_note": "批38 A: 引擎新增when.who(\"ally\"/\"enemy\")跨單位事件廣播, 本戰法「友軍群體發動或受到普通攻擊時」是OR的兩個事件(dealtDamage方向「友軍發動普通攻擊」+ attacked方向「友軍受到普通攻擊」), 但單一t.when只能指定一個on值, 無法同時掛兩個事件——選擇attacked方向(「受到普通攻擊」)遷移為t.when:{on:\"attacked\",who:\"ally\",normalOnly由attacked語意本身即限普攻,無需額外欄位}, 傷害段coef=0.66/kind=phys/n=1(對敵軍單體, 沿用批20既有修正值)一併掛在同一t.when下精確觸發; dealtDamage方向(「友軍發動普通攻擊」)維持未建模, 見_todo。批43 A/B: 統率+15點的疊加5次語意已用add型stackKey原語遷移完成(見effects[0]_note), 過去「stat原語無疊層計數能力」的舊限制不再成立。 || 批126(全文一次修): when.on 陣列 發動或受普攻 || 批147(重啟檢查chunk3)複核: 舊_todo稱『友軍發動普通攻擊(dealtDamage)方向未一併遷移,單一t.when只能指定一個on事件值,無法同時監聽兩事件』——但頂層when.on本身早已是[\"attacked\",\"dealtDamage\"]陣列(見上方when欄位), 且批127(P0雙引擎數值分歧統籌事故追查)已修復onHitTacs/onDealTacs(及sgz.py on_hit_tacs/on_deal_tacs)對when.on為陣列時的裸===比對恆假問題(改用onValues(t)/_on_in()陣列感知寫法), 該批本身就是為虎侯而生的修復(注解明載『虎侯when.on陣列同時含...全庫唯一使用陣列on值的戰法』)。直接驗證TACTICS[\"虎侯\"].when={\"on\":[\"attacked\",\"dealtDamage\"],...}且onHitTacs/onDealTacs兩份清單皆會收錄本戰法(attacked在清單1/dealtDamage在清單2), 兩個事件方向皆確實在消費, 非仍停留在單一attacked方向的近似。舊_todo文字停留在批127修復之前的認知, 予以清空。",
   "when": {
    "on": [
     "attacked",
@@ -9746,7 +9725,6 @@
    "who": "ally",
    "normalOnly": true
   },
-  "_todo": "「友軍發動普通攻擊」方向(dealtDamage+normalOnly+who:ally)未一併遷移: 單一tactic物件的t.when只能指定一個on事件值, 無法同時監聽attacked與dealtDamage兩個獨立事件(除非拆成兩個獨立戰法物件, 但本庫一般一戰法一JSON物件, 拆分會造成同名戰法重複定義的資料結構問題, 需要更通用的「單戰法多重when監聽」原語才能完整覆蓋OR語意, 超出本批範圍)。已選擇涵蓋「受到普通攻擊」方向(較常見的受擊視角, 與虎侯自身既有慣例對齊, 見effects[0]_note), 「發動」方向的觸發次數被低估(少了約一半潛在觸發機會)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -10418,7 +10396,7 @@
   "quality": "S",
   "cat": "COMMAND",
   "src": "INHERITANCE",
-  "_todo": "『特殊護盾「嚴密」』除了作為抵禦例外開關的偵測旗標(本批已編碼)外, 若還有額外機制(如吸收池/減傷)則仍未建模(官方文字僅『具備多層抵禦疊加機制』一句帶過, 無法確認是否有超出此範圍的效果); 『戰鬥中段回合(2~6)』的回合窗本身仍未建模(block/rigorous兩效果現況皆是開戰即無條件常駐生效, 非精確從第2回合開始/第6回合結束, 與本條目原有缺口一致, 非本批新增), 待更多資料補充。",
+  "_todo": "『特殊護盾「嚴密」』除了作為抵禦例外開關的偵測旗標(本批已編碼)外, 若還有額外機制(如吸收池/減傷)則仍未建模(官方文字僅『具備多層抵禦疊加機制』一句帶過, 無法確認是否有超出此範圍的效果); 『戰鬥中段回合(2~6)』的回合窗本身仍未建模(block/rigorous兩效果現況皆是開戰即無條件常駐生效, 非精確從第2回合開始/第6回合結束, 與本條目原有缺口一致, 非本批新增), 待更多資料補充。 || 批147(重啟檢查chunk3)複核銳化: 逐句重讀現行本文(與批22/K當時參照的舊措辭「具備多層抵禦疊加機制」不同, 本文已更精確)發現至少4處現行實作與本文數字結構不符, 舊_todo只揭露了「回合窗2~6未建模」一項, 其餘3項此前未誠實揭露: (1)本文明載「每回合有25%→50%機率(受統率影響)」是逐回合擲骰機率, 現行頂層t.rate=1(無條件必定套用)+無rateScale, 完全未反映此機率結構(非近似, 是完全缺席); (2)本文「此效果持續2回合」指「獲得的這次抵禦+嚴密」本身只維持2回合, 現行effects[1].rigorous dur:99(近乎永久)不符; (3)本文「獲得1次抵禦」是單次+1, 現行effects[0].times:5(_est標記)在rate:1無條件套用下等同開戰即贈滿5次全額格擋, 而非「25-50%機率×5回合窗×每次+1」的期望值(粗算EV約1.5~2.5次, times:5顯著超估); (4)本文「群體(2-3人)」為2-3人區間, 現行頂層n:3為固定值非nMax範圍。四項合計使本戰法現行近似「開戰即無條件贈固定3人各5次永久全額格擋」遠強於本文「戰鬥中段5回合內, 每回合機率性地讓2-3人各得1次抵禦(2回合有效期)」。已具備可用原語(rate+rateScale:\"command\"/when.from-until/everyRound/n+nMax皆為既有成熟原語, 各自單獨已有成功precedent, 見高櫓連營/錦囊妙計/陷陣突襲), 但block(effects[0])與rigorous(effects[1])須用「同一次擲骰結果」聯動觸發(本文語意是二者同時授予, 非各自獨立擲骰)——現有everyRound消費端讓每個effect各自獨立算e.rate(見高櫓連營amp/disarm兩效果各自獨立50%/75%precedent, 非聯動), 若比照此precedent各自獨立擲骰, block失手但rigorous命中(或反之)會產生「有嚴密旗標但無新抵禦可疊/有新抵禦但未标嚴密」的邊界不精確, 且rigorous目前定位是「pushBlock內部判斷抵禦例外改累積的旗標」(見effects[1]._note), 其與pushBlock自身「同源本就疊次」(批22 k==block既有註解)兩套疊加語意的交互本批未及查證是否有既有衝突或重複。風險與精確度的取捨評估超出本批(chunk3)安全範圍, 不擅自動手, 銳化揭露供未來專批處理(建議動手前先查證pushBlock自身既有「同源疊次」預設行為與NAMED_STATUS[抵禦]「有剩餘不補不刷」規則兩者是否互斥/如何共存, 再決定block+rigorous是否需要聯動同一次擲骰或可接受各自獨立擲骰的近似)。",
   "_note": "批22: block新原語取代shield-as-抵禦近似(見engine_limitations.md #11)。原批21版本『val=0』的mitig為完全空效果(no-op)已於批21移除, 現用block(times:5,val:1.0)近似『多層抵禦』, 层数为估值(_est)。 || 批K: times=5本文從未給出精確層數上限(「具備多層抵禦疊加機制」為模糊措辭), 屬本批核對後改標_est(合理估計值)而非_approx(機制/數值折算錯誤), block(次數型格擋)機制本身已是精確原語, 僅times這個參數本身缺文字錨點。 || 狀態疊加精修批: 新增k==\"rigorous\"效果落地『嚴密』狀態的偵測旗標用途(見上方effects[1]._note), 解除NAMED_STATUS[\"抵禦\"]conditional規則(user規則: 抵禦預設「有剩餘不補不刷」, 持有者處於嚴密時例外改累積)長期缺乏『如何偵測嚴密』實作依據的缺口。",
   "troopLimit": [
    "CAVALRY",
@@ -12013,7 +11991,7 @@
   "nameZh": "飛熊軍",
   "type": "command",
   "kind": "intel",
-  "coef": 0.64,
+  "coef": 0,
   "rate": 0.6,
   "n": 2,
   "prep": 0,
@@ -12023,14 +12001,38 @@
     "who": "ally",
     "val": 0.16,
     "dur": 99,
-    "_note": "批19(agy查證): 我軍全體受到的治療效果提升16%(董卓統領+20%的條件分支無「持有統領武將」判定原語, 保守取基礎16%, 已知近似); dur=99=戰鬥全程常駐"
+    "_note": "批19(agy查證): 我軍全體受到的治療效果提升16%(董卓統領+20%的條件分支無「持有統領武將」判定原語, 保守取基礎16%, 已知近似); dur=99=戰鬥全程常駐 || 批147(重啟檢查chunk3): 「董卓統領時,治療效果提升20%」過去因_note誤稱「需要持有統領武將判定原語(未建)」保守略去——但ifLeaderIs閘門(批44)+effect級topup慣例(base+topup相加, 白毦兵/丹陽兵/肉身鐵壁precedent)早已足夠, 舊_note假設過期。新增effects[1]topup段(見其_note), engine.js/sgz.py同步補healBoost對e.ifLeaderIs的src尾碼(避免同src覆蓋, 見「批147」註解), 真建得出。"
+   },
+   {
+    "k": "healBoost",
+    "who": "ally",
+    "val": 0.04,
+    "dur": 99,
+    "ifLeaderIs": "董卓",
+    "_note": "批147(重啟檢查chunk3): 「董卓統領時,治療效果提升20%」= base(16%)+topup(4%)=20%對應本文, 比照白毦兵/丹陽兵/肉身鐵壁既有base+ifLeaderIs-topup家族寫法(非新原語)。healBoost不屬CRIT_KINDS(amp/mitig/critUp/critDmgUp)家族, 本批於engine.js/sgz.py補healBoost分支對e.ifLeaderIs的src尾碼處理(手動比照leaderBonus慣例), 避免此topup與effects[0]base段同src互相覆蓋(pushAdd「同源刷新覆蓋」慣例, 見push_add()文件)。"
+   },
+   {
+    "k": "overflowStrike",
+    "who": "enemy",
+    "coef": 0.64,
+    "kind": "intel",
+    "n": 2,
+    "rate": 0.6,
+    "ifLeader": true,
+    "accumScope": "teamHeal",
+    "overflowDiv": 10000,
+    "when": {
+     "on": "ownActionEnd"
+    },
+    "_est": true,
+    "_note": "批147(重啟檢查chunk3, 真建得出): 「我軍主將每回合行動時,有60%機率對敵軍群體(2人)造成謀略傷害(傷害率64%,受我軍全體累計造成治療量影響,觸發後重置累計進度)」——舊_todo稱「everyN.on只支援attack,無累計值達門檻觸發並重置的通用原語」, 但overflowStrike(批115, 離月)本就是「跨回合累加計數器+own_round行動結算尾觸發+觸發後歸零」的同族原語, 只是離月是self-only溢出量(healOverflowAccum)+單體+無機率(每回合必發)。本批generalize: (1)新增healDoneAccum姊妹計數器(actual本身而非浪費量, engine.js/sgz.py k==heal分支+regen tick兩處同步累加, 對稱healOverflowAccum既有寫法), (2)overflowStrikeFor()新增e.accumScope:teamHeal模式(對alliesOf(u)逐一加總healDoneAccum, 觸發後歸零全隊而非僅u自己), (3)新增e.rate機率閘門(失手不歸零, 只有真正觸發才重置——本文「觸發後重置」字面隱含), (4)新增e.ifLeader閘門(「我軍主將」限定, 對稱全庫既有ifLeader慣例), (5)新增e.n多目標支援(pickTargets, 對應「敵軍群體(2人)」)。頂層coef/rate已歸零(避免與此effects[]內新hook重複派發, 對稱離月batch115「頂層coef改為歸零值」migration precedent, 見下方頂層欄位)。overflowDiv=10000沿用離月既有預設值(仍是_est佔位, team-wide總量可能因隊伍治療位人數而比self-only情境更快累積, 曲線常數待user戰報樣本重新校準, 較離月更不確定, 已誠實揭露)。斷言#458。"
    }
   ],
   "quality": "S",
   "cat": "TROOP",
   "src": "EVENT",
-  "_todo": "『受我軍全體累計造成治療量影響, 觸發後重置累計進度』為跨回合累加計數器機制(類似everyN但計的是治療總量而非攻擊次數), everyN.on目前只支援\"attack\", 無「累計值達門檻觸發並重置」的通用原語, 保留_todo。",
-  "_note": "批19: agy高信度查證首次補上具體數值, 取代批15完全空白的effects[]/coef=0(先前because『無具體數值』選擇誠實留白)。set.type改為command(每回合按rate擲骰, 對應『主將每回合行動時60%機率』, 但引擎command擲骰對象是「持有此戰法的單位」而非嚴格限定「主將」, 近似——飛熊軍是兵種戰法, 通常掛在隊伍主將身上較合理, 仍與『必須是主將』的條件判定同奮矛英姿等已知缺口同源); coef=0.64(64%基礎值, 『受累計治療量影響』的動態加成與『觸發後重置累計進度』的計數器機制無對應原語, 保守取基礎值未建模加成, 已知近似); n=2對應『敵軍群體2人』。",
+  "_todo": "批147(重啟檢查chunk3): overflowDiv=10000(見effects[2]._note)為_est佔位常數, 沿用離月既有預設值直接套用於team-wide累計情境(未針對隊伍治療位人數重新校準), 待user戰報樣本(傷害實測數字+觸發當時我軍全體累計治療量)反解真實曲線/除數。",
+  "_note": "批19: agy高信度查證首次補上具體數值, 取代批15完全空白的effects[]/coef=0(先前because『無具體數值』選擇誠實留白)。set.type改為command(每回合按rate擲骰, 對應『主將每回合行動時60%機率』, 但引擎command擲骰對象是「持有此戰法的單位」而非嚴格限定「主將」, 近似——飛熊軍是兵種戰法, 通常掛在隊伍主將身上較合理, 仍與『必須是主將』的條件判定同奮矛英姿等已知缺口同源); 原coef=0.64(64%基礎值, 批147已migrate至effects[2]見下方, 『受累計治療量影響』的動態加成與『觸發後重置累計進度』的計數器機制無對應原語, 保守取基礎值未建模加成, 已知近似); n=2對應『敵軍群體2人』。 || 批147(重啟檢查chunk3): 上述批19舊note描述的是main-coef通道舊實作方式(固定係數/無累計/無機率/無主將條件)(頂層coef直接固定打64%, 無累計/機率/主將條件)——本批已將此機制migrate至effects[2]的overflowStrike hook承載(對稱離月batch115 migration precedent), 頂層coef已改為歸零值(僅保留rate:0.6/n:2兩個頂層欄位供沿革記錄, 對main-coef派發而言為no-op, 不再被消費), 「受累計治療量影響/觸發後重置累計進度/主將限定」三項舊note稱「無對應原語」的缺口已由effects[2].overflowStrike(accumScope:teamHeal+rate+ifLeader+n)真實建模, 見effects[2]._note。舊note保留供沿革記錄, coef=0.64數字已不對應現行頂層欄位(頂層coef=0), 該數值改移至effects[2].overflowStrike.coef。",
   "troopLimit": [
    "CAVALRY"
   ]
@@ -12072,7 +12074,7 @@
   "cat": "COMMAND",
   "src": "INNATE",
   "nMax": 3,
-  "_todo": "批73複核(帳本總複核, 假陰性更正): 本欄位聲稱「填裝10次」彈藥計數器與「主將額外填裝1次」皆「無對應原語, 未編碼」——此為假陰性, 兩者實際皆已建置且正在生效: 本戰法頂層已帶`\"ammo\":10`+`\"ammoReloadLeader\":1`(見上方欄位, 批52g落地, _note亦載明「只有主將標籤才補箭矢」), fight()主迴圈消費端(sgz.py/engine.js「批52g: ammo彈藥...主將每回合先補箭,耗盡則本回合不發射」段落)確實逐回合遞減u.ammo並在耗盡時擋下本回合發射, 主將額外+1補充。舊_todo文字未同步移除, 已更正。「受傷+6%可疊加2次」的疊層機制仍為可建清單項目(非本批動手範圍): effects[0]為k:\"amp\", 批A新增的k:\"amp\"+e.stackKey(per-target疊層, 密計誅逆precedent)可精確表達, 現況(val:0.06單值不疊加)尚未套用, 列入批74+可建工單(較原文寬鬆/高估, 因目前無疊層上限)。",
+  "_todo": "批73複核已解(見_note): 「填裝10次」彈藥計數器與「主將額外填裝1次」皆已建置(ammo=10/ammoReloadLeader=1, fight()主迴圈消費端正確扣減/主將補充)。批147(重啟檢查chunk3)複核: 舊_todo另稱「受傷+6%可疊加2次」疊層機制「仍為可建清單項目...現況val:0.06單值不疊加,尚未套用」——經grep實查effects[0](amp)本身已帶stackKey:true+maxStacks:2(_note結尾「批125(自帶審計): amp stackKey maxStacks:2」證實已補上), k==\"amp\"+e.stackKey為全庫既有成熟消費模式(密計誅逆precedent, 非死資料), 舊_todo文字停留在批73當下(批125之前)的認知, 從未同步更新, 予以清空該項揭露(併入_note)。殘留仍真實開放的唯一缺口: nMax的randint(cnt=n+randint(0,nMax-n))是均勻擲骰, 無scale掛勾, 未做本文「有50%機率(受武力影響)額外發射1次」的精確縮放(現以固定50%近似)——批59複核已確認此為「選幾次」而非「要不要觸發」的count-roll結構, 現有rateScale(乘算縮放0~1機率的布林閘門)無法直接套用, 需新增「顯式額外發射機率+rateScale」新通道(如t.extraRate+t.rateScale取代n/nMax), 超出「補全既有通道消費端」範圍, 屬新建機制, 本批(chunk3)複查本批新學到的原語(selfAmp/accumScope等)亦無助於此count-roll缺口, 維持既有停損決策, 待未來批次評估。",
   "_note": "批52g user確認: 只有主將標籤才補箭矢(ammoReloadLeader) | 批B(R13): amp效果(受傷提高3%→6%)補e.n=1——本文「對敵軍單體造成兵刃傷害...並有50%機率使其受到傷害提高3%→6%」的「其」字回指同一句剛命中的敵軍單體, 過去缺e.n時套用到全體(系統性高估覆蓋人數, 見批23 A1), 現精確限定單體。 | 批B(R3): 「有50%機率(受武力影響)額外發射1次」已用頂層n=2/nMax=3表達(cnt = n +randint(0, nMax-n) = 2+randint(0,1), 均勻50/50對應本文2或3次發射), 但nMax的randint是均勻擲骰, 無scale掛勾, 未做本文「受武力影響」的精確縮放(現以固定50%近似, 非0%或武力越高機率越高的曲線), 已誠實揭露此近似缺口(rate=1本身代表戰法戰鬥開始後每回合固定嘗試發射, 與此50%額外發射機率是兩個不同層級, 非完全未建)。 | 時序徹底一致化批: e.broadcast=true標記(見effects._note)。 | 批59複核: 重新查證此通道能否接rateScale——n/nMax是「均勻整數計數擲骰」機制(cnt=n+randint(0,nMax-n)), 與applyEffects/onHit/onDeal/healedFor/everyRound/頂層t.rate六條既有機率閘門通道(本批盤點/補全對象)性質不同, 屬「選幾次」而非「要不要觸發」的布林閘門, 現有rateScale原語(乘算縮放0~1機率)無法直接套用在count-roll的上下界本身。若要接線需新增「顯式額外發射機率+rateScale」的新通道(如t.extraRate+t.rateScale取代n/nMax, cnt=n+(rnd()<extraRate*rateScaleOf(...)?1:0)), 屬新增機制而非補全既有通道消費端, 超出本批『消費通道盤點+補全』授權範圍(該範圍是修復已存在但未接線的通道, 非新建通道類型)。停損維持_todo, 已誠實記錄調查結論, 供後續批次評估是否新建此通道。 || 批125(自帶審計): amp stackKey maxStacks:2",
   "ammo": 10,
   "ammoReloadLeader": 1,
@@ -12131,8 +12133,7 @@
   "when": {
    "on": "attacked"
   },
-  "_todo": "批73複核(帳本總複核, 假陰性更正): 本欄位聲稱「若自身為女性,觸發機率額外受智力影響」仍未建模, 且宣稱需要引擎邏輯擴充/依紅線不動——此為假陰性: 批52已新增rateScaleIfGender原語專為本戰法落地(見sgz.py第6260-6267行/engine.js第5558-5565行`if (t0.rateScaleIfGender && t0.rateScale)`分支), 本戰法頂層已帶`\"rateScaleIfGender\":\"Female\"`+`\"rateScale\":\"intel\"`兩欄位(見上方), on_hit_for()確實讀取: gender比對命中Female持有者時, _fire_rate = t.rate × rate_scale_of(holder, \"intel\")。批73實跑驗證(直接呼叫真實rate_scale_of()函式+真實TACTICS[\"魅惑\"]資料, 模擬智力300的持有者): Female持有者算得觸發率較基礎值放大約1.52倍, Male持有者維持基礎觸發率不變, 證實此機制確實生效, 非死欄位。舊_todo文字從未同步移除, 已更正並清空。",
-  "_note": "批27 C: 引擎缺口已解決(on_hit()反應式路徑現已支援choices, 見sgz.py/engine.js on_hit內新增pick_choice解析)——改用choices三選一精確重建「混亂/計窮/虛弱」三選一(取代批20「choices在on_hit路徑形同虛設, 固定選用silence一種」的權宜近似)。三分支均分權重(原文未說明三者機率是否不均, 保守假設均分): chaos(混亂, n=1限定攻擊者本人, 對比ctrl_k群體選標預設但這裡tgt=攻擊者已由apply_effects的cnt<=1優先鎖定tgt邏輯天然對應單體, n=1僅為保險明示不擴大)/silence(計窮)/amp(val:-1, 虛弱, 沿用克敵制勝/威謀靡亢/臨戰先登既有慣例精確歸零當回合傷害, n=1限定單體避免非ctrl_k效果預設套用全體敵軍, 見批23 A1 e.n機制)。三效果的dur/rate/when(on:attacked)維持在戰法頂層不變(choices只覆寫coef/kind/effects/extraHits/n/nMax, 頂層when.on/rate等仍由基礎戰法t0承載, 見engine_limitations.md§8修法後段落)。",
+  "_note": "批27 C: 引擎缺口已解決(on_hit()反應式路徑現已支援choices, 見sgz.py/engine.js on_hit內新增pick_choice解析)——改用choices三選一精確重建「混亂/計窮/虛弱」三選一(取代批20「choices在on_hit路徑形同虛設, 固定選用silence一種」的權宜近似)。三分支均分權重(原文未說明三者機率是否不均, 保守假設均分): chaos(混亂, n=1限定攻擊者本人, 對比ctrl_k群體選標預設但這裡tgt=攻擊者已由apply_effects的cnt<=1優先鎖定tgt邏輯天然對應單體, n=1僅為保險明示不擴大)/silence(計窮)/amp(val:-1, 虛弱, 沿用克敵制勝/威謀靡亢/臨戰先登既有慣例精確歸零當回合傷害, n=1限定單體避免非ctrl_k效果預設套用全體敵軍, 見批23 A1 e.n機制)。三效果的dur/rate/when(on:attacked)維持在戰法頂層不變(choices只覆寫coef/kind/effects/extraHits/n/nMax, 頂層when.on/rate等仍由基礎戰法t0承載, 見engine_limitations.md§8修法後段落)。 || 批73(帳本總複核): 舊_todo稱「若自身為女性,觸發機率額外受智力影響」仍未建模——為假陰性, 批52已新增rateScaleIfGender原語專為本戰法落地(頂層rateScaleIfGender:\"Female\"+rateScale:\"intel\", engine.js/sgz.py on_hit_for()確實讀取), 批73實跑驗證(Female持有者觸發率放大約1.52倍, Male維持基礎值)證實非死欄位。批147(重啟檢查chunk3)複核: 批73當時文字已自稱「已更正並清空」但_todo欄位本身從未真正清空(內容原地保留), 予以真正清空, 內容併入本note(與批73結論一致, 非新發現, 純欄位清理)。",
   "choices": [
    {
     "weight": 1,
@@ -15126,7 +15127,7 @@
   "src": "BUILDING",
   "_est": true,
   "_note": "批34新增: 槍兵營建築Lv10附贈戰法, agy/grok雙查證原文「戰鬥第3回合，我軍隨機單體獲得破陣狀態(造成傷害時無視目標統率和智力)，持續1回合」(見docs/data/calibration_anchors.json troop_camp錨點, user城建卡截圖確認名稱為「破軍」非社群俗稱「破陣」——「破陣」是本戰法授予的『狀態』名稱, 非戰法本身名稱)。與既有戰法「破軍威勝」(王雙/滿寵傳承主動戰法)為同名異戰法, 無關聯, 已用cat/src區分(BUILDING vs ACTIVE/INHERITANCE)。who=self對應「我軍隨機單體」(批36: fight()隨機挑隊上1人當『兵種營持有者』attach本戰法, 該人身上who=self即為原文的『隨機單體』, 見下方_resolved_batch36)。",
-  "_todo": "「無視目標統率和智力」用既有pierce原語(削弱目標mitig類減傷buff)近似, 非逐字面「傷害計算時忽略目標統率/智力數值」(引擎damage()公式無法對單次hit抽換屬性輸入來源), 兩者多數情況下效果方向一致(統率/智力buff通常體現為mitig減傷), 但若目標統率/智力是純面板值(無額外buff)則本效果近似後不生效, 屬既有pierce原語的已知近似範圍(非本戰法獨有), 見engine_limitations.md。",
+  "_todo": "批147(重啟檢查戰役chunk3特案處理, cat:BUILDING四筆統一註記): 本戰法hasSrc:false, data/tactics.json(本戰役重審比對的權威本文來源)查無對應條目——這是兵種營Lv10城建獎勵戰法, 非武將自帶/傳承/事件戰法, 本就不在data/tactics.json收錄範圍內(該檔案只收武將可攜帶的戰法), 屬另一套獨立權威來源(calibration_anchors.json troop_camp錨點+agy/grok查證+user城建卡截圖, 見下方_note)。本戰役A類_todo複審方法論(逐句核對data/tactics.json本文↔實作)對此四筆(破軍/守禦/齊射/疾馳)不適用比對對象缺席, 不得將此判定為「本文缺失」或嘗試杜撰/回填一份data/tactics.json式本文；現有數值錨點與近似, 已誠實記錄, 非本次重建對象。 || 既有殘留揭露(維持不動): 「無視目標統率和智力」用既有pierce原語(削弱目標mitig類減傷buff)近似, 非逐字面「傷害計算時忽略目標統率/智力數值」(引擎damage()公式無法對單次hit抽換屬性輸入來源), 兩者多數情況下效果方向一致(統率/智力buff通常體現為mitig減傷), 但若目標統率/智力是純面板值(無額外buff)則本效果近似後不生效, 屬既有pierce原語的已知近似範圍(非本戰法獨有), 見engine_limitations.md。",
   "_resolved_batch36": "批36: 引擎已接上兵種營等級資料通路(docs/engine.js/sgz.py Unit建構子新增campLv/isCampHolder參數, fight()按troopA/troopB查CAMP_TROOP_TACTIC對應表, campLv>=10時隨機挑隊上1人attach本戰法), 本條目自本批起會實際影響模擬結果(隊伍配campLv=10且採槍兵時, 隨機1名隊員第3回合觸發破軍)。"
  },
  {
@@ -15157,8 +15158,8 @@
   "quality": "S",
   "cat": "BUILDING",
   "src": "BUILDING",
-  "_note": "批F: _todo『heal only通道只治療兵力最低的1人』的限制已於批F解除(heal現支援e.n), 本戰法補n:2對應原文『隨機2人』。 | 批96: 身份澄清——cat BUILDING攻城建築技, 玩家戰法庫搜不到屬正常(user 2026-07-22查無≠幽靈), 無源文為BUILDING類系統性現象(齊射同款), 不排除。",
-  "_todo": "heal only通道只治療兵力最低的1人, 非原文「群體2人」, 與engine_limitations.md第1節既有限制同源, 待該限制解除時本戰法自動受益(無需個別修正)。",
+  "_note": "批F: _todo『heal only通道只治療兵力最低的1人』的限制已於批F解除(heal現支援e.n), 本戰法補n:2對應原文『隨機2人』。 | 批96: 身份澄清——cat BUILDING攻城建築技, 玩家戰法庫搜不到屬正常(user 2026-07-22查無≠幽靈), 無源文為BUILDING類系統性現象(齊射同款), 不排除。 || 批147複核: 舊_todo稱『heal only通道只治療兵力最低的1人,非原文群體2人』——為stale虛驚, 批F早已解除此限制(heal現支援e.n, 本戰法effects[0]已帶n:2, 見上方_note『批F: ...本戰法補n:2對應原文隨機2人』), _todo文字從未同步清空。予以移除該段, 僅保留仍真實開放的『攻守角色判定/全體→單一持有者』(同破軍/齊射/疾馳同族, 見_todo)兩項。",
+  "_todo": "批147(重啟檢查戰役chunk3特案處理, cat:BUILDING四筆統一註記): 本戰法hasSrc:false, data/tactics.json(本戰役重審比對的權威本文來源)查無對應條目——這是兵種營Lv10城建獎勵戰法, 非武將自帶/傳承/事件戰法, 本就不在data/tactics.json收錄範圍內(該檔案只收武將可攜帶的戰法), 屬另一套獨立權威來源(calibration_anchors.json troop_camp錨點+agy/grok查證+user城建卡截圖, 見下方_note)。本戰役A類_todo複審方法論(逐句核對data/tactics.json本文↔實作)對此四筆(破軍/守禦/齊射/疾馳)不適用比對對象缺席, 不得將此判定為「本文缺失」或嘗試杜撰/回填一份data/tactics.json式本文；現有數值錨點與近似, 已誠實記錄, 非本次重建對象。 || 既有殘留揭露(維持不動, 已移除批F已解決的stale『heal only僅治1人』舊claim, 詳見上方_note複核說明): 「全體→單一持有者」的近似(見上方_note, 與破軍/齊射/疾馳同族的「單Unit持有attach模型」限制, 非本戰法獨有)仍未解決, 待未來若有獨立的隊伍級一次性群體技能attach模型再處理。",
   "_resolved_batch36": "批36: 引擎已接上兵種營等級資料通路(見「破軍」條目同批說明), 本條目自本批起會實際影響模擬結果(隊伍配campLv=10且採盾兵時, 隨機1名隊員第5回合觸發守禦, 實際治療1人非2人, 見上方_todo)。"
  },
  {
@@ -15182,7 +15183,7 @@
   "src": "BUILDING",
   "_est": true,
   "_note": "批34新增: 弓兵營建築Lv10附贈戰法, agy查證原文「若部隊處於『駐守』狀態迎戰時，戰鬥首回合我軍全體發動『齊射』，隨機對敵軍1~2個目標進行一次攻擊(造成兵刃或謀略傷害)」(見docs/data/calibration_anchors.json troop_camp錨點, user城建卡截圖確認名稱為「齊射」)。coef=0.3為傷害率佔位猜測值(官方原文未給出精確傷害率百分比, agy兩次查證皆未提供), 屬保守_est。「我軍全體發動」近似為「持有者1人發動」(見_resolved_batch36, 與破軍/守禦同批修正的隨機單體持有者機制一致, 只是原文本身是全體而非單體, 屬於現有「單Unit持有」attach模型下的近似, 尚無法表達「全隊每人各自打一次」)。 || 批75雙修: (1)n:2→n:1,nMax:2——本文「隨機對敵軍1~2個目標」是1~2的隨機範圍(EV 1.5人), 原固定n:2高估覆蓋人數(EV 2.0), 該路徑(fireTacticExec主coef分派)原生支援nMax(見engine.js/sgz.py同段t.nMax/t[\"nMax\"]既有讀取), 零成本精確表達。(2)kind硬編碼為\"phys\"未反映本文「兵刃或謀略」二擇一——引擎新增kindByStat:\"random5050\"值(對稱既有kindByStat:\"maxForceIntel\"欄位擴充一個新enum, 僅擴充主coef此一分派點, 對稱co_wushuang.json受禪稱帝「每次獨立50/50」既有詮釋先例), 於本次activation對整組cnt個目標統一擲一次骰決定兵刃或謀略。原kind:\"phys\"欄位保留(fallback值, 未實際生效, 見effects同名欄位慣例)。",
-  "_todo": "(1) 「僅駐守(防守方)迎戰時觸發, 主動進攻不觸發」的攻守角色條件未建模(引擎無「本場戰鬥是攻城方或駐守方」的判斷點), 現行為不分攻守一律可觸發, 傷害率數值本身也未查得精確官方原文, 仍是_est。(2) 「我軍全體」近似為持有者1人(見上方_note), 若未來要精確還原「全體」語意需要獨立的「隊伍級一次性群體技能」attach模型(非本批範圍)。(3) 型別為passive+coef+t.when(rounds)+空effects, 實際命中發動路徑是fight()主迴圈order-loop(讀t0.coef, 受u.silence閘門保護, 持有者被計窮/震懾時不會造成傷害)而非prep/回合迴圈的t.when效果掃描(該掃描只印TRACE不造成傷害, 因effects=[])——兩路徑對同一戰法各自判斷when是否開啟, 故TRACE會看到兩行『發動【齊射】』(一行來自效果掃描純日誌、一行來自order-loop真正命中), 是既有戰法「用武通神」已存在的同族雙行TRACE現象(非本批引入的新bug), 只有後者真正造成傷害。(4) 批75新增: kindByStat:\"random5050\"對「本次activation的cnt個目標」統一擲一次骰(非逐目標各自獨立骰), 若未來查證到「每個目標各自獨立擲骰決定類型」的更細緻官方描述, 需另擴充引擎在pickTargets群體迴圈內逐目標重擲。",
+  "_todo": "批147(重啟檢查戰役chunk3特案處理, cat:BUILDING四筆統一註記): 本戰法hasSrc:false, data/tactics.json(本戰役重審比對的權威本文來源)查無對應條目——這是兵種營Lv10城建獎勵戰法, 非武將自帶/傳承/事件戰法, 本就不在data/tactics.json收錄範圍內(該檔案只收武將可攜帶的戰法), 屬另一套獨立權威來源(calibration_anchors.json troop_camp錨點+agy/grok查證+user城建卡截圖, 見下方_note)。本戰役A類_todo複審方法論(逐句核對data/tactics.json本文↔實作)對此四筆(破軍/守禦/齊射/疾馳)不適用比對對象缺席, 不得將此判定為「本文缺失」或嘗試杜撰/回填一份data/tactics.json式本文；現有數值錨點與近似, 已誠實記錄, 非本次重建對象。 || 既有殘留揭露(維持不動): (1) 「僅駐守(防守方)迎戰時觸發, 主動進攻不觸發」的攻守角色條件未建模(引擎無「本場戰鬥是攻城方或駐守方」的判斷點), 現行為不分攻守一律可觸發, 傷害率數值本身也未查得精確官方原文, 仍是_est。(2) 「我軍全體」近似為持有者1人(見上方_note), 若未來要精確還原「全體」語意需要獨立的「隊伍級一次性群體技能」attach模型(非本批範圍)。(3) 型別為passive+coef+t.when(rounds)+空effects, 實際命中發動路徑是fight()主迴圈order-loop(讀t0.coef, 受u.silence閘門保護, 持有者被計窮/震懾時不會造成傷害)而非prep/回合迴圈的t.when效果掃描(該掃描只印TRACE不造成傷害, 因effects=[])——兩路徑對同一戰法各自判斷when是否開啟, 故TRACE會看到兩行『發動【齊射】』(一行來自效果掃描純日誌、一行來自order-loop真正命中), 是既有戰法「用武通神」已存在的同族雙行TRACE現象(非本批引入的新bug), 只有後者真正造成傷害。(4) 批75新增: kindByStat:\"random5050\"對「本次activation的cnt個目標」統一擲一次骰(非逐目標各自獨立骰), 若未來查證到「每個目標各自獨立擲骰決定類型」的更細緻官方描述, 需另擴充引擎在pickTargets群體迴圈內逐目標重擲。",
   "_resolved_batch36": "批36: 引擎已接上兵種營等級資料通路(見「破軍」條目同批說明), 本條目自本批起會實際影響模擬結果(隊伍配campLv=10且採弓兵時, 隨機1名隊員第1回合觸發齊射, 前提該隊員未被計窮/震懾)。"
  },
  {
@@ -15212,7 +15213,7 @@
   "src": "BUILDING",
   "_est": true,
   "_note": "批34新增: 騎兵營建築Lv10附贈戰法, agy查證原文「戰鬥首回合，我方全體騎兵速度提高20點」，正式名稱agy給出為「疾馳」——user本批僅提供槍兵營/盾兵營的城建卡截圖(破軍/守禦), 未提供騎兵營截圖佐證, 故本名稱與效果數值信度略低於破軍/守禦(未經user一手截圖交叉驗證)。grok第一輪查詢(未經agy覆核)曾給出「先攻」+隨機單體無視速度優先行動的說法, agy覆核後認為這是玩家對「首回合全體速度+20」效果的通俗誤傳(與「先攻」狀態本身的無視速度排序機制是不同機制), 採信agy較細緻的覆核版本, 保留舊說法於此供未來若user截圖佐證能推翻。who=self同「破軍」批36說明, 對應「持有者1人」(非原文「全體騎兵」, 見下方_todo)。",
-  "_todo": "(1) 名稱與數值未經user一手截圖驗證(僅agy單一AI查證), 信度低於破軍/守禦/齊射, 待user提供騎兵營Lv10截圖後覆核。(2) 「我方全體騎兵」近似為持有者1人(who=self), 與齊射同類的「全體→單一持有者」近似, 非本戰法獨有的額外缺口。",
+  "_todo": "批147(重啟檢查戰役chunk3特案處理, cat:BUILDING四筆統一註記): 本戰法hasSrc:false, data/tactics.json(本戰役重審比對的權威本文來源)查無對應條目——這是兵種營Lv10城建獎勵戰法, 非武將自帶/傳承/事件戰法, 本就不在data/tactics.json收錄範圍內(該檔案只收武將可攜帶的戰法), 屬另一套獨立權威來源(calibration_anchors.json troop_camp錨點+agy/grok查證+user城建卡截圖, 見下方_note)。本戰役A類_todo複審方法論(逐句核對data/tactics.json本文↔實作)對此四筆(破軍/守禦/齊射/疾馳)不適用比對對象缺席, 不得將此判定為「本文缺失」或嘗試杜撰/回填一份data/tactics.json式本文；現有數值錨點與近似, 已誠實記錄, 非本次重建對象。 || 既有殘留揭露(維持不動): (1) 名稱與數值未經user一手截圖驗證(僅agy單一AI查證), 信度低於破軍/守禦/齊射, 待user提供騎兵營Lv10截圖後覆核。(2) 「我方全體騎兵」近似為持有者1人(who=self), 與齊射同類的「全體→單一持有者」近似, 非本戰法獨有的額外缺口。",
   "_resolved_batch36": "批36: 引擎已接上兵種營等級資料通路(見「破軍」條目同批說明), 本條目自本批起會實際影響模擬結果(隊伍配campLv=10且採騎兵時, 隨機1名隊員第1回合速度+20)。"
  },
  {
