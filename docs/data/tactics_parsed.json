@@ -228,9 +228,13 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_note": " || 批K(A): 新增who==\"subs\"+targetSel池限縮(engine本次擴充: targetSel的pool可選subs, 對稱既有enemy/ally), 精確表達「損失兵力較多的副將」(targetSel:mostDamaged, 僅在兩名副將間比較)受30%減傷、「另一名副將」(targetSel:maxTroop, 僅在兩名副將間比較, 即較少受損的那位)造成傷害+25%, 取代「均值攤到兩副將」的split-ev近似。 || 每回合自參照時序修正批: 批K(A)解決了「選誰」(targetSel動態比較), 但未解決「何時重選」——mitig/amp仍無everyRound, 準備階段套用一次(dur:1, 第2-5回合不再重選/施加), 與原文「每回合行動前」不符。本批補everyRound+when:{until:5}(見effects[0]/[1]), rateup/chargeup(主將自帶發動率, effects[2]/[3])核對後為單次prep+dur:5持續窗語意, 維持不變。 || 批87: 補頂層teamGate:{\"factions\":\"allDiff\"}(engine.js L561-583既有原語teamGateOk, 同精確條件的潛龍陣早已使用同一原語卻未套用於本戰法)——原文「我軍三名武將陣營均不相同」是全部4個effects(mitig/amp on subs, rateup/chargeup on leader)的共同前提, 過去完全無teamGate導致任何隊伍組成(含3人同陣營)都會無條件套用全部4個效果段。「主將自帶突擊或主動戰法」子條件仍無現成原語, 維持既有近似。",
+  "_note": " || 批K(A): 新增who==\"subs\"+targetSel池限縮(engine本次擴充: targetSel的pool可選subs, 對稱既有enemy/ally), 精確表達「損失兵力較多的副將」(targetSel:mostDamaged, 僅在兩名副將間比較)受30%減傷、「另一名副將」(targetSel:maxTroop, 僅在兩名副將間比較, 即較少受損的那位)造成傷害+25%, 取代「均值攤到兩副將」的split-ev近似。 || 每回合自參照時序修正批: 批K(A)解決了「選誰」(targetSel動態比較), 但未解決「何時重選」——mitig/amp仍無everyRound, 準備階段套用一次(dur:1, 第2-5回合不再重選/施加), 與原文「每回合行動前」不符。本批補everyRound+when:{until:5}(見effects[0]/[1]), rateup/chargeup(主將自帶發動率, effects[2]/[3])核對後為單次prep+dur:5持續窗語意, 維持不變。 || 批87: 補頂層teamGate:{\"factions\":\"allDiff\"}(engine.js L561-583既有原語teamGateOk, 同精確條件的潛龍陣早已使用同一原語卻未套用於本戰法)——原文「我軍三名武將陣營均不相同」是全部4個effects(mitig/amp on subs, rateup/chargeup on leader)的共同前提, 過去完全無teamGate導致任何隊伍組成(含3人同陣營)都會無條件套用全部4個效果段。「主將自帶突擊或主動戰法」子條件仍無現成原語, 維持既有近似。 || 批148(重啟檢查戰役chunk4, B類近似複核): 原文「我軍三名武將陣營均不相同，且主將自帶突擊或者主動戰法時」是雙前提並列(teamGate.factions解決前半, 後半「主將自帶突擊或主動戰法」過去無現成原語, 舊note誠實揭露「維持既有近似」——複核發現POOL[team[0]].tactic.type(隊伍主將index 0自帶戰法的type值)在fight()建構Unit前即可算好, 對稱既有teamGateOk(gate,factions,apts)機制新增第三個純量參數leaderType, 補teamGate.leaderTypes:[\"active\",\"charge\"](新原語, engine.js/sgz.py同步落地)——精確表達後半前提, 取代「主將無此類戰法時仍無條件套用全部4個效果段」的過去近似(過度套用: mitig(副將-30%)/amp(副將+25%)兩段過去不受此前提約束)。rateup/chargeup(主將自帶主動/突擊發動率+16%, effects[2]/[3])在leader無主動/突擊戰法時本就是無效buff(boost無戰法可boost=no-op), 不受此修復影響觀感; mitig/amp(副將段, effects[0]/[1])則是真正被此次補強所收斂的範圍(leader不滿足類型前提時, 副將兩段減傷/增傷不再無條件套用)。斷言#459。",
   "teamGate": {
-   "factions": "allDiff"
+   "factions": "allDiff",
+   "leaderTypes": [
+    "active",
+    "charge"
+   ]
   }
  },
  {
@@ -372,7 +376,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_note": " || 批K: max=5(見e.max)本身已是既有資料值, 「以8回合作為近似上限」的舊_approx敘述經核對engine ROUNDS=8為硬性常數(非設計猜測),8回合戰鬥結構上不可能疊加超過8層, 屬結構性事實非近似, 純刪除_approx標記。"
+  "_note": " || 批K: max=8(見e.max)本身已是既有資料值, 「以8回合作為近似上限」的舊_approx敘述經核對engine ROUNDS=8為硬性常數(非設計猜測),8回合戰鬥結構上不可能疊加超過8層, 屬結構性事實非近似, 純刪除_approx標記。"
  },
  {
   "nameZh": "乘敵不虞",
@@ -2364,7 +2368,7 @@
      {
       "k": "pierce",
       "who": "self",
-      "val": 1.0,
+      "val": 1,
       "dur": 2
      }
     ]
@@ -2476,7 +2480,7 @@
    },
    {
     "k": "strike",
-    "coef": 1.0,
+    "coef": 1,
     "kind": "phys",
     "ifProxyTargetIsLeader": true,
     "sameTarget": true,
@@ -3239,7 +3243,7 @@
     "when": {
      "on": "enemyLeaderAction"
     },
-    "coef": 1.0,
+    "coef": 1,
     "kind": "phys",
     "rate": 0.33,
     "rateCompare": {
@@ -5867,8 +5871,8 @@
   "nameZh": "江天長焰",
   "type": "command",
   "kind": "intel",
-  "coef": 1.0,
-  "rate": 1.0,
+  "coef": 1,
+  "rate": 1,
   "n": 1,
   "prep": 0,
   "effects": [
@@ -7817,7 +7821,7 @@
   "nameZh": "神機妙算",
   "type": "passive",
   "kind": "intel",
-  "coef": 1.0,
+  "coef": 1,
   "coefLeader": 1.28,
   "rate": 0.35,
   "n": 2,
@@ -8934,7 +8938,7 @@
   "type": "active",
   "kind": "phys",
   "coef": 1.5,
-  "rate": 1.0,
+  "rate": 1,
   "n": 2,
   "prep": 0,
   "effects": [
@@ -9671,7 +9675,7 @@
     "dmgType": "phys",
     "dotBurnPenalty": {
      "statusName": "灼燒",
-     "coef": 3.0,
+     "coef": 3,
      "coefIfLeaderIs": {
       "names": [
        "兀突骨"
@@ -9753,7 +9757,7 @@
    {
     "k": "pierce",
     "who": "self",
-    "val": 1.0,
+    "val": 1,
     "dur": 99,
     "onKill": true,
     "_note": "擊敗鎖目標破陣"
@@ -9843,7 +9847,7 @@
     "leaderBonus": {
      "general": "曹純",
      "curve": "quad",
-     "k": 3.2e-05
+     "k": 0.000032
     }
    }
   ],

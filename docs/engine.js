@@ -683,7 +683,12 @@
   // 前提判斷。apts 為隊伍全體對「本隊共用兵種」各自的適性等級陣列(S/A/B/C/D, 見 fight()
   // 建構 Unit 前準備好傳入, 對稱既有factions參數)。與factions是兩個獨立可選欄位, 同一
   // teamGate物件可只設其中一個(現況全庫僅武鋒陣用apt, 潛龍陣仍只用factions, 互不影響)。
-  function teamGateOk(gate, factions, apts) {
+  // 批148(重啟檢查戰役chunk4, 三勢陣): gate.leaderTypes(可選, 對稱既有factions/apt) ——
+  // 「主將自帶突擊或者主動戰法時」前提判斷。leaderType 為隊伍主將(index 0)自帶(native,
+  // g.tactic)戰法的 type 值(如 "active"/"charge"/"passive"/"command"/undefined, 非
+  // team全體陣列——單一純量, 與factions/apts的per-member陣列不同層級, 因原文只限定
+  // 「主將」一人的自帶戰法型別, 不是隊伍全體的集合條件)。
+  function teamGateOk(gate, factions, apts, leaderType) {
     if (!gate) return true;
     if (gate.factions) {
       const uniq = new Set(factions).size;
@@ -696,7 +701,10 @@
       if (gate.apt === "allDiff" && uniqA !== a.length) return false;
       if (gate.apt === "allSame" && uniqA !== 1) return false;
     }
-    return true;                                    // 未知 gate 種類/兩者皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
+    if (gate.leaderTypes) {
+      if (!gate.leaderTypes.includes(leaderType)) return false;
+    }
+    return true;                                    // 未知 gate 種類/皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
   }
   // 禁近似令-批K: countAllyFaction(faction_count_scale族) —— 數出隊伍(allies, 含自己)中
   // 陣營恰為 faction 的存活人數。與 teamGateOk(只回傳布林值allDiff/allSame)不同層級: 這裡
@@ -786,7 +794,7 @@
     return n;
   }
   class Unit {
-    constructor(g, ttype, bsName, eqName, add, inherit, season, teamFactions, campLv, isCampHolder, teamApts) {
+    constructor(g, ttype, bsName, eqName, add, inherit, season, teamFactions, campLv, isCampHolder, teamApts, leaderType) {
       // 批63(控制狀態per-instance結構重構, user裁決「控制族也要重構,全建令照做」): 必須是
       // 建構子第一件事——下面this.stun=0等賦值會立刻觸發下方set stun()等setter讀取this._ctrl。
       // 見class尾端get/set accessor pair群組的大段註解(對稱sgz.py _make_ctrl_property()
@@ -860,7 +868,7 @@
       // onHitEffectTacs 等衍生快取, 亦不會被 applyPassives/回合迴圈讀到, 等同整戰法不生效)。
       this.tactics = (g.tactic ? [Object.assign({ effects: [] }, g.tactic, { native: true })] : []).concat((inherit || []).map(nm => TACTICS[nm]).filter(Boolean))
         .filter(t => {
-          const ok = teamGateOk(t.teamGate, teamFactions || [], teamApts || []);
+          const ok = teamGateOk(t.teamGate, teamFactions || [], teamApts || [], leaderType);
           if (!ok && TRACE) lg(`【${g.name}】戰法【${t.nameZh}】不滿足隊伍構成前提(teamGate), 整戰法不生效`);
           return ok;
         });
@@ -7186,8 +7194,12 @@
     // 批76: teamGate 判定依據(隊伍全體對本隊共用兵種troopA/troopB各自的適性等級陣列, 武鋒陣
     // 「三名武將兵種適性均不相同時」前提所需), 對稱既有factionsA/factionsB。
     const aptsA = teamA.map(n => (POOL[n].apt || {})[troopA]), aptsB = teamB.map(n => (POOL[n].apt || {})[troopB]);
-    const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA, aptsA), { nm: n, side: "我" }));
-    const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB, aptsB), { nm: n, side: "敵" }));
+    // 批148: teamGate 判定依據(隊伍主將index 0自帶戰法的type值, 三勢陣「主將自帶突擊或
+    // 主動戰法時」前提所需), 對稱既有factionsA/aptsA, 但這是單一純量非per-member陣列。
+    const leaderTypeA = teamA.length ? (POOL[teamA[0]].tactic || {}).type : undefined;
+    const leaderTypeB = teamB.length ? (POOL[teamB[0]].tactic || {}).type : undefined;
+    const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA, aptsA, leaderTypeA), { nm: n, side: "我" }));
+    const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB, aptsB, leaderTypeB), { nm: n, side: "敵" }));
     // 批117: 戰損比一級指標 —— remainOf(team)=該邊「當下」存活troop和(殲滅時全員troop<=0,
     // Math.max(0,·)天然歸零, 無需額外分支), 供fight()三處return點共用回傳remainA/remainB。
     // 起始兵力=team.length×START_TROOP(讀模組常數×實際隊伍人數, 非硬編30000——Unit建構子

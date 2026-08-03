@@ -910,14 +910,19 @@ def recommend(pool=None, k=3, top=8):
 # ---------------------------------------------------------------------------
 # 引擎
 # ---------------------------------------------------------------------------
-def team_gate_ok(gate, factions, apts=None):
+def team_gate_ok(gate, factions, apts=None, leader_type=None):
     """批24 D1: teamGate(隊伍構成前提) —— 判斷隊伍陣營組成是否符合戰法宣告的前提。
     "allDiff": 三名武將陣營兩兩不同(潛龍陣「我軍三名武將陣營均不相同時」); "allSame":
     三名武將陣營皆相同(供未來同類戰法使用, 目前全庫無此案例但一併支援對稱語意)。
     factions 為隊伍全體(含自己)的陣營陣列, 已在 fight() 建構 Unit 前準備好傳入。
     批76: gate["apt"](可選, 對稱既有gate["factions"]) —— 「三名武將兵種適性均不相同」
     (武鋒陣)前提判斷。apts 為隊伍全體對「本隊共用兵種」各自的適性等級陣列(S/A/B/C/D),
-    對稱engine.js同名新增分支。"""
+    對稱engine.js同名新增分支。
+    批148(重啟檢查戰役chunk4, 三勢陣): gate["leaderTypes"](可選, 對稱既有factions/apt)
+    —— 「主將自帶突擊或者主動戰法時」前提判斷。leader_type 為隊伍主將(index 0)自帶
+    (native, g.tactic)戰法的 type 值(如 "active"/"charge"/"passive"/"command"/None,
+    非team全體陣列——這是單一純量, 與factions/apts的per-member陣列不同層級, 因原文只
+    限定「主將」一人的自帶戰法型別, 不是隊伍全體的集合條件)。"""
     if not gate:
         return True
     if gate.get("factions"):
@@ -933,7 +938,10 @@ def team_gate_ok(gate, factions, apts=None):
             return False
         if gate["apt"] == "allSame" and uniq_a != 1:
             return False
-    return True                                       # 未知 gate 種類/兩者皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
+    if gate.get("leaderTypes"):
+        if leader_type not in gate["leaderTypes"]:
+            return False
+    return True                                       # 未知 gate 種類/皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
 
 
 def count_ally_faction(allies, faction):
@@ -1127,7 +1135,7 @@ class Unit:
     insight = _make_ctrl_property("insight")
     taunt_dur = _make_ctrl_property("taunt_dur")
 
-    def __init__(self, g, ttype, bingshu=None, equip=None, add=None, inherit=None, season=None, team_factions=None, camp_lv=0, is_camp_holder=False, team_apts=None):
+    def __init__(self, g, ttype, bingshu=None, equip=None, add=None, inherit=None, season=None, team_factions=None, camp_lv=0, is_camp_holder=False, team_apts=None, leader_type=None):
         self._ctrl = {}    # 批63: 控制狀態per-instance儲存後端(見上方property定義), 必須是本建構式第一件事——下面self.stun=0等賦值會立刻觸發setter讀取self._ctrl
         self.g, self.ttype, self.troop, self.stun = g, ttype, START_TROOP, 0
         self.camp_lv = camp_lv or 0                   # 批36: 兵種營等級(0~10, 隊伍級, 見 fight() 呼叫端), 0=不啟用(向後相容既有全部呼叫點)
@@ -1198,7 +1206,7 @@ class Unit:
         # on_hit_effect_tacs 等衍生快取, 亦不會被 apply_passives/回合迴圈讀到, 等同整戰法不生效)。
         # sgz.py 無 TRACE/日誌機制(僅 docs/engine.js 供瀏覽器UI推演明細用), 此處純過濾不列印。
         def _gate_ok(t):
-            return team_gate_ok(t.get("teamGate"), team_factions or [], team_apts or [])
+            return team_gate_ok(t.get("teamGate"), team_factions or [], team_apts or [], leader_type)
         self.tactics = [t for t in (
             ([dict(g.tactic, native=True)] if g.tactic else []) +
             [TACTICS[nm] for nm in (inherit or []) if nm in TACTICS]  # 自帶 + 傳承戰法
@@ -7701,9 +7709,13 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
     # 「三名武將兵種適性均不相同時」前提所需), 對稱既有factions_a/factions_b。
     apts_a = [(POOL[n].apt or {}).get(troopA) for n in teamA]
     apts_b = [(POOL[n].apt or {}).get(troopB) for n in teamB]
-    A = [Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], season_mods(POOL[n], i, teamA, scenario), factions_a, campLvA, i == holder_idx_a, apts_a)
+    # 批148: teamGate 判定依據(隊伍主將index 0自帶戰法的type值, 三勢陣「主將自帶突擊或
+    # 主動戰法時」前提所需), 對稱既有factions_a/apts_a, 但這是單一純量非per-member陣列。
+    leader_type_a = (POOL[teamA[0]].tactic or {}).get("type") if teamA else None
+    leader_type_b = (POOL[teamB[0]].tactic or {}).get("type") if teamB else None
+    A = [Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], season_mods(POOL[n], i, teamA, scenario), factions_a, campLvA, i == holder_idx_a, apts_a, leader_type_a)
          for i, n in enumerate(teamA)]
-    B = [Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], season_mods(POOL[n], i, teamB, scenario), factions_b, campLvB, i == holder_idx_b, apts_b)
+    B = [Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], season_mods(POOL[n], i, teamB, scenario), factions_b, campLvB, i == holder_idx_b, apts_b, leader_type_b)
          for i, n in enumerate(teamB)]
     # 無雙CO批1: expose(選填測試用鉤子) —— fight() 過去只回傳(winner, rounds, kill)摘要, 無法
     # 從外部檢視構造出的 A/B 內部Unit狀態(如u.stat_adds累計次數), 導致recast這類需要「戰鬥
@@ -20614,12 +20626,15 @@ def demo():
     # 過去完全無teamGate導致任何隊伍組成(含3人同陣營)都無條件套用全部4個效果段, 同精確條件
     # 的潛龍陣早已使用team_gate_ok()卻未套用於本戰法。
     ssz342_tac = TACTICS["三勢陣"]
-    assert ssz342_tac.get("teamGate") == {"factions": "allDiff"}, \
-        "342前置: 三勢陣應帶teamGate:{'factions':'allDiff'}"
-    ssz342_u_pass = Unit(POOL["張飛"], "盾", None, None, None, ["三勢陣"], None, ["魏", "蜀", "吳"])
+    # 批148: teamGate補leaderTypes:["active","charge"](見342b2/459), 342前置的等式檢查同步
+    # 更新; 342a/342b兩筆既有測試補傳leader_type="active"(視同「主將自帶主動戰法」前提已滿足),
+    # 使其僅單獨檢驗factions維度(與新增的459獨立檢驗leaderTypes維度互不重疊/互不干擾)。
+    assert ssz342_tac.get("teamGate") == {"factions": "allDiff", "leaderTypes": ["active", "charge"]}, \
+        f"342前置: 三勢陣應帶teamGate:{{'factions':'allDiff','leaderTypes':['active','charge']}}, 實得{ssz342_tac.get('teamGate')}"
+    ssz342_u_pass = Unit(POOL["張飛"], "盾", None, None, None, ["三勢陣"], None, ["魏", "蜀", "吳"], None, None, None, "active")
     assert any(t["nameZh"] == "三勢陣" for t in ssz342_u_pass.tactics), \
-        "342a: 隊伍三陣營均不同時, 三勢陣應保留在tactics中(4個效果段皆可生效)"
-    ssz342_u_block = Unit(POOL["張飛"], "盾", None, None, None, ["三勢陣"], None, ["魏", "魏", "吳"])
+        "342a: 隊伍三陣營均不同+主將自帶active戰法時, 三勢陣應保留在tactics中(4個效果段皆可生效)"
+    ssz342_u_block = Unit(POOL["張飛"], "盾", None, None, None, ["三勢陣"], None, ["魏", "魏", "吳"], None, None, None, "active")
     assert not any(t["nameZh"] == "三勢陣" for t in ssz342_u_block.tactics), \
         "342b: 隊伍有陣營重複時, 三勢陣應被teamGate整條過濾掉(修復前: 任何隊伍組成皆無條件套用)"
     print("    [批87 342] 三勢陣teamGate行為級驗證: 三陣營均異時戰法保留/有陣營重複時整條過濾掉 驗證通過")
@@ -25763,6 +25778,32 @@ def demo():
           f"overflowStrike(accumScope:teamHeal) 主將持有+有healer{_dmg458_withheal:.1f} > "
           f"無healer基準{_dmg458_noheal:.1f}(counterfactual確認team累計治療量驅動mult提升傷害); "
           f"非主將持有者{_dmg458_notleader:.1f}(=0, ifLeader閘門正確攔截) 驗證通過")
+
+    # 459) 三勢陣: teamGate新增leaderTypes(批148, 重啟檢查戰役chunk4 B類近似複核) —— 原文
+    # 「我軍三名武將陣營均不相同，且主將自帶突擊或者主動戰法時」雙前提並列, 過去只落地了
+    # 前半(teamGate.factions:"allDiff"), 後半「主將自帶突擊或主動戰法」缺原語, 過去無條件
+    # 套用(即使主將自帶被動/指揮戰法, mitig/amp兩段副將效果仍會生效, 高估)。本批新增
+    # teamGate.leaderTypes:["active","charge"]+team_gate_ok()第4參數leader_type, 端到端
+    # 驗證: 陣營全異(群/蜀/魏)固定不變的兩個隊伍組成, 僅交換leader(index 0)人選——
+    # leader自帶active戰法(呂布/天下無雙)時, 三勢陣應保留在持有者tactics中; leader自帶
+    # passive戰法(張飛/燕人咆哮, 非active/charge)時, 三勢陣應被teamGate整條過濾掉。
+    _ssz459_tac = TACTICS["三勢陣"]
+    assert _ssz459_tac.get("teamGate", {}).get("leaderTypes") == ["active", "charge"], \
+        f"459前置: 三勢陣應帶teamGate.leaderTypes:['active','charge'], 實得{_ssz459_tac.get('teamGate')}"
+    _exp459a = []
+    fight(["呂布", "張飛", "司馬懿"], ["關羽", "趙雲", "孫權"], troopA="騎", troopB="騎",
+          inhA=[None, ["三勢陣"], None], expose=_exp459a)
+    _u459a = _exp459a[0][1]
+    assert any(t["nameZh"] == "三勢陣" for t in _u459a.tactics), \
+        "459a: 主將(呂布)自帶active戰法(天下無雙)+陣營全異時, 三勢陣應保留在持有者(張飛)tactics中"
+    _exp459b = []
+    fight(["張飛", "呂布", "司馬懿"], ["關羽", "趙雲", "孫權"], troopA="騎", troopB="騎",
+          inhA=[None, ["三勢陣"], None], expose=_exp459b)
+    _u459b = _exp459b[0][1]
+    assert not any(t["nameZh"] == "三勢陣" for t in _u459b.tactics), \
+        "459b: 主將(張飛)自帶passive戰法(燕人咆哮, 非active/charge)+陣營全異時, 三勢陣應被teamGate整條過濾掉(修復前: 無條件套用)"
+    print("    [批148 459] 三勢陣teamGate.leaderTypes行為級驗證: 主將自帶active戰法時三勢陣保留/"
+          "主將自帶passive戰法時三勢陣被teamGate整條過濾掉 驗證通過")
 
 
 def _team(s):
