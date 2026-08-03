@@ -2370,6 +2370,22 @@
         fireSelfReactive(buddy, "dmgThreshold", bumpDmgAccum(buddy, shareAmt));  // 禁近似令-批L
         if (TRACE) lg(`　▸ ${dst.nm} 受傷回饋 ${Math.round(shareAmt)} 給 ${buddy.nm}`);
       }
+      // 批151(重啟檢查chunk7): dmgShare.healCaster/healPct —— 連環計本文「相當於傷害值2.5%→5%
+      // 的治療給龐統自身」(受智力影響, 與上方pct同一顆scale於push時已算好, 見k==="dmgShare"
+      // 落地端svVal), 與上面「回饋X%給其他敵軍」是dst受傷同一刻的兩個獨立比例效果, 非互斥
+      // (原資料曾誤用effects[1]單獨heal+when.on:"dealtDamage"錯誤綁在「龐統自己造成傷害」而非
+      // 「鐵鎖目標任一受到傷害」, 且未綁2回合窗, 見連環計_note)。healCaster可能與buddy是不同
+      // 單位(healCaster是我方施法者, buddy是dst自己隊伍裡的敵軍), 兩段各自獨立生效。dmgShare
+      // 目前僅連環計一個消費者, 新增此欄位對其餘既有資料零回歸(healCaster/healPct未設時恆為
+      // undefined/0, 下方判斷式恆不觸發)。
+      if (dst.dmgShare.healCaster && dst.dmgShare.healCaster.alive && dst.dmgShare.healPct) {
+        const hc = dst.dmgShare.healCaster;
+        const healAmt = dmg * dst.dmgShare.healPct;
+        const before = hc.troop;
+        hc.troop = Math.min(START_TROOP, hc.troop + healAmt);
+        statHeal(hc, "連環計", hc.troop - before);
+        if (TRACE && hc.troop - before >= 1) lg(`　▸ ${hc.nm} 鐵鎖連環回饋 +${Math.round(hc.troop - before)}`);
+      }
     }
     // 批8: 倒戈 —— 造成傷害時按比例回復自身兵力(以本次造成的傷害量 dmg 為基準), 上限
     // START_TROOP。狀態疊加精修批(user追加規則, coordinator訊息): 攻心/倒戈為 NAMED_STATUS
@@ -3485,6 +3501,14 @@
           const ldr134 = cAl && cAl[0];
           if (ldr134 && ldr134.g && cilNames.includes(ldr134.g.name)) coefEff134 = cil.coef;
         }
+        // 批151(重啟檢查chunk7): t.kindByStat==="maxForceIntel" —— charge型戰法主coef段過去
+        // 只讀死板t.kind, 不像active主迴圈(L8519)/extraHits/dot/counter早已支援kindByStat動態
+        // 擇高。解煩衛「傷害率...受武力或智力較高一項影響」首次落地於此消費點(替代方案「只在
+        // 資料寫kindByStat」會是死欄位偽修復, 因charge此分派點過去完全不讀)。對稱既有
+        // kindByStat==="maxForceIntel"判斷式(atk.eff("force")>=atk.eff("intel")?"phys":"intel"),
+        // 用caster(本次突擊真正的施放者, teamMaxSpeed下可能≠u)屬性判定。全庫26個既有charge型
+        // 戰法皆未帶t.kindByStat, chKind恆等於t.kind, 零回歸。
+        const chKind = t.kindByStat === "maxForceIntel" ? (caster.eff("force") >= caster.eff("intel") ? "phys" : "intel") : t.kind;
         if (t.coef && transformed !== true) {
           // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
           // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
@@ -3493,7 +3517,7 @@
           let cnt = t.n || 1;
           if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
           if (cnt <= 1) {
-            hit(caster, tgt, coefEff134, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            hit(caster, tgt, coefEff134, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
             _chargeSingleTgt102 = [tgt];  // 批102: 供尾端applyEffects()的e.sameTargets精確沿用這一下命中的單一目標(見上方docstring)
           } else if (t.hitsRepeat) {
             // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
@@ -3507,7 +3531,7 @@
             for (let i = 0; i < cnt; i++) {
               const v = pickTarget(cFo);
               if (v) {
-                hit(caster, v, coefEff134, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+                hit(caster, v, coefEff134, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
                 // 批85: 補 opt.mainHitTgts:[v] —— e.sameTargets 族效果(批82新增, 摧鋒斷刃amp)
                 // 只讀 opt.mainHitTgts, 不吃這裡的顯式 tgt/v 參數(見 applyEffects sameTargets
                 // 分支/126號測試「未傳 mainHitTgts 時應落空」向後相容設計), 過去逐hit呼叫從未
@@ -3517,7 +3541,7 @@
               }
             }
           } else {
-            for (const v of pickTargets(cFo, cnt)) hit(caster, v, coefEff134, t.kind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            for (const v of pickTargets(cFo, cnt)) hit(caster, v, coefEff134, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
           }
         }
         // 批94: extraHits 屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rmEff註解); 全庫
@@ -6197,7 +6221,14 @@
         // 會回饋X%傷害給其他敵軍」的傷害轉嫁給隊友機制(連環計), 消費端見 hit() 內 dst.dmgShare
         // 判斷式。取代舊有「用amp(敵全體固定+15%受傷)作EV代理近似, 方向類似但觸發條件/轉移
         // 對象皆與原文不同」的結構性近似。
-        else if (k === "dmgShare") { u.dmgShare = { pct: svVal(e.val), dur: e.dur ?? 2 }; if (TRACE) lg(`　▸ ${u.nm} 中鐵鎖連環(受傷回饋${(svVal(e.val) * 100).toFixed(1)}%給隊友)`); }
+        else if (k === "dmgShare") {
+          // 批151(重啟檢查chunk7): e.healToCaster(可選) —— 連環計「相當於傷害值X%的治療給
+          // 龐統自身」與「回饋X%傷害給其他敵軍」同一顆scale(intel)分別各自svVal()一次(各自
+          // 獨立套用capVal/scaleAtPrep等既有svVal機制), healCaster固定存caster(本效果的施放者
+          // 本人引用, 非u——u是中鐵鎖連環的敵方目標), 供 hit() 內 dst.dmgShare 消費端讀取。
+          u.dmgShare = { pct: svVal(e.val), dur: e.dur ?? 2, healCaster: e.healToCaster ? caster : null, healPct: e.healToCaster ? svVal(e.healToCaster) : 0 };
+          if (TRACE) lg(`　▸ ${u.nm} 中鐵鎖連環(受傷回饋${(svVal(e.val) * 100).toFixed(1)}%給隊友${e.healToCaster ? `, ${(svVal(e.healToCaster) * 100).toFixed(1)}%治療給${caster.nm}` : ""})`);
+        }
         else if (k === "mitig" && e.stackKey) {
           // 禁近似令-批K: mitig+e.stackKey(對稱既有amp+e.stackKey per-target疊層變體, 見上方
           // k==="amp"分支)——離月「友軍受到治療時,40%機率+3%減傷,可疊5層,持續2回合」需要

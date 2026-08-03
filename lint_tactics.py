@@ -972,7 +972,10 @@ PER_KIND_FIELDS = {
     # 直接呼叫hit()結算)。離月「第3回合起,自身行動後對敵軍單體造成謀略傷害,傷害率受自身造成
     # 溢出治療量影響,觸發後重置累計進度」首次落地, 見tactics_parsed.json該戰法effects[2]
     # _note/_todo(f(overflow)曲線與overflowDiv皆為_est佔位, 待user戰報樣本校準)。
-    "dmgShare": {"val", "scale"},
+    # 批151(重啟檢查chunk7): healToCaster —— 連環計「相當於傷害值X%的治療給龐統自身」與val
+    # (「回饋X%傷害給其他敵軍」)同一顆scale(intel), 消費端見hit()內dst.dmgShare.healCaster/
+    # healPct(engine.js)/dst.dmg_share["healCaster"/"healPct"](sgz.py)。
+    "dmgShare": {"val", "scale", "healToCaster"},
     # 批K7: engine_wiring_gaps_misc族 —— 目標受傷後額外對其隊友分攤傷害, 消費於hit(), 連環計
     # 首次落地, 見上方別名「受傷回饋隊友」條目。
     "counter": {"coef", "kind", "prob", "guardFor", "ofDamage", "debuffAttacker", "selfStack", "dynamicKind", "maxPerRound", "normalOnly", "lossScaleMax"},
@@ -2925,7 +2928,9 @@ ENGINE_CAPABILITY_ALIASES = {
     "受傷回饋隊友": "k:\"dmgShare\"(批K7新增, engine_wiring_gaps_misc族)——目標受傷後, 額外"
                 "對其隊伍中隨機一位其他成員造成val×dmg的分攤傷害, 見hit()/sgz.py hit()內"
                 "dst.dmgShare/dst.dmg_share判斷式(連環計鐵鎖連環)。「傷害轉移給第三方無對應"
-                "原語」這類措辭是dmgShare落地前的舊近似說明。",
+                "原語」這類措辭是dmgShare落地前的舊近似說明。批151新增e.healToCaster(可選)——"
+                "同一觸發時點另外對施放者本人補治療dmg×healPct, 見dst.dmgShare.healCaster/"
+                "healPct(engine.js)與dst.dmg_share[\"healCaster\"/\"healPct\"](sgz.py)。",
     "狀態擇一觸發": "e.eitherK(批K7新增, 陣列)——效果套用時隨機從陣列擇一k值頂替e.k本身, 見"
                 "engine.js/sgz.py applyEffects/apply_effects開頭對e.eitherK的判斷(溯江搖櫓"
                 "計窮或震懾擇一)。「簡化為固定單一狀態,未表達擇一語意」這類措辭是eitherK落地"
@@ -5013,7 +5018,12 @@ PER_SHAPE_TOP_FIELDS = {
     # 批134: coefIfLeaderIs({names,coef}) —— _fire_charge_once()/fireChargeOnce() 主coef
     # 段新增讀取(隊伍主將武將名匹配時整段覆寫coef, 對稱既有dotBurnPenalty.coefIfLeaderIs
     # 但套用維度是charge主coef), 解煩衛「若韓當統領,傷害率提升至36%→72%」首次於頂層使用。
-    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed", "coefIfLeaderIs"},
+    # 批151(重啟檢查chunk7): kindByStat —— _fire_charge_once()/fireChargeOnce() 主coef段新增
+    # ch_kind/chKind解析(kindByStat=="maxForceIntel"時依caster武/智較高動態擇phys/intel, 取代
+    # 死板t.kind), 對稱既有active/command/passive三形狀共用的_ACPA_SHARED kindByStat登記(批75),
+    # 但charge型戰法主coef段是獨立的_fire_charge_once()函式, 不共用該段程式碼, 故另建charge
+    # 專屬登記。解煩衛「傷害率...受武力或智力較高一項影響」首次於charge頂層使用此欄位。
+    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed", "coefIfLeaderIs", "kindByStat"},
     # 反應式各 on 值分派到不同事件函式, 各自實作進度不同(逐一讀原始碼核對, 非通用假設):
     # on_hit_for(): 讀 rateLeader(批C新增, 對稱active型既有頂層rateLeader分派)/
     # rateScale+rateScaleIfGender(批52既有, 魅惑)。

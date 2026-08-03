@@ -2721,6 +2721,17 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
             buddy.troop -= share_amt
             buddy.wounded += share_amt * wr
             fire_self_reactive(buddy, "dmgThreshold", bump_dmg_accum(buddy, share_amt))  # 禁近似令-批L
+        # 批151(重啟檢查chunk7, 對稱engine.js同批): dmg_share["healCaster"]/["healPct"] —— 連環計
+        # 本文「相當於傷害值2.5%→5%的治療給龐統自身」(受智力影響, 與上方pct同一顆scale於push時
+        # 已算好, 見k=="dmgShare"落地端sv_val), 與上面「回饋X%給其他敵軍」是dst受傷同一刻的兩個
+        # 獨立比例效果, 非互斥。healCaster可能與buddy是不同單位。dmg_share目前僅連環計一個消費者,
+        # 新增此欄位對其餘既有資料零回歸。
+        _hc = dst.dmg_share.get("healCaster")
+        _hp = dst.dmg_share.get("healPct")
+        if _hc is not None and _hc.alive and _hp:
+            _before_hc = _hc.troop
+            _hc.troop = min(START_TROOP, _hc.troop + dmg * _hp)
+            stat_heal(_hc, "連環計", _hc.troop - _before_hc)
     if dst.settle:
         dst.settle["layers"] = min(dst.settle["max"], dst.settle["layers"] + 1)
     # 批8: 倒戈 —— 造成傷害時按比例回復自身兵力(以本次造成的傷害量 dmg 為基準), 上限
@@ -4416,6 +4427,16 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                 _ldr134 = c_al[0] if c_al else None
                 if _ldr134 and _ldr134.g and _ldr134.g.name in _cil_names:
                     _coef_eff134 = _cil["coef"]
+            # 批151(重啟檢查chunk7, 對稱engine.js同批): _t.get("kindByStat")=="maxForceIntel" ——
+            # charge型戰法主coef段過去只讀死板_t["kind"], 不像active主迴圈(L8648)/extraHits/dot/
+            # counter早已支援kindByStat動態擇高。解煩衛「傷害率...受武力或智力較高一項影響」首次
+            # 落地於此消費點(替代方案「只在資料寫kindByStat」會是死欄位偽修復, 因charge此分派點
+            # 過去完全不讀)。用caster(本次突擊真正的施放者, teamMaxSpeed下可能is not u)屬性判定。
+            # 全庫26個既有charge型戰法皆未帶_t["kindByStat"], ch_kind恆等於_t["kind"], 零回歸。
+            if _t.get("kindByStat") == "maxForceIntel":
+                ch_kind = "phys" if caster.eff("force") >= caster.eff("intel") else "intel"
+            else:
+                ch_kind = _t["kind"]
             if _t["coef"] and transformed is not True:
                 # 批D(R32): 突擊(charge)分派過去無條件只對 do_normal_attack 已選定的單一
                 # tgt 打一次, 完全不讀頂層 n/nMax/hitsRepeat —— 「對敵軍全體發動一次兵刃
@@ -4430,7 +4451,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                     cnt = cnt + random.randint(0, _t["nMax"] - cnt)
                 _fp = bool(_t.get("forcePierce"))
                 if cnt <= 1:
-                    hit(caster, tgt, _coef_eff134, _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                    hit(caster, tgt, _coef_eff134, ch_kind, False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
                     _charge_single_tgt102 = [tgt]  # 批102: 供尾端apply_effects()的e["sameTargets"]精確沿用這一下命中的單一目標(見上方docstring)
                 elif _t.get("hitsRepeat"):
                     # 批67: _t.get("effectsPerHit") —— 對稱批52g「active型hitsRepeat逐hit
@@ -4445,7 +4466,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                     for _ in range(cnt):
                         v = pick_target(c_fo)
                         if v:
-                            hit(caster, v, _coef_eff134, _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                            hit(caster, v, _coef_eff134, ch_kind, False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
                             if _t.get("effectsPerHit"):
                                 # 批85: 補main_hit_tgts=[v]——e["sameTargets"]族效果(批82新增,
                                 # 摧鋒斷刃amp)只讀main_hit_tgts, 不吃這裡的顯式tgt/v參數(見
@@ -4456,7 +4477,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
                                 apply_effects(caster, v, eff_obj, c_al, c_fo, main_hit_tgts=[v])
                 else:
                     for v in pick_targets(c_fo, cnt):
-                        hit(caster, v, _coef_eff134, _t["kind"], False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
+                        hit(caster, v, _coef_eff134, ch_kind, False, on_hit, on_deal, is_charge=True, force_pierce=_fp, src_tag=_t.get("nameZh"))
             # 批94: extraHits屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rm_eff註解);
             # 全庫27個charge型戰法目前無人同時具備extraHits+replacesMain, transformed
             # 恆為None時`transformed is not True`恆真, 零回歸。
@@ -6624,7 +6645,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 「使其任一目標受到傷害時會回饋X%傷害給其他敵軍」的傷害轉嫁給隊友機制(連環計),
             # 消費端見 hit() 內 dst.dmg_share 判斷式。
             elif k == "dmgShare":
-                u.dmg_share = {"pct": sv_val(e["val"]), "dur": e.get("dur", 2)}
+                # 批151(重啟檢查chunk7, 對稱engine.js同批): e["healToCaster"](可選) —— 連環計
+                # 「相當於傷害值X%的治療給龐統自身」與「回饋X%傷害給其他敵軍」同一顆scale(intel)
+                # 分別各自sv_val()一次, heal_caster固定存caster(本效果的施放者本人引用, 非u——
+                # u是中鐵鎖連環的敵方目標), 供 hit() 內 dst.dmg_share 消費端讀取。
+                u.dmg_share = {"pct": sv_val(e["val"]), "dur": e.get("dur", 2),
+                               "healCaster": caster if e.get("healToCaster") else None,
+                               "healPct": sv_val(e["healToCaster"]) if e.get("healToCaster") else 0}
             elif k == "mitig" and e.get("stackKey"):
                 # 禁近似令-批K: mitig+e.stackKey(對稱既有amp+e.stackKey per-target疊層變體),
                 # 對稱engine.js同名分支, 離月首次落地。
@@ -12044,7 +12071,7 @@ def demo():
     cqzr_u.own_round = 2
     apply_effects(cqzr_u, None, {"effects": [cqzr_mitig_e], "kind": "phys", "nameZh": "長驅直入"},
                   [cqzr_u, cqzr_ally], [], own_turn=True)
-    assert abs(cqzr_ally.addbonus("mitig") - (0.16 * scale_of(cqzr_u, "force"))) < 1e-6, "長驅直入: stack疊滿5層後mitig應觸發(減傷16%×武力縮放, mitig正值=減傷)"
+    assert abs(cqzr_ally.addbonus("mitig") - (0.10 * scale_of(cqzr_u, "force"))) < 1e-6, "長驅直入: stack疊滿5層後mitig應觸發(減傷10%×武力縮放, mitig正值=減傷; 批151數值訂正0.16→0.10, 見tactics_parsed.json)"
 
     print(f"    [批43] 疊層家族兄弟遷移: add型stackKey虎侯5層+75點統率(118)/on==\"healed\"反應式事件權僭九鼎(119)/ifStackMaxed長驅直入疊滿才觸發(120)驗證通過")
 
@@ -19929,12 +19956,12 @@ def demo():
         assert cqzr_caster327.stack is cqzr_ally1_327.stack and cqzr_caster327.stack is cqzr_ally2_327.stack, \
             "327a: 長驅直入stack(who=ally)套用後, 我軍全體應共享同一個stack物件參照(而非各自獨立)"
         # (b) caster自己累積的疊層應同時反映在全體隊友的amp()讀值上(收益共享, 觸發仍只由caster驅動)
-        cqzr_caster327.stack["n"] = 3  # 模擬caster已累積3層(15%×3=45%)
-        assert abs(cqzr_ally1_327.amp("phys") - 0.45) < 1e-9, \
-            (f"327b: caster累積3層後, 隊友(ally1)的amp('phys')應反映0.15×3=0.45(全隊共享同一份"
-             f"疊層收益, 修正前each unit各自獨立stack, 隊友永遠讀不到caster的疊層), 實得"
-             f"{cqzr_ally1_327.amp('phys'):.3f}")
-        assert abs(cqzr_ally2_327.amp("phys") - 0.45) < 1e-9, f"327b: ally2同上, 應為0.45, 實得{cqzr_ally2_327.amp('phys'):.3f}"
+        cqzr_caster327.stack["n"] = 3  # 模擬caster已累積3層(7%×3=21%, 批151數值訂正per 0.15→0.07)
+        assert abs(cqzr_ally1_327.amp("phys") - 0.21) < 1e-9, \
+            (f"327b: caster累積3層後, 隊友(ally1)的amp('phys')應反映0.07×3=0.21(全隊共享同一份"
+             f"疊層收益, 修正前each unit各自獨立stack, 隊友永遠讀不到caster的疊層; 批151數值訂正"
+             f"per 0.15→0.07), 實得{cqzr_ally1_327.amp('phys'):.3f}")
+        assert abs(cqzr_ally2_327.amp("phys") - 0.21) < 1e-9, f"327b: ally2同上, 應為0.21, 實得{cqzr_ally2_327.amp('phys'):.3f}"
         print("    [批76 327] 長驅直入stack who=ally+物件共享參照行為驗證: 我軍全體共享同一stack"
               "(a)/caster累積疊層後隊友amp()同步反映0.45,修正前隊友讀不到任何疊層收益(b) 驗證通過")
 
@@ -20579,8 +20606,8 @@ def demo():
     # (3)(4) dmgType過濾: 謀略傷害不被stack放大(amp('intel')不含stack加成)/兵刃傷害被stack放大
     assert abs(cqzr341_caster.amp("intel") - 0) < 1e-9, \
         f"341(3): stack.dmgType='phys'不應放大謀略傷害, amp('intel')應為0, 實得{cqzr341_caster.amp('intel'):.4f}"
-    assert abs(cqzr341_caster.amp("phys") - 0.15 * 2) < 1e-9, \
-        f"341(4): stack.dmgType='phys'應放大兵刃傷害, amp('phys')應為0.15×2層=0.30, 實得{cqzr341_caster.amp('phys'):.4f}"
+    assert abs(cqzr341_caster.amp("phys") - 0.07 * 2) < 1e-9, \
+        f"341(4): stack.dmgType='phys'應放大兵刃傷害, amp('phys')應為0.07×2層=0.14(批151數值訂正per 0.15→0.07), 實得{cqzr341_caster.amp('phys'):.4f}"
 
     # 續驅動至疊滿5層(3次兵刃傷害, 2+3=5)
     for _ in range(3):
@@ -20607,8 +20634,8 @@ def demo():
     apply_effects(cqzr341_u_below, None, {"effects": [cqzr341_mitig_e], "kind": "phys", "nameZh": "長驅直入"},
                   [cqzr341_u_below, cqzr341_ally_below], [], own_turn=True)
     assert cqzr341_ally_below.addbonus("mitig") > 0, "341(5b): n=5(疊滿5層)後mitig應觸發"
-    assert abs(cqzr341_ally_below.addbonus("mitig") - (0.16 * scale_of(cqzr341_u_below, "force"))) < 1e-6, \
-        "341(5b): mitig應為0.16(滿級值)×武力縮放"
+    assert abs(cqzr341_ally_below.addbonus("mitig") - (0.10 * scale_of(cqzr341_u_below, "force"))) < 1e-6, \
+        "341(5b): mitig應為0.10(滿級值, 批151數值訂正0.16→0.10)×武力縮放"
 
     # 收尾: 重置module級_FIGHT_CTX(對稱既有243/256號測試慣例), 避免殘留影響本測試之後任何
     # 直接呼叫do_normal_attack()/hit()等不經完整fight()包裝的單元測試。
@@ -23102,9 +23129,9 @@ def demo():
     apply_effects(cqzr396_u, None, {"effects": [cqzr396_e], "kind": "phys", "nameZh": "長驅直入"},
                   [cqzr396_u, cqzr396_ally], [], own_turn=True)
     cqzr396_got = cqzr396_ally.addbonus("mitig")
-    assert abs(cqzr396_got - 0.16 * cqzr396_expect_scale) < 1e-9, \
-        f"396a: 長驅直入疊滿後mitig應精確等於0.16×prep鎖定scale({0.16 * cqzr396_expect_scale:.6f}), 不受戰中force暴漲影響, 實得{cqzr396_got:.6f}(若warm_prep_scale_locks掃描u.tactics失敗, 此處會誤讀成boost後的即時值)"
-    assert abs(cqzr396_got - 0.16 * scale_of(cqzr396_u, "force")) > 1e-6, \
+    assert abs(cqzr396_got - 0.10 * cqzr396_expect_scale) < 1e-9, \
+        f"396a: 長驅直入疊滿後mitig應精確等於0.10×prep鎖定scale({0.10 * cqzr396_expect_scale:.6f}, 批151數值訂正0.16→0.10), 不受戰中force暴漲影響, 實得{cqzr396_got:.6f}(若warm_prep_scale_locks掃描u.tactics失敗, 此處會誤讀成boost後的即時值)"
+    assert abs(cqzr396_got - 0.10 * scale_of(cqzr396_u, "force")) > 1e-6, \
         "396a: 反證——若誤用即時scale_of(已被暴漲force拉高)應與鎖定值明顯不同, 確認本測試有鑑別力(非巧合通過)"
 
     # (a-2) 藤甲兵: mitig(scale:"command", 常駐無when/everyRound, dur:99) —— 常駐一次性效果,
@@ -26278,6 +26305,234 @@ def demo():
           "rateup補when.from:3(常駐近似升級為精確回合窗, 471); 另白毦兵extraHits pass1判①候選"
           "經第二棒覆核否決(cnt<=1無who時既有向後相容分支已沿用主段目標, 非資料缺口, 詳見"
           "tactics_parsed.json白毦兵_note))")
+
+    # ============================================================================
+    # 批151(重啟檢查戰役chunk7, 第二棒): B_approx池第76-100筆判①修復驗證 #472-477
+    # ============================================================================
+
+    # 472) 虎踞鷹揚: 新增effects[2] splash(val0.3+everyRound+ifStackMaxed+dur1) —— 本文
+    # 「疊滿4次後, 使自身獲得群攻狀態(傷害率15%→30%), 持續1回合」過去完全未建模(舊_note只覆核
+    # 到stackPer/dmgType/immune三項)。用長驅直入precedent(ifStackMaxed+everyRound)+瞋目橫矛
+    # 既有splash原語純拼裝, 零新增引擎能力。驗證: 疊層未滿4層時splash不應觸發(mutation檢定
+    # ifStackMaxed閘門), 疊滿4層後splash應精確為0.3。
+    hjyy472_tac = TACTICS["虎踞鷹揚"]
+    hjyy472_splash = next((e for e in hjyy472_tac["effects"] if e["k"] == "splash"), None)
+    assert hjyy472_splash is not None, "472前置: 虎踞鷹揚應新增splash效果段(疊滿4次後群攻)"
+    assert (abs(hjyy472_splash.get("val", 0) - 0.3) < 1e-9 and hjyy472_splash.get("everyRound") is True
+            and hjyy472_splash.get("ifStackMaxed") is True and hjyy472_splash.get("dur") == 1), \
+        f"472前置(mutation檢定): splash應為val0.3+everyRound+ifStackMaxed+dur1, 實得{hjyy472_splash}"
+
+    _u472a = _b59_mk_unit("_b472_u_below")
+    _u472a.stack = {"per": 0.07, "max": 4, "n": 2}
+    _u472a.own_round = 1
+    apply_effects(_u472a, None, {"effects": [hjyy472_splash], "kind": "phys", "nameZh": "虎踞鷹揚"},
+                  [_u472a], [], own_turn=True)
+    assert _u472a.addbonus("splash") <= 0, "472a: stack未疊滿4層時splash不應觸發(ifStackMaxed閘門, mutation檢定)"
+
+    _u472b = _b59_mk_unit("_b472_u_maxed")
+    _u472b.stack = {"per": 0.07, "max": 4, "n": 4}
+    _u472b.own_round = 1
+    apply_effects(_u472b, None, {"effects": [hjyy472_splash], "kind": "phys", "nameZh": "虎踞鷹揚"},
+                  [_u472b], [], own_turn=True)
+    assert abs(_u472b.addbonus("splash") - 0.3) < 1e-9, \
+        f"472b: stack疊滿4層時splash應觸發, val應精確為0.3(滿級群攻傷害率), 實得{_u472b.addbonus('splash')}"
+    print(f"    [批151 472] 虎踞鷹揚新增splash(疊滿4層後群攻30%,持續1回合): 未疊滿時不觸發(a)/"
+          f"疊滿4層後精確觸發0.3(b) 驗證通過")
+
+    # 473) 解煩衛: (1)replacesMain.rate 0.6→0.7(轉化率=1-30%=70%, 本文「有30%機率...造成傷害,
+    # 若未發動則改為恢復」互斥語意); (2)頂層補kindByStat:"maxForceIntel"——charge型戰法主coef
+    # 段過去(_fire_charge_once)完全不讀t.kindByStat(僅active主迴圈/extraHits/dot/counter既有
+    # 支援), 本批同步擴充_fire_charge_once的3個hit()呼叫點新增ch_kind解析(對稱既有active主
+    # 迴圈L8648判斷式)。驗證: rate精確0.7; 武力較高caster的charge傷害應為phys, 智力較高caster
+    # 應動態改為intel(mutation檢定: 若kindByStat未真正接線, 智力較高caster仍會誤得死板phys)。
+    jfw473_tac = TACTICS["解煩衛"]
+    jfw473_heal = next(e for e in jfw473_tac["effects"] if e.get("replacesMain"))
+    assert abs(jfw473_heal.get("rate", 0) - 0.7) < 1e-9, \
+        f"473前置(mutation檢定): 解煩衛replacesMain.rate應為0.7(轉化率=1-30%=70%), 實得{jfw473_heal.get('rate')}"
+    assert jfw473_tac.get("kindByStat") == "maxForceIntel", \
+        "473前置: 解煩衛頂層應補kindByStat:\"maxForceIntel\""
+
+    import copy as _copy473
+    _jfw473_live = _copy473.deepcopy(jfw473_tac)
+    _jfw473_live["rate"] = 1.0
+    for _e473 in _jfw473_live.get("effects") or []:
+        if _e473.get("replacesMain"):
+            _e473["rate"] = 0.0  # 強制兵刃路徑, 避免轉化成heal使hit間諜看不到
+
+    _kinds473 = []
+    _real_hit473 = hit
+
+    def _spy_hit473(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None,
+                     is_active=None, is_charge=None, force_pierce=False, src_tag=None):
+        if is_charge:
+            _kinds473.append(kind)
+        return _real_hit473(src, dst, coef, kind, is_normal, on_event, on_deal,
+                             is_active, is_charge, force_pierce, src_tag)
+
+    _prev_ctx473 = {k: _FIGHT_CTX.get(k) for k in ("on_hit", "on_deal", "active_fired", "allies_of", "foes_of")}
+    _g473 = globals()
+    _g473["hit"] = _spy_hit473
+    try:
+        _c473f = _b59_mk_unit("_b473_force", 武力=400, 智力=100)
+        _c473f.tactics = [_jfw473_live]
+        _al473f, _foes473f = [_c473f], [_b59_mk_unit("_b473_foe1")]
+        _FIGHT_CTX["on_hit"] = None
+        _FIGHT_CTX["on_deal"] = None
+        _FIGHT_CTX["active_fired"] = None
+        _FIGHT_CTX["allies_of"] = lambda x: _al473f
+        _FIGHT_CTX["foes_of"] = lambda x: _foes473f
+        random.seed(47301)
+        _kinds473.clear()
+        do_normal_attack(_c473f, _al473f, _foes473f)
+        assert _kinds473 and all(kd == "phys" for kd in _kinds473), \
+            f"473a: 武力較高caster(武400智100)的charge主coef應為phys, 實得{_kinds473}"
+
+        _c473i = _b59_mk_unit("_b473_intel", 武力=100, 智力=400)
+        _c473i.tactics = [_jfw473_live]
+        _al473i, _foes473i = [_c473i], [_b59_mk_unit("_b473_foe2")]
+        _FIGHT_CTX["allies_of"] = lambda x: _al473i
+        _FIGHT_CTX["foes_of"] = lambda x: _foes473i
+        random.seed(47302)
+        _kinds473.clear()
+        do_normal_attack(_c473i, _al473i, _foes473i)
+        assert _kinds473 and all(kd == "intel" for kd in _kinds473), \
+            f"473b: 智力較高caster(武100智400)的charge主coef應動態改為intel(kindByStat確實接線, " \
+            f"取代死板t.kind='phys'), 實得{_kinds473}"
+    finally:
+        _g473["hit"] = _real_hit473
+        for _k473, _v473 in _prev_ctx473.items():
+            _FIGHT_CTX[_k473] = _v473
+    print(f"    [批151 473] 解煩衛heal.rate 0.6→0.7(轉化率對齊本文70%)+新增kindByStat: "
+          f"武力較高caster得phys(a)/智力較高caster動態改得intel(b, 證明_fire_charge_once真正"
+          f"接線kindByStat, 非死欄位) 驗證通過")
+
+    # 474) 連環計: dmgShare新增healToCaster:0.05(取代舊effects[1]錨點錯位的heal), 與val(回饋
+    # 15%給其他敵軍)共用同一次「鐵鎖目標受到傷害」觸發時點+同一顆intel scale。驗證: push端
+    # (dst.dmg_share.healCaster應精確指向連環計施放者本人+healPct應為healToCaster×intel scale)
+    # /consume端(hit()對dst造成傷害後應同時觸發「回饋給隊友」與「治療施放者」兩個獨立效果,
+    # 治療量精確等於dmg×healPct)。
+    lhj474_tac = TACTICS["連環計"]
+    assert len(lhj474_tac["effects"]) == 1 and lhj474_tac["effects"][0]["k"] == "dmgShare", \
+        f"474前置: 連環計應僅剩1個effects段(dmgShare), 舊effects[1](heal, 錨點錯位)已移除, 實得{len(lhj474_tac['effects'])}段"
+    lhj474_e = lhj474_tac["effects"][0]
+    assert abs(lhj474_e.get("healToCaster", 0) - 0.05) < 1e-9, \
+        f"474前置(mutation檢定): 連環計dmgShare應帶healToCaster:0.05, 實得{lhj474_e.get('healToCaster')}"
+
+    _caster474 = _b59_mk_unit("_lhj_caster474", 智力=100)
+    _dst474 = _b59_mk_unit("_lhj_dst474")
+    _mate474 = _b59_mk_unit("_lhj_mate474")
+    apply_effects(_caster474, _dst474, {"effects": [lhj474_e], "kind": "intel", "nameZh": "連環計"},
+                  [_caster474], [_dst474], no_heal=True)
+    assert _dst474.dmg_share is not None, "474a: dst應被施加dmg_share"
+    assert _dst474.dmg_share.get("healCaster") is _caster474, \
+        "474a: dmg_share.healCaster應精確指向連環計施放者本人(非dst/非其他單位)"
+    _expect_heal_pct474 = 0.05 * scale_of(_caster474, "intel")
+    assert abs(_dst474.dmg_share.get("healPct", 0) - _expect_heal_pct474) < 1e-9, \
+        f"474a: healPct應為healToCaster×intel scale(={_expect_heal_pct474:.4f}), 實得{_dst474.dmg_share.get('healPct')}"
+
+    _atk474 = _b59_mk_unit("_lhj_atk474")
+    _caster474.troop = 5000.0  # 預先扣血(對稱既有373/469等既有測試慣例), 否則滿兵時heal會被
+    _caster474.wounded = 5000.0  # min(START_TROOP,...)封頂clamp掉, 觀察不到治療量差異
+    _FIGHT_CTX["on_hit"] = None
+    _FIGHT_CTX["on_deal"] = None
+    _FIGHT_CTX["active_fired"] = None
+    _FIGHT_CTX["allies_of"] = lambda x: [_dst474, _mate474]
+    _FIGHT_CTX["foes_of"] = lambda x: [_atk474]
+    _mate_before474 = _mate474.troop
+    _caster_before474 = _caster474.troop
+    _healpct474_snapshot = _dst474.dmg_share["healPct"]
+    _dmg474 = hit(_atk474, _dst474, 1.0, "phys", True, None, None)
+    assert _mate474.troop < _mate_before474 - 1e-6, \
+        "474b: dst受傷後隊友(mate)應被分攤傷害(回饋X%給其他敵軍段, 既有val機制不應被本次擴充破壞)"
+    assert _caster474.troop > _caster_before474 + 1e-6, \
+        "474b: 連環計施放者(龐統)應同時獲得治療(healToCaster段, 與分攤傷害同一觸發時點各自獨立生效)"
+    assert abs((_caster474.troop - _caster_before474) - _dmg474 * _healpct474_snapshot) < 1e-6, \
+        f"474b(mutation檢定): 治療量應精確等於dmg×healPct(={_dmg474 * _healpct474_snapshot:.2f}), 實得{_caster474.troop - _caster_before474:.2f}"
+    for _k474 in ("allies_of", "foes_of", "on_hit", "on_deal", "active_fired"):
+        _FIGHT_CTX[_k474] = None
+    print(f"    [批151 474] 連環計dmgShare新增healToCaster: push端healCaster精確指向施放者+"
+          f"healPct=healToCaster×intel scale(a)/consume端同一次受傷觸發回饋隊友(既有val機制不變)"
+          f"+治療施放者(dmg×healPct精確結算, b) 驗證通過")
+
+    # 475) 非攻制勝: heal.coef(治療率公式)→ofDamage:0.2+scale:"force"(對稱深謀遠慮批76
+    # precedent, 本文「回復量為造成傷害量的10%→20%,受造成傷害者武力影響」是傷害量比例治療,
+    # 非屬性公式治療); when補dmgType:"phys"(本文「造成兵刃傷害時」限定兵刃)。行為級驗證(a)
+    # 沿用批76(深謀遠慮326c)precedent直接呼叫apply_effects(reactive+dmg=100), 避開dealt_damage
+    # 閉包的allies_of/foes_of綁定暖機隊伍而非任意自訂單位的既知陷阱(見341/384號測試註解)。
+    fgzs475_tac = TACTICS["非攻制勝"]
+    fgzs475_e = fgzs475_tac["effects"][0]
+    assert "coef" not in fgzs475_e, "475前置: 非攻制勝heal應移除coef(治療率公式), 改用ofDamage比例治療"
+    assert abs(fgzs475_e.get("ofDamage", 0) - 0.2) < 1e-9 and fgzs475_e.get("scale") == "force", \
+        f"475前置(mutation檢定): 非攻制勝heal應為ofDamage:0.2+scale:force, 實得{fgzs475_e}"
+    assert (fgzs475_e.get("when") or {}).get("dmgType") == "phys", \
+        "475前置: when應補dmgType:\"phys\"(僅兵刃傷害觸發)"
+    assert fgzs475_e.get("targetSel") == "mostDamaged", "475前置: targetSel:mostDamaged應維持不動"
+
+    _c475 = _b59_mk_unit("_fgzs_caster475", 武力=300)
+    _a475 = _b59_mk_unit("_fgzs_ally475")
+    _a475.troop = 3000.0  # 明確殘血, 確保targetSel:mostDamaged穩定挑中ally而非滿兵的caster自己
+    _a475.wounded = 5000.0
+    _before475 = _a475.troop
+    apply_effects(_c475, None, {"effects": [fgzs475_e], "kind": "phys", "nameZh": "非攻制勝"},
+                  [_c475, _a475], [], rate_checked=True, reactive=True, dmg=100)
+    assert _a475.troop > _before475 + 1e-6, \
+        "475a: dealtDamage事件(dmg=100)觸發後, 兵力最低隊友應獲得治療"
+    _expect475 = 100 * 0.2 * scale_of(_c475, "force")
+    assert abs((_a475.troop - _before475) - _expect475) < 1e-6, \
+        f"475a(mutation檢定): 治療量應精確等於dmg×ofDamage×force scale(=100×0.2×{scale_of(_c475, 'force'):.3f}={_expect475:.2f}), 實得{_a475.troop - _before475:.2f}(若coef死板公式殘留未清乾淨, 此處量級會明顯偏離)"
+    print(f"    [批151 475] 非攻制勝heal coef(治療率公式)→ofDamage:0.2+scale:force(比例治療,對稱"
+          f"深謀遠慮批76precedent)+when補dmgType:phys: dmg=100觸發時治療量精確等於"
+          f"100×20%×force scale={_a475.troop - _before475:.2f} 驗證通過")
+
+    # 476) 鴆毒: effects[0](force debuff)mult 0.7(-30%)→0.4(-60%), 對齊現行effectText「武力
+    # 降低30%→60%」滿級值, 推翻批19 agy「固定30%」舊查證(與現行本文直接衝突, 依user裁決台帳
+    # 判準effectText優先)。驗證: 基準智力(100,scale=1.0)caster的武力debuff應精確等於60%降幅
+    # (mult≈0.4), 對稱既有470號測試(竭忠盡智同款mult修復)手法。
+    zd476_tac = TACTICS["鴆毒"]
+    zd476_stat = next(e for e in zd476_tac["effects"] if e["k"] == "stat" and e.get("stat") == "force")
+    assert abs(zd476_stat.get("mult", 1.0) - 0.4) < 1e-9, \
+        f"476前置(mutation檢定): 鴆毒force debuff段mult應為0.4(對齊現行effectText「武力降低30%→60%」滿級-60%), 實得{zd476_stat.get('mult')}"
+    _b476_caster = _b59_mk_unit("_b476_caster", 智力=100)
+    _u476 = _b59_mk_unit("_b476_tgt")
+    apply_effects(_b476_caster, _u476,
+                  {"effects": [zd476_stat], "kind": "intel", "nameZh": "鴆毒"},
+                  [_b59_mk_unit("_b476_caster2", 智力=100)], [_u476], rate_checked=True)
+    assert _u476.mods, "476前置b: 目標應成功掛上force mods"
+    _mult476 = _u476.mods[0][1]
+    # sv_mult()公式1+(mult-1)*sc(見apply_effects內sv_mult定義, 對稱470號測試同款手法)——直接用
+    # scale_of()精算期望值而非固定容忍度猜測(mult偏離1.0越遠, 同一份scale誤差被放大的絕對值
+    # 越大, 見476a assert失敗訊息附帶的sv_mult公式對照)。
+    _expect_mult476 = 1 + (0.4 - 1) * scale_of(_b476_caster, "intel")
+    assert abs(_mult476 - _expect_mult476) < 1e-6, \
+        f"476a(mutation檢定): 武力debuff mult應精確等於sv_mult公式1+(0.4-1)×scale_of(intel)={_expect_mult476:.4f}, 實得mult={_mult476:.4f}(降幅{(1 - _mult476) * 100:.1f}%)"
+    print(f"    [批151 476] 鴆毒force debuff mult由0.7(-30%)改0.4(-60%): 基準智力caster武力降幅"
+          f"mult={_mult476:.4f}≈0.4即-60%(對齊現行effectText, 推翻批19「固定30%」舊查證) 驗證通過")
+
+    # 477) 長驅直入: stack.per 0.15→0.07/mitig.val 0.16→0.10(改版前舊版數值殘影, 對齊更新版
+    # 本文2023-01-11「兵刃傷害提升3.5%→7%」「受到傷害降低5%→10%」)。資料層mutation檢定
+    # (行為級覆蓋已見既有#120/#327/#341/#396a斷言, 本批已同步更新其硬編碼期望值0.15→0.07/
+    # 0.16→0.10, 見上方各斷言旁批151註記)。
+    cqzr477_tac = TACTICS["長驅直入"]
+    cqzr477_stack = next(e for e in cqzr477_tac["effects"] if e["k"] == "stack")
+    cqzr477_mitig = next(e for e in cqzr477_tac["effects"] if e["k"] == "mitig")
+    assert abs(cqzr477_stack.get("per", 0) - 0.07) < 1e-9, \
+        f"477前置(mutation檢定): 長驅直入stack.per應為0.07(對齊更新版本文3.5%→7%, 取代舊版7.5%→15%殘影), 實得{cqzr477_stack.get('per')}"
+    assert abs(cqzr477_mitig.get("val", 0) - 0.10) < 1e-9, \
+        f"477前置(mutation檢定): 長驅直入mitig.val應為0.10(對齊更新版本文5%→10%, 取代舊版約8%→16%殘影), 實得{cqzr477_mitig.get('val')}"
+    print("    [批151 477] 長驅直入per/mitig數值訂正(0.15→0.07/0.16→0.10)資料層mutation檢定"
+          "通過(行為級覆蓋見既有#120/#327/#341/#396a斷言, 本批已同步更新其硬編碼期望值)")
+
+    print("批151(重啟檢查戰役chunk7, 第二棒) demo自檢: 472-477全數通過(B_approx池第76-100筆——"
+          "虎踞鷹揚新增splash補「疊滿4層後群攻30%」缺口, 純拼裝既有ifStackMaxed+everyRound+"
+          "splash原語零新增引擎能力(472)/解煩衛heal.rate 0.6→0.7對齊本文70%轉化率+_fire_charge_once"
+          "新增kindByStat接線(引擎級擴充, 對稱active主迴圈既有支援, 全庫26個既有charge型戰法零"
+          "回歸, 473)/連環計dmgShare新增healToCaster, 「回饋隊友」與「治療施放者」同一觸發時點"
+          "兩個獨立比例效果共用同一顆intel scale(引擎級擴充, 全庫僅連環計使用dmgShare零回歸,"
+          "474)/非攻制勝heal coef(治療率公式)機制錯位改ofDamage:0.2+scale:force比例治療+"
+          "when.dmgType:phys過濾(對稱深謀遠慮批76precedent, 475)/鴆毒force debuff mult 0.7→0.4"
+          "對齊現行effectText推翻批19舊查證(476)/長驅直入per 0.15→0.07+mitig.val 0.16→0.10"
+          "改版前舊版數值殘影訂正(477); 全數雙引擎對稱(engine.js/sgz.py), 判②(解煩衛速度×40%/"
+          "鴆毒統率無限疊)維持_todo誠實揭露不動code)")
 
 
 def _team(s):
