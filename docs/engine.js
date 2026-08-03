@@ -8518,7 +8518,20 @@
             // effects, 不再打出對應的即時傷害), 使「選標與effects套用」和「頂層coef本身是否
             // 代表真實傷害輸出」徹底解耦。對既有coef>0的全部戰法(含摧鋒斷刃等既有hitsRepeat
             // 案例)行為零改變(該分支這裡本來就會進入, if(t.coef)內層guard恆真)。
-            if (t.coef || (t.hitsRepeat && t.effectsPerHit)) {
+            // 批152(重啟檢查chunk8, 對稱sgz.py同批註解): 同一病灶再現於 t.targetSel ——
+            // 腹背受敵「使敵軍智力最高者對其自身另一名隊友造成一次謀略攻擊」(借力打力,
+            // caster本身不出手, 傷害改由 extraHits.who="mainTargetAlly" 承載, 見該分支
+            // ~L3721註解)需要頂層 targetSel:"maxIntel" 先選出「敵軍智力最高者」寫入
+            // _mainHitTgt, 再由 fireExtraHits(u, t, _mainHitTgt, ...) 讀取當作 tgt 轉為
+            // mainTargetAllyAtk。但 coef===0 時舊版本整段 if 判斷式跳過, targetSel 分支
+            // (下方 `else if (t.targetSel)`)根本進不去, _mainHitTgt 恆為 null,
+            // fireExtraHits 收到 tgt=null 直接判定 tgtGateOk=false(見該函式 `tgt && tgt.alive`
+            // 檢查), mainTargetAlly 段dests=[]靜默失效——與批71 hitsRepeat+effectsPerHit
+            // 是同一種「選標與coef是否代表真實傷害輸出」耦合過緊的病灶, 比照批71解法擴充。
+            // 已全庫掃描: 目前無任何既有戰法帶 coef===0 且 targetSel(見lint_tactics.py
+            // R32 _ACPA_SHARED 登記註解), 純新增能力, 對既有 coef>0 戰法零回歸(該分支
+            // 本來就會進入, `if (t.coef)` 內層guard恆真)。
+            if (t.coef || t.targetSel || (t.hitsRepeat && t.effectsPerHit)) {
               let cnt = t.nMax ? (t.n + Math.floor(rnd() * (t.nMax - t.n + 1))) : t.n;
               // 批52g: ammo 限制本回合發射次數
               if (t0.ammo != null && t0.nameZh) {

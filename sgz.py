@@ -9211,7 +9211,22 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                             # 和「頂層coef本身是否代表真實傷害輸出」徹底解耦。對稱 docs/engine.js
                             # 同批修正; 對既有 coef>0 的全部戰法(含摧鋒斷刃等既有hitsRepeat案例)
                             # 行為零改變(該分支這裡本來就會進入, if t["coef"] 內層guard恆真)。
-                            if t["coef"] or (t.get("hitsRepeat") and t.get("effectsPerHit")):
+                            # 批152(重啟檢查chunk8, 對稱docs/engine.js同批註解): 同一病灶再現於
+                            # t.get("targetSel") —— 腹背受敵「使敵軍智力最高者對其自身另一名隊友
+                            # 造成一次謀略攻擊」(借力打力, caster本身不出手, 傷害改由
+                            # extraHits.who=="mainTargetAlly" 承載, 見fire_extra_hits該分支註解)
+                            # 需要頂層 targetSel:"maxIntel" 先選出「敵軍智力最高者」寫入
+                            # main_hit_tgt, 再由 fire_extra_hits(u, t, main_hit_tgt, ...) 讀取
+                            # 當作tgt轉為main_target_ally_atk。但coef==0時舊版本整段if判斷式
+                            # 跳過, targetSel分支(下方elif t.get("targetSel"))根本進不去,
+                            # main_hit_tgt恆為None, fire_extra_hits收到tgt=None直接判定
+                            # tgt_gate_ok=False(見該函式`tgt and tgt.alive`檢查), mainTargetAlly
+                            # 段dests=[]靜默失效——與批71 hitsRepeat+effectsPerHit同一種「選標與
+                            # coef是否代表真實傷害輸出」耦合過緊的病灶, 比照批71解法擴充。已全庫
+                            # 掃描: 目前無任何既有戰法帶coef==0且targetSel(見lint_tactics.py R32
+                            # _ACPA_SHARED登記註解), 純新增能力, 對既有coef>0戰法零回歸(該分支
+                            # 本來就會進入, `if t["coef"]:`內層guard恆真)。
+                            if t["coef"] or t.get("targetSel") or (t.get("hitsRepeat") and t.get("effectsPerHit")):
                                 cnt = t["n"]
                                 if t.get("nMax"):
                                     cnt = t["n"] + random.randint(0, t["nMax"] - t["n"])
@@ -26533,6 +26548,103 @@ def demo():
           "對齊現行effectText推翻批19舊查證(476)/長驅直入per 0.15→0.07+mitig.val 0.16→0.10"
           "改版前舊版數值殘影訂正(477); 全數雙引擎對稱(engine.js/sgz.py), 判②(解煩衛速度×40%/"
           "鴆毒統率無限疊)維持_todo誠實揭露不動code)")
+
+    # =====================================================================
+    # 批152(重啟檢查戰役chunk8/8, 第二棒): B_approx池第101-113筆判①機制級重建 #478-479
+    # (戰役收官塊——出其不意/奮突/左右開弓/挾勢弄權/暗藏玄機/矢志不移/腹背受敵/騎虎難下/
+    # 挑釁/援救/橫掃/毒氣/談心)
+    # =====================================================================
+    print("\n--- 批152(重啟檢查戰役chunk8/8): 腹背受敵機制級重建+出其不意rate裁決 ---")
+
+    # 478) 腹背受敵: 本文「逄紀自帶。使敵軍智力最高者對其自身另一名隊友造成一次謀略攻擊，
+    # 具備獨特借力打力機制」——過去coef1.16+extraHits sameTarget1.16由caster自己打敵雙段,
+    # 方向完全錯誤(本文是敵軍內鬨, caster不出手)。重建: 頂層coef:0+targetSel:"maxIntel"
+    # (先鎖定敵軍智力最高者)+extraHits.who:"mainTargetAlly"(偽書相間precedent, 把選定的
+    # 敵方單位強制反轉為出手者對其自己隊友結算傷害)。
+    fbsd478_tac = TACTICS["腹背受敵"]
+    assert fbsd478_tac.get("coef") == 0 and fbsd478_tac.get("targetSel") == "maxIntel", \
+        f"478前置: 腹背受敵應coef=0+targetSel=\"maxIntel\"(caster不直接出手, 先選定敵軍智力最高者), 實得coef={fbsd478_tac.get('coef')} targetSel={fbsd478_tac.get('targetSel')}"
+    fbsd478_eh = fbsd478_tac["extraHits"][0]
+    assert fbsd478_eh.get("who") == "mainTargetAlly" and fbsd478_eh.get("kind") == "intel" \
+        and abs(fbsd478_eh.get("coef", 0) - 1.16) < 1e-9, \
+        f"478前置: extraHits應為who=\"mainTargetAlly\"+kind=\"intel\"+coef=1.16(_est, 本文無數值錨點), 實得{fbsd478_eh}"
+
+    # 478a(引擎gate mutation檢定): 對本筆真實資料分別套用「舊gate」與「批152新gate」布林式,
+    # 應恰好命中「舊gate放行=False(coef=0且無hitsRepeat+effectsPerHit配對, targetSel分支
+    # 進不去主迴圈, main_hit_tgt恆為None) → 新gate(補上t.targetSel)放行=True」這個病灶模式,
+    # 精確對應engine.js~L8521/sgz.py~L9214批152新增的判斷式(見該處詳細註解)。
+    _old_gate_478 = bool(fbsd478_tac.get("coef")) or bool(fbsd478_tac.get("hitsRepeat") and fbsd478_tac.get("effectsPerHit"))
+    _new_gate_478 = bool(fbsd478_tac.get("coef")) or bool(fbsd478_tac.get("targetSel")) \
+        or bool(fbsd478_tac.get("hitsRepeat") and fbsd478_tac.get("effectsPerHit"))
+    assert _old_gate_478 is False and _new_gate_478 is True, \
+        f"478a(gate mutation檢定): 腹背受敵應恰好命中「舊gate放行=False, 批152新gate放行=True」, 實得old={_old_gate_478} new={_new_gate_478}"
+
+    # 478b: 構造敵軍3人組(智力300/80/80), 驗證整條鏈路——(i)舊gate等效狀態(main_hit_tgt=None
+    # 傳入fire_extra_hits)下mainTargetAlly段應靜默失效(三人毫髮無傷, 證明修復前是死資料);
+    # (ii)targetSel="maxIntel"本身能在foes_of(u)候選池中正確選出智力最高者(新gate放行後,
+    # _mainHitTgt實際會被賦予此值); (iii)把該值當tgt傳入後, mainTargetAlly應使其被迫對自己
+    # 另一名隊友(而非caster/而非它自己)結算傷害。
+    fbsd478_caster = _b59_mk_unit("_b478_caster", 智力=80)
+    fbsd478_maxintel = _b59_mk_unit("_b478_enemy_maxintel", 智力=300)
+    fbsd478_ally1 = _b59_mk_unit("_b478_enemy_ally1", 智力=80)
+    fbsd478_ally2 = _b59_mk_unit("_b478_enemy_ally2", 智力=80)
+    fbsd478_foes = [fbsd478_maxintel, fbsd478_ally1, fbsd478_ally2]
+    fbsd478_foes_of = lambda u: fbsd478_foes
+    fbsd478_allies_of = lambda u: [fbsd478_caster]
+
+    _troops_before_478a = {id(v): v.troop for v in fbsd478_foes}
+    fire_extra_hits(fbsd478_caster, fbsd478_tac, None, fbsd478_allies_of, fbsd478_foes_of, None)
+    assert all(v.troop == _troops_before_478a[id(v)] for v in fbsd478_foes), \
+        "478b-i(舊gate等效對照組, main_hit_tgt=None模擬修復前恆為None): 三名敵軍應全數毫髮無傷" \
+        "(mainTargetAlly段tgt_gate_ok=False→dests=[], 證明舊gate下本戰法是靜默死資料)"
+
+    random.seed(47801)
+    _picked_478 = pick_by_criterion(fbsd478_foes_of(fbsd478_caster), fbsd478_tac["targetSel"])
+    assert _picked_478 is fbsd478_maxintel, \
+        f"478b-ii: targetSel=\"maxIntel\"應精確選中智力300的{fbsd478_maxintel.g.name}, 實得{_picked_478.g.name if _picked_478 else None}"
+
+    random.seed(47802)
+    _troop_maxintel_before_478 = fbsd478_maxintel.troop
+    _troop_caster_before_478 = fbsd478_caster.troop
+    _troop_ally1_before_478 = fbsd478_ally1.troop
+    _troop_ally2_before_478 = fbsd478_ally2.troop
+    fire_extra_hits(fbsd478_caster, fbsd478_tac, fbsd478_maxintel, fbsd478_allies_of, fbsd478_foes_of, None)
+    assert fbsd478_maxintel.troop == _troop_maxintel_before_478, \
+        "478b-iii: 智力最高的敵軍本人(被迫出手者)不應承受此段傷害(atk覆寫為它自己, dests排除tgt)"
+    assert fbsd478_caster.troop == _troop_caster_before_478, \
+        "478b-iii: caster自己(頂層coef=0不直接出手, extraHits也改為atk=tgt)不應被此段影響"
+    _dmg_ally1_478 = _troop_ally1_before_478 - fbsd478_ally1.troop
+    _dmg_ally2_478 = _troop_ally2_before_478 - fbsd478_ally2.troop
+    assert (_dmg_ally1_478 > 0) != (_dmg_ally2_478 > 0), \
+        f"478b-iii: 應恰好其中一名隊友(排除智力最高者本人)受到內鬨傷害(另一位不受影響, 對應" \
+        f"本文「其自身另一名隊友」的單體語意), 實得ally1損兵{_dmg_ally1_478:.1f} ally2損兵{_dmg_ally2_478:.1f}"
+    print(f"    [批152 478] 腹背受敵機制級重建: coef1.16雙段由caster打敵(方向誤)→coef0+"
+          f"targetSel:maxIntel+extraHits.who:mainTargetAlly(借力打力, 敵軍智力最高者被迫攻擊"
+          f"自己隊友)驗證通過; gate mutation對照組確認修復前(main_hit_tgt恆None)是靜默死資料")
+
+    # 479) 出其不意: rate 0.35→0.2 數值裁決——批82「改滿級0.35」的推論與全庫實測不符, 逐一
+    # 核對13筆A級prep-ACTIVE戰法後, data/tactics.json activationRate與parsed rate恰好12/13
+    # 完全相等(無需任何「滿級」縮放), 出其不意批82前為唯一0.35例外, 判定為批82誤植(疑似把
+    # choices內部「30%機率延至2回合」的子句機率與戰法本身發動率混淆), 改對齊現行
+    # activationRate=0.2(疑似舊版殘影/誤植, 對齊現行本文)。
+    cqby479_tac = TACTICS["出其不意"]
+    assert abs(cqby479_tac.get("rate", 0) - 0.2) < 1e-9, \
+        f"479前置(mutation檢定): 出其不意rate應為0.2(對齊data/tactics.json activationRate, 推翻批82「改滿級0.35」誤植), 實得{cqby479_tac.get('rate')}"
+    # choices weights(計窮/繳械各35/35/15/15, 對應「30%機率延至2回合」)不受本次rate裁決影響
+    assert sum(ch["weight"] for ch in cqby479_tac["choices"]) == 100 \
+        and {ch["weight"] for ch in cqby479_tac["choices"]} == {35, 15}, \
+        f"479前置: choices weights應維持35/35/15/15不變(本次僅裁決頂層rate, 非choices), 實得{[ch['weight'] for ch in cqby479_tac['choices']]}"
+    print("    [批152 479] 出其不意rate數值裁決: 0.35→0.2(全庫13筆A級prep-ACTIVE戰法中"
+          "activationRate與parsed rate 12/13完全相等的慣例下, 本筆為批82唯一誤植例外, 對齊"
+          "現行data/tactics.json activationRate) 驗證通過")
+
+    print("批152(重啟檢查戰役chunk8/8, 第二棒/戰役收官) demo自檢: 478-479全數通過——腹背受敵"
+          "機制級重建(coef1.16雙段由caster打敵→coef0+targetSel:maxIntel+extraHits."
+          "mainTargetAlly借力打力, 全庫首個「coef===0+targetSel」組合, 引擎gate擴充"
+          "`t.coef or t.targetSel or (hitsRepeat and effectsPerHit)`雙引擎對稱, 對既有戰法"
+          "零回歸, 478)/出其不意rate 0.35→0.2疑似批82誤植訂正(479); 判②(矢志不移splash真骰/"
+          "挑釁mitig官方%/援救指定人選標)維持_todo誠實揭露不動code, 其餘10筆判③(近似仍"
+          "最優/已精確)無需機制工單, 見scratchpad/_recheck_chunk8_ledger.md")
 
 
 def _team(s):

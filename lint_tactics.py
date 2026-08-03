@@ -4924,6 +4924,13 @@ R32_UNIVERSAL_TOP_FIELDS = {
 # hitsRepeat/effectsPerHit 只有「兩者同時出現」時才在 coef==0 時仍算讀得到, 若只有其中一個
 # (無論哪個)仍視為孤兒(單獨的 hitsRepeat 或單獨的 effectsPerHit 不會觸發引擎新增的
 # pair-exception 條件, 沿用舊行為)。
+# 批152(重啟檢查chunk8): targetSel 本身也移出 coef-gated 名單——腹背受敵「使敵軍智力最高者
+# 對其自身另一名隊友造成一次謀略攻擊」需要 coef==0(caster自己不出手, 傷害改由
+# extraHits.who=="mainTargetAlly" 承載)+ targetSel:"maxIntel"(選出「敵軍智力最高者」)並存,
+# 與批71同病灶——已同步擴充 sgz.py/engine.js 主迴圈目標選取觸發條件為
+# `t.coef or t.targetSel or (t.hitsRepeat and t.effectsPerHit)`(見該處批152註解), targetSel
+# 從此在 active/command/passive 三形狀下無論 coef 是否為0皆讀得到, 改列入 _ACPA_SHARED；
+# lockTarget 未受本次改動影響, 仍留在 _ACPA_COEF_GATED。
 _ACPA_SHARED = {
     "cd", "rateLeader", "rateScale", "rateScaleDiv", "scaleDiv", "whenLeader",
     # 批125: coefWhenLeader —— whenLeader 視窗專用 coef(燕人咆哮 R6 88%), fight() 主迴圈已讀
@@ -4985,8 +4992,11 @@ _ACPA_SHARED = {
     # 刻意保留(供app.js等既有UI「傷害率」顯示, 純資訊性, 不驅動觸發), 兩者解耦避免UI顯示
     # 回歸。弓腰姬為全庫頂層t0.riderOnly首例, 補上登記避免被R32誤判孤兒。
     "riderOnly",
+    # 批152: targetSel(頂層)——原屬 _ACPA_COEF_GATED, 已因引擎gate擴充(見上方大段註解)移出,
+    # 現無論 coef 是否為0皆讀得到(active/command/passive三形狀共用同一段主coef分派)。
+    "targetSel",
 }
-_ACPA_COEF_GATED = {"lockTarget", "targetSel"}
+_ACPA_COEF_GATED = {"lockTarget"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
 # 批125(R32補登記+補實作, 對稱engine.js同批新增段落): 南蠻渠魁ratePity/江天長焰
 # rateBonusPerEnemyStatus/火神英風ratePerTarget+rateStatusBonus+targetSelIfLeader—— 逐一讀
@@ -5066,7 +5076,7 @@ def check_r32(p, txt):
     allowed = R32_UNIVERSAL_TOP_FIELDS | PER_SHAPE_TOP_FIELDS.get(shape, set())
     coef_note = ""
     if shape in ("active", "command", "passive") and not p.get("coef"):
-        allowed = allowed - _ACPA_COEF_GATED    # coef==0 時 lockTarget/targetSel 讀不到(見上方PER_SHAPE_TOP_FIELDS說明)
+        allowed = allowed - _ACPA_COEF_GATED    # coef==0 時 lockTarget 讀不到(批152起targetSel已移出此名單, 見上方PER_SHAPE_TOP_FIELDS說明)
         coef_note = ", coef=0(該shape的coef段專屬欄位讀不到)"
         # 批71: hitsRepeat/effectsPerHit 只有「兩者同時出現」才是 fight()/apply_effects
         # 主迴圈 pair-exception 認得的組合(見上方 _ACPA_HITSREPEAT_PAIR 註解); 只出現其中
@@ -6703,6 +6713,16 @@ SELFTEST_CASES = {
         ("陷陣突襲式回歸(when.on==activeFired反應式不支援lockTarget, 應抓到)",
          _base_tactic(type="passive", coef=0.95, when={"on": "activeFired"}, lockTarget=True),
          "自身成功發動突擊戰法後，對目標發動1次兵刃攻擊", True),
+        ("批152: 腹背受敵式回歸(active型coef歸零+targetSel, 對稱engine.js/sgz.py主迴圈新增的"
+         "targetSel gate擴充「t.coef or t.targetSel or (hitsRepeat and effectsPerHit)」, "
+         "targetSel從_ACPA_COEF_GATED移至_ACPA_SHARED後不應再被誤判孤兒)",
+         _base_tactic(type="active", coef=0, n=1, targetSel="maxIntel",
+                      extraHits=[{"who": "mainTargetAlly", "coef": 1.16, "kind": "intel"}]),
+         "使敵軍智力最高者對其自身另一名隊友造成一次謀略攻擊", False),
+        ("批152: lockTarget未受本次targetSel gate擴充影響, coef=0時仍應維持孤兒判定(對稱"
+         "上方虎痴式回歸, 確認兩個欄位的coef-gated語意已正確拆分而非誤連坐移除)",
+         _base_tactic(type="passive", coef=0, lockTarget=True, targetSel="maxIntel"),
+         "戰鬥中，每回合選擇一名敵軍單體…", True),
         ("摧鋒斷刃式回歸(charge型+hitsRepeat, 批D修復後應讀得到, 不應誤報)",
          _base_tactic(type="charge", coef=0.5, n=3, hitsRepeat=True),
          "普攻後發動三次隨機打擊", False),
