@@ -4616,7 +4616,20 @@
       // opt.rateChecked 的既有排除慣例, 對 e.everyRound 效果直接跳過此處擲骰, 把「擲骰」這件事
       // 完全交給批30分支自己處理(該分支的 evRate 已改讀這裡算好的 eRate, 見其定義處), 使每個
       // everyRound 效果全函式只擲一次骰(而非零次或兩次)。
-      if (!opt.rateChecked && !perTgtRate && !e.everyRound && eRate != null && rnd() >= eRate) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔${Math.round(eRate * 100)}%機率〕未觸發`); continue; }
+      // 批149(重啟檢查戰役chunk5, 挫銳preDmgHook雙重擲骰真bug修復): k==="preDmgHook"排除 ——
+      // preDmgHook效果的e.rate語意是「掛鉤本身消費時(damage()內probVoid/doubleTrigger等
+      // hookKind分支)的機率參數」(見下方k==="preDmgHook"註冊分支, e.rate原樣複製進h.rate),
+      // 不是「這個效果段本身要不要註冊掛鉤」的機率——挫銳「造成傷害時32.5%→65%機率無法造成
+      // 傷害」是每次攻擊獨立per-hit判定(damage()內h.rate擲骰), 掛鉤註冊(u.preDmgHooks.push)
+      // 本身應無條件發生(COMMAND型戰法, t.rate=1恆定生效)。過去此處通用eRate閘門未排除
+      // preDmgHook, 使同一個e.rate:0.65欄位被消費兩次: (1)此處決定「要不要註冊掛鉤」(65%機率
+      // 才註冊, 35%機率整場從未掛上, 對稱sgz.py實測驗證約50%機率結果為hooks=[]的雙重擲骰
+      // bug); (2)damage()內probVoid分支h.rate再擲一次「這一下要不要被攔截」。複合機率使
+      // 「至少一次攻擊被攔截」的真實效果遠低於本文的「每次攻擊獨立65%機率」, 且35%機率整場
+      // 完全零效果(而非本文的「至少偶爾會擋下」)。對稱既有k==="capture"排除precedent(capture
+      // 的rate已在k分支內部處理, 不吃此處的rate失敗閘門), 補k!=="preDmgHook"使掛鉤註冊
+      // 100%無條件發生, e.rate完整保留給damage()內per-hit判定消費, 不再重複擲骰。
+      if (!opt.rateChecked && !perTgtRate && !e.everyRound && k !== "preDmgHook" && eRate != null && rnd() >= eRate) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔${Math.round(eRate * 100)}%機率〕未觸發`); continue; }
       // 批52g: ifCasterNames —— 施放者武將名須在名單(太平道法黃巾主將含 SP)
       if (e.ifCasterNames) {
         const cn = Array.isArray(e.ifCasterNames) ? e.ifCasterNames : [e.ifCasterNames];

@@ -5082,7 +5082,16 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 完全交給批30分支自己處理(該分支的 ev_rate 已改讀這裡算好的 _e_rate, 見其定義處), 使
         # 每個 everyRound 效果全函式只擲一次骰(而非零次或兩次)。批52j: capture 的 rate 在 k 分支
         # 內處理(已有捕獲時必轉 530% 直傷, 不吃 rate 失敗)。
-        if not rate_checked and not _per_tgt_rate and k != "capture" and not e.get("everyRound") \
+        # 批149(重啟檢查戰役chunk5, 挫銳preDmgHook雙重擲骰真bug修復): k=="preDmgHook"排除
+        # ——對稱engine.js同批修復(見其詳細docstring): preDmgHook的e["rate"]語意是「掛鉤本身
+        # 消費時(damage()內probVoid/doubleTrigger等hookKind分支)的機率參數」, 非「這個效果段
+        # 要不要註冊掛鉤」的機率。過去此處通用_e_rate閘門未排除preDmgHook, 使同一個
+        # e["rate"]:0.65被消費兩次(此處先擲一次決定是否註冊, damage()內h["rate"]再擲一次per
+        # hit判定), 實測約50%機率整場preDmgHooks恆為空(掛鉤從未註冊), 使挫銳「每次攻擊獨立
+        # 65%機率」的本文語意被複合機率嚴重稀釋。對稱既有k=="capture"排除precedent, 補
+        # k!="preDmgHook"使掛鉤註冊無條件發生(COMMAND型t["rate"]=1已保證恆定生效), e["rate"]
+        # 完整保留給damage()內per-hit判定消費。
+        if not rate_checked and not _per_tgt_rate and k != "capture" and k != "preDmgHook" and not e.get("everyRound") \
                 and _e_rate is not None and random.random() >= _e_rate:
             continue
         # 批52g: e.ifCasterNames —— 施放者武將名須在名單內(太平道法黃巾主將, 含 SP)
@@ -24279,10 +24288,19 @@ def demo():
 
     # 416) 揮兵謀勝(諸葛恪): block(抵禦)機率應區分主將(rateLeader=0.7)與非主將(基礎rate=0.6)
     #      ——b132報告點名rate過去寫死0.7(=只有主將值), 非主將情境被高估10個百分點(R27沉默省略)。
+    #      批149(重啟檢查chunk5): 補rateScale:"intel"+scaleAtPrep:true(本文「受智力影響」修飾
+    #      30%→60%/35%→70%機率分量本身, 過去只訂正了兩級數值未補動態縮放)——本斷言測試用caster
+    #      張飛智力偏低(32.78, 遠低於基準100), 期望值改用rate_scale_of()依張飛當下智力動態算出
+    #      (非死板0.6/0.7), 取代舊版假設rateScale為死欄位的期望值。
     hbmg416 = TACTICS["揮兵謀勝"]
     block416 = next(e for e in hbmg416["effects"] if e.get("k") == "block")
     assert abs(block416.get("rate", 0) - 0.6) < 1e-9 and abs(block416.get("rateLeader", 0) - 0.7) < 1e-9, \
         f"416前置: 揮兵謀勝block應為rate:0.6+rateLeader:0.7, 實得{block416}"
+    assert block416.get("rateScale") == "intel", \
+        f"416前置b(批149): 揮兵謀勝block應帶rateScale:intel(本文「受智力影響」), 實得{block416.get('rateScale')}"
+    _sf416 = rate_scale_of(Unit(POOL["張飛"], "盾"), "intel", block416.get("rateScaleDiv"))
+    _exp416_sub = max(0.0, min(1.0, 0.6 * _sf416))
+    _exp416_ldr = max(0.0, min(1.0, 0.7 * _sf416))
     random.seed(41601)
     N416 = 500
     _hit416_sub = 0
@@ -24294,8 +24312,8 @@ def demo():
         if _c416a.block:
             _hit416_sub += 1
     _rate416_sub = _hit416_sub / N416
-    assert abs(_rate416_sub - 0.6) < 0.07, \
-        f"416a: 揮兵謀勝非主將(allies[1])經驗機率應收斂至基礎rate=0.6(不吃rateLeader), 實測{_rate416_sub:.3f}({_hit416_sub}/{N416})"
+    assert abs(_rate416_sub - _exp416_sub) < 0.07, \
+        f"416a: 揮兵謀勝非主將(allies[1])經驗機率應收斂至張飛智力縮放後基礎rate≈{_exp416_sub:.3f}, 實測{_rate416_sub:.3f}({_hit416_sub}/{N416})"
     _hit416_ldr = 0
     for _ in range(N416):
         _c416b = Unit(POOL["張飛"], "盾"); _c416b.tactics = []
@@ -24305,11 +24323,11 @@ def demo():
         if _c416b.block:
             _hit416_ldr += 1
     _rate416_ldr = _hit416_ldr / N416
-    assert abs(_rate416_ldr - 0.7) < 0.07, \
-        f"416b: 揮兵謀勝主將(allies[0])經驗機率應收斂至rateLeader=0.7, 實測{_rate416_ldr:.3f}({_hit416_ldr}/{N416})"
+    assert abs(_rate416_ldr - _exp416_ldr) < 0.07, \
+        f"416b: 揮兵謀勝主將(allies[0])經驗機率應收斂至張飛智力縮放後rateLeader≈{_exp416_ldr:.3f}, 實測{_rate416_ldr:.3f}({_hit416_ldr}/{N416})"
     assert _rate416_ldr > _rate416_sub, "416c: 主將觸發率應顯著高於非主將(確認rateLeader確實生效, 非死欄位)"
-    print(f"    [批134 416] 揮兵謀勝(諸葛恪): block經驗機率非主將≈{_rate416_sub:.3f}(基礎rate=0.6)(a)/"
-          f"主將≈{_rate416_ldr:.3f}(rateLeader=0.7)(b)/主將顯著高於非主將(c) 驗證通過")
+    print(f"    [批134/批149 416] 揮兵謀勝(諸葛恪): block經驗機率非主將≈{_rate416_sub:.3f}(智力縮放後基礎rate≈{_exp416_sub:.3f})(a)/"
+          f"主將≈{_rate416_ldr:.3f}(智力縮放後rateLeader≈{_exp416_ldr:.3f})(b)/主將顯著高於非主將(c) 驗證通過")
 
     # 417) 解煩衛(TROOP兵種戰法): coefIfLeaderIs(本批新原語, 對稱既有dotBurnPenalty.
     #      coefIfLeaderIs但套用於頂層charge主coef)——隊伍主將為韓當時coef應覆寫為0.72
@@ -25804,6 +25822,194 @@ def demo():
         "459b: 主將(張飛)自帶passive戰法(燕人咆哮, 非active/charge)+陣營全異時, 三勢陣應被teamGate整條過濾掉(修復前: 無條件套用)"
     print("    [批148 459] 三勢陣teamGate.leaderTypes行為級驗證: 主將自帶active戰法時三勢陣保留/"
           "主將自帶passive戰法時三勢陣被teamGate整條過濾掉 驗證通過")
+
+    print("\n--- 批149 斷言#460起: 重啟檢查戰役chunk5 B_approx判①修復驗證 ---")
+
+    # 460) 形一陣: amp/mitig(「該效果結束後」段)補when.from:4+stackKey/maxStacks:5 —— 舊版
+    #      完全遺漏「該效果結束後」時序子句(第1回合起即與decay/mitig(0.3)的3回合debuff窗口
+    #      同時套用, 而非接續在其後)+「可疊加」逐回合累加語意(單次套用固定16%/1%)。驗證
+    #      round1-3(仍在debuff窗口內)buff應為0, round4起逐回合疊加, round8封頂maxStacks:5。
+    xyz460_tac = TACTICS["形一陣"]
+    xyz460_amp = next(e for e in xyz460_tac["effects"] if e["k"] == "amp")
+    xyz460_mit2 = next(e for e in xyz460_tac["effects"] if e["k"] == "mitig" and e.get("val", 0) < 0)
+    assert xyz460_amp.get("when") == {"from": 4} and xyz460_amp.get("stackKey") is True and xyz460_amp.get("maxStacks") == 5, \
+        f"460前置a: 形一陣amp(造成傷害段)應帶when:{{'from':4}}+stackKey:true+maxStacks:5, 實得{xyz460_amp}"
+    assert xyz460_mit2.get("when") == {"from": 4} and xyz460_mit2.get("stackKey") is True and xyz460_mit2.get("maxStacks") == 5, \
+        f"460前置b: 形一陣mitig(受到傷害段)應帶when:{{'from':4}}+stackKey:true+maxStacks:5, 實得{xyz460_mit2}"
+    _u460 = _b59_mk_unit("_b460_ally")
+    _snap460 = {}
+    for _r460 in range(1, 9):
+        _u460.own_round = _r460
+        if round_ok({"when": xyz460_amp.get("when")}, _u460.own_round):
+            apply_effects(_u460, None, {"effects": [xyz460_amp], "kind": "phys", "nameZh": "形一陣"},
+                          [_u460], [], no_heal=True, tac_type="command")
+        if round_ok({"when": xyz460_mit2.get("when")}, _u460.own_round):
+            apply_effects(_u460, None, {"effects": [xyz460_mit2], "kind": "phys", "nameZh": "形一陣"},
+                          [_u460], [], no_heal=True, tac_type="command")
+        _snap460[_r460] = (_u460.addbonus("amp", "phys"), _u460.addbonus("mitig", "phys"))
+    for _r460 in (1, 2, 3):
+        assert abs(_snap460[_r460][0]) < 1e-9 and abs(_snap460[_r460][1]) < 1e-9, \
+            f"460a: round{_r460}(仍在decay/mitig(0.3)初始debuff窗口內, 未到'該效果結束後')amp/mitig應皆為0, 實得{_snap460[_r460]}"
+    assert abs(_snap460[4][0] - 0.16) < 1e-6, f"460b: round4(第1次疊層)amp應為0.16, 實得{_snap460[4][0]}"
+    assert abs(_snap460[4][1] - (-0.01)) < 1e-6, f"460b: round4(第1次疊層)mitig應為-0.01(受到傷害+1%), 實得{_snap460[4][1]}"
+    assert abs(_snap460[5][0] - 0.32) < 1e-6, f"460c: round5(第2次疊層)amp應為0.32(2×0.16), 實得{_snap460[5][0]}"
+    assert abs(_snap460[8][0] - 0.80) < 1e-6, f"460d: round8(第5次疊層, 封頂maxStacks:5)amp應為0.80(5×0.16), 實得{_snap460[8][0]}"
+    assert abs(_snap460[8][1] - (-0.05)) < 1e-6, f"460d: round8(封頂)mitig應為-0.05(5×-0.01), 實得{_snap460[8][1]}"
+    print(f"    [批149 460] 形一陣機制半邊缺失修復: round1-3(debuff窗口內)amp/mitig恆0(a)/"
+          f"round4首次疊層amp=0.16(b)/round5第2層amp=0.32(c)/round8封頂5層amp=0.80,mitig=-0.05(d) 驗證通過")
+
+    # 461) 挫銳: preDmgHook probVoid真bug修復——原疑似判③(user 2026-08-03裁決警示val:1若建成
+    #      100%恆定封傷即真錯), 資料層本身(rate:0.65,val:1)複核確認精確對應「造成傷害時32.5%→
+    #      65%機率無法造成傷害」語意。但動態行為級複測意外發現另一個更深的真bug: apply_effects
+    #      通用eRate前置閘門(k!="capture"排除precedent所在同一段)過去未排除k=="preDmgHook",
+    #      使e["rate"]:0.65被消費兩次——(1)此處決定「要不要註冊掛鉤」的65%一次性擲骰(prep
+    #      階段, COMMAND型戰法本應t["rate"]=1恆定生效, 不該有這層額外擲骰), (2)damage()內
+    #      probVoid分支h["rate"]再擲一次per-hit判定。複合結果: 約35%機率整場preDmgHooks恆為
+    #      空陣列(掛鉤從未註冊, 全戰鬥零效果), 而非本文「每次攻擊獨立65%機率」的語意(單一
+    #      固定seed測不出, 需N次獨立fresh-unit trial才能統計偵測)。判①真bug, 修復:
+    #      apply_effects通用eRate閘門新增k!="preDmgHook"排除(對稱既有k!="capture"precedent),
+    #      見apply_effects docstring該行完整推導。
+    cz461_tac = TACTICS["挫銳"]
+    cz461_e = next(e for e in cz461_tac["effects"] if e["k"] == "preDmgHook")
+    assert cz461_e.get("hookKind") == "probVoid" and abs(cz461_e.get("rate", 0) - 0.65) < 1e-9 \
+        and abs(cz461_e.get("val", 0) - 1) < 1e-9 and cz461_e.get("dur") == 3, \
+        f"461前置: 挫銳應為preDmgHook(hookKind:probVoid, rate:0.65, val:1, dur:3), 實得{cz461_e}"
+    # (a) 掛鉤註冊可靠性: N次獨立fresh-unit trial(各自fresh apply_effects呼叫), COMMAND型
+    #     戰法(t["rate"]=1)應100%可靠註冊掛鉤, 不應受e["rate"](掛鉤自身per-hit機率參數)影響
+    #     註冊與否本身。修復前(雙重擲骰bug)約35%機率整場註冊失敗(hooks恆空)。
+    random.seed(46101)
+    N461reg = 400
+    _reg461 = 0
+    for _ in range(N461reg):
+        _atk461r = _b59_mk_unit("_b461r_atk")
+        _def461r = _b59_mk_unit("_b461r_def")
+        apply_effects(_def461r, None, cz461_tac, [_def461r], [_atk461r], no_heal=True, tac_type="command")
+        if _atk461r.pre_dmg_hooks:
+            _reg461 += 1
+    assert _reg461 == N461reg, \
+        (f"461a: 挫銳preDmgHook掛鉤註冊應100%可靠發生(COMMAND型戰法, e['rate']是per-hit判定"
+         f"參數非註冊機率), {N461reg}次獨立trial中僅{_reg461}次成功註冊——若通用eRate閘門"
+         f"誤把此e['rate']當成註冊機率, 約65%成功率會使此斷言失敗")
+    # (b) per-hit真機率判定: 註冊成功後, 逐次攻擊應各自獨立擲骰(約65%完全歸零, 而非恆定100%
+    #     或恆定0%), 排除grok預審「val:1即100%恆定封傷」嫌疑。
+    _atk461 = _b59_mk_unit("_b461_atk")
+    _def461 = _b59_mk_unit("_b461_def")
+    apply_effects(_def461, None, cz461_tac, [_def461], [_atk461], no_heal=True, tac_type="command")
+    N461 = 3000
+    _void461 = sum(1 for _ in range(N461) if damage(_atk461, _def461, 1.0, "phys") <= 1e-6)
+    _rate461 = _void461 / N461
+    assert abs(_rate461 - 0.65) < 0.03, \
+        f"461b: 挫銳preDmgHook應使約65%比例攻擊完全歸零(真機率per-hit), 實測{_rate461:.3f}({_void461}/{N461})——若val:1被誤建成恆定100%封傷, 此比例應為1.0而非0.65"
+    assert 0 < _void461 < N461, \
+        f"461c: 應同時存在被攔截與未被攔截的樣本(二元隨機事件, 非恆定0或恆定1), 實得{_void461}/{N461}"
+    print(f"    [批149 461] 挫銳preDmgHook真bug修復: {N461reg}次獨立trial掛鉤註冊100%可靠"
+          f"(修復前約35%機率整場恆為空, a)/{N461}次攻擊實測{_rate461:.3f}比例完全歸零≈理論0.65(b)/"
+          f"樣本中同時存在攔截與未攔截, 排除'val:1即100%恆定封傷'嫌疑(c) 驗證通過(判①真bug:"
+          f"通用eRate閘門誤把preDmgHook的per-hit機率參數當成註冊機率雙重消費, 修復k!=\"preDmgHook\"排除)")
+
+    # 462) 扶危定傾: dispel補rateScale:command+scaleAtPrep:true —— 本文「受統率影響」修飾
+    #      20%→40%機率分量本身, 舊版rate:0.4為固定值不受統率縮放(批119工單B_note末段已揭露
+    #      此缺口「保留供未來裁決」)。驗證低統率/高統率caster的經驗觸發率確實隨rate_scale_of
+    #      公式分開, 而非死欄位。
+    fwdq462_tac = TACTICS["扶危定傾"]
+    fwdq462_dispel = next(e for e in fwdq462_tac["effects"] if e["k"] == "dispel")
+    assert fwdq462_dispel.get("rateScale") == "command", \
+        f"462前置: 扶危定傾dispel應帶rateScale:command, 實得{fwdq462_dispel.get('rateScale')}"
+    _sf462_lo = rate_scale_of(_b59_mk_unit("_b462_lo", 統率=50), "command", fwdq462_dispel.get("rateScaleDiv"))
+    _sf462_hi = rate_scale_of(_b59_mk_unit("_b462_hi", 統率=600), "command", fwdq462_dispel.get("rateScaleDiv"))
+    _exp462_lo = max(0.0, min(1.0, 0.4 * _sf462_lo))
+    _exp462_hi = max(0.0, min(1.0, 0.4 * _sf462_hi))
+    random.seed(46201)
+    N462 = 500
+    _hit462_lo = 0
+    for _ in range(N462):
+        _u462 = _b59_mk_unit("_b462_trial_lo", 統率=50)
+        apply_effects(_u462, None, {"effects": [fwdq462_dispel], "kind": "phys", "nameZh": "扶危定傾"},
+                      [_u462], [], own_turn=True)
+        if _u462.mods:
+            _hit462_lo += 1
+    _rate462_lo = _hit462_lo / N462
+    _hit462_hi = 0
+    for _ in range(N462):
+        _u462b = _b59_mk_unit("_b462_trial_hi", 統率=600)
+        apply_effects(_u462b, None, {"effects": [fwdq462_dispel], "kind": "phys", "nameZh": "扶危定傾"},
+                      [_u462b], [], own_turn=True)
+        if _u462b.mods:
+            _hit462_hi += 1
+    _rate462_hi = _hit462_hi / N462
+    assert abs(_rate462_lo - _exp462_lo) < 0.08, \
+        f"462a: 低統率(50)經驗觸發率應收斂至{_exp462_lo:.3f}(0.4×scale), 實測{_rate462_lo:.3f}"
+    assert abs(_rate462_hi - _exp462_hi) < 0.08, \
+        f"462b: 高統率(600)經驗觸發率應收斂至{_exp462_hi:.3f}(0.4×scale), 實測{_rate462_hi:.3f}"
+    assert _rate462_hi > _rate462_lo + 0.15, \
+        f"462c: 高統率觸發率應顯著高於低統率(確認rateScale確實生效, 非死欄位), 低={_rate462_lo:.3f} 高={_rate462_hi:.3f}"
+    print(f"    [批149 462] 扶危定傾dispel補rateScale:command驗證: 低統率(50)經驗率{_rate462_lo:.3f}"
+          f"≈理論{_exp462_lo:.3f}(a)/高統率(600)經驗率{_rate462_hi:.3f}≈理論{_exp462_hi:.3f}(b)/"
+          f"高統率顯著高於低統率(c) 驗證通過")
+
+    # 463) 校勝帷幄: lifesteal補scale:intel+scaleAtPrep:true —— 批89誤判「lifesteal k分支從未
+    #      消費e.scale, 屬死欄位」的結論已於批110 sv_val()縮放接線後過期(國之楨榦已用此接線),
+    #      校勝帷幄從未回頭補上。驗證低智力/高智力caster的攻心(lifesteal)量值確實不同, 且精確
+    #      等於0.14×scale_of(...)。
+    jsw463_tac = TACTICS["校勝帷幄"]
+    jsw463_ls = next(e for e in jsw463_tac["effects"] if e["k"] == "lifesteal")
+    assert jsw463_ls.get("scale") == "intel" and jsw463_ls.get("scaleAtPrep") is True, \
+        f"463前置: 校勝帷幄lifesteal應帶scale:intel+scaleAtPrep:true, 實得{jsw463_ls}"
+    _u463_lo = _b59_mk_unit("_b463_lo", 智力=50)
+    _u463_hi = _b59_mk_unit("_b463_hi", 智力=500)
+    apply_effects(_u463_lo, None, {"effects": [jsw463_ls], "kind": "intel", "nameZh": "校勝帷幄"}, [_u463_lo], [])
+    apply_effects(_u463_hi, None, {"effects": [jsw463_ls], "kind": "intel", "nameZh": "校勝帷幄"}, [_u463_hi], [])
+    assert _u463_lo.lifesteals and _u463_hi.lifesteals, "463前置b: 兩castor皆應成功掛上攻心(lifesteals非空)"
+    _val463_lo = _u463_lo.lifesteals[0]["val"]
+    _val463_hi = _u463_hi.lifesteals[0]["val"]
+    _exp463_lo = 0.14 * scale_of(_u463_lo, "intel", jsw463_ls.get("scaleDiv"))
+    _exp463_hi = 0.14 * scale_of(_u463_hi, "intel", jsw463_ls.get("scaleDiv"))
+    assert abs(_val463_lo - _exp463_lo) < 1e-6, f"463a: 低智力(50)攻心值應精確等於{_exp463_lo:.4f}, 實得{_val463_lo:.4f}"
+    assert abs(_val463_hi - _exp463_hi) < 1e-6, f"463b: 高智力(500)攻心值應精確等於{_exp463_hi:.4f}, 實得{_val463_hi:.4f}"
+    assert _val463_hi > _val463_lo * 1.3, \
+        f"463c: 高智力攻心值應顯著高於低智力(確認scale確實生效, 取代批89誤判死欄位), 低={_val463_lo:.4f} 高={_val463_hi:.4f}"
+    print(f"    [批149 463] 校勝帷幄lifesteal補scale:intel驗證: 低智力(50)攻心值{_val463_lo:.4f}"
+          f"精確等於理論值(a)/高智力(500)攻心值{_val463_hi:.4f}精確等於理論值(b)/高智力顯著高於低智力,"
+          f"取代批89誤判死欄位(c) 驗證通過")
+
+    # 464) 武鋒陣: amp(偶數回合傷害提高段)補stackKey:true+maxStacks:4 —— 批23_note已誠實揭露
+    #      「可疊加」被push_add同src刷新簡化掉(單次觸發即固定15%, 不隨偶數回合疊加)。驗證
+    #      round2/4/6/8共4次觸發後應疊至4層(0.60), 而非停留在單次觸發的0.15。
+    wfz464_tac = TACTICS["武鋒陣"]
+    wfz464_amp = next(e for e in wfz464_tac["effects"] if e["k"] == "amp")
+    assert wfz464_amp.get("stackKey") is True and wfz464_amp.get("maxStacks") == 4, \
+        f"464前置: 武鋒陣amp(偶數回合傷害提高段)應帶stackKey:true+maxStacks:4, 實得{wfz464_amp}"
+    _leader464 = _b59_mk_unit("_b464_leader")
+    _u464 = _b59_mk_unit("_b464_sub")
+    for _r464 in (2, 4, 6, 8):
+        _u464.own_round = _r464
+        if round_ok({"when": wfz464_amp.get("when")}, _u464.own_round):
+            apply_effects(_u464, None, {"effects": [wfz464_amp], "kind": "phys", "nameZh": "武鋒陣"},
+                          [_leader464, _u464], [], no_heal=True, tac_type="command")
+    _amp464 = _u464.addbonus("amp", "phys")
+    assert abs(_amp464 - 0.15 * 4) < 1e-6, \
+        f"464a: round2/4/6/8共4次偶數回合觸發後, amp應疊至0.60(4×0.15, 封頂maxStacks:4), 實得{_amp464:.4f}"
+    _u464b = _b59_mk_unit("_b464_sub_once")
+    _u464b.own_round = 2
+    apply_effects(_u464b, None, {"effects": [wfz464_amp], "kind": "phys", "nameZh": "武鋒陣"},
+                  [_leader464, _u464b], [], no_heal=True, tac_type="command")
+    _amp464b = _u464b.addbonus("amp", "phys")
+    assert abs(_amp464b - 0.15) < 1e-6, f"464b: 僅觸發1次(round2)時應為0.15(第1層), 實得{_amp464b:.4f}"
+    assert _amp464 > _amp464b * 3.9, \
+        f"464c: 4次疊加後應顯著高於單次觸發×4(確認可疊加確實生效, 非同src刷新覆蓋成固定0.15), 4次={_amp464:.4f} 單次×4={_amp464b * 4:.4f}"
+    print(f"    [批149 464] 武鋒陣amp補stackKey:true+maxStacks:4驗證: round2/4/6/8共4次觸發疊至"
+          f"{_amp464:.2f}(a)/單次觸發僅{_amp464b:.2f}(b)/4次顯著高於單次×4(c, 確認可疊加確實生效) 驗證通過")
+
+    print("批149 demo自檢: 460-464全數通過(重啟檢查戰役chunk5, B_approx池第26-50筆逐筆重審——"
+          "形一陣「該效果結束後」時序子句被吃掉+「可疊加」完全遺漏, 機制半邊缺失修復(460)/"
+          "挫銳preDmgHook真bug修復: 資料層val:1/rate:0.65本身精確(排除grok預審val:1嫌疑), 但"
+          "動態複測意外發現通用eRate閘門誤把preDmgHook的per-hit機率參數當成掛鉤註冊機率雙重"
+          "消費, 約35%機率整場掛鉤從未註冊, engine.js/sgz.py皆修補k!=\"preDmgHook\"排除(461)/"
+          "扶危定傾dispel補rateScale:command, 補完批119工單B揭露的機率縮放缺口(462)/"
+          "校勝帷幄lifesteal補scale:intel, 訂正批89已於批110過期的死欄位誤判(463)/武鋒陣amp補"
+          "stackKey+maxStacks:4, 補完批23_note已揭露的可疊加缺口(464); 另文武雙全判②新查獲"
+          "「疊滿5次額外獲得10%心攻/倒戈」完全未建模缺口, 已升格頂層_todo, 缺k==stat+stackKey"
+          "疊層對外查詢原語非現有原語可拼出, 不動code)")
 
 
 def _team(s):
