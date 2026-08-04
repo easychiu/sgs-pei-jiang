@@ -576,10 +576,14 @@
     // 的type值。此處POOL/team/troop三者皆為pickInheritTactics既有參數, 非額外資料流變動。
     const apts = team.map(n => (POOL[n] && POOL[n].apt || {})[troop]);
     const leaderType = team.length ? ((POOL[team[0]] && POOL[team[0]].tactic) || {}).type : undefined;
+    // 批161(重啟檢查戰役chunk3, 對稱engine.js teamGateOk同批新增innateTypes閘, 形一陣A1):
+    // 隊伍全體各自自帶戰法的type值陣列(per-member, 對稱factions/apts, 與leaderType單一
+    // 純量不同層級), 供gate.innateTypes==="allSame"使用。
+    const innateTypes = team.map(n => ((POOL[n] && POOL[n].tactic) || {}).type);
     const names = Object.keys(TAC_DATA).filter(nm => !NONEQUIP.has(nm));
     const pool = names.map(nm => ({ nm, t: TAC_DATA[nm], tier: TAC_TIER[nm] || "C" }))
       .filter(x => x.t && x.t.type !== "none")
-      .filter(x => !(x.t.teamGate && !teamGateOkLocal(x.t.teamGate, factions, apts, leaderType)))     // (1) teamGate 不滿足整條排除(apt/leaderTypes同批補齊, 對稱engine.js teamGateOk三閘)
+      .filter(x => !(x.t.teamGate && !teamGateOkLocal(x.t.teamGate, factions, apts, leaderType, innateTypes)))     // (1) teamGate 不滿足整條排除(apt/leaderTypes/innateTypes同批補齊, 對稱engine.js teamGateOk四閘)
       .filter(x => !troopMismatch(x.t, troop));                                    // (2) troopLimit 兵種不符整條排除(批E)
     // 依「此武將」算戰法適配度(閉包引用 team 供 leaderIsUndeployed 判斷)。分數越高越適合。
     const tacticFit = (g, t) => {
@@ -628,7 +632,7 @@
     }
     return inh.map(a => a.filter(Boolean));
   }
-  function teamGateOkLocal(gate, factions, apts, leaderType) {          // 對稱 engine.js teamGateOk(不 import 內部函式, 這裡自帶一份供指派前置過濾)
+  function teamGateOkLocal(gate, factions, apts, leaderType, innateTypes) {          // 對稱 engine.js teamGateOk(不 import 內部函式, 這裡自帶一份供指派前置過濾)
     if (!gate) return true;
     if (gate.factions) {
       const uniq = new Set(factions).size;
@@ -654,6 +658,14 @@
     // 一致(白名單語意, 非「輸入缺失保守放行」情形——leaderType就是「查得到但不在白名單內」)。
     if (gate.leaderTypes) {
       if (!gate.leaderTypes.includes(leaderType)) return false;
+    }
+    // 批161(重啟檢查戰役chunk3, 對稱engine.js teamGateOk同批新增, 形一陣A1): gate.innateTypes
+    // ——「隊伍全體自帶戰法type相同」前提。innateTypes由呼叫端(pickInheritTactics)備妥,
+    // any undefined(某員無自帶戰法)直接視為不符合。
+    if (gate.innateTypes === "allSame") {
+      const it = innateTypes || [];
+      const uniqIt = new Set(it).size;
+      if (uniqIt !== 1 || it.some(x => !x)) return false;
     }
     return true;
   }

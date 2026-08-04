@@ -3475,7 +3475,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_todo": " 「受到的傷害提高10%→20%(可疊加)」的疊加上限本文未給明確次數, 無法建模(非engine限制, 純缺數值錨點), 現維持單次套用不疊加。"
+  "_todo": " 「受到的傷害提高10%→20%(可疊加)」的疊加上限本文未給明確次數, 無法建模(非engine限制, 純缺數值錨點), 現維持單次套用不疊加。 || 批161(重啟檢查戰役批次chunk3 B錨, agy日版wiki查證嘗試, 見scratchpad/_deapprox_anchor_wiki3_raw.txt): 查證『site:wikiwiki.jp/shinsen-wiki \"定謀貴決\"』全查無此戰法對應詞條(日版wiki僅收錄SP劉曄固有戰法「計定謀決」, 與本戰法「定謀貴決」非同一詞條, 無獨立頁面或疊層次數紀錄)。維持_todo不擅自編數字, 已列入B錨wiki查無清單, 進user需求單(待user提供完整卡面截圖/戰報連續觸發層數UI樣本再校準)。"
  },
  {
   "nameZh": "定軍討將",
@@ -3500,7 +3500,7 @@
   "cat": "ACTIVE",
   "src": "INNATE",
   "_note": "批17: 用批16新原語immune(單項控制免疫)落地先前_todo的「免疫計窮完全未建模」缺口(舊_todo: 僅insight可全免控制, 範圍過寬故省略——現用immuneTo精確限定僅免疫silence)。 批25 R20: 清除stale頂層_todo(該欄位早年寫下的舊斷言早已被本節說明的immune落地取代, 但欄位本身從未同步移除, 讓維護者誤以為此缺口仍然存在)。 批133(SP與非SP共用自帶戰法entry的結構性拆分, user鐵律「SP跟沒SP都是不同腳色」): 更名「定軍斬將」→「定軍討將」——本entry過去被SP黃忠與黃忠誤共用同一個tactic entry(見generals.json修復前兩者皆指向本entry), 統籌逐字核對SP黃忠專屬wiki頁後confirmed本entry數值(98%→196%傷害/16%→32%敵傷降低/prep1/群體3人)確實是SP黃忠專屬「定軍討將」、並非黃忠的「百步穿楊」(後者為另一獨立entry, 本就存在但過去未被黃忠實際指向, 本批已修正generals.json接上)。末段原「使我軍全體2回合內免疫計窮」(批17 _evidence所記載的舊wiki文字, 對應immune+silence實作)與本批統籌新核回的wiki文字「隨後2回合我軍全體獲得碎心耐性」不符——判定為官方wiki版本更新後我方未跟進(對稱批132趙雲一身是膽2026-06-03機制改版precedent, 非本批誤植), 已移除舊immune(silence)效果(其對應的「免疫計窮」子句在現行wiki已不存在), 詳見下方_todo誠實揭露「碎心耐性」缺口, 不做近似替代(禁近似令鐵律)。",
-  "_todo": "本文末段「隨後2回合我軍全體獲得碎心耐性」——「碎心」為批133統籌逐字核回的wiki用詞, 全庫(data/tactics.json/docs/data/tactics_parsed.json/docs/engine.js/sgz.py)零筆出現, 不是engine.js immune primitive現有支援的status(既有支援僅stun/silence/disarm/chaos, 見engine.js「type ∈ stun/silence/disarm/chaos」限定注解), 也不是本庫任何其他戰法會主動施加的具名狀態(查無「誰會造成碎心」的對應攻擊端)。依禁近似令鐵律, 此段未建模, 無對應原語可用, 誠實揭露此缺口, 不做近似替代(不沿用批17舊版的免疫計窮頂替), 待未來若有更多「碎心」相關戰法樣本佐證其實際機制後, 再統一設計對應engine原語與本效果。",
+  "_todo": "本文末段「隨後2回合我軍全體獲得碎心耐性」——「碎心」為批133統籌逐字核回的wiki用詞, 全庫(data/tactics.json/docs/data/tactics_parsed.json/docs/engine.js/sgz.py)零筆出現, 不是engine.js immune primitive現有支援的status(既有支援僅stun/silence/disarm/chaos, 見engine.js「type ∈ stun/silence/disarm/chaos」限定注解), 也不是本庫任何其他戰法會主動施加的具名狀態(查無「誰會造成碎心」的對應攻擊端)。依禁近似令鐵律, 此段未建模, 無對應原語可用, 誠實揭露此缺口, 不做近似替代(不沿用批17舊版的免疫計窮頂替), 待未來若有更多「碎心」相關戰法樣本佐證其實際機制後, 再統一設計對應engine原語與本效果。 || 批161(重啟檢查戰役批次chunk3 B錨, agy日版wiki查證嘗試, 見scratchpad/_deapprox_anchor_wiki3_raw.txt): 查證『site:wikiwiki.jp/shinsen-wiki \"定軍討將\"』(含異體字「討/斬」)全查無對應詞條, 「碎心」「碎心耐性」的操作定義與持續機制未能透過此管道補齊。維持_todo不擅自編數字/不杜撰機制, 已列入B錨wiki查無清單, 進user需求單(待user提供完整卡面截圖/戰報樣本反解「碎心」實際機制)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -3528,7 +3528,12 @@
   "type": "command",
   "kind": "phys",
   "coef": 0.25,
-  "rate": 0.125,
+  "rate": 0.5,
+  "rateScale": "command",
+  "coefWhen": {
+   "until": 2
+  },
+  "srcWho": "leader",
   "n": 3,
   "prep": 1,
   "effects": [
@@ -3538,6 +3543,7 @@
     "val": -0.15,
     "perStack": -0.15,
     "stackKey": true,
+    "stackId": "miji_finalDmgDown",
     "maxStacks": 3,
     "dur": 2,
     "scale": "command",
@@ -3550,7 +3556,8 @@
      "dmgAbove": 300
     },
     "rate": 0.5,
-    "_note": "批A(11筆高嚴重重建): 本文首段「當我軍主將造成大於300的傷害時,有50%機率使敵軍單體造成的最終傷害降低15%(受統率影響),持續2回合,最多疊加3次」→ 落地兩個新原語: (1)when.dmgAbove:300(戰法級, dealtDamage反應式的傷害量閾值閘門, 對稱既有dmgType) + when.casterIsLeader:true(復用十勝十敗新增的同名旗標, 限定觸發事件的造成傷害者src本身須為隊伍主將)+ who:\"ally\"(廣播, 因持有者可能是副將監聽主將觸發的事件); (2)k:\"amp\"+e.stackKey(新, 對稱既有k:\"stat\"+stackKey, 見docs/engine.js/sgz.py k==\"amp\"分支的amp_layers/ampLayers per-target疊層計數)+maxStacks:3(封頂)+perStack:-0.15(每層-15%)——每次觸發時隨機選中的敵軍單體(dests由n:1的既有pickTargets邏輯決定)各自累計層數, 同一目標多次被選中才會疊到2/3層, 貼合原文「敵軍單體(隨機)...最多疊加3次」的語意。rate:0.5(50%機率)。既有的_note2(scale曲線族350/375未定案)維持不動。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。"
+    "rateScale": "command",
+    "_note": "批A(11筆高嚴重重建): 本文首段「當我軍主將造成大於300的傷害時,有50%機率使敵軍單體造成的最終傷害降低15%(受統率影響),持續2回合,最多疊加3次」→ 落地兩個新原語: (1)when.dmgAbove:300(戰法級, dealtDamage反應式的傷害量閾值閘門, 對稱既有dmgType) + when.casterIsLeader:true(復用十勝十敗新增的同名旗標, 限定觸發事件的造成傷害者src本身須為隊伍主將)+ who:\"ally\"(廣播, 因持有者可能是副將監聽主將觸發的事件); (2)k:\"amp\"+e.stackKey(新, 對稱既有k:\"stat\"+stackKey, 見docs/engine.js/sgz.py k==\"amp\"分支的amp_layers/ampLayers per-target疊層計數)+maxStacks:3(封頂)+perStack:-0.15(每層-15%)——每次觸發時隨機選中的敵軍單體(dests由n:1的既有pickTargets邏輯決定)各自累計層數, 同一目標多次被選中才會疊到2/3層, 貼合原文「敵軍單體(隨機)...最多疊加3次」的語意。rate:0.5(50%機率)。既有的_note2(scale曲線族350/375未定案)維持不動。 批114(指揮戰法增減益prep鎖定全庫掃蕩, user定則2026-07-24「指揮戰法增減益幾乎都是準備階段」): 本效果屬增減益類數值縮放(k=\"amp\"), 依定則預設加scaleAtPrep:true——scale(及rateScale, 若有)以開戰準備階段屬性快照求值恆定, 不隨戰中屬性重算(engine.js/sgz.py warmPrepScaleLocks/warm_prep_scale_locks於fight()主迴圈prep完成後、回合迴圈開始前預熱鎖定; 消費端svVal/svMult/svAdd/stealStat的wantEach/rateup與chargeup的rv與cv/applyEffects通用eRate前置區塊/各反應式派發函式(onHit/onDeal/activeFired/buffed/prepStart等)的獨立rate判定路徑, 統一改讀lockedScaleOf/lockedRateScaleOf)。範圍界定: heal/regen(治療)與dot(傷害載體)維持動態不鎖定(user措辭「增減益」不含治療傷害, 見批114附錄b113_command_scale_inventory.txt排除理由)。例外(user戰報逐一點名反例)日後另裁決scaleAtPrep:false顯式豁免。 || 批161(禁近似戰役chunk3 A建A2): 補rateScale:\"command\"——本文「有50%機率（受統率影響）」的觸發機率縮放此前遺漏(僅scale:command縮放了val幅度, 未縮放rate本身), 對稱扶危定傾批149既有precedent, 效果級eRate前置區塊零新增引擎程式碼、純資料補線。"
    },
    {
     "k": "settle",
@@ -3566,16 +3573,15 @@
      ]
     },
     "n": 1,
-    "randomTarget": true,
-    "_note": " 批81-auto: 原文單體→n:1。"
+    "perStackFrom": "miji_finalDmgDown",
+    "_note": "批81-auto: 原文單體→n:1。 || 批161(禁近似戰役chunk3 A建A3): 移除舊randomTarget:true(死欄位——k==\"settle\"消費端自有一套獨立選標邏輯, 從不讀取e.randomTarget, 見docs/engine.js/sgz.py k==\"settle\"分支, 該旗標寫入以來從未被消費過)。補perStackFrom:\"miji_finalDmgDown\"(引用effects[0]的同名stackId)——settle消費端(settleTick()/settle_tick())本就內建對稱能力(engine.js~L2707/sgz.py~L3042, 批K既有原語, sgz.py demo()甚至早有以合成假資料驗證此能力的既有測試#218, 只是密計誅逆自己的資料從未接線): (a)選標從預設「統率最高」改為「該stackId疊層數最高者」, 精確對應原文「已賦予的最終降傷次數」隱含的『鎖定累積層數最深的那個敵人』語意; (b)結算coef從靜態base+per×settle.layers改為動態base+per×該目標(holder)身上ampLayersById[\"miji_finalDmgDown\"]的當下層數——base:1/per:0.25/max:3三值恰好精確對應原文「100%+25%×次數（最多3層，與effects[0]maxStacks:3一致）」, 零額外數值編造。取代舊_todo自承的「動態coef缺口」——複核後確認該缺口實為資料未接線, 非引擎能力缺失(settle_tick()/settleTick()讀取的u.ampLayersById是settle持有者=目標自身身上的疊層, 天然是target-side, 與_todo舊文誤判『coefFromStack只能caster-side』是兩個不同的既有原語, perStackFrom從最初設計就是為了本戰法而建, 詳見engine.js~L6393-6399/sgz.py~L7144-7151註解)。"
    }
   ],
   "_src": " +他AI補全effectText/重解",
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
-  "_todo": "第6回合斬殺傷害「傷害率100%+25%×最終降傷施加次數」的傷害量, 仍未能依「本場已觸發降傷次數」動態縮放coef(維持固定100%, 未計入25%×施加次數的加成)——這是「動態coef」缺口: 現有amp_layers/ampLayers是per-target(掛在被降傷的敵方目標身上)計數, 而settle結算時需要的是「本場累計觸發次數」(可能是跨目標加總, 也可能是「最終那一個目標身上的層數」, 原文「最終降傷施加次數」語意本身有歧義未能100%確定是哪一種), 現有settle原語的base/per是靜態值, 無法讀取另一個效果物件的amp_layers計數並代入coef公式, 需要新增「settle讀取指定amp_layers計數器」的耦合機制(e.g. e.perStackFrom引用另一效果的疊層數)——範圍評估後認定與批A新增的dmgAbove/amp-stackKey屬不同性質的缺口(前者是「事件觸發判斷」, 這裡是「傷害量計算讀取跨效果狀態」), 誠實維持第6回合固定100%不動, 供未來批次評估是否值得為此新增settle的動態coef讀取機制。批145(重啟檢查戰役chunk1)複核: 已排查dot的e.coefFromStack{id,base,per}(批K既有動態coef原語, 絕地反擊precedent, dotCoef=base+per×layers)是否適用——結論仍不適用: coefFromStack讀取的是caster.ampLayersById[id](施放者自身身上的具名疊層, 適合『自己累積疊層後對敵爆發』的絕地反擊模式), 但本戰法的疊層(amp+stackKey)是掛在被降傷的『敵方目標』身上(u.ampLayersById, u為dests迴圈的目的地單位, 非caster), settle結算時若要讀取『該目標』的層數需要新的『target-side』耦合機制, 與coefFromStack的『caster-side』讀取方向相反, 確認為真正不同的兩種缺口, coefFromStack無法直接套用, _todo維持不動。",
-  "_note": "批A: 補建首段觸發+可疊層降傷機制(見effects[0]_note), 落地新原語when.dmgAbove(反應式傷害量閾值閘門)+k:\"amp\"+e.stackKey(amp的per-target疊層變體)。取代批43 B的完全空白_todo(見下方_history)。批15的舊註記(kind修正/rate EV折算/n=1)維持有效不動: kind由intel(謀略)修正為phys(兵刃)——原文明確「造成1次兵刃傷害」; rate=0.125(=0.5×2/8, EV折算)對應「戰鬥前2回合，有50%機率」子句(注意: 此rate只管第2個effects段=settle結算前的頂層coef傷害段, 與effects[0]的新amp段各自獨立rate, 互不影響); 若改用戰法級t.when:{until:2}精確限定回合會連帶讓settle效果的when視窗判斷錯位, 故coef傷害段仍維持EV折算做法不動。 | 批81-auto 目標人數。",
+  "_note": "批A: 補建首段觸發+可疊層降傷機制(見effects[0]_note), 落地新原語when.dmgAbove(反應式傷害量閾值閘門)+k:\"amp\"+e.stackKey(amp的per-target疊層變體)。取代批43 B的完全空白_todo(見下方_history)。批15的舊註記(kind修正)維持有效不動: kind由intel(謀略)修正為phys(兵刃)——原文明確「造成1次兵刃傷害」。 | 批81-auto 目標人數。 || 批161(禁近似戰役chunk3 A建A1, 對稱sgz.py同批段落): 本文第2句「戰鬥開始至第2回合間，每回合有25%→50%機率（受統率影響）使主將對敵軍全體造成一次兵刃傷害（傷害率12.5%→25%，受主將統率影響）」——舊版rate:0.125(=0.5×2/8)是EV全場攤還折算(把「僅前2回合」的機率稀釋成「全8回合」的等效發動率), 且傷害源恆為持有者(馬岱)而非本文明指的「主將」, 兩者在馬岱非主將的隊伍組成下是不同單位、傷害公式讀值(武力/統率)完全錯誤歸屬。改為: rate改回滿級值0.5+補rateScale:\"command\"(受統率影響, 對稱effects[0]A2同款), 新增頂層coefWhen:{until:2}(金城湯池precedent既有機制, 僅限制main coef段的fire判定回合窗, 不影響t.when本身讓effects[]走e.when泛化通道獨立判定——故舊_note擔心的『settle效果when視窗判斷錯位』風險並不存在, coefWhen與t.when是兩個完全獨立的判定路徑, settle效果段的when:{rounds:[6]}走e.when泛化通道, 從不讀coefWhen), 使main coef段(t.coef=0.25/kind:phys/n:3全體, 本就是AoE群體傷害的既有機制, 承載「對敵軍全體造成一次兵刃傷害」語意完全貼合, 不需另建新k)只在u(持有者)自己第1/2回合各自獨立擲骰(非稀釋期望值)。新增頂層srcWho:\"leader\"(engine.js/sgz.py本批新增原語, 見主coef段fireTacticExec/fire_tactic_exec新增hitSrc/hit_src解析)——main coef群體AoE分支(plain「else if(t.coef)」形狀, 密計誅逆自身即此形狀, 無targetSel/hitsRepeat/ratePerTarget)的hit()實際src改為隊伍主將(allies[0]), 非u(caster/持有者馬岱)本身; 主將陣亡時該回合不出手(hitSrc為null整段skip, 不退回caster頂替)。u自己的baseRate/rateScale/cd/statFire等觸發判定機制不變, 只有『這一下傷害算誰打的』換成主將, 使damage()公式吃到主將的統率/武力, 且dealtDamage反應式事件天然以主將為src廣播, 與effects[0]的when.casterIsLeader形成正確的因果鏈(若這次AoE恰好對某敵造成>300傷害, 會正確觸發第一段降傷疊層, 兩子句共用同一套『主將出手』語意)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -3859,22 +3865,21 @@
   "rate": 1,
   "n": 3,
   "prep": 0,
+  "teamGate": {
+   "innateTypes": "allSame"
+  },
   "effects": [
    {
     "k": "decay",
     "who": "ally",
     "v0": -0.3,
+    "mitigV0": 0.3,
+    "decayTarget": [
+     "amp",
+     "mitig"
+    ],
     "rounds": 3,
-    "_note": "批23補: 原文「造成傷害降低30%,此效果每回合降低10%」是自身輸出衰減(3回合線性歸零), 過去完全遺漏此段(只有下面mitig的受到傷害降低)。decay原語(v0=-0.3, rounds=3)精確表達'開場-30%輸出, 每回合遞減10%, 3回合後歸零'的曲線(見Unit.amp()實作: a += decay.v0*decay.left/decay.total, 線性遞減至0)。decay作用於who=ally的全體我軍(現有decay原語實作是套在caster/單一unit.decay欄位上, 這裡沿用mitig同款who:ally群體套用慣例)。decay不在R13_NONCTRL_KINDS管轄範圍(非amp/mitig/stat等清單成員), 不需e.n。 批81: 與 mitig 同組友軍群體2人；補 n:2。",
-    "n": 2
-   },
-   {
-    "k": "mitig",
-    "who": "ally",
-    "val": 0.3,
-    "dur": 3,
-    "n": 2,
-    "_note": "受到傷害降低30%(mitig無decay等價機制, 維持flat近似不遞減, 較原文'每回合降低10%'略高估後期回合的減傷效果)。批37 A(R13): 原文「友軍群體（2人）造成及受到傷害降低15%→30%」明確群體（2人）, 補e.n=2(過去無e.n時mitig套用到全體, 高估覆蓋人數, 見批23 A1)。"
+    "_note": "批23補: 原文「造成傷害降低30%,此效果每回合降低10%」是自身輸出衰減(3回合線性歸零), 過去完全遺漏此段(只有下面mitig的受到傷害降低)。decay原語(v0=-0.3, rounds=3)精確表達'開場-30%輸出, 每回合遞減10%, 3回合後歸零'的曲線(見Unit.amp()實作: a += decay.v0*decay.left/decay.total, 線性遞減至0)。decay作用於who=ally的全體我軍(現有decay原語實作是套在caster/單一unit.decay欄位上, 這裡沿用mitig同款who:ally群體套用慣例)。decay不在R13_NONCTRL_KINDS管轄範圍(非amp/mitig/stat等清單成員), 不需e.n。 批81: 與 mitig 同組友軍群體2人；補 n:2。 || 批161(禁近似戰役chunk3 A建A2): 原文「造成及受到傷害降低30%，此效果每回合降低10%」是同一個30%初始值/同一條每回合-10%曲線同時管『造成』與『受到』兩個方向, 舊版只有本decay效果管『造成』(輸出), 『受到』方向由下方一個獨立flat mitig(val:0.3,dur:3,不遞減)硬湊近似——兩者本應同步歸零卻各走各的(mitig全程恆定30%, decay到R4就歸零), 3回合後仍不對稱(受到傷害降低誤留30%, 造成傷害降低已歸零)。改用engine.js/sgz.py本批新增的e.decayTarget(可選陣列)+e.mitigV0(獨立正值, 對稱amp用v0負值/mitig用mitigV0正值的方向約定)雙欄位, 單一decay物件同時驅動兩個方向的同曲線遞減(R1:30%/R2:20%/R3:10%/R4+:0%, 兩者完全同步), 取代下方那段獨立的flat mitig(已移除, 見本效果段_note末段説明何以移除而非保留)。"
    },
    {
     "k": "amp",
@@ -3921,7 +3926,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_note": "批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。"
+  "_note": "批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。 || 批161(禁近似戰役chunk3 A建A1, 對稱engine.js/matchmaker.js/sgz.py同批段落): 補頂層teamGate:{innateTypes:\"allSame\"}——本文「我軍三名武將自帶戰法類型相同時」是整個戰法的生效前提子句, 舊版完全無teamGate(任意隊伍組成皆全效果套用, 與陣法戰法既有teamGate慣例如潛龍陣factions/武鋒陣apt/三勢陣leaderTypes不一致, 本戰法唯獨漏了自己的前提子句)。engine.js teamGateOk()/matchmaker.js teamGateOkLocal()/sgz.py team_gate_ok()三處新增innateTypes==\"allSame\"分支(對稱既有factions/apt家族), 讀取隊伍全體(非僅主將)各自自帶(native)戰法的type值陣列, 三人皆相同(且皆非undefined)才放行, 否則整條戰法在Unit建構當下就被teamGateOk過濾掉(不進入後續任何派發通道)。"
  },
  {
   "nameZh": "形機軍略",
@@ -4175,43 +4180,62 @@
   "nameZh": "承天靖世",
   "type": "command",
   "kind": "intel",
-  "coef": 0.15,
+  "coef": 0.1,
   "rate": 1,
   "n": 2,
   "prep": 0,
+  "riderOnly": true,
   "effects": [
    {
-    "k": "silence",
+    "k": "disableOneSkill",
     "who": "enemy",
     "dur": 1,
     "everyRound": true,
     "broadcast": true,
     "rate": 0.12,
-    "_note": "批30 A: 原文『每回合開始有6%→12%機率(受統帥影響)威懾敵軍全體』改用e.everyRound(新原語, 非heal效果的逐回合重擲通道)精確表達, 取代舊版prob-ev(command型戰法的非choices effects只在prep套用一次, 開場單次判定近似整場~1次期望)近似。rate改回原文滿級值0.12(12%), 每回合獨立擲骰。仍未解決: 『受統帥影響』無對應scale(command效果的機率縮放非val縮放, 現有原語無此機制)、『威懾次數』疊層計數(供coef段傷害公式依威懾次數放大)未建模, 維持既有近似。時序徹底一致化批: 本文「每回合開始有機率威懾敵軍全體」——「每回合開始」+ who=enemy控制(silence/威懾) = 相一(回合開頭統一施加, 使被威懾的敵軍在其行動前就失效, 不隨持有者出手順序), 補broadcast:true。 || 批88(跨批次維護滯後修正): 補e.n:3(固定值, 非區間)——本效果(CTRL_K)過去無e.n時退回`hasEN?e.n:(t.n||1)`分支讀頂層t.n=2/t.nMax=3, 但這組頂層n/nMax其實是effects[1](本文第3句「敵軍收到高於最大兵力6%傷害時...威懾隨機敵軍」, 亦誤讀且已用e.n:1自行修正)之外、真正屬於coef段「每回合結束對敵軍2~3人造成謀略傷害」的欄位, 與本句「威懾敵軍全體」是完全不同的兩件事卻共用同一組頂層n/nMax, 導致cnt=2+floor(rnd()*2)有50%機率只威懾2人(3人隊漏1人), 與「全體」應恆100%全員矛盾。補e.n:3後與頂層t.n/t.nMax解耦, 確保每次判定成功時必為3人全員(3人隊上限, 隊伍不足3人時gatePool/pickTargets自然收斂到實際存活人數, 非誤把「全體」寫死成常數3而忽略隊伍規模)。",
+    "casterStackId": "chengtianJingshi_deterCount",
+    "_note": "批30 A: 原文『每回合開始有6%→12%機率(受統帥影響)威懾敵軍全體』改用e.everyRound(新原語, 非heal效果的逐回合重擲通道)精確表達, 取代舊版prob-ev(command型戰法的非choices effects只在prep套用一次, 開場單次判定近似整場~1次期望)近似。rate改回原文滿級值0.12(12%), 每回合獨立擲骰。時序徹底一致化批: 本文「每回合開始有機率威懾敵軍全體」——「每回合開始」+ who=enemy控制(威懾) = 相一(回合開頭統一施加, 使被威懾的敵軍在其行動前就失效, 不隨持有者出手順序), 補broadcast:true。 || 批88(跨批次維護滯後修正): 補e.n:3(固定值, 非區間)——本效果(CTRL_K)過去無e.n時退回`hasEN?e.n:(t.n||1)`分支讀頂層t.n=2/t.nMax=3, 但這組頂層n/nMax其實是effects[2](本文第2句「每回合結束對敵軍2~3人造成謀略傷害」)的欄位, 與本句「威懾敵軍全體」是完全不同的兩件事卻共用同一組頂層n/nMax, 導致cnt=2+floor(rnd()*2)有50%機率只威懾2人(3人隊漏1人), 與「全體」應恆100%全員矛盾。補e.n:3後與頂層t.n/t.nMax解耦, 確保每次判定成功時必為3人全員(3人隊上限, 隊伍不足3人時gatePool/pickTargets自然收斂到實際存活人數, 非誤把「全體」寫死成常數3而忽略隊伍規模)。 || 批161(禁近似戰役chunk3 A建A1, 對稱engine.js/sgz.py同批段落): 「威懾（使目標一個戰法失效，除陣法外）」括號定義過去被誤用k:\"silence\"(計窮=全部主動戰法失效)頂替, 過強近似(silence連續阻擋敵方每一個主動戰法, 但原文只失效『一個』)。禁silence頂替, 改用engine.js/sgz.py本批新增原語k:\"disableOneSkill\"——從目標u.tactics隨機挑一個cat!=\"FORMATION\"(除陣法外)的戰法, 設為u.disabledTactic單一slot(對應「一個」, 覆寫式非累加), 消費端見主派發迴圈`t0===u.disabledTactic`跳過(對稱u.silence但範圍收斂到單一戰法)。補casterStackId(新掛點)——每次成功威懾, 在caster身上累加具名計數器(caster.ampLayersById), 供effects[2]的k:\"dot\"+coefFromStack讀取同一id動態放大每回合謀傷率(對應第2句「威懾次數」)。「受統帥影響」仍無對應scale(rate本身的機率縮放, 非val縮放, 沿用既有rateScale:\"command\"效果級機制, 見下方欄位)——已補。「選哪一條戰法」(隨機/最近/主動優先)本文未明言, 現用「合格池均勻隨機」(對稱全庫其餘「隨機」語意的既有選標慣例, 非杜撰特定規則); _todo保留供未來查證若有更明確規則。",
     "rateScale": "command",
     "n": 3
    },
    {
-    "k": "silence",
+    "k": "disableOneSkill",
     "who": "enemy",
     "n": 1,
     "dur": 1,
     "rate": 0.12,
+    "casterStackId": "chengtianJingshi_deterCount",
     "when": {
      "on": "damaged",
      "who": "ally",
      "dmgAbove": 600
     },
-    "_note": "批A(11筆高嚴重重建): 本文第3句「我軍收到高於最大兵力6%的傷害時,有6%→12%概率(受統帥影響)威懾隨機敵軍」→ 落地新原語when.dmgAbove延伸到on:\"damaged\"事件(原僅dealtDamage支援, 見docs/engine.js/sgz.py onHitFor()/on_hit_for()新增dmgAboveOk/dmg_above_ok判斷式)+who:\"ally\"(廣播, 監聽我軍任一人受到任意傷害)。dmgAbove:600=START_TROOP(10000)×6%, 對應原文「最大兵力6%」(引擎START_TROOP恆為單一兵力池常數, 沿用批35 D機鑑先識BLOCK_CONSUME_THRESHOLD同款10000×6%換算慣例)。取滿級rate:0.12(12%機率), n:1(隨機單體敵軍, 對應「隨機敵軍」非全體)。同「受統帥影響」無對應scale的既有限制, 沿用不變。",
+    "_note": "批A(11筆高嚴重重建): 本文第3句「我軍收到高於最大兵力6%的傷害時,有6%→12%概率(受統帥影響)威懾隨機敵軍」→ 落地新原語when.dmgAbove延伸到on:\"damaged\"事件(原僅dealtDamage支援, 見docs/engine.js/sgz.py onHitFor()/on_hit_for()新增dmgAboveOk/dmg_above_ok判斷式)+who:\"ally\"(廣播, 監聽我軍任一人受到任意傷害)。dmgAbove:600=START_TROOP(10000)×6%, 對應原文「最大兵力6%」(引擎START_TROOP恆為單一兵力池常數, 沿用批35 D機鑑先識BLOCK_CONSUME_THRESHOLD同款10000×6%換算慣例)。取滿級rate:0.12(12%機率), n:1(隨機單體敵軍, 對應「隨機敵軍」非全體)。 || 批161(禁近似戰役chunk3 A建A1): k:\"silence\"→\"disableOneSkill\"(理由同effects[0]), 補casterStackId(同一計數器id, 供effects[2]累計威懾次數)。",
     "rateScale": "command"
+   },
+   {
+    "k": "dot",
+    "who": "enemy",
+    "n": 2,
+    "nMax": 3,
+    "dur": 1,
+    "kind": "intel",
+    "everyRound": true,
+    "pierce": true,
+    "coefFromStack": {
+     "id": "chengtianJingshi_deterCount",
+     "base": 0.1,
+     "per": 0.1
+    },
+    "_note": "批161(禁近似戰役chunk3 A建A2, 對稱engine.js/sgz.py同批段落): 本文第2句「每回合結束時對敵軍（2～3人）造成謀略傷害（傷害率5%→10%+5%→10%*威懾次數，受統帥影響，無視防禦）」——舊版靠頂層command型「每回合固定機率×coef=0.15」把『每回合結束必定結算』的固定+動態複合傷害率EV折算成單一機率數字(且完全遺漏『威懾次數』動態放大), 雙重失真。改用k:\"dot\"+e.everyRound(逐回合重擲通道, 非CTRL_K, 走who:enemy+e.n/e.nMax的hasEN選標分支, 精確表達『每回合』對2~3人AoE, 對稱既有all全庫e.everyRound+k:\"dot\"組合慣例)+e.coefFromStack(禁近似令-批K既有原語, 絕地反擊precedent, dotCoef=base+per×caster.ampLayersById[id]的當下層數)讀取effects[0]/[1]寫入的同一個具名計數器(『本場累計成功威懾次數』, 對應原文『威懾次數』——工單預設此語意, 非『當前場上被威懾人數』, 因原文未明言「持續」或「累計」, 依中文「次數」字面取累計發生次數的直覺讀法)——base:0.10/per:0.10精確對應原文「5%→10%+5%→10%*威懾次數」的滿級值。e.pierce:true(dot既有『無視防禦』欄位, 對稱獅子奮迅叛逃dot段precedent)精確對應原文『無視防禦』, 舊版完全未掛。e.dur:1(每次套用只結算1次, 每回合重新套用一次新的『這一下』傷害, 而非疊加多筆持續狀態——與其餘全庫『每回合固定機率造成一次傷害』類戰法改用dot+dur:1+everyRound的既有寫法一致)。時序取捨(誠實揭露, 非杜撰精確): 原文『每回合結束時』, 但engine.js/sgz.py架構僅有『相一全局回合開始廣播』與『相二持有者own_round』兩種既有cadence(user終裁「除相一廣播外一律相二」, 見時序徹底一致化批), 全庫從未有『回合結束』獨立掛點——不新建第三種全局cadence架構(本批授權範圍外的架構決策, 非資料修復), 改用e.everyRound預設的『相二: caster own_round』掛點(caster每次輪到自己行動時觸發, 而非嚴格意義的『該全局回合的最後一刻』), 與effects[0]的『相一: 全局回合開始』刻意區分開來(至少不與effects[0]同一時點, 貼近『開始』與『結束』兩個不同時點的字面區隔), 但非100%精確重現『回合結束』的絕對時間點。「受統帥影響」——dot段本身無rateScale可套(deterministic無rate, 非機率性效果), 「受統帥影響」語意在此段實際修飾的應是『威懾次數』的取得機率(即effects[0]/[1]的rateScale:\"command\", 已補), 非本段coef本身有屬性縮放——本段coef公式(base+per×count)未見原文另外標註『傷害率受統帥影響』的獨立修飾語, 故不重複套用scale。"
    }
   ],
   "quality": "S",
   "cat": "COMMAND",
   "src": "INNATE",
   "nMax": 3,
-  "_note": "原資料rate:0.12把『每回合結束必定結算』的傷害誤鎖成12%發動機率(EV低估~10倍, 0.12原文是威懾機率非傷害機率)。重推: 頂層coef0.15(基礎10%+威懾層數期望~0.5×10%)×rate1每回合必發, n2~3(nMax=3沿用); 受統帥以kind=intel智力縮放近似、無視防禦未建模。批30 A: 第1句silence效果改用e.everyRound精確表達逐回合重擲(見效果_note), 取代開場單次判定近似。批A: 補建第3句(見effects[1]_note, 新原語dmgAbove延伸到on:damaged); 第4句(主將條件+前3回合+謀略傷害機率性減免)經評估後確認無法建模, 見下方_todo。",
-  "_todo": "批145(重啟檢查戰役chunk1, 銳化訂正): 第4句「自身為主將時,戰鬥前三回合我軍受到謀略傷害有17.5%→35%機率可被統帥屬性降低」——舊_todo聲稱「引擎沒有傷害結算前攔截並修改本次傷害量的介入點, 需engine.js/sgz.py的hit()函式本身改變傷害結算時序才能建」已過期/不準確: 複查發現k:\"preDmgHook\"+hookKind:\"probMitig\"(禁近似令-批K既有原語, 見damage()內於amp/mitig/crit皆已算完之後、隨機帶crit之前消費: `if (rnd()<h.rate){base*=Math.max(0,1-h.val)}`)正是「傷害結算前, 機率性攔截並打折」機制, 且在dst.troop-=dmg之前生效(非事後廣播), 已有捨身救主(effects[1] hookKind:\"doubleTrigger\")等既有戰法使用同一preDmgHooks佇列precedent。真正殘留缺口改為: 17.5%→35%(機率, 對應h.rate, 可用rate:0.35+rateScale:\"command\"表達)有明確錨點, 但「可被統帥屬性降低」的降低幅度(h.val, 打幾折)本文完全沒給基礎百分比數字(不同於一般『受X影響』修飾一個已知base值的縮放語意, 這裡base本身就未知)——若無基礎折扣率, h.val無從設定(不論固定值或scale縮放皆需要一個起點數值), 純缺數值錨點(非engine限制), 待未來若查得更完整wiki文字或戰報樣本補上基礎折扣率後, 可用preDmgHook+probMitig+rateScale:\"command\"精確建模(when:{until:3}限定前3回合+ifLeader:true限定主將持有時才生效)。",
+  "_note": "原資料rate:0.12把『每回合結束必定結算』的傷害誤鎖成12%發動機率(EV低估~10倍, 0.12原文是威懾機率非傷害機率)。批30 A: 第1句改用e.everyRound精確表達逐回合重擲(見效果_note), 取代開場單次判定近似。批A: 補建第3句(見effects[1]_note, 新原語dmgAbove延伸到on:damaged); 第4句(主將條件+前3回合+謀略傷害機率性減免)經評估後確認無法建模, 見下方_todo。 || 批161(禁近似戰役chunk3 A建A1+A2, 對稱engine.js/sgz.py/matchmaker.js同批段落): 威懾語意由silence改disableOneSkill(見effects[0]/[1]_note)+第2句禁EV改k:\"dot\"+everyRound+coefFromStack動態威懾次數放大+補pierce無視防禦(見effects[2]_note, 新增)。頂層coef0.15→0.1(單純供UI顯示『基礎傷害率』的資訊性欄位, 真正動態值在effects[2]; 對稱大戟士/弓腰姬riderOnly:true precedent, 本次一併補上riderOnly:true使頂層main coef dispatch完全跳過, 不與effects[2]雙重結算——實務上coef原為0.15時main dispatch其實已因『沒有choices/extraHits/proxy/ratePerTarget』只靠t0.coef≠0觸發, 現riderOnly顯式聲明避免未來誤解)。",
+  "_todo": "批161(重啟檢查戰役批次chunk3 B錨, agy日版wiki查證嘗試, 見scratchpad/_deapprox_anchor_wiki3_raw.txt): 第4句「自身為主將時,戰鬥前三回合我軍受到謀略傷害有17.5%→35%機率可被統帥屬性降低」——查證wiki全查無此戰法對應詞條(SP曹操/SP劉曄等新戶日版未收錄, agy確認查無, 非查詢方式問題)。機制骨架早已可建(preDmgHook+probMitig+rateScale:\"command\", 見批145舊_todo已排查確認引擎有此能力), 唯一卡住的是「可被統帥屬性降低」的降低幅度(h.val, 打幾折)本文完全沒給基礎百分比數字(不同於一般『受X影響』修飾一個已知base值的縮放語意, 這裡base本身就未知, 純缺數值錨點非engine限制)。維持_todo不擅自編數字, 待user後續若能提供完整卡面截圖/戰報樣本反解基礎折扣率, 再用preDmgHook+probMitig+rateScale:\"command\"+when:{until:3}+ifLeader:true精確建模。已列入B錨wiki查無清單, 進user需求單。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

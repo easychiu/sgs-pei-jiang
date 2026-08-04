@@ -910,7 +910,7 @@ def recommend(pool=None, k=3, top=8):
 # ---------------------------------------------------------------------------
 # 引擎
 # ---------------------------------------------------------------------------
-def team_gate_ok(gate, factions, apts=None, leader_type=None):
+def team_gate_ok(gate, factions, apts=None, leader_type=None, innate_types=None):
     """批24 D1: teamGate(隊伍構成前提) —— 判斷隊伍陣營組成是否符合戰法宣告的前提。
     "allDiff": 三名武將陣營兩兩不同(潛龍陣「我軍三名武將陣營均不相同時」); "allSame":
     三名武將陣營皆相同(供未來同類戰法使用, 目前全庫無此案例但一併支援對稱語意)。
@@ -922,7 +922,11 @@ def team_gate_ok(gate, factions, apts=None, leader_type=None):
     —— 「主將自帶突擊或者主動戰法時」前提判斷。leader_type 為隊伍主將(index 0)自帶
     (native, g.tactic)戰法的 type 值(如 "active"/"charge"/"passive"/"command"/None,
     非team全體陣列——這是單一純量, 與factions/apts的per-member陣列不同層級, 因原文只
-    限定「主將」一人的自帶戰法型別, 不是隊伍全體的集合條件)。"""
+    限定「主將」一人的自帶戰法型別, 不是隊伍全體的集合條件)。
+    批161(重啟檢查戰役chunk3, 形一陣A1): gate["innateTypes"](可選, 對稱既有factions/apt)
+    —— 「我軍三名武將自帶戰法類型相同時」前提判斷。innate_types 為隊伍全體(含自己)各自
+    自帶戰法的 type 值陣列(per-member, 與leader_type單一純量不同層級)。"allSame": 三人
+    type皆相同且皆非None(任一None即視為不符合)。"""
     if not gate:
         return True
     if gate.get("factions"):
@@ -940,6 +944,11 @@ def team_gate_ok(gate, factions, apts=None, leader_type=None):
             return False
     if gate.get("leaderTypes"):
         if leader_type not in gate["leaderTypes"]:
+            return False
+    if gate.get("innateTypes") == "allSame":
+        it = innate_types or []
+        uniq_it = len(set(it))
+        if uniq_it != 1 or any(not x for x in it):
             return False
     return True                                       # 未知 gate 種類/皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
 
@@ -1135,7 +1144,7 @@ class Unit:
     insight = _make_ctrl_property("insight")
     taunt_dur = _make_ctrl_property("taunt_dur")
 
-    def __init__(self, g, ttype, bingshu=None, equip=None, add=None, inherit=None, season=None, team_factions=None, camp_lv=0, is_camp_holder=False, team_apts=None, leader_type=None):
+    def __init__(self, g, ttype, bingshu=None, equip=None, add=None, inherit=None, season=None, team_factions=None, camp_lv=0, is_camp_holder=False, team_apts=None, leader_type=None, team_innate_types=None):
         self._ctrl = {}    # 批63: 控制狀態per-instance儲存後端(見上方property定義), 必須是本建構式第一件事——下面self.stun=0等賦值會立刻觸發setter讀取self._ctrl
         self.g, self.ttype, self.troop, self.stun = g, ttype, START_TROOP, 0
         self.camp_lv = camp_lv or 0                   # 批36: 兵種營等級(0~10, 隊伍級, 見 fight() 呼叫端), 0=不啟用(向後相容既有全部呼叫點)
@@ -1206,7 +1215,7 @@ class Unit:
         # on_hit_effect_tacs 等衍生快取, 亦不會被 apply_passives/回合迴圈讀到, 等同整戰法不生效)。
         # sgz.py 無 TRACE/日誌機制(僅 docs/engine.js 供瀏覽器UI推演明細用), 此處純過濾不列印。
         def _gate_ok(t):
-            return team_gate_ok(t.get("teamGate"), team_factions or [], team_apts or [], leader_type)
+            return team_gate_ok(t.get("teamGate"), team_factions or [], team_apts or [], leader_type, team_innate_types or [])
         self.tactics = [t for t in (
             ([dict(g.tactic, native=True)] if g.tactic else []) +
             [TACTICS[nm] for nm in (inherit or []) if nm in TACTICS]  # 自帶 + 傳承戰法
@@ -1481,6 +1490,13 @@ class Unit:
         self.dodge_dur = 0                             # 規避剩餘回合
         self.dodge_dmg_type = None                     # 批G: 規避限定的傷害類型(phys/intel), None=不分類型(向後相容既有全域規避)
         self.untargetable_dur = 0                      # 無雙CO批2新原語 k=="untargetable" —— 剩餘回合數, >0時do_normal_attack()的普攻隨機選標池排除此單位(純潔之花「不會被選定為普通攻擊目標」), 對稱既有dodge_dur簡單duration旗標慣例
+        # 批161(重啟檢查戰役chunk3, 承天靖世A1新原語, 對稱engine.js同批段落): disabled_tactic/
+        # disabled_tactic_dur —— 「威懾（使目標一個戰法失效，除陣法外）」單一具名戰法失效狀態,
+        # 取代舊版誤用silence(計窮=全部主動失效)的過強近似。disabled_tactic存放被選中失效的
+        # 那個戰法dict參照(單一slot, 每次成功威懾直接覆寫)。消費端見主派發迴圈
+        # `if not u.silence:`內層 for t0 in u.tactics 頂端新增的 t0 is u.disabled_tactic 跳過。
+        self.disabled_tactic = None
+        self.disabled_tactic_dur = 0
         # 無雙CO批3新原語 k=="noBasicAttack" —— 永久旗標(prep套用一次, 無dur/不衰減), 不進
         # adds/mods等dispel_unit()會掃描的清單, 天然「不可被淨化」(原文明確要求)。消費端見
         # do_normal_attack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
@@ -2054,6 +2070,13 @@ class Unit:
             # 那個物件參照, 不影響內容相同的其餘entry。
             consumed_ids = set(id(a) for a in consumed)
             self.adds = [a for a in self.adds if id(a) not in consumed_ids]
+        # 批161(重啟檢查戰役chunk3, 形一陣A2, 對稱docs/engine.js同批段落): decay["target"]
+        # 包含"mitig"時, 受到傷害降低(mitig)也隨同一份decay倒數曲線遞減(取代舊版「輸出遞減+
+        # 受到傷害flat不遞減」的不對稱近似)。獨立mitig_v0(而非沿用decay["v0"]本身正負號)——
+        # decay["v0"]對amp是負值(降低自身輸出), mitig方向相反(正值=降低受到傷害), 兩者物理
+        # 意義不同不可共用同一個帶號數值。
+        if kind == "mitig" and self.decay and "mitig" in (self.decay.get("target") or []):
+            s += (self.decay.get("mitigV0") or 0) * self.decay["left"] / self.decay["total"]
         return s
 
     def addbonus_for(self, kind, t):
@@ -2090,7 +2113,9 @@ class Unit:
         # (kind==stackTo)讀取, 這裡不再重複計入amp(對稱engine.js amp()同批新增的!stackTo判斷式)。
         if self.stack and not self.stack.get("stackTo") and (not self.stack.get("dmgType") or not dmg_type or self.stack["dmgType"] == dmg_type):
             a += self.stack["per"] * self.stack["n"]
-        if self.decay:
+        # 批161(形一陣A2, 對稱docs/engine.js同批段落): decay["target"](可選陣列, 預設["amp"])
+        # ——只有"amp"在此陣列內才計入(向後相容既有全部decay用例)。"mitig"通道見addbonus()。
+        if self.decay and "amp" in (self.decay.get("target") or ["amp"]):
             a += self.decay["v0"] * self.decay["left"] / self.decay["total"]
         return a
 
@@ -2404,6 +2429,10 @@ class Unit:
             self.dodge_dmg_type = None  # 批G: 到期一併清除類型限定, 避免下次無條件dodge(dmgType=None)誤沿用舊的殘留類型過濾
         self.untargetable_dur = max(0, self.untargetable_dur - 1)  # 無雙CO批2: 免普攻選中 逐回合遞減(同dodge_dur慣例)
         self.no_basic_attack_dur = max(0, self.no_basic_attack_dur - 1)  # 批70: 限時禁普攻 逐回合遞減(同untargetable_dur慣例)
+        # 批161(承天靖世A1, 對稱engine.js同批段落): 威懾(disable_one_skill) 逐回合遞減。
+        self.disabled_tactic_dur = max(0, self.disabled_tactic_dur - 1)
+        if self.disabled_tactic_dur <= 0:
+            self.disabled_tactic = None
         self.surehit_dur = max(0, self.surehit_dur - 1)
         if self.shield:
             self.shield["dur"] -= 1
@@ -7568,8 +7597,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         caster.stack["stackTo"] = e["stackTo"]
                 u.stack = caster.stack
             elif k == "decay":                        # 衰減增益: 開場 v0 增傷, rounds 內線性歸零
+                # 批161(形一陣A2, 對稱docs/engine.js同批段落): e["decayTarget"](可選陣列, 預設
+                # ["amp"])+e["mitigV0"](可選, decayTarget含"mitig"時的受到傷害降低起始值)——
+                # 供雙通道同曲線遞減戰法(形一陣「造成及受到傷害降低X%,每回合降低Y%」)用單一
+                # decay物件驅動兩邊。未帶e["decayTarget"]時target默認["amp"], 零回歸。
                 u.decay = {"v0": e.get("v0", 0.5), "left": e.get("rounds", 8),
-                           "total": e.get("rounds", 8)}
+                           "total": e.get("rounds", 8), "target": e.get("decayTarget", ["amp"]),
+                           "mitigV0": e.get("mitigV0")}
             elif k == "swap":                         # 武智互換
                 u.swap = max(u.swap, e.get("dur", 1))
             # 禁近似令-批K: e["onKill"](engine_wiring_gaps_misc族) —— 不立即套用pierce, 改
@@ -7757,6 +7791,23 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 隨機目標池」過濾(含全隊皆不可選時的退化回退)。純潔之花(CO小喬)首次落地。
             elif k == "untargetable":
                 u.untargetable_dur = max(u.untargetable_dur, e.get("dur", 1))
+            # 批161(重啟檢查戰役chunk3, 承天靖世A1, 對稱engine.js同批段落): disableOneSkill
+            # (威懾) —— 「使目標一個戰法失效(除陣法外), 持續X回合」。從u.tactics隨機挑一個
+            # cat!="FORMATION"的戰法設為u.disabled_tactic(單一slot, 覆寫式)。合格池為空時
+            # 靜默落空(禁近似令鐵律——不強行disable陣法)。
+            elif k == "disableOneSkill":
+                _pool = [tt for tt in (u.tactics or []) if tt.get("cat") != "FORMATION"]
+                if _pool:
+                    u.disabled_tactic = _pool[random.randrange(len(_pool))]
+                    u.disabled_tactic_dur = max(u.disabled_tactic_dur, e.get("dur", 1))
+                    # 批161(承天靖世A2): e["casterStackId"](可選) —— 每次成功威懾, 在caster
+                    # 身上累加具名計數器(對稱engine.js同分支), 供effects[2]的k=="dot"+
+                    # coefFromStack讀取同一個id動態放大每回合傷害率。
+                    if e.get("casterStackId") and caster.alive:
+                        if not caster.amp_layers_by_id:
+                            caster.amp_layers_by_id = {}
+                        _csid = e["casterStackId"]
+                        caster.amp_layers_by_id[_csid] = caster.amp_layers_by_id.get(_csid, 0) + 1
             elif k == "block":                         # 批22: block(次數型格擋, 抵禦/警戒同族) —— times:N(剩餘次數), val:1.0全擋/0.x部分減傷
                 # val 的 scale 縮放用 0~1 專屬 clamp(非 sv_val 的 ±SCALE_CLAMP, 因 block val 是
                 # 「減傷比例」語意, 不應為負值或超過1.0全擋)。
@@ -7990,9 +8041,13 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
     # 主動戰法時」前提所需), 對稱既有factions_a/apts_a, 但這是單一純量非per-member陣列。
     leader_type_a = (POOL[teamA[0]].tactic or {}).get("type") if teamA else None
     leader_type_b = (POOL[teamB[0]].tactic or {}).get("type") if teamB else None
-    A = [Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], season_mods(POOL[n], i, teamA, scenario), factions_a, campLvA, i == holder_idx_a, apts_a, leader_type_a)
+    # 批161(重啟檢查戰役chunk3, 形一陣A1, 對稱docs/engine.js同批段落): teamGate 判定依據
+    # (隊伍全體各自自帶戰法的type值陣列, per-member, 供gate["innateTypes"]=="allSame"使用)。
+    innate_types_a = [(POOL[n].tactic or {}).get("type") for n in teamA]
+    innate_types_b = [(POOL[n].tactic or {}).get("type") for n in teamB]
+    A = [Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], season_mods(POOL[n], i, teamA, scenario), factions_a, campLvA, i == holder_idx_a, apts_a, leader_type_a, innate_types_a)
          for i, n in enumerate(teamA)]
-    B = [Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], season_mods(POOL[n], i, teamB, scenario), factions_b, campLvB, i == holder_idx_b, apts_b, leader_type_b)
+    B = [Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], season_mods(POOL[n], i, teamB, scenario), factions_b, campLvB, i == holder_idx_b, apts_b, leader_type_b, innate_types_b)
          for i, n in enumerate(teamB)]
     # 無雙CO批1: expose(選填測試用鉤子) —— fight() 過去只回傳(winner, rounds, kill)摘要, 無法
     # 從外部檢視構造出的 A/B 內部Unit狀態(如u.stat_adds累計次數), 導致recast這類需要「戰鬥
@@ -9220,6 +9275,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 break
             if not u.silence:                             # 計窮: 跳過主動/指揮/被動(不影響普攻)
                 for t0 in u.tactics:                       # 自帶 + 傳承: 各自獨立附加發動(不占普攻)
+                    # 批161(承天靖世A1, 對稱engine.js同批段落): 威懾(disable_one_skill) ——
+                    # 本回合此戰法恰為被威懾指定失效的那一個, 整條跳過。
+                    if u.disabled_tactic is t0:
+                        continue
                     # 批16: fakeReport(偽報) —— 抑制指揮/被動每回合擲骰的coef段(prep已套用效果不回收, 不影響主動戰法)
                     # 批52j: 捕獲禁用指揮與被動
                     if t0["type"] in ("command", "passive") and (u.fake_report_dur or getattr(u, "captured", 0)):
@@ -9452,6 +9511,17 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 coef_eff = t0["coefLeader"]
                             else:
                                 coef_eff = t["coef"]
+                            # 批161(禁近似戰役chunk3 A建, 密計誅逆A1, 對稱engine.js同批段落):
+                            # t0.get("srcWho")=="leader" —— 主coef段(下方無targetSel/hitsRepeat/
+                            # ratePerTarget的plain群體AoE分支)真正攻擊者(hit()的src)改為隊伍
+                            # 主將, 而非持有本戰法的caster/u(密計誅逆「使主將對敵軍全體造成一次
+                            # 兵刃傷害」——持有者馬岱只是誘發者)。主將陣亡時hit_src為None, 該
+                            # 分支整段skip。u自己的觸發判定(base_rate/rate_scale/cd/stat_fire)
+                            # 不變, 僅傷害src換人。未設t0["srcWho"]時hit_src===u, 零回歸。
+                            hit_src = u
+                            if t0.get("srcWho") == "leader":
+                                _al = allies_of(u)
+                                hit_src = _al[0] if (_al and _al[0].alive) else None
                             # 批71(火燒連營頭號發現修復): 過去這整個目標選取區塊只在 `if t["coef"]:`
                             # 為真時才執行, 但 hitsRepeat+effectsPerHit(每次獨立選標、逐hit套用
                             # effects) 這個組合的「選標+套用effects」職責與「頂層coef是否代表一次
@@ -9575,13 +9645,14 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                     if _hits_repeat_tgts:
                                         main_hit_tgts = _hits_repeat_tgts
                                 elif t["coef"]:
-                                    vs = pick_targets(foes_of(u), cnt)
-                                    for v in vs:
-                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
-                                    if len(vs) == 1:
-                                        main_hit_tgt = vs[0]
-                                    elif len(vs) > 1:
-                                        main_hit_tgts = vs  # 批45 A: 群體(len(vs)>1)額外記錄完整目標陣列
+                                    if hit_src is not None:
+                                        vs = pick_targets(foes_of(u), cnt)
+                                        for v in vs:
+                                            hit(hit_src, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
+                                        if len(vs) == 1:
+                                            main_hit_tgt = vs[0]
+                                        elif len(vs) > 1:
+                                            main_hit_tgts = vs  # 批45 A: 群體(len(vs)>1)額外記錄完整目標陣列; 批161: hit_src(=leader若srcWho:"leader")取代u
                             if t.get("extraHits"):
                                 fire_extra_hits(u, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage, main_hit_tgts=main_hit_tgts)  # 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等); 批88: 補傳main_hit_tgts, 供eh["sameTargets"](帷內擅權群體補刀候選池限縮)沿用
                             if t["type"] == "active" and not t.get("effectsPerHit"):
@@ -21236,13 +21307,16 @@ def demo():
           f"幽靈簽名(349a)/金絲雀注入舊孤兒coef(0.52)後現形{_g_ghost349}次(349b)/正機制extraHits"
           f"(45%機率群攻)照常觸發{_eh349}次(349c) 驗證通過")
 
-    # 350) 承天靖世(批88): effects[0] silence段補e.n:3(與頂層t.n:2/nMax:3解耦)——「威懾敵軍
-    # 全體」應恆定命中全部存活敵軍(3人隊固定3人, 修復前誤借頂層n/nMax變成cnt=2+隨機(0,1),
-    # 50%機率只中2人漏1人)。
+    # 350) 承天靖世(批88, 批161(禁近似戰役chunk3 A建A1)校正): effects[0]段補e.n:3(與頂層
+    # t.n:2/nMax:3解耦)——「威懾敵軍全體」應恆定命中全部存活敵軍(3人隊固定3人, 修復前誤借
+    # 頂層n/nMax變成cnt=2+隨機(0,1), 50%機率只中2人漏1人)。批161校正: k已由silence(計窮=全部
+    # 主動戰法失效, 過強近似)改為disableOneSkill(除陣法外單一戰法失效, 見effects[0]._note),
+    # 本斷言改檢查disabled_tactic是否成功指派(取代舊版檢查.silence>0), 「全體恆命中N人」的
+    # 選標邏輯本身(e.n:3與頂層解耦)不受k改名影響, 驗證意圖對稱維持。
     ctjs350_tac = TACTICS["承天靖世"]
     ctjs350_e = ctjs350_tac["effects"][0]
-    assert ctjs350_e["k"] == "silence" and ctjs350_e.get("n") == 3 and ctjs350_e.get("nMax") is None, \
-        "350前置: 承天靖世effects[0]應為silence+e.n:3(固定值, 與頂層t.n:2/nMax:3解耦)"
+    assert ctjs350_e["k"] == "disableOneSkill" and ctjs350_e.get("n") == 3 and ctjs350_e.get("nMax") is None, \
+        "350前置: 承天靖世effects[0]應為disableOneSkill+e.n:3(固定值, 與頂層t.n:2/nMax:3解耦)"
     _e_forced350 = dict(ctjs350_e); _e_forced350["rate"] = 1.0  # 強制必中, 便於觀察命中人數
     # e["everyRound"]+e["broadcast"]效果的頂端閘門要求呼叫時明確傳入heal_only/own_turn/
     # broadcast_only其一(見apply_effects頂端「時序徹底一致化批」註解), 生產環境由fight()主
@@ -21254,16 +21328,17 @@ def demo():
         apply_effects(Unit(POOL["諸葛亮"], "弓"), None,
                       {"effects": [_e_forced350], "kind": "intel", "nameZh": "測試承天靖世350"},
                       [], _foes350, broadcast_only=True)
-        _silenced350 = [f for f in _foes350 if f.silence > 0]
-        assert len(_silenced350) == 3, f"350a: 威懾敵軍全體應恆為3人(3人隊上限), 實得{len(_silenced350)}人"
+        _silenced350 = [f for f in _foes350 if f.disabled_tactic is not None]
+        assert len(_silenced350) == 3, f"350a: 威懾敵軍全體應恆為3人皆被指派disabled_tactic(3人隊上限), 實得{len(_silenced350)}人"
     # 350b: 隊伍不足3人時應自然收斂到實際存活人數(非死板寫死常數3)
     _foes350b = [Unit(POOL["曹操"], "盾"), Unit(POOL["劉備"], "盾")]
     apply_effects(Unit(POOL["諸葛亮"], "弓"), None,
                   {"effects": [_e_forced350], "kind": "intel", "nameZh": "測試承天靖世350b"},
                   [], _foes350b, broadcast_only=True)
-    assert all(f.silence > 0 for f in _foes350b), "350b: 隊伍僅2人存活時, 全體威懾應自然收斂為2人(非強制要求3人)"
-    print("    [批88 350] 承天靖世silence段補e.n:3行為驗證: 3人隊200次試驗恆為3人全數威懾(350a)/"
-          "2人隊自然收斂為2人(350b, 非死板寫死常數3) 驗證通過")
+    assert all(f.disabled_tactic is not None for f in _foes350b), "350b: 隊伍僅2人存活時, 全體威懾應自然收斂為2人(非強制要求3人)"
+    print("    [批88 350, 批161校正k=disableOneSkill] 承天靖世威懾段補e.n:3行為驗證: 3人隊200次"
+          "試驗恆為3人全數獲指派disabled_tactic(350a)/2人隊自然收斂為2人(350b, 非死板寫死常數3) "
+          "驗證通過")
 
     # 351) 彎弓飲羽(批88): effects[0] stat段補e.n:1——「使攻擊目標降低...統率」應僅命中單一
     # 目標(過去無e.n時非CTRL_K效果落回全體敵軍分支, 三人隊全部中招), 且與同段silence(CTRL_K,
@@ -27856,6 +27931,318 @@ def demo():
           "前者查無故移除死資料, 後者數值精確確認/清單維持既有9類具名增益廣播範圍待user校準;"
           "雙引擎(engine.js/sgz.py)對稱實作, lint_tactics.py KNOWN_EFFECT_FIELDS/PER_KIND_FIELDS/"
           "ENGINE_CAPABILITY_ALIASES同步登記, R20漂移偵測全綠。")
+
+    # =========================================================================
+    # 批161(禁近似戰役chunk3 pass2) 斷言#502起: A建3項機制級驗證
+    # =========================================================================
+
+    # 502) 密計誅逆: A1(禁EV折算+srcWho:leader傷害源修正)/A2(effects[0]補rateScale:command)/
+    # A3(settle+perStackFrom動態coef, 資料未接線的舊缺口修復)三項端到端驗證。
+    _mj_tac502 = TACTICS["密計誅逆"]
+    assert abs(_mj_tac502["rate"] - 0.5) < 1e-9 and _mj_tac502.get("rateScale") == "command", \
+        f"502前置a: 密計誅逆頂層rate應為0.5+rateScale:command(取代舊版EV折算0.125), 實得rate={_mj_tac502['rate']} rateScale={_mj_tac502.get('rateScale')}"
+    assert _mj_tac502.get("coefWhen") == {"until": 2}, \
+        f"502前置b: 密計誅逆應有coefWhen:{{until:2}}(精確限定前2回合, 對稱金城湯池precedent), 實得{_mj_tac502.get('coefWhen')}"
+    assert _mj_tac502.get("srcWho") == "leader", f"502前置c: 密計誅逆應有srcWho:leader(A1新原語), 實得{_mj_tac502.get('srcWho')}"
+    _mj_amp502 = _mj_tac502["effects"][0]
+    assert _mj_amp502.get("stackId") == "miji_finalDmgDown" and _mj_amp502.get("rateScale") == "command", \
+        f"502前置d: effects[0]應有stackId:miji_finalDmgDown(A3)+rateScale:command(A2), 實得stackId={_mj_amp502.get('stackId')} rateScale={_mj_amp502.get('rateScale')}"
+    _mj_settle502 = _mj_tac502["effects"][1]
+    assert _mj_settle502.get("perStackFrom") == "miji_finalDmgDown" and "randomTarget" not in _mj_settle502, \
+        f"502前置e: effects[1]應有perStackFrom:miji_finalDmgDown(A3)且無randomTarget死欄位, 實得{_mj_settle502}"
+    assert "動態coef" not in _mj_tac502.get("_todo", ""), \
+        "502前置f: 密計誅逆_todo不應再提及動態coef缺口(A3已透過perStackFrom既有能力接線解決, 非引擎新增)"
+
+    # (a) settle_tick + perStackFrom 動態coef直接驗證(A3): 讀取holder自身amp_layers_by_id的
+    # 目標側層數(而非caster側/靜態settle["layers"]), 3層應精確為0層的(1.0+0.25*3)/(1.0+0.25*0)=1.75倍
+    _mj_caster502a = Unit(POOL["馬岱"], "騎")
+    _mj_tgt_0layer502 = Unit(POOL["諸葛亮"], "騎")
+    _mj_tgt_3layer502 = Unit(POOL["諸葛亮"], "騎")
+    _mj_tgt_3layer502.amp_layers_by_id = {"miji_finalDmgDown": 3}
+    for _tgt502a, _layers502a in ((_mj_tgt_0layer502, 0), (_mj_tgt_3layer502, 3)):
+        _tgt502a.settle = {"layers": 0, "max": 3, "left": 1, "caster": _mj_caster502a,
+                            "snap": _tgt502a.troop, "base": 1.0, "per": 0.25, "kind": "phys",
+                            "perStackFrom": "miji_finalDmgDown", "singleTarget": True, "srcTag": "密計誅逆"}
+    _before_0l502 = _mj_tgt_0layer502.troop
+    settle_tick(_mj_tgt_0layer502, [_mj_tgt_0layer502])
+    _dmg_0l502 = _before_0l502 - _mj_tgt_0layer502.troop
+    _before_3l502 = _mj_tgt_3layer502.troop
+    settle_tick(_mj_tgt_3layer502, [_mj_tgt_3layer502])
+    _dmg_3l502 = _before_3l502 - _mj_tgt_3layer502.troop
+    assert _dmg_0l502 > 0 and _dmg_3l502 > 0, f"502g: 兩組結算皆應造成傷害, 實得0層={_dmg_0l502} 3層={_dmg_3l502}"
+    _ratio502 = _dmg_3l502 / _dmg_0l502
+    assert abs(_ratio502 - 1.75) < 0.02, \
+        f"502h: 3層/0層傷害比應精確為(1.0+0.25*3)/(1.0+0.25*0)=1.75(perStackFrom讀取holder自身target-side層數), 實測比例{_ratio502:.4f}"
+
+    # (b) coefWhen回合窗口純函式直接驗證(A1): round_ok({"when":coefWhen}, r)——r=1,2應通過,
+    # r=3起應擋下(取代舊版EV折算rate:0.125散布全8回合, 精確限定僅前2回合各自獨立擲骰)。
+    # (注: 不透過stat["fires"]聚合驗證回合窗——「fires」計數同時被main coef dispatch與
+    # effects[0]的獨立reactive dealtDamage觸發共用同一個tactic名稱標籤(見dealt_damage_for()
+    # stat_fire(holder, t["nameZh"])), 兩者是完全不同的觸發路徑但共用同一顆統計桶, 若用
+    # 「fires」總數反推coefWhen窗口會被effects[0]在R3+的觸發污染, 故改用round_ok()直接測試
+    # 這個純函式本身, 精確且不受其餘反應式效果影響)。
+    for _r502 in (1, 2):
+        assert round_ok({"when": _mj_tac502["coefWhen"]}, _r502), \
+            f"502i: coefWhen:{{until:2}}應放行第{_r502}回合(前2回合視窗內)"
+    for _r502 in (3, 4, 8):
+        assert not round_ok({"when": _mj_tac502["coefWhen"]}, _r502), \
+            f"502j: coefWhen:{{until:2}}應擋下第{_r502}回合(超出前2回合視窗)"
+
+    # (c) 全場真fight()端到端統計驗證(A1 srcWho): 持有者馬岱刻意置於非主將位置(index1), 驗證
+    # 主coef段AoE傷害的src確實記入主將(呂布)而非持有者(馬岱)——「dmg」欄位(對稱fires)只由
+    # hit()呼叫累加(見stat_dmg(src,...)消費端), effects[0]本身不呼叫hit()(純debuff疊層, 無
+    # 直接傷害輸出), 故此欄位不受上述(b)所述的fires污染問題影響, 可放心用於驗證srcWho。
+    POOL["_test_mj_dummy502"] = General({
+        "name": "_test_mj_dummy502", "faction": "test", "gender": "Male",
+        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+        "stats": {"武力": 1, "智力": 1, "統率": 999, "速度": 1, "魅力": 1},
+    })
+    # 隔離用合成戰法: 去掉effects[1](k=="settle", R6結算)——原文R6結算是「自身」(=holder本人)
+    # 出手, 若沿用真實密計誅逆會使holder(馬岱)身上也合法累積一筆dmg(來自R6, 非main coef段的
+    # srcWho:leader), 污染本測試意圖驗證的「main coef段(第2句, 主將出手)是否正確歸屬leader」
+    # 這一件事。只留effects[0](反應式debuff疊層, 本身不呼叫hit()無dmg貢獻)+main coef段本身,
+    # 乾淨隔離。
+    _mj_test_tac502 = dict(_mj_tac502)
+    _mj_test_tac502["effects"] = [_mj_tac502["effects"][0]]
+    _mj_test_tac502["nameZh"] = "_test_mj_srconly502"
+    TACTICS["_test_mj_srconly502"] = _mj_test_tac502
+    POOL["_test_mj_holder502"] = General({
+        "name": "_test_mj_holder502", "faction": "test", "gender": "Male",
+        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+        "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 80, "魅力": 80},
+        "tactic": "_test_mj_srconly502",
+    })
+
+    def _measure502(seed):
+        random.seed(seed)
+        _expose = []
+        fight(["呂布", "_test_mj_holder502", "張飛"],
+              ["_test_mj_dummy502", "_test_mj_dummy502", "_test_mj_dummy502"],
+              troopA="騎", troopB="騎", expose=_expose)
+        _leader = _expose[0][0]
+        _holder = _expose[0][1]
+        _leader_dmg = _leader.stat.get("_test_mj_srconly502", {}).get("dmg", 0)
+        _holder_dmg = _holder.stat.get("_test_mj_srconly502", {}).get("dmg", 0)
+        return _leader_dmg, _holder_dmg
+
+    _N502 = 400
+    _total_leader_dmg502, _total_holder_dmg502 = 0.0, 0.0
+    for _i502 in range(_N502):
+        _ld502, _hd502 = _measure502(20260805000 + _i502)
+        _total_leader_dmg502 += _ld502
+        _total_holder_dmg502 += _hd502
+    assert _total_leader_dmg502 > 0, "502k: 主將(呂布)應被記入密計誅逆main coef段傷害統計(srcWho:leader接線生效)"
+    assert _total_holder_dmg502 == 0, \
+        f"502l: 持有者(非主將)不應被記入密計誅逆main coef段傷害統計(舊版誤把holder當傷害src的近似已修正; R6結算段已隔離排除, 該段本文明寫「自身」出手, 合理歸屬holder不在本測試範圍), 實得{_total_holder_dmg502}"
+
+    print(f"    [批161 502] 密計誅逆A1(禁EV折算+srcWho:leader)/A2(effects[0]補rateScale:command)/"
+          f"A3(settle+perStackFrom動態coef接線)三項端到端驗證: coefWhen精確放行R1-2/擋下R3+"
+          f"(純函式驗證, i-j)/傷害正確記入主將呂布(非持有者馬岱, k-l)/R6結算3層vs0層傷害比"
+          f"{_ratio502:.4f}≈理論1.75(perStackFrom target-side動態讀取, h) 驗證通過")
+
+    # 503) 形一陣: A1(teamGate.innateTypes:allSame陣法前提)/A2(decay雙通道同步遞減造成+受到
+    # 傷害)兩項端到端驗證。
+    assert team_gate_ok({"innateTypes": "allSame"}, [], None, None, ["command", "command", "command"]) is True, \
+        "503前置a: 三人自帶類型皆同應通過innateTypes:allSame閘"
+    assert team_gate_ok({"innateTypes": "allSame"}, [], None, None, ["command", "active", "command"]) is False, \
+        "503前置b: 三人自帶類型不同應被innateTypes:allSame閘擋下"
+    assert team_gate_ok({"innateTypes": "allSame"}, [], None, None, ["command", None, "command"]) is False, \
+        "503前置c: 任一員無自帶戰法(None)不應視為滿足allSame(避免degenerate通過)"
+    assert team_gate_ok(None, [], None, None, ["command", "active", "command"]) is True, \
+        "503前置d: 無teamGate應一律放行(向後相容)"
+
+    _xy_tac503 = TACTICS["形一陣"]
+    assert _xy_tac503.get("teamGate") == {"innateTypes": "allSame"}, \
+        f"503前置e: 形一陣頂層teamGate應為{{innateTypes:allSame}}, 實得{_xy_tac503.get('teamGate')}"
+    _xy_decay503 = _xy_tac503["effects"][0]
+    assert _xy_decay503["k"] == "decay" and _xy_decay503.get("decayTarget") == ["amp", "mitig"] \
+        and abs(_xy_decay503.get("mitigV0", 0) - 0.3) < 1e-9, \
+        f"503前置f: effects[0]應為decay+decayTarget:[amp,mitig]+mitigV0:0.3, 實得{_xy_decay503}"
+    assert not any(e["k"] == "mitig" and e.get("val") == 0.3 and not e.get("when") for e in _xy_tac503["effects"]), \
+        "503前置g: 舊版獨立flat mitig(val:0.3,不遞減,無when)段應已移除(改併入decay雙通道)"
+
+    # (a) teamGate.innateTypes 整合測試: 透過真實Unit建構(team_innate_types貫穿)驗證
+    TACTICS["_test_503_nativeA"] = {"type": "command", "kind": "phys", "coef": 0, "rate": 1, "n": 1,
+                                     "prep": 0, "effects": [], "cat": "COMMAND", "nameZh": "_test_503_nativeA"}
+    TACTICS["_test_503_nativeB"] = {"type": "active", "kind": "phys", "coef": 0, "rate": 1, "n": 1,
+                                     "prep": 0, "effects": [], "cat": "ACTIVE", "nameZh": "_test_503_nativeB"}
+    _stats503 = {"武力": 80, "智力": 80, "統率": 80, "速度": 80, "魅力": 80}
+    _apt503 = {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"}
+    POOL["_test_503_g1"] = General({"name": "_test_503_g1", "faction": "test", "gender": "Male",
+                                     "affinity": _apt503, "stats": _stats503, "tactic": "_test_503_nativeA"})
+    POOL["_test_503_g2"] = General({"name": "_test_503_g2", "faction": "test", "gender": "Male",
+                                     "affinity": _apt503, "stats": _stats503, "tactic": "_test_503_nativeA"})
+    POOL["_test_503_g3same"] = General({"name": "_test_503_g3same", "faction": "test", "gender": "Male",
+                                         "affinity": _apt503, "stats": _stats503, "tactic": "_test_503_nativeA"})
+    POOL["_test_503_g3diff"] = General({"name": "_test_503_g3diff", "faction": "test", "gender": "Male",
+                                         "affinity": _apt503, "stats": _stats503, "tactic": "_test_503_nativeB"})
+
+    _expose503a = []
+    fight(["_test_503_g1", "_test_503_g2", "_test_503_g3same"], ["張飛"], troopA="騎", troopB="騎",
+          inhA=[["形一陣"], None, None], expose=_expose503a)
+    _u1_pass503 = _expose503a[0][0]
+    assert any(tt.get("nameZh") == "形一陣" for tt in _u1_pass503.tactics), \
+        "503a: 三人自帶類型皆同(command)時, 形一陣應保留在tactics中(teamGate通過)"
+
+    _expose503b = []
+    fight(["_test_503_g1", "_test_503_g2", "_test_503_g3diff"], ["張飛"], troopA="騎", troopB="騎",
+          inhA=[["形一陣"], None, None], expose=_expose503b)
+    _u1_fail503 = _expose503b[0][0]
+    assert not any(tt.get("nameZh") == "形一陣" for tt in _u1_fail503.tactics), \
+        "503b: 三人自帶類型不同(command/command/active)時, 形一陣應被teamGate過濾掉整條不生效"
+
+    # (b) decay雙通道同步遞減直接驗證(A2): R1:30%/R2:20%/R3:10%/R4+:0%, 造成(amp)與受到
+    # (mitig)兩方向完全同步(取代舊版mitig獨立flat不遞減的不對稱)
+    _u503d = Unit(POOL["張飛"], "騎")
+    _u503d.decay = {"v0": -0.3, "mitigV0": 0.3, "left": 3, "total": 3, "target": ["amp", "mitig"]}
+    assert abs(_u503d.amp() - (-0.3)) < 1e-9 and abs(_u503d.addbonus("mitig") - 0.3) < 1e-9, \
+        f"503c-R1: amp應為-0.3/mitig應為0.3, 實得amp={_u503d.amp():.4f} mitig={_u503d.addbonus('mitig'):.4f}"
+    _u503d.decay["left"] = 2
+    assert abs(_u503d.amp() - (-0.2)) < 1e-9 and abs(_u503d.addbonus("mitig") - 0.2) < 1e-9, \
+        f"503d-R2: amp應為-0.2/mitig應為0.2, 實得amp={_u503d.amp():.4f} mitig={_u503d.addbonus('mitig'):.4f}"
+    _u503d.decay["left"] = 1
+    assert abs(_u503d.amp() - (-0.1)) < 1e-9 and abs(_u503d.addbonus("mitig") - 0.1) < 1e-9, \
+        f"503e-R3: amp應為-0.1/mitig應為0.1, 實得amp={_u503d.amp():.4f} mitig={_u503d.addbonus('mitig'):.4f}"
+    _u503d.decay_durations()
+    assert _u503d.decay is None, "503f-R4: 3回合後decay應到期清除(left遞減至0)"
+    assert abs(_u503d.amp() - 0.0) < 1e-9 and abs(_u503d.addbonus("mitig") - 0.0) < 1e-9, \
+        f"503g-R4: decay清除後amp/mitig皆應歸零, 實得amp={_u503d.amp():.4f} mitig={_u503d.addbonus('mitig'):.4f}"
+    # 向後相容: 舊式decay(無target/mitigV0欄位, 對稱既有全部其餘decay用例)只影響amp, 不影響mitig
+    _u503back = Unit(POOL["張飛"], "騎")
+    _u503back.decay = {"v0": -0.3, "left": 3, "total": 3}
+    assert abs(_u503back.amp() - (-0.3)) < 1e-9, "503h: 舊式decay(無target欄位)應維持只影響amp(零回歸)"
+    assert abs(_u503back.addbonus("mitig") - 0.0) < 1e-9, "503i: 舊式decay(無target欄位)不應影響mitig(零回歸)"
+
+    print(f"    [批161 503] 形一陣A1(teamGate.innateTypes:allSame)/A2(decay雙通道amp+mitig同步"
+          f"遞減)兩項端到端驗證: 三人自帶類型相同才生效(真Unit建構teamGate通過a/擋下b)/decay"
+          f"雙通道R1(-30%/+30%)→R2(-20%/+20%)→R3(-10%/+10%)→R4清零(c-g)/舊式decay零回歸"
+          f"(h-i) 驗證通過")
+
+    # 504) 承天靖世: A1(威懾語意由silence改disableOneSkill, 除陣法外單一戰法失效)/A2(禁EV,
+    # 回合結束謀傷改k:dot+everyRound+coefFromStack動態放大+補pierce無視防禦)兩項端到端驗證。
+    _ctjs_tac504 = TACTICS["承天靖世"]
+    assert _ctjs_tac504.get("riderOnly") is True, "504前置a: 承天靖世應有riderOnly:true(頂層main coef dispatch已由effects[2]取代)"
+    _ctjs_e0_504, _ctjs_e1_504, _ctjs_e2_504 = _ctjs_tac504["effects"][0], _ctjs_tac504["effects"][1], _ctjs_tac504["effects"][2]
+    assert _ctjs_e0_504["k"] == "disableOneSkill" and _ctjs_e1_504["k"] == "disableOneSkill", \
+        f"504前置b: effects[0]/[1]應改k:disableOneSkill(禁silence頂替過強近似), 實得{_ctjs_e0_504['k']}/{_ctjs_e1_504['k']}"
+    assert _ctjs_e0_504.get("casterStackId") == "chengtianJingshi_deterCount" == _ctjs_e1_504.get("casterStackId"), \
+        "504前置c: effects[0]/[1]應共用同一個casterStackId計數器"
+    assert _ctjs_e2_504["k"] == "dot" and _ctjs_e2_504.get("pierce") is True, \
+        f"504前置d: effects[2]應為k:dot+pierce:true(無視防禦), 實得k={_ctjs_e2_504['k']} pierce={_ctjs_e2_504.get('pierce')}"
+    assert _ctjs_e2_504.get("coefFromStack", {}).get("id") == "chengtianJingshi_deterCount", \
+        "504前置e: effects[2].coefFromStack.id應對應effects[0]/[1]同一個casterStackId計數器"
+    assert abs(_ctjs_e2_504["coefFromStack"].get("base", 0) - 0.1) < 1e-9 \
+        and abs(_ctjs_e2_504["coefFromStack"].get("per", 0) - 0.1) < 1e-9, \
+        f"504前置f: coefFromStack應為base:0.1/per:0.1(對應原文5%→10%+5%→10%*威懾次數滿級值), 實得{_ctjs_e2_504['coefFromStack']}"
+
+    # (a) disableOneSkill選標直接驗證(A1): 除陣法外隨機選一個, N次試驗絕不選中cat==FORMATION者
+    _caster504 = Unit(POOL["諸葛亮"], "騎")
+    _target504 = Unit(POOL["張飛"], "騎")
+    _target504.tactics = [
+        {"nameZh": "_f504", "cat": "FORMATION", "type": "command", "effects": []},
+        {"nameZh": "_a504", "cat": "ACTIVE", "type": "active", "effects": []},
+        {"nameZh": "_c504", "cat": "COMMAND", "type": "command", "effects": []},
+    ]
+    _al504, _en504 = [_caster504], [_target504]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al504 if uu in _al504 else _en504
+    _FIGHT_CTX["foes_of"] = lambda uu: _en504 if uu in _al504 else _al504
+    _picks504 = set()
+    random.seed(20260805100)
+    for _ in range(500):
+        _target504.disabled_tactic = None
+        apply_effects(_caster504, None,
+                       {"effects": [{"k": "disableOneSkill", "who": "enemy", "dur": 1}], "kind": "intel",
+                        "nameZh": "test504", "type": "active"}, _al504, _en504)
+        if _target504.disabled_tactic is not None:
+            _picks504.add(_target504.disabled_tactic["nameZh"])
+    assert "_f504" not in _picks504, f"504a: disableOneSkill不應選中cat==FORMATION的戰法(除陣法外), 實得候選集{_picks504}"
+    assert _picks504 == {"_a504", "_c504"}, f"504b: 應在兩個非陣法候選間均勻分布(N=500應兩者皆命中), 實得{_picks504}"
+
+    # (b) casterStackId計數器累加直接驗證(A2串接): 每次成功威懌caster身上具名計數器+1
+    _caster504b = Unit(POOL["諸葛亮"], "騎")
+    _target504b = Unit(POOL["張飛"], "騎")
+    _target504b.tactics = [{"nameZh": "_x504b", "cat": "ACTIVE", "type": "active", "effects": []}]
+    _al504b, _en504b = [_caster504b], [_target504b]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al504b if uu in _al504b else _en504b
+    _FIGHT_CTX["foes_of"] = lambda uu: _en504b if uu in _al504b else _al504b
+    for _ in range(5):
+        apply_effects(_caster504b, None,
+                       {"effects": [{"k": "disableOneSkill", "who": "enemy", "dur": 1,
+                                      "casterStackId": "test504b_cnt"}], "kind": "intel",
+                        "nameZh": "t", "type": "active"}, _al504b, _en504b)
+    assert (_caster504b.amp_layers_by_id or {}).get("test504b_cnt") == 5, \
+        f"504c: 5次成功威懾應使caster身上具名計數器累加至5(供effects[2] coefFromStack讀取), 實得{_caster504b.amp_layers_by_id}"
+
+    # (c) dot+coefFromStack動態放大直接驗證(A2): 3層威懾次數傷害應為0層的(0.1+0.1*3)/(0.1+0.1*0)=4倍
+    _dot_effect504 = {"k": "dot", "who": "enemy", "n": 1, "dur": 1, "kind": "intel", "pierce": True,
+                       "coefFromStack": {"id": "test504cnt", "base": 0.1, "per": 0.1}}
+    _caster504c = Unit(POOL["諸葛亮"], "騎")
+    _caster504c.amp_layers_by_id = {"test504cnt": 3}
+    _target504c = Unit(POOL["張飛"], "騎")
+    _al504c, _en504c = [_caster504c], [_target504c]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al504c if uu in _al504c else _en504c
+    _FIGHT_CTX["foes_of"] = lambda uu: _en504c if uu in _al504c else _al504c
+    apply_effects(_caster504c, None, {"effects": [_dot_effect504], "kind": "intel", "nameZh": "t", "type": "active"},
+                  _al504c, _en504c)
+    assert _target504c.dots, "504d: 3層情形應成功施加dot"
+    _dot_dmg_3layer504 = _target504c.dots[0][0]
+
+    _caster504d = Unit(POOL["諸葛亮"], "騎")
+    _target504d = Unit(POOL["張飛"], "騎")
+    _al504d, _en504d = [_caster504d], [_target504d]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al504d if uu in _al504d else _en504d
+    _FIGHT_CTX["foes_of"] = lambda uu: _en504d if uu in _al504d else _al504d
+    apply_effects(_caster504d, None, {"effects": [_dot_effect504], "kind": "intel", "nameZh": "t", "type": "active"},
+                  _al504d, _en504d)
+    assert _target504d.dots, "504e: 0層情形應成功施加dot"
+    _dot_dmg_0layer504 = _target504d.dots[0][0]
+
+    _ratio504 = _dot_dmg_3layer504 / _dot_dmg_0layer504 if _dot_dmg_0layer504 else 0
+    assert abs(_ratio504 - 4.0) < 0.05, \
+        f"504f: 3層/0層傷害比應精確為(0.1+0.1*3)/(0.1+0.1*0)=4.0(coefFromStack動態放大), 實測比例{_ratio504:.4f}"
+
+    # (d) pierce:true(無視防禦)直接驗證(A2): 對高智力(高deff)目標, pierce應顯著提升傷害
+    POOL["_test_504_highintel"] = General({
+        "name": "_test_504_highintel", "faction": "test", "gender": "Male",
+        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+        "stats": {"武力": 80, "智力": 999, "統率": 80, "速度": 80, "魅力": 80},
+    })
+    _caster504p = Unit(POOL["諸葛亮"], "騎")
+    _tgt_pierce504 = Unit(POOL["_test_504_highintel"], "騎")
+    _al504p, _en504p = [_caster504p], [_tgt_pierce504]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al504p if uu in _al504p else _en504p
+    _FIGHT_CTX["foes_of"] = lambda uu: _en504p if uu in _al504p else _al504p
+    apply_effects(_caster504p, None,
+                   {"effects": [{"k": "dot", "who": "enemy", "n": 1, "dur": 1, "kind": "intel",
+                                  "pierce": True, "coef": 1.0}], "kind": "intel", "nameZh": "t", "type": "active"},
+                  _al504p, _en504p)
+    _dmg_pierce504 = _tgt_pierce504.dots[0][0]
+
+    _tgt_nopierce504 = Unit(POOL["_test_504_highintel"], "騎")
+    _al504np, _en504np = [_caster504p], [_tgt_nopierce504]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al504np if uu in _al504np else _en504np
+    _FIGHT_CTX["foes_of"] = lambda uu: _en504np if uu in _al504np else _al504np
+    apply_effects(_caster504p, None,
+                   {"effects": [{"k": "dot", "who": "enemy", "n": 1, "dur": 1, "kind": "intel",
+                                  "pierce": False, "coef": 1.0}], "kind": "intel", "nameZh": "t", "type": "active"},
+                  _al504np, _en504np)
+    _dmg_nopierce504 = _tgt_nopierce504.dots[0][0]
+    assert _dmg_pierce504 > _dmg_nopierce504, \
+        f"504g: pierce:true(無視防禦=無視目標統率/智力屬性減傷)對高智力目標的傷害({_dmg_pierce504:.1f})應顯著高於無pierce({_dmg_nopierce504:.1f})"
+
+    print(f"    [批161 504] 承天靖世A1(silence→disableOneSkill單一戰法失效)/A2(禁EV改k:dot+"
+          f"everyRound+coefFromStack動態放大+補pierce)兩項端到端驗證: 除陣法外隨機選標(N=500"
+          f"零命中陣法a/兩候選均勻分布b)/casterStackId計數器精確累加5次(c)/威懾次數3層傷害"
+          f"{_dot_dmg_3layer504:.1f}為0層{_dot_dmg_0layer504:.1f}的{_ratio504:.3f}倍≈理論4.0倍(d-f)/"
+          f"pierce無視防禦{_dmg_pierce504:.1f}>無pierce{_dmg_nopierce504:.1f}(g) 驗證通過")
+
+    print("批161(禁近似戰役chunk3 pass2, A建3項)demo自檢: 502-504全數通過——密計誅逆EV折算改"
+          "精確回合窗+傷害源修正為主將(srcWho:leader新原語)+R6結算動態coef接線(perStackFrom既有"
+          "能力, 502)/形一陣自帶戰法類型前提teamGate.innateTypes:allSame新閘+decay雙通道同步"
+          "遞減(取代mitig獨立flat近似, 503)/承天靖世威懾語意精確化(disableOneSkill取代silence"
+          "過強近似)+回合結束謀傷禁EV改動態coefFromStack+補pierce無視防禦(504); B錨三筆(定軍"
+          "討將/定謀貴決/承天靖世第4句)agy日版wiki查證全查無, _todo已強化揭露待user需求單裁決; "
+          "雙引擎(engine.js/sgz.py)/matchmaker.js對稱實作。")
 
 
 def _team(s):

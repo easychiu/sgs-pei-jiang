@@ -955,7 +955,18 @@ PER_KIND_FIELDS = {
     # dmgType: 批76, 限定疊層增傷只對指定傷害類型(phys/intel)生效, 見engine.js/sgz.py
     # amp()/addbonus消費端(奮突「使自己造成兵刃傷害提高」, 過去stack無條件全額計入連謀略
     # 傷害也放大, 對稱既有amp加成的dmgType過濾補上)。
-    "decay": {"v0", "rounds"}, "swap": set(), "pierce": {"val", "onKill"},
+    # 批161(重啟檢查戰役chunk3, 形一陣A2): decayTarget(可選陣列, 預設["amp"])+mitigV0(可選,
+    # decayTarget含"mitig"時的受到傷害降低起始正值)——供「造成及受到傷害降低X%,每回合降低
+    # Y%」雙通道同曲線遞減戰法(形一陣)用單一decay物件驅動amp(輸出)與mitig(受到傷害)兩個方向,
+    # 取代「decay管輸出+另開一段flat mitig管受到傷害(不遞減)」的不對稱寫法。見engine.js/
+    # sgz.py Unit.amp()/addbonus()新增decay.target讀取分支。
+    "decay": {"v0", "rounds", "decayTarget", "mitigV0"}, "swap": set(), "pierce": {"val", "onKill"},
+    # 批161(重啟檢查戰役chunk3, 承天靖世A1新原語): disableOneSkill——「威懾(使目標一個戰法
+    # 失效,除陣法外)」, 從目標u.tactics隨機挑一個cat!="FORMATION"的戰法設為u.disabledTactic
+    # (單一slot, 覆寫式)。casterStackId(可選)——每次成功威懾, 在caster身上累加具名計數器
+    # (caster.ampLayersById), 供另一段k=="dot"+coefFromStack讀取同一id動態放大每回合傷害率
+    # (承天靖世A2「威懾次數」)。who/dur/rate/rateScale/everyRound/broadcast/when皆全域欄位。
+    "disableOneSkill": {"casterStackId"},
     "ignoreMitig": {"val"},  # 批157: 看破——與pierce對偶原語, 見damage() ignoreMitig消費端/R43。
     # who/dur/rate/rateScale/rateScaleDiv/everyRound皆全域欄位, 不重複列出; 本k僅專屬val
     # (批158機率制重修後, val已改為binary旗標(現行唯一用戶威武並昭恆寫1), 不再是批157時代
@@ -3757,6 +3768,28 @@ ENGINE_CAPABILITY_ALIASES = {
                 "否則「張郃統領40%」會隨EV折算路徑一起被拆除而失傳, 見engine.js/sgz.py"
                 "on_deal_effect_tacs新增段落。",
     "發動機率提高為": "rateIfLeaderIs(同上)",
+    # 批161新原語登記(R20維護規約) ---------------------------------------------
+    "使目標一個戰法失效": "disableOneSkill(承天靖世, 批161新增, 效果欄位 k:\"disableOneSkill\")"
+                "——「威懾(使目標一個戰法失效,除陣法外)」: 從目標u.tactics隨機挑一個"
+                "cat!=\"FORMATION\"的戰法設為disabledTactic/disabled_tactic(單一slot, 覆寫式,"
+                "對應「一個」而非累加), 消費端見主派發迴圈t0===u.disabledTactic跳過判斷。取代"
+                "舊有「引擎只能用k:\"silence\"(計窮=全部主動戰法失效)頂替『一個戰法失效』」的"
+                "過強近似, 見engine.js/sgz.py主派發迴圈與k===\"disableOneSkill\"施加端。"
+                "casterStackId(可選效果欄位, 同批新增)——每次成功威懾在caster身上累加具名計數器"
+                "(ampLayersById/amp_layers_by_id), 供另一段k:\"dot\"+coefFromStack動態讀取"
+                "(對應原文「威懾次數」放大每回合謀傷率)。",
+    "除陣法外": "disableOneSkill(同上)",
+    "威懾次數": "disableOneSkill+casterStackId(同上; 搭配k:\"dot\"+coefFromStack讀取同一id"
+                "的當下累計次數動態放大coef, 對稱絕地反擊coefFromStack既有precedent但改讀"
+                "caster自身由另一段效果累加寫入的計數器)",
+    "造成及受到傷害降低": "decay.target/decayTarget(形一陣, 批161新增, 效果欄位, 可選陣列"
+                "預設[\"amp\"])+mitigV0(可選, decayTarget含\"mitig\"時的受到傷害降低起始正值,"
+                "與decay.v0對amp的負值方向相反, 各自獨立符號)——供「造成及受到傷害降低X%,"
+                "此效果每回合降低Y%」雙通道同曲線遞減戰法用單一decay物件同時驅動輸出(amp)與"
+                "受到傷害(mitig)兩個方向, 取代舊有「decay管輸出+另開一段flat mitig管受到傷害"
+                "(不遞減)」的不對稱寫法, 見engine.js/sgz.py Unit.amp()/addbonus()新增"
+                "decay.target讀取分支。",
+    "此效果每回合降低": "decayTarget/mitigV0(同上)",
 }
 
 # =============================================================================
@@ -5097,6 +5130,14 @@ _ACPA_SHARED = {
     # 批152: targetSel(頂層)——原屬 _ACPA_COEF_GATED, 已因引擎gate擴充(見上方大段註解)移出,
     # 現無論 coef 是否為0皆讀得到(active/command/passive三形狀共用同一段主coef分派)。
     "targetSel",
+    # 批161(重啟檢查戰役chunk3, 密計誅逆A1新原語): srcWho(頂層, 新增) —— fight()主迴圈main
+    # coef段(plain群體AoE分支, 無targetSel/hitsRepeat/ratePerTarget的「else if (t.coef)」形狀)
+    # 既有讀取(engine.js「if (t0.srcWho === "leader") ...」/sgz.py「if t0.get("srcWho") ==
+    # "leader"」, 見該分支hitSrc/hit_src解析), 把本段AoE的hit()實際攻擊來源從caster(持有者)
+    # 改為隊伍主將(allies[0])——密計誅逆「使主將對敵軍全體造成一次兵刃傷害」, 持有者(馬岱)
+    # 只是誘發者, 真正出手/傷害讀值的是隊伍主將, 兩者在馬岱非主將時是不同單位。密計誅逆為
+    # 全庫頂層t0.srcWho首例, 補上登記避免被R32誤判孤兒。
+    "srcWho",
 }
 _ACPA_COEF_GATED = {"lockTarget"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到

@@ -699,7 +699,14 @@
   // g.tactic)戰法的 type 值(如 "active"/"charge"/"passive"/"command"/undefined, 非
   // team全體陣列——單一純量, 與factions/apts的per-member陣列不同層級, 因原文只限定
   // 「主將」一人的自帶戰法型別, 不是隊伍全體的集合條件)。
-  function teamGateOk(gate, factions, apts, leaderType) {
+  // 批161(重啟檢查戰役chunk3, 形一陣A1): gate.innateTypes(可選, 對稱既有factions/apt) ——
+  // 「我軍三名武將自帶戰法類型相同時」前提判斷。innateTypes 為隊伍全體(含自己)各自自帶
+  // (native, g.tactic)戰法的 type 值陣列(如 ["command","command","command"]/含 undefined
+  // 表示該員無自帶戰法或自帶被動/指揮以外), 與 factions/apt 同層級(per-member 陣列, 全隊
+  // 集合條件), 不同於 leaderTypes(僅主將一人的單一純量)。"allSame": 三人自帶戰法type皆相同
+  // 且皆為有效值(any undefined 直接視為不符合"類型相同"的前提, 不把「三人都沒自帶戰法」
+  // 這種degenerate情形誤判為滿足)。
+  function teamGateOk(gate, factions, apts, leaderType, innateTypes) {
     if (!gate) return true;
     if (gate.factions) {
       const uniq = new Set(factions).size;
@@ -714,6 +721,11 @@
     }
     if (gate.leaderTypes) {
       if (!gate.leaderTypes.includes(leaderType)) return false;
+    }
+    if (gate.innateTypes === "allSame") {
+      const it = innateTypes || [];
+      const uniqIt = new Set(it).size;
+      if (uniqIt !== 1 || it.some(x => !x)) return false;
     }
     return true;                                    // 未知 gate 種類/皆無: 保守放行(不擋), 避免資料錯字導致戰法整組消失
   }
@@ -805,7 +817,7 @@
     return n;
   }
   class Unit {
-    constructor(g, ttype, bsName, eqName, add, inherit, season, teamFactions, campLv, isCampHolder, teamApts, leaderType) {
+    constructor(g, ttype, bsName, eqName, add, inherit, season, teamFactions, campLv, isCampHolder, teamApts, leaderType, teamInnateTypes) {
       // 批63(控制狀態per-instance結構重構, user裁決「控制族也要重構,全建令照做」): 必須是
       // 建構子第一件事——下面this.stun=0等賦值會立刻觸發下方set stun()等setter讀取this._ctrl。
       // 見class尾端get/set accessor pair群組的大段註解(對稱sgz.py _make_ctrl_property()
@@ -879,7 +891,7 @@
       // onHitEffectTacs 等衍生快取, 亦不會被 applyPassives/回合迴圈讀到, 等同整戰法不生效)。
       this.tactics = (g.tactic ? [Object.assign({ effects: [] }, g.tactic, { native: true })] : []).concat((inherit || []).map(nm => TACTICS[nm]).filter(Boolean))
         .filter(t => {
-          const ok = teamGateOk(t.teamGate, teamFactions || [], teamApts || [], leaderType);
+          const ok = teamGateOk(t.teamGate, teamFactions || [], teamApts || [], leaderType, teamInnateTypes || []);
           if (!ok && TRACE) lg(`【${g.name}】戰法【${t.nameZh}】不滿足隊伍構成前提(teamGate), 整戰法不生效`);
           return ok;
         });
@@ -1138,6 +1150,15 @@
       this.dodgeDmgType = null;                     // 批G: 規避限定的傷害類型(phys/intel), null=不分類型(向後相容既有全域規避)
       this.surehitDur = 0;                          // 必中: 無視對方 dodge
       this.untargetableDur = 0;                     // 無雙CO批2新原語 k:"untargetable" —— 剩餘回合數, >0時doNormalAttack()的普攻隨機選標池排除此單位(純潔之花「不會被選定為普通攻擊目標」), 對稱既有dodgeDur簡單duration旗標慣例(見k=="untargetable"施放端/decayDurations()到期遞減/doNormalAttack()消費端三處)
+      // 批161(重啟檢查戰役chunk3, 承天靖世A1新原語): disabledTactic/disabledTacticDur ——
+      // 「威懾（使目標一個戰法失效，除陣法外）」單一具名戰法失效狀態, 取代舊版誤用silence
+      // (計窮=全部主動戰法失效)的過強近似。disabledTactic存放被選中失效的那個戰法物件參照
+      // (單一slot, 對應原文「一個戰法」; 非陣列, 每次成功威懾直接覆寫成新選中的目標, 對稱
+      // dodgeDur等簡單duration旗標慣例, 但多存一個物件參照供比對)。disabledTacticDur剩餘
+      // 回合數, >0時失效; 消費端見主派發迴圈`for (const t0 of u.tactics)`頂端新增的
+      // `t0===u.disabledTactic`跳過判斷。施放端(k:"disableOneSkill")從dst.tactics過濾掉
+      // cat==="FORMATION"(除陣法外)後隨機挑一個。
+      this.disabledTactic = null; this.disabledTacticDur = 0;
       // 無雙CO批3新原語 k:"noBasicAttack" —— 永久旗標(prep套用一次, 無dur/不衰減), 不進
       // adds/mods等dispelUnit()會掃描的清單, 天然「不可被淨化」(原文明確要求)。消費端見
       // doNormalAttack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
@@ -1644,6 +1665,15 @@
         if (kind === "amp" && f && f.consumeOnUse && isActive === true) (consumed || (consumed = [])).push(a);
       }
       if (consumed) this.adds = this.adds.filter(a => !consumed.includes(a));
+      // 批161(重啟檢查戰役chunk3, 形一陣A2): decay.target包含"mitig"時, 受到傷害降低(mitig)
+      // 也隨同一份decay倒數曲線遞減(取代舊版「輸出遞減+受到傷害flat不遞減」的不對稱近似,
+      // 形一陣「造成及受到傷害降低30%,此效果每回合降低10%」兩者應同曲線)。用獨立mitigV0
+      // (而非沿用decay.v0本身正負號)——decay.v0對amp是負值(降低自身輸出), mitig方向相反
+      // (正值=降低受到傷害), 兩者物理意義不同不可共用同一個帶號數值, 避免符號誤用需額外
+      // 心算轉換, 資料直接寫兩個獨立的正確符號值更不易出錯。
+      if (kind === "mitig" && this.decay && (this.decay.target || []).includes("mitig")) {
+        s += (this.decay.mitigV0 ?? 0) * this.decay.left / this.decay.total;
+      }
       return s;
     }
     // rateup/chargeup 專用: 依戰法 t 的 prep/native 屬性, 只加總「修飾旗標吻合」的 adds 項。
@@ -1908,7 +1938,10 @@
       // 應轉為chargeup而非傷害amp」, 設stackTo時本stack份額改由addbonusFor(kind===stackTo)
       // 讀取, 這裡不再重複計入amp(對稱sgz.py amp()同批新增的not stackTo判斷式)。
       if (this.stack && !this.stack.stackTo && (!this.stack.dmgType || !dmgType || this.stack.dmgType === dmgType)) a += this.stack.per * this.stack.n;
-      if (this.decay) a += this.decay.v0 * this.decay.left / this.decay.total;
+      // 批161(重啟檢查戰役chunk3, 形一陣A2): decay.target(可選陣列, 預設["amp"], 對稱既有
+      // stack.stackTo/dmgType選填式擴充寫法)——只有"amp"在此陣列內才計入(向後相容既有全部
+      // decay用例, 過去唯一消費端就是這裡且無條件計入)。"mitig"通道見下方addbonus()新增段落。
+      if (this.decay && (this.decay.target || ["amp"]).includes("amp")) a += this.decay.v0 * this.decay.left / this.decay.total;
       return a;
     }
     // 時序重構(2026-07): DoT/持續效果的「掉血/回血」結算 —— 取代舊「回合末全體同時 tick()」,
@@ -2055,6 +2088,11 @@
       if (this.dodgeDur <= 0) { this.dodgeProb = 0; this.dodgeDmgType = null; }  // 批G: 到期一併清除類型限定, 避免下次無條件dodge誤沿用舊的殘留類型過濾
       this.untargetableDur = Math.max(0, this.untargetableDur - 1);  // 無雙CO批2: 免普攻選中 逐回合遞減(同dodgeDur慣例)
       this.noBasicAttackDur = Math.max(0, this.noBasicAttackDur - 1);  // 批70: 限時禁普攻 逐回合遞減(同untargetableDur慣例)
+      // 批161(承天靖世A1): 威懾(disableOneSkill) 逐回合遞減(同untargetableDur慣例), 到期時
+      // 一併清除disabledTactic物件參照(對稱dodgeDur/dodgeProb到期清除慣例, 避免持有stale
+      // 參照——雖無害因主派發迴圈只在dur>0時才可能命中比對, 但清乾淨較不易誤導debug)。
+      this.disabledTacticDur = Math.max(0, this.disabledTacticDur - 1);
+      if (this.disabledTacticDur <= 0) this.disabledTactic = null;
       this.surehitDur = Math.max(0, this.surehitDur - 1);
       if (this.shield && --this.shield.dur <= 0) this.shield = null;
       // 批23 A2: 反擊到期清除(過去 dur 幽靈欄位從不遞減, 帶時限的反擊變永久)。狀態疊加語意
@@ -7048,7 +7086,13 @@
           }
           u.stack = caster.stack;
         }
-        else if (k === "decay") u.decay = { v0: e.v0 ?? 0.5, left: e.rounds ?? 8, total: e.rounds ?? 8 };
+        // 批161(重啟檢查戰役chunk3, 形一陣A2): e.decayTarget(可選陣列, 預設["amp"], 對稱既有
+        // e.dmgType/e.stackTo等選填擴充寫法)+e.mitigV0(可選, decayTarget含"mitig"時的受到
+        // 傷害降低起始值, 獨立正值, 見amp()/addbonus()消費端註解)——供「造成及受到傷害降低
+        // X%, 此效果每回合降低Y%」這類雙通道同曲線遞減的戰法(形一陣)用單一decay物件驅動兩邊,
+        // 取代「decay管輸出+另開一段flat mitig管受到傷害」的不對稱寫法。未帶e.decayTarget時
+        // target默認["amp"], 對既有全部decay用例零回歸。
+        else if (k === "decay") u.decay = { v0: e.v0 ?? 0.5, left: e.rounds ?? 8, total: e.rounds ?? 8, target: e.decayTarget || ["amp"], mitigV0: e.mitigV0 };
         // 禁近似令-批K: preDmgHook 註冊 —— 見 Unit 建構式 this.preDmgHooks 詳細註解與 damage()
         // 消費端。e.hookKind 決定方向與語意(probVoid=攻擊方自己掛/probMitig,stepMitig,
         // deferSettle=防禦方自己掛), who 決定掛在誰身上(挫銳 who:"enemy" 掛在目標敵人身上,
@@ -7289,6 +7333,30 @@
         // 首次落地; 「且其他友軍在場時」由本效果掛的ifSelfAllyRank條件天然滿足(見該原語:
         // 無其他存活友軍時回傳false, 見selfAllyRankOk()docstring)。
         else if (k === "untargetable") { u.untargetableDur = Math.max(u.untargetableDur, e.dur ?? 1); }
+        // 批161(重啟檢查戰役chunk3, 承天靖世A1): disableOneSkill(威懾) —— 「使目標一個戰法
+        // 失效(除陣法外), 持續X回合」。從u(=威懾對象)的u.tactics隨機挑一個cat!=="FORMATION"
+        // 的戰法, 設為u.disabledTactic(單一slot, 覆寫式——每次成功威懾都是全新一次判定, 對應
+        // 原文「一個」而非累積疊加多個)。消費端見主派發迴圈`for (const t0 of u.tactics)`頂端
+        // 的t0===u.disabledTactic跳過; decayDurations()逐回合遞減到期清除。合格池為空(該員
+        // 只有陣法/無任何戰法)時本次威懾靜默落空, 不強行disable陣法(禁近似令鐵律——「除陣法
+        // 外」是明確排除語意, 不可為了「總要有效果」而破例)。
+        else if (k === "disableOneSkill") {
+          const pool = (u.tactics || []).filter(tt => tt.cat !== "FORMATION");
+          if (pool.length) {
+            u.disabledTactic = pool[Math.floor(rnd() * pool.length)];
+            u.disabledTacticDur = Math.max(u.disabledTacticDur, e.dur ?? 1);
+            if (TRACE) lg(`　▸ ${u.nm} 遭威懾, 戰法【${u.disabledTactic.nameZh || "?"}】失效(${u.disabledTacticDur}回合)`);
+            // 批161(承天靖世A2): e.casterStackId(可選) —— 每次成功威懾, 在caster(施放者)身上
+            // 累加一個具名計數器(caster.ampLayersById, 對稱既有k:"amp"/"stat"+stackId寫入
+            // 慣例, 但寫在caster而非目標身上——這裡要的是「本場累計成功威懾次數」, 供另一段
+            // k:"dot"+e.coefFromStack讀取同一個id動態放大每回合傷害率, 見effects[2]_note)。
+            // 無上限(原文「傷害率...+X%*威懾次數」未給次數上限, 不擅自封頂)。
+            if (e.casterStackId && caster.alive) {
+              caster.ampLayersById = caster.ampLayersById || {};
+              caster.ampLayersById[e.casterStackId] = (caster.ampLayersById[e.casterStackId] || 0) + 1;
+            }
+          }
+        }
         // 批22: block(次數型格擋, 抵禦/警戒同族) —— times:N(剩餘次數), val:1.0全擋/0.x部分減傷
         // (如警戒基礎40%受智力影響)。同源(同一戰法名 src)再次施加時疊加次數(pushBlock 內部
         // 處理), 不像 pushAdd/pushMod 的「同源刷新覆蓋」慣例 —— 貼合戰報「目前抵禦總次數為N」
@@ -7537,8 +7605,12 @@
     // 主動戰法時」前提所需), 對稱既有factionsA/aptsA, 但這是單一純量非per-member陣列。
     const leaderTypeA = teamA.length ? (POOL[teamA[0]].tactic || {}).type : undefined;
     const leaderTypeB = teamB.length ? (POOL[teamB[0]].tactic || {}).type : undefined;
-    const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA, aptsA, leaderTypeA), { nm: n, side: "我" }));
-    const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB, aptsB, leaderTypeB), { nm: n, side: "敵" }));
+    // 批161(重啟檢查戰役chunk3, 形一陣A1): teamGate 判定依據(隊伍全體各自自帶戰法的type值
+    // 陣列, 對稱factionsA/aptsA的per-member形狀, 供gate.innateTypes==="allSame"使用)。
+    const innateTypesA = teamA.map(n => (POOL[n].tactic || {}).type);
+    const innateTypesB = teamB.map(n => (POOL[n].tactic || {}).type);
+    const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA, aptsA, leaderTypeA, innateTypesA), { nm: n, side: "我" }));
+    const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB, aptsB, leaderTypeB, innateTypesB), { nm: n, side: "敵" }));
     // 批117: 戰損比一級指標 —— remainOf(team)=該邊「當下」存活troop和(殲滅時全員troop<=0,
     // Math.max(0,·)天然歸零, 無需額外分支), 供fight()三處return點共用回傳remainA/remainB。
     // 起始兵力=team.length×START_TROOP(讀模組常數×實際隊伍人數, 非硬編30000——Unit建構子
@@ -8574,6 +8646,10 @@
         if (!pickTarget(foesOf(u))) { u.decayDurations(); break; }
         if (u.silence && TRACE) lg(`【${u.side}】${u.nm} 陷入計窮，無法發動主動戰法`);
         if (!u.silence) for (const t0 of u.tactics) {   // 自帶 + 傳承: 各自獨立附加發動(計窮時跳過主動/指揮/被動)
+          // 批161(承天靖世A1): 威懾(disableOneSkill) —— 本回合此戰法恰為被威懾指定失效的
+          // 那一個(u.disabledTactic物件參照比對, 單一slot), 整條跳過(不占用whenFired/cd等
+          // 任何派發副作用), 對稱u.silence(全部主動失效)但範圍收斂到單一戰法。
+          if (u.disabledTactic === t0) continue;
           // 批16: fakeReport(偽報) —— 抑制指揮/被動每回合擲骰的coef段(prep已套用效果不回收, 不影響主動戰法)
           // 批52j: 捕獲禁用指揮與被動
           if ((t0.type === "command" || t0.type === "passive") && (u.fakeReportDur || u.captured)) continue;
@@ -8815,6 +8891,23 @@
             const coefEff = (firedViaLeaderWindow && t0.coefWhenLeader != null) ? t0.coefWhenLeader
               : (isLeader && t0.coefLeader != null) ? t0.coefLeader
               : t.coef;
+            // 批161(禁近似戰役chunk3 A建, 密計誅逆A1): t0.srcWho==="leader" —— 主coef段(本區塊
+            // 下方「else if (t.coef)」群體AoE分支)的真正攻擊者(hit()的src, 決定傷害公式讀誰的
+            // 屬性、dealtDamage反應式事件以誰為src廣播)改為隊伍主將, 而非持有本戰法的caster/u
+            // (密計誅逆「使主將對敵軍全體造成一次兵刃傷害」——持有者馬岱只是誘發者, 真正出手/
+            // 傷害讀值的是隊伍主將, 兩者在馬岱非主將時是不同單位)。主將陣亡時本次不出手(hitSrc
+            // 為null, 下方群體AoE分支整段skip, 不無中生有改用caster頂替)。u(caster/持有者)本身
+            // 的觸發判定(baseRate/rateScale/cd/statFire等)完全不變, 只有「這一下傷害算誰打的」
+            // 換成主將——與effects[0]的when.casterIsLeader天然呼應(若這次AoE恰好對某敵造成
+            // >300傷害, dealtDamage事件會正確以leader為src廣播, 使該效果的casterIsLeader檢查
+            // 通過, 兩個子句共用同一套「主將出手」語意, 非巧合)。僅套用於本區塊下方單一分支
+            // (無targetSel/hitsRepeat/ratePerTarget的plain群體coef段——密計誅逆自身即此形狀),
+            // 其餘分支不受影響(t0.srcWho未設時hitSrc===u, 對既有全部戰法零回歸)。
+            let hitSrc = u;
+            if (t0.srcWho === "leader") {
+              const al = alliesOf(u);
+              hitSrc = (al[0] && al[0].alive) ? al[0] : null;
+            }
             // 批71(火燒連營頭號發現修復, 對稱sgz.py同批註解): 過去這整個目標選取區塊只在
             // `if (t.coef)` 為真時才執行, 但 hitsRepeat+effectsPerHit(每次獨立選標、逐hit套用
             // effects) 這個組合的「選標+套用effects」職責與「頂層coef是否代表一次真實攻擊」
@@ -8923,7 +9016,7 @@
                 }
                 if (_hitsRepeatTgts.length) _mainHitTgts = _hitsRepeatTgts;
               }
-              else if (t.coef) { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列
+              else if (t.coef) { if (hitSrc) { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(hitSrc, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; } }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列; 批161: hitSrc(=leader若t0.srcWho:"leader", 否則=u)取代u作攻擊來源
             }
             if (t.extraHits) fireExtraHits(u, t, _mainHitTgt, alliesOf, foesOf, onHit, dealtDamage, _mainHitTgts);  // 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等); 批88: 補傳_mainHitTgts, 供eh.sameTargets(帷內擅權群體補刀候選池限縮)沿用
             // 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pickTargetChaos); 群體/AoE(who=enemy 全體/
