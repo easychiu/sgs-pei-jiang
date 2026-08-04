@@ -5539,7 +5539,25 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 只有e["rate"]缺席(該效果未自帶機率)時才退回擲t["rate"](戰法整體觸發率), 對稱
                 # everyRound非heal通道既有的ev_rate=e.get("rate", t.get("rate", 1))慣例, 但避免其
                 # 「取e.rate或t.rate其一」的寫法在heal_only此處被誤用成「兩者都各自獨立擲一次」。
-                if e.get("rate") is None and random.random() >= t.get("rate", 1):
+                #
+                # 批160(禁近似戰役chunk2, 真bug修復, 對稱engine.js同批段落): 上面這段註解的前提
+                # 「e["rate"]已被批23 A4通用閘門擲過一次」對everyRound效果不成立——函式頂端該
+                # 通用閘門明確排除everyRound效果(`not e.get("everyRound")`那個條件, 目的是避免與
+                # 下方「批30 A」非heal的everyRound專屬擲骰分支重複擲骰), 但heal自己的everyRound
+                # 分支(這裡)從未補上對應的擲骰點——過去heal_only舊邏輯只處理「e["rate"]缺席時
+                # 退回t["rate"]」這一半, 完全遺漏「e["rate"]存在但本效果是everyRound」時仍需要
+                # 擲骰這一半, 使heal+everyRound+e["rate"]<1組合被靜默放行成100%必定觸發(e["rate"]
+                # 形同虛設)。全庫掃描確認垂心萬物是唯一命中此組合的戰法(批160新補rateScale:intel
+                # 前, rate:0.7已存在但從未真正被消費——本文「35%→70%機率(受智力影響)治療我軍
+                # 2人」的機率語意此前從未生效, 每個偶數回合恆定100%觸發), 其餘全庫heal效果要嘛
+                # 不帶everyRound(走本函式頂端閘門正常消費)、要嘛帶everyRound但rate預設1(無感知
+                # 差異), 未曾暴露此缺口。修法: everyRound+e["rate"]存在時, 在此處用函式頂端已算好
+                # 的_e_rate(已套用rateLeader/rateSub/rateScale/rateScaleDiv等調整, 見上方批52续/
+                # 無雙CO批2定義)擲骰, 對稱「批30 A」非heal分支的既有ev_rate=_e_rate慣例。
+                if e.get("everyRound") and e.get("rate") is not None:
+                    if _e_rate is not None and random.random() >= _e_rate:
+                        continue
+                elif e.get("rate") is None and random.random() >= t.get("rate", 1):
                     continue
             # 批52: heal 選標對齊原文 —— 過去一律「我方最殘一人」, 忽略 who/e.n/targetSel,
             # 導致「恢復自身」「治療我軍主將」「我軍群體2人/全體」全部失真(engine_limitations #1)。
@@ -6471,6 +6489,14 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                                    and not (e.get("excludeSelf") and tgt is caster)) else pick_targets(ally_pool, 1)
             else:
                 dests = pick_targets(ally_pool, cnt)
+            # 批160(禁近似戰役chunk2 A建, 對稱engine.js同批段落): 若本效果是本次呼叫內首個
+            # who="ally"(has_en)選標段, 就地記錄main_hit_tgts, 供本戰法內排在後面、帶
+            # e["sameTargets"]的效果沿用同一位(批)友軍——對稱既有who="enemy"分支(cnt>1時的
+            # main_hit_tgts寫入慣例), 但這裡刻意不限cnt>1(國士將風「自己及友軍單體」是單體
+            # n:1, 仍需要讓first/surehit兩段沿用amp段選中的那一位友軍)。只在尚未被設定時才
+            # 寫入, 避免覆蓋掉更早、更明確的記錄。
+            if main_hit_tgts is None:
+                main_hit_tgts = dests
         else:
             dests = [a for a in allies if a.alive]
         # 批16: ifTargetHas —— 效果段條件, 只對「已有該狀態」的目標生效; 選目標後過濾(不影響選目標邏輯本身)
@@ -7866,7 +7892,16 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             elif k == "forcePrep":                     # 兵書批E0: 謀定後動——無準備主動改需準備
                 u.force_prep_dur = max(u.force_prep_dur or 0, e.get("dur") or 99)
             elif k == "skipPrepChance":                # 兵書批E0: 疾戰突圍——機率跳過準備
-                u.skip_prep_chance = max(u.skip_prep_chance or 0.0, float(e.get("val") or 0.2))
+                # 批160(禁近似戰役chunk2 A建, 對稱engine.js同批段落): 補e["scale"]/e["rateScale"]
+                # 消費——奇兵間道「有75%機率(受武力影響)減少1回合準備時間」首次需要屬性縮放此值。
+                # 本k是passive prep階段一次性授予, 縮放在授予當下算好即等同「準備階段鎖定」。
+                _spc_val = float(e.get("val") if e.get("val") is not None else 0.2)
+                if e.get("scale"):
+                    _spc_val *= scale_of(caster, e["scale"], e.get("scaleDiv"))
+                elif e.get("rateScale"):
+                    _spc_val *= rate_scale_of(caster, e["rateScale"], e.get("rateScaleDiv"))
+                _spc_val = min(1.0, _spc_val)
+                u.skip_prep_chance = max(u.skip_prep_chance or 0.0, _spc_val)
             elif k == "chargeup":                      # 提高(自身或對象)突擊戰法發動機率; 排除 proc=True 特技偽戰法見突擊擲骰處註解
                 # chargeup 同樣支援 scale(未有實測前與 rateup 共用 RATE_SCALE_C, 假設同曲線, 見上方常數註解)
                 # 批114: e["scaleAtPrep"]時改用locked_rate_scale_of(對稱rateup同批補線), 取代
@@ -8712,6 +8747,19 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     if e.get("requireDmg", False) and not (dmg and dmg > 0):
                         continue
                     ev_rate = e.get("rate", t.get("rate", 1))
+                    # 批160(禁近似戰役chunk2 A建, 對稱engine.js同批段落): e["rateIfLeaderIs"]
+                    # ({names,rate}) —— 對稱既有頂層t0["rateIfLeaderIs"](批145, 只作用在
+                    # command/passive/active old dispatch的base_rate), 這裡是效果級dealtDamage
+                    # 反應式派發專屬——大戟士「進行普通攻擊時35%機率追傷;若張郃統領,則發動
+                    # 機率提高為40%」拆成真普攻掛鉤後, 需要在這條反應式評率路徑也能生效。用
+                    # holder自己的隊伍判斷主將身份(對稱本函式其餘holder自身身份判斷慣例)。
+                    if e.get("rateIfLeaderIs"):
+                        _ril = e["rateIfLeaderIs"]
+                        _ril_names = _ril["names"] if isinstance(_ril["names"], list) else [_ril["names"]]
+                        _al160 = allies_of(holder)
+                        _ldr160 = _al160[0] if _al160 else None
+                        if _ldr160 is not None and getattr(_ldr160, "g", None) and _ldr160.g.name in _ril_names:
+                            ev_rate = _ril["rate"]
                     # 批59: e["rateScale"] —— on_deal_effect_tacs效果級反應式派發過去完全未消費
                     # 此欄位, 對稱on_hit_effect_tacs同款補線(見其註解)。藏器待時「機率(受武力
                     # 影響)附帶破陣」首次使用此通道的屬性縮放。
@@ -25441,19 +25489,30 @@ def demo():
           f"執行effects[]陣列N次」(4次onlyHitIndex模擬), heal天然累加治療{_healed_total441:.0f}/"
           f"stat maxStack:4正確疊加{len(_cmd_adds_441)}筆(1~4範圍內, 非死板恆1筆) 驗證通過")
 
-    # 442) 大戟士: rateIfLeaderIs({names,rate})首次落地於command型頂層發動率——張郃統領時
-    # baseRate應從基礎0.35覆寫為0.4, 對稱既有coefIfLeaderIs但作用於頂層t["rate"]而非t["coef"]。
+    # 442) 大戟士: 批160(禁近似戰役chunk2 A建)校正——批145原版rateIfLeaderIs掛在頂層t["rate"],
+    # 供command型「每回合固定擲骰」old dispatch使用; 本批已把該dispatch拆成真普攻反應式掛鉤
+    # (effects[]的k=="strike"+when.on:dealtDamage), 頂層rateIfLeaderIs若殘留會變成死資料
+    # (riderOnly:true後old dispatch已停用, 不再讀取), 故頂層欄位已移除, 改掛在effects[1]
+    # (strike)效果級。本斷言改為驗證新架構的資料結構正確性(inherit組裝後完整保留)。
     _djs_tac = TACTICS["大戟士"]
-    assert _djs_tac.get("rateIfLeaderIs") == {"names": "張郃", "rate": 0.4}, \
-        f"442前置: 大戟士應帶rateIfLeaderIs:{{names:'張郃',rate:0.4}}, 實得{_djs_tac.get('rateIfLeaderIs')}"
+    assert _djs_tac.get("rateIfLeaderIs") is None, \
+        f"442前置: 大戟士頂層rateIfLeaderIs應已移除(改掛效果級, 避免riderOnly後變死資料), 實得{_djs_tac.get('rateIfLeaderIs')}"
+    assert _djs_tac.get("riderOnly") is True, "442前置: 大戟士應帶riderOnly:true(跳過舊command每回合固定擲骰old dispatch)"
+    _djs_strike442 = next(e for e in _djs_tac["effects"] if e["k"] == "strike")
+    assert _djs_strike442.get("rateIfLeaderIs") == {"names": "張郃", "rate": 0.4}, \
+        f"442前置: 大戟士strike效果應帶rateIfLeaderIs:{{names:'張郃',rate:0.4}}, 實得{_djs_strike442.get('rateIfLeaderIs')}"
+    _djs_extra442 = next(e for e in _djs_tac["effects"] if e["k"] == "extra")
+    assert _djs_extra442.get("ifLeaderIs") == "張郃" and abs(_djs_extra442.get("val", 0) - 0.45) < 1e-9, \
+        f"442前置: 大戟士extra(連擊)效果應帶ifLeaderIs:'張郃'+val:0.45, 實得{_djs_extra442}"
     _leader442 = Unit(POOL["張郃"], "槍", inherit=["大戟士"])
     assert _leader442.g.name == "張郃", "442前置: 測試單位應為張郃本人(隊伍主將)"
     _djs_on_unit442 = next(t for t in _leader442.tactics if t.get("nameZh") == "大戟士")
-    assert _djs_on_unit442.get("rateIfLeaderIs") == {"names": "張郃", "rate": 0.4}, \
-        "442: 掛載到單位身上後rateIfLeaderIs欄位應完整保留(非於inherit組裝過程中遺失)"
-    print("    [批145 442] 大戟士真建得出: rateIfLeaderIs資料結構正確掛載+完整保留(對稱既有"
-          "coefIfLeaderIs但作用於command/passive/active共用baseRate計算段, "
-          "engine_limitations.md§42大戟士8筆TROOP家族「部分落地」殘留段本批補齊) 驗證通過")
+    _djs_strike_on_unit442 = next(e for e in _djs_on_unit442["effects"] if e["k"] == "strike")
+    assert _djs_strike_on_unit442.get("rateIfLeaderIs") == {"names": "張郃", "rate": 0.4}, \
+        "442: 掛載到單位身上後effects[].rateIfLeaderIs欄位應完整保留(非於inherit組裝過程中遺失)"
+    print("    [批160 442校正] 大戟士: rateIfLeaderIs已由頂層(死資料風險)遷移至effects[1]"
+          "(strike)效果級, riderOnly:true解耦頂層UI顯示與實際觸發, extra(連擊)效果"
+          "ifLeaderIs:'張郃'+val:0.45同步驗證, inherit組裝後三者皆完整保留 驗證通過")
 
     # 443) 天下無雙: duel子迴圈補傳forced_tgt, 使雙方3輪精確鎖定彼此互打(取代舊版各自
     # pick_target_chaos獨立隨機選標, 3v3以上混戰時可能擴散到隊上其他敵人)。
@@ -25479,43 +25538,33 @@ def demo():
           f"指定的決鬥對象(損兵{_dmg443_a:.0f}), 未擴散到隊上其他敵人(旁觀者損兵={_dmg443_b},"
           f"對稱原文「向對方」字面語意, 取代舊版隨機散佈近似) 驗證通過")
 
-    # 444) 垂心萬物: proxyHit.coef修正0.9→1.88(本文「傷害率94%→188%」滿級值, 真bug)+
-    # proxyNormal事件廣播機制(命中敵軍主將後額外100%兵刃, 修復批126死資料——doNormalAttack()
-    # 呼叫端過去未接住回傳值/未廣播事件, when.on:"proxyNormal"效果自寫入以來從未真正觸發)。
+    # 444) 垂心萬物: proxyHit.coef修正0.9→1.88(本文「傷害率94%→188%」滿級值, 真bug, 批145)。
+    # 批160(禁近似戰役chunk2 A建)校正: agy日版wiki查證王元姬頁面全文(見
+    # scratchpad/_deapprox_anchor_wiki2_raw.txt)確認「敵軍主將+100%兵刃」一句在原文完全不存在
+    # (原文僅「敵軍単体」), 批126寫入的effects strike段(ifProxyTargetIsLeader)經wiki否證後移除,
+    # 舊版444後半段(A/B對照驗證strike額外傷害)已隨資料刪除而失去意義, 改為驗證strike段確實
+    # 不存在(不留死資料殘影)+proxyNormal事件廣播機制本身仍保留(通用基礎設施, 供未來戰法沿用)。
     _cxww_tac = TACTICS["垂心萬物"]
     _proxyhit_e444 = next(e for e in _cxww_tac["effects"] if e["k"] == "proxyHit")
     assert abs(_proxyhit_e444["coef"] - 1.88) < 1e-9, \
         f"444前置: proxyHit.coef應為1.88(滿級188%, 修前為0.9明顯低估), 實得{_proxyhit_e444['coef']}"
-    _strike_e444 = next(e for e in _cxww_tac["effects"] if e["k"] == "strike")
-    assert _strike_e444.get("sameTarget") is True and _strike_e444.get("ifProxyTargetIsLeader") is True \
-        and _strike_e444.get("when", {}).get("on") == "proxyNormal", \
-        f"444前置: strike效果應帶sameTarget+ifProxyTargetIsLeader+when.on:proxyNormal, 實得{_strike_e444}"
+    assert not any(e["k"] == "strike" for e in _cxww_tac["effects"]), \
+        "444: 垂心萬物不應再帶k==\"strike\"效果段(wiki查無「敵軍主將+100%」一句, 批126死資料已移除)"
     _proxynormal_e444 = next(e for e in _cxww_tac["effects"] if e["k"] == "proxyNormal")
     _u444 = Unit(POOL["王元姬"], "騎")
-    _enemy_leader444 = Unit(POOL["呂布"], "騎")  # 唯一敵軍=必為enemies[0]=敵方主將, ifProxyTargetIsLeader恆成立
+    _enemy_leader444 = Unit(POOL["呂布"], "騎")
     _allies444, _enemies444 = [_u444], [_enemy_leader444]
     _FIGHT_CTX["allies_of"] = lambda u: _allies444 if u in _allies444 else _enemies444
     _FIGHT_CTX["foes_of"] = lambda u: _enemies444 if u in _allies444 else _allies444
-    # 同種子對照: 有/無strike段的傷害差, 隔離出strike額外觸發的貢獻量(而非只看總傷害>0這種
-    # 較弱的判準——proxy普攻本身傷害隨機, 需同seed下A/B比較才能精確歸因給strike本身)。
     random.seed(2026071144)
-    _hp444_without = _enemy_leader444.troop
+    _hp444_before = _enemy_leader444.troop
     apply_effects(_u444, None, {"effects": [_proxynormal_e444], "kind": "phys", "nameZh": "垂心萬物"},
                  _allies444, _enemies444, rate_checked=True)
-    _dmg444_without = _hp444_without - _enemy_leader444.troop
-    _enemy_leader444.troop = _hp444_without  # 重置兵力, 保持同seed條件下的可比較性
-    random.seed(2026071144)
-    apply_effects(_u444, None, {"effects": [_proxynormal_e444, _strike_e444], "kind": "phys", "nameZh": "垂心萬物"},
-                 _allies444, _enemies444, rate_checked=True)
-    _dmg444_with = _hp444_without - _enemy_leader444.troop
-    assert _dmg444_with > _dmg444_without, \
-        (f"444: 同seed下, 帶strike段的總傷害({_dmg444_with:.0f})應嚴格大於僅proxyNormal的傷害"
-         f"({_dmg444_without:.0f})——證明strike額外100%兵刃確實觸發並疊加命中同一目標(敵方主將),"
-         f"而非批126遺留的死資料(過去when.on:'proxyNormal'從未被廣播, 此效果段恆為no-op)")
-    print(f"    [批145 444] 垂心萬物雙真bug修復: proxyHit.coef訂正0.9→1.88(本文94%→188%滿級值)"
-          f"+proxyNormal事件廣播機制首次驗證(同seed A/B對照: 無strike損兵{_dmg444_without:.0f}"
-          f" vs 有strike損兵{_dmg444_with:.0f}, 額外傷害確認strike確實觸發, 取代批126從未真正"
-          f"接線的死資料) 驗證通過")
+    _dmg444 = _hp444_before - _enemy_leader444.troop
+    assert _dmg444 > 0, "444: proxyNormal代打完整普攻機制本身仍應正常出傷(通用基礎設施保留不動)"
+    print(f"    [批160 444校正] 垂心萬物: proxyHit.coef維持1.88(批145修訂, 本文94%→188%滿級值)"
+          f"+wiki查無「敵軍主將+100%」句, k==\"strike\"死資料段已移除(損兵{_dmg444:.0f}驗證"
+          f"proxyNormal基礎機制不受影響) 驗證通過")
 
     # =========================================================================
     # 批146(第0項補債) 斷言#445起: 坐斷東南(批144/commit 08c14e7重建)端到端驗證補寫——批144
@@ -27570,6 +27619,243 @@ def demo():
           "具名常數DANYANG_CONV, 唯一殘留缺口, 496); 雙引擎(engine.js/sgz.py)對稱實作, lint_"
           "tactics.py PER_KIND_FIELDS/KNOWN_EFFECT_FIELDS/ENGINE_CAPABILITY_ALIASES/"
           "CAPABILITY_INVENTORY_IGNORE同步登記, R20漂移偵測全綠。")
+
+    # =========================================================================
+    # 批160(禁近似戰役chunk2 pass2) 斷言#497起: A建5項機制級驗證
+    # =========================================================================
+
+    # 497) 垂心萬物: 偶數段heal n/coef/rateScale三處訂正(wiki錨: agy日版wiki查證王元姬頁面,
+    # 見scratchpad/_deapprox_anchor_wiki2_raw.txt)+真bug修復(heal+everyRound+e["rate"]組合
+    # 全庫從未被消費, 恆定100%觸發, 見sgz.py apply_effects() k=="heal"分支批160新增段落)。
+    _cxww_tac497 = TACTICS["垂心萬物"]
+    _heal_e497 = next(e for e in _cxww_tac497["effects"] if e["k"] == "heal")
+    assert _heal_e497.get("n") == 2 and abs(_heal_e497.get("coef", 0) - 0.86) < 1e-9 \
+        and _heal_e497.get("rateScale") == "intel" and "targetSel" not in _heal_e497, \
+        f"497前置: 垂心萬物heal效果應為n:2/coef:0.86/rateScale:intel/無targetSel, 實得{_heal_e497}"
+
+    def _mk497():
+        _u = Unit(POOL["王元姬"], "騎")
+        _a1 = Unit(POOL["呂布"], "騎")
+        _a2 = Unit(POOL["張飛"], "騎")
+        _al = [_u, _a1, _a2]
+        _en = [Unit(POOL["諸葛亮"], "騎")]
+        for _x in _al:
+            _x.troop -= 3000
+            _x.wounded = 3000
+        _FIGHT_CTX["allies_of"] = lambda uu: _al if uu in _al else _en
+        _FIGHT_CTX["foes_of"] = lambda uu: _en if uu in _al else _al
+        return _u, _al, _en
+
+    # (a) 偶數回合真機率(非100%必中, 真bug修復驗證)+精確命中2人(非1人)
+    random.seed(20260804497)
+    _fires497, _n_healed497 = 0, []
+    _N497 = 1500
+    for _ in range(_N497):
+        _u497, _al497, _en497 = _mk497()
+        _u497.own_round = 2
+        _before497 = [x.troop for x in _al497]
+        apply_effects(_u497, None, _cxww_tac497, _al497, _en497, heal_only=True)
+        _after497 = [x.troop for x in _al497]
+        _cnt497 = sum(1 for b, a in zip(_before497, _after497) if a > b)
+        if _cnt497 > 0:
+            _fires497 += 1
+            _n_healed497.append(_cnt497)
+    _rate497 = _fires497 / _N497
+    _expected497 = 0.7 * rate_scale_of(Unit(POOL["王元姬"], "騎"), "intel")
+    assert abs(_rate497 - _expected497) < 0.06, \
+        f"497a(真bug修復): 偶數回合觸發率應≈{_expected497:.3f}(0.7×rateScaleOf(intel)), 實測{_rate497:.3f}(修前為恆定1.0, e.rate形同虛設)"
+    assert _n_healed497 and all(c == 2 for c in _n_healed497), \
+        f"497b: 每次觸發應精確命中2人(本文「治療我軍2人」), 實得人數分布{set(_n_healed497)}"
+
+    # (b) 奇數回合不觸發(parity閘門)
+    _fires_odd497 = 0
+    for _ in range(300):
+        _u497b, _al497b, _en497b = _mk497()
+        _u497b.own_round = 1
+        _before497b = [x.troop for x in _al497b]
+        apply_effects(_u497b, None, _cxww_tac497, _al497b, _en497b, heal_only=True)
+        _after497b = [x.troop for x in _al497b]
+        if any(a > b for a, b in zip(_before497b, _after497b)):
+            _fires_odd497 += 1
+    assert _fires_odd497 == 0, f"497c: 奇數回合heal段不應觸發, 實得{_fires_odd497}/300次觸發"
+
+    # (c) rateScale:intel方向性(高智力顯著高於低智力觸發率)
+    _u_lo497 = Unit(POOL["張飛"], "騎")
+    _u_hi497 = Unit(POOL["王元姬"], "騎")
+    _rs_lo497, _rs_hi497 = rate_scale_of(_u_lo497, "intel"), rate_scale_of(_u_hi497, "intel")
+    assert _rs_hi497 > _rs_lo497, \
+        f"497d: 王元姬(高智力)rateScaleOf(intel)={_rs_hi497:.3f}應顯著高於張飛(低智力){_rs_lo497:.3f}"
+
+    # (d) wiki查無敵軍主將+100%字句, 死資料段已移除(見#444校正)
+    assert not any(e["k"] == "strike" for e in _cxww_tac497["effects"]), \
+        "497e: 垂心萬物不應再帶k==\"strike\"效果段(wiki查無「敵軍主將+100%」句)"
+
+    print(f"    [批160 497] 垂心萬物偶數段真bug+wiki訂正三處全驗證: 真bug修復(heal+everyRound+"
+          f"e.rate組合過去恆定100%觸發, 修後統計收斂{_rate497:.3f}≈理論{_expected497:.3f}, a)/"
+          f"精確命中2人非1人(b)/奇數回合完全不觸發(c)/rateScale:intel方向性正確(高{_rs_hi497:.3f}"
+          f">低{_rs_lo497:.3f}, d)/敵主將+100%死資料已移除(e) 驗證通過")
+
+    # 498) 大戟士: 普攻反應式追傷(拆EV n:3折算)+張郃連擊狀態端到端驗證
+    _djs_tac498 = TACTICS["大戟士"]
+    POOL["_test_djs_tank498"] = General({
+        "name": "_test_djs_tank498", "faction": "test", "gender": "Male",
+        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+        "stats": {"武力": 10, "智力": 10, "統率": 10, "速度": 10, "魅力": 10},
+    })
+
+    def _measure_djs498(leader_name, n, seed):
+        random.seed(seed)
+        _expose = []
+        fight([leader_name], ["_test_djs_tank498"], troopA="槍", troopB="槍",
+              inhA=[["大戟士"]], inhB=[None], expose=_expose)
+        _holder = _expose[0][0]
+        _dst = _expose[1][0]
+        _on_deal = _FIGHT_CTX["on_deal"]
+        _holder.stat = {}
+        for _ in range(n):
+            _holder.hit_flags = set()
+            _on_deal(_holder, _dst, True, "phys", 100)
+        return _holder.stat.get("大戟士", {}).get("fires", 0)
+
+    _n498 = 3000
+    _f_zf498 = _measure_djs498("張飛", _n498, 20260804498)
+    _f_zh498 = _measure_djs498("張郃", _n498, 20260804499)
+    _rate_zf498, _rate_zh498 = _f_zf498 / _n498, _f_zh498 / _n498
+    assert abs(_rate_zf498 - 0.35) < 0.04, \
+        f"498a: 非張郃統領時真普攻反應式追傷觸發率應≈0.35, 實測{_rate_zf498:.3f}(修前為n:3 EV折算的頂層command每回合擲骰, 非真普攻掛鉤)"
+    assert abs(_rate_zh498 - 0.4) < 0.04, \
+        f"498b: 張郃統領時觸發率應提高至≈0.4(效果級rateIfLeaderIs), 實測{_rate_zh498:.3f}"
+    assert _rate_zh498 > _rate_zf498, "498c: 張郃統領觸發率應顯著高於非張郃統領"
+
+    # extra(連擊)是prep階段套用的常駐效果(無反應式when), 需實際跑一次effects套用(對稱
+    # apply_passives(prep=True)的既有慣例)才會登記進addbonus, 非Unit()建構時自動生效。
+    _u_zf498 = Unit(POOL["張飛"], "槍", inherit=["大戟士"])
+    _u_zh498 = Unit(POOL["張郃"], "槍", inherit=["大戟士"])
+    _al_zf498, _en_zf498 = [_u_zf498], [Unit(POOL["諸葛亮"], "騎")]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al_zf498 if uu in _al_zf498 else _en_zf498
+    _FIGHT_CTX["foes_of"] = lambda uu: _en_zf498 if uu in _al_zf498 else _al_zf498
+    apply_effects(_u_zf498, None, _djs_tac498, _al_zf498, _en_zf498)
+    _al_zh498, _en_zh498 = [_u_zh498], [Unit(POOL["諸葛亮"], "騎")]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al_zh498 if uu in _al_zh498 else _en_zh498
+    _FIGHT_CTX["foes_of"] = lambda uu: _en_zh498 if uu in _al_zh498 else _al_zh498
+    apply_effects(_u_zh498, None, _djs_tac498, _al_zh498, _en_zh498)
+    assert abs(_u_zh498.addbonus("extra") - 0.45) < 1e-9, \
+        f"498d: 張郃統領時應持有0.45連擊(k==\"extra\"), 實得{_u_zh498.addbonus('extra')}"
+    assert _u_zf498.addbonus("extra") == 0, \
+        f"498e: 非張郃(張飛)不應持有連擊狀態(ifLeaderIs閘門應攔截), 實得{_u_zf498.addbonus('extra')}"
+    assert _djs_tac498.get("rateIfLeaderIs") is None and _djs_tac498.get("riderOnly") is True, \
+        "498f: 頂層rateIfLeaderIs應已移除(死資料風險)+riderOnly:true(跳過EV折算old dispatch)"
+    print(f"    [批160 498] 大戟士真普攻反應式追傷+張郃連擊狀態端到端驗證: 拆EV n:3折算改真"
+          f"dealtDamage反應式掛鉤, N={_n498}統計收斂——非張郃{_rate_zf498:.3f}≈理論0.35(a)/張郃"
+          f"{_rate_zh498:.3f}≈理論0.4(b)/顯著差異(c)/張郃連擊0.45(d)/非張郃連擊0(e, ifLeaderIs閘門"
+          f"精確攔截)/頂層EV折算+死資料rateIfLeaderIs已清空, riderOnly解耦(f) 驗證通過")
+
+    # 499) 合軍聚眾: heal→regen狀態族修正(補「休整」具名化, 使其可被驅散/延長/計入功能性增益)
+    _hjjz_tac499 = TACTICS["合軍聚眾"]
+    _regen_e499 = next(e for e in _hjjz_tac499["effects"] if e["k"] == "regen")
+    assert abs(_regen_e499.get("coef", 0) - 1.24) < 1e-9 and _regen_e499.get("scale") == "maxCommandIntel", \
+        f"499前置: 合軍聚眾regen效果應保留coef:1.24/scale:maxCommandIntel數值不變, 實得{_regen_e499}"
+    assert "_est" not in _hjjz_tac499, "499前置: 合軍聚眾頂層_est應已清除(不再是估算值, 純狀態族修正)"
+    _u499 = Unit(POOL["張飛"], "槍", inherit=["合軍聚眾"])
+    _al499, _en499 = [_u499], [Unit(POOL["諸葛亮"], "騎")]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al499 if uu in _al499 else _en499
+    _FIGHT_CTX["foes_of"] = lambda uu: _en499 if uu in _al499 else _al499
+    _u499.troop -= 5000
+    _u499.wounded = 5000
+    apply_effects(_u499, None, _hjjz_tac499, _al499, _en499)
+    assert _u499.regens and any(len(rg) > 2 and rg[2] == "休整" for rg in _u499.regens), \
+        f"499a: 合軍聚眾應把regen登記進u.regens並具名「休整」(供buffedFor廣播/驅散判斷), 實得{_u499.regens}"
+    _t0499 = _u499.troop
+    _u499.dot_settle()
+    _t1499 = _u499.troop
+    _u499.dot_settle()
+    _t2499 = _u499.troop
+    assert _t1499 > _t0499 and _t2499 > _t1499, \
+        f"499b: regen應逐回合持續恢復(非單次結算), 實得troop序列{_t0499:.0f}→{_t1499:.0f}→{_t2499:.0f}"
+    assert abs((_t1499 - _t0499) - (_t2499 - _t1499)) < 1e-6, \
+        f"499c: 每回合恢復量應恆定一致(regen非遞減型), 實得第1回合+{_t1499 - _t0499:.2f} vs 第2回合+{_t2499 - _t1499:.2f}"
+    print(f"    [批160 499] 合軍聚眾heal→regen狀態族修正驗證: 數值零回歸(coef/scale不變, a前置)/"
+          f"正確登記為具名「休整」狀態(a)/逐回合持續恢復非單次結算(b, {_t0499:.0f}→{_t1499:.0f}→"
+          f"{_t2499:.0f})/每回合恢復量恆定(c) 驗證通過")
+
+    # 500) 國士將風: sameTargets(三態同一人)+excludeSelf(真bug: 友軍池未排除caster自己)雙修復
+    _gszf_tac500 = TACTICS["國士將風"]
+    _ally_effs500 = [e for e in _gszf_tac500["effects"] if e.get("who") == "ally"]
+    assert len(_ally_effs500) == 3 and all(e.get("excludeSelf") for e in _ally_effs500), \
+        f"500前置: 國士將風三個who:ally效果應皆帶excludeSelf:true, 實得{[e.get('excludeSelf') for e in _ally_effs500]}"
+    assert sum(1 for e in _ally_effs500 if e.get("sameTargets")) == 2, \
+        f"500前置: first/surehit兩段應帶sameTargets:true(amp為錨段不需要), 實得{sum(1 for e in _ally_effs500 if e.get('sameTargets'))}筆"
+    _u500 = Unit(POOL["公孫瓚"], "騎", inherit=["國士將風"])
+    _a1_500 = Unit(POOL["張飛"], "騎")
+    _a2_500 = Unit(POOL["關羽"], "騎")
+    _al500 = [_u500, _a1_500, _a2_500]
+    _en500 = [Unit(POOL["諸葛亮"], "騎")]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al500 if uu in _al500 else _en500
+    _FIGHT_CTX["foes_of"] = lambda uu: _en500 if uu in _al500 else _al500
+    random.seed(20260804500)
+    _exact_one500, _neither500, _split500 = 0, 0, 0
+    _N500 = 600
+    for _ in range(_N500):
+        _a1_500.first, _a1_500.surehit_dur, _a1_500.adds = 0, 0, []
+        _a2_500.first, _a2_500.surehit_dur, _a2_500.adds = 0, 0, []
+        apply_effects(_u500, None, _gszf_tac500, _al500, _en500, rate_checked=True)
+        _a1_all = _a1_500.addbonus("amp") != 0 and _a1_500.first > 0 and _a1_500.surehit_dur > 0
+        _a2_all = _a2_500.addbonus("amp") != 0 and _a2_500.first > 0 and _a2_500.surehit_dur > 0
+        _a1_none = _a1_500.addbonus("amp") == 0 and _a1_500.first == 0 and _a1_500.surehit_dur == 0
+        _a2_none = _a2_500.addbonus("amp") == 0 and _a2_500.first == 0 and _a2_500.surehit_dur == 0
+        if (_a1_all and _a2_none) or (_a2_all and _a1_none):
+            _exact_one500 += 1
+        elif _a1_none and _a2_none:
+            _neither500 += 1
+        else:
+            _split500 += 1
+    assert _exact_one500 == _N500, \
+        (f"500a: 每次施放應精確恰有1名友軍同時拿滿amp+先攻+必中三態, 實得{_exact_one500}/{_N500}"
+         f"(neither={_neither500}原因是excludeSelf缺失時ally池含caster自己, split={_split500}原因是sameTargets缺失時三態各自獨立選標)")
+    print(f"    [批160 500] 國士將風sameTargets+excludeSelf雙真bug修復端到端驗證: N={_N500}次"
+          f"施放, 100%精確恰有1名隊友同時拿滿amp+先攻+必中三態(a, 修前因池含caster自己"
+          f"約1/3落空+三態各自獨立選標可能分散不同人兩病並存) 驗證通過")
+
+    # 501) 奇兵間道: skipPrep(everyRound資源池近似)改skipPrepChance(發動時真擲骰)+補rateScale:force
+    _qbjd_tac501 = TACTICS["奇兵間道"]
+    _skip_e501 = next(e for e in _qbjd_tac501["effects"] if e["k"] == "skipPrepChance")
+    assert abs(_skip_e501.get("val", 0) - 0.75) < 1e-9 and _skip_e501.get("rateScale") == "force", \
+        f"501前置: 奇兵間道應為k==skipPrepChance+val:0.75+rateScale:force, 實得{_skip_e501}"
+    assert not any(e["k"] == "skipPrep" for e in _qbjd_tac501["effects"]), \
+        "501前置: 不應再帶k==skipPrep(everyRound資源池近似已移除)"
+    _u_lo501 = Unit(POOL["諸葛亮"], "騎")
+    _u_hi501 = Unit(POOL["呂布"], "騎")
+    _al_lo501, _en_lo501 = [_u_lo501], [Unit(POOL["張飛"], "騎")]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al_lo501 if uu in _al_lo501 else _en_lo501
+    _FIGHT_CTX["foes_of"] = lambda uu: _en_lo501 if uu in _al_lo501 else _al_lo501
+    apply_effects(_u_lo501, None, {"effects": [_skip_e501], "kind": "phys", "nameZh": "test", "type": "passive"},
+                  _al_lo501, _en_lo501)
+    _al_hi501, _en_hi501 = [_u_hi501], [Unit(POOL["張飛"], "騎")]
+    _FIGHT_CTX["allies_of"] = lambda uu: _al_hi501 if uu in _al_hi501 else _en_hi501
+    _FIGHT_CTX["foes_of"] = lambda uu: _en_hi501 if uu in _al_hi501 else _al_hi501
+    apply_effects(_u_hi501, None, {"effects": [_skip_e501], "kind": "phys", "nameZh": "test", "type": "passive"},
+                  _al_hi501, _en_hi501)
+    _expected_lo501 = min(1.0, 0.75 * rate_scale_of(_u_lo501, "force"))
+    assert abs(_u_lo501.skip_prep_chance - _expected_lo501) < 1e-6, \
+        f"501a: 低武力施放者skip_prep_chance應精確等於0.75×rateScaleOf(force)={_expected_lo501:.4f}, 實得{_u_lo501.skip_prep_chance:.4f}"
+    assert _u_hi501.skip_prep_chance > _u_lo501.skip_prep_chance, \
+        f"501b: 高武力施放者skip_prep_chance({_u_hi501.skip_prep_chance:.4f})應顯著高於低武力({_u_lo501.skip_prep_chance:.4f})"
+    assert _u_hi501.skip_prep_chance <= 1.0, "501c: skip_prep_chance應clamp在[0,1]機率範圍內"
+    print(f"    [批160 501] 奇兵間道skipPrep→skipPrepChance+補rateScale:force驗證: 舊版everyRound"
+          f"資源池近似(準備判定前預先快取, 非發動時擲骰)改真skipPrepChance(needsPrep判定當下"
+          f"rnd()<chance); 低武力精確{_u_lo501.skip_prep_chance:.4f}=理論值(a)/高武力{_u_hi501.skip_prep_chance:.4f}"
+          f"顯著更高(b)/clamp[0,1](c) 驗證通過")
+
+    print("批160(禁近似戰役chunk2 pass2, A建5項)demo自檢: 497-501全數通過——垂心萬物偶數段heal"
+          "n/coef/rateScale三處wiki訂正+意外發現的heal+everyRound+e.rate全庫真bug(恆定100%觸發,"
+          "本批一併修復, 497)/大戟士拆EV n:3折算改真普攻dealtDamage反應式掛鉤+張郃連擊狀態"
+          "(新原語e.rateIfLeaderIs效果級擴充, 498)/合軍聚眾heal→regen狀態族修正(補「休整」"
+          "具名化, 499)/國士將風sameTargets+excludeSelf雙真bug修復(500)/奇兵間道skipPrep→"
+          "skipPrepChance+補rateScale:force消費(501); 垂心萬物「敵主將+100%」與奉令平虜「功能性"
+          "增益」清單皆已由agy日版wiki查證釐清(見scratchpad/_deapprox_anchor_wiki2_raw.txt),"
+          "前者查無故移除死資料, 後者數值精確確認/清單維持既有9類具名增益廣播範圍待user校準;"
+          "雙引擎(engine.js/sgz.py)對稱實作, lint_tactics.py KNOWN_EFFECT_FIELDS/PER_KIND_FIELDS/"
+          "ENGINE_CAPABILITY_ALIASES同步登記, R20漂移偵測全綠。")
 
 
 def _team(s):

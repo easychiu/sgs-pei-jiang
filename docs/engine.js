@@ -5122,7 +5122,22 @@
           // 機率)時才退回擲 t.rate(戰法整體觸發率), 使「奇數回合X%機率/偶數回合Y%機率」這類
           // 同一戰法內 heal 自身機率隨 parity 變動的語意可用 e.rate 精確表達(錦囊妙計: 奇數
           // 32%/偶數75%), 同時不影響既有僅帶 t.rate 的 heal 資料(向後相容零回歸)。
-          if (e.rate == null && rnd() >= (t.rate ?? 1)) continue;
+          //
+          // 批160(禁近似戰役chunk2, 真bug修復): 上面這段註解的前提「e.rate已被批23 A4通用
+          // 閘門擲過一次」對 e.everyRound 效果不成立——函式頂端該通用閘門明確排除 everyRound
+          // 效果(`!e.everyRound` 那個條件, 見 4835 行, 目的是避免與下方非heal的everyRound
+          // 專屬擲骰分支重複擲骰), 但 heal 自己的 everyRound 分支(這裡)從未補上對應的擲骰點
+          // ——過去只處理「e.rate缺席時退回t.rate」這一半, 完全遺漏「e.rate存在但本效果是
+          // everyRound」時仍需要擲骰這一半, 使 heal+everyRound+e.rate<1 組合被靜默放行成
+          // 100%必定觸發(e.rate形同虛設)。全庫掃描確認垂心萬物是唯一命中此組合的戰法(批160
+          // 新補rateScale:intel前, rate:0.7已存在但從未真正被消費, 本文「35%→70%機率(受智力
+          // 影響)治療我軍2人」的機率語意此前從未生效, 每個偶數回合恆定100%觸發)。修法:
+          // everyRound且e.rate存在時, 在此處用函式頂端已算好的eRate(已套用rateLeader/
+          // rateSub/rateScale/rateScaleDiv等調整)擲骰, 對稱非heal的everyRound分支既有
+          // evRate=eRate慣例。
+          if (e.everyRound && e.rate != null) {
+            if (eRate != null && rnd() >= eRate) continue;
+          } else if (e.rate == null && rnd() >= (t.rate ?? 1)) continue;
         }
         // 批52: heal 選標對齊原文 —— 過去一律「我方最殘一人」, 忽略 who/e.n/targetSel,
         // 導致「恢復自身」「治療我軍主將」「我軍群體2人/全體」全部失真(engine_limitations #1)。
@@ -6118,6 +6133,13 @@
           else dests = ((tgt && tgt.alive && allies.includes(tgt) && !e.randomTarget && !(e.excludeSelf && tgt === caster)) ? [tgt] : pickTargets(allyPool, 1));
         }
         else dests = cnt <= 1 ? ((tgt && tgt.alive && allies.includes(tgt) && !e.randomTarget && !(e.excludeSelf && tgt === caster)) ? [tgt] : pickTargets(allyPool, 1)) : pickTargets(allyPool, cnt);
+        // 批160(禁近似戰役chunk2 A建): 若本效果是本次呼叫內首個who:"ally"(hasEN)選標段,
+        // 就地記錄opt.mainHitTgts, 供本戰法內排在後面、帶e.sameTargets的效果沿用同一位
+        // (批)友軍——對稱既有who:"enemy"分支(見上方cnt>1時的opt.mainHitTgts寫入慣例), 但
+        // 這裡刻意不限cnt>1(國士將風「自己及友軍單體」是單體n:1, 仍需要讓first/surehit兩段
+        // 沿用amp段選中的那一位友軍, 而非各自獨立pickTargets導致三態分散到不同人身上)。只在
+        // 尚未被設定時才寫入, 避免覆蓋掉更早、更明確的記錄(對稱既有慣例)。
+        if (opt.mainHitTgts == null) opt.mainHitTgts = dests;
       }
       else dests = allies.filter(a => a.alive);
       // 批16: ifTargetHas —— 效果段條件, 只對「已有該狀態」的目標生效; 選目標後過濾(不影響選目標邏輯本身)
@@ -7405,8 +7427,18 @@
           if (TRACE) lg(`　▸ ${u.nm} 獲得【強制準備】(${u.forcePrepDur}回合)`);
         }
         // 兵書批E0: skipPrepChance —— 疾戰突圍「準備戰法有機率跳過準備」
+        // 批160(禁近似戰役chunk2 A建): 補e.scale/e.rateScale消費——奇兵間道「自身發動需要
+        // 準備的主動戰法時,有75%機率(受武力影響)減少1回合準備時間」首次需要屬性縮放此值
+        // (過去skipPrepChance恆讀e.val裸值, 疾戰突圍等既有兵書用例本文無「受X影響」措辭,
+        // 零回歸)。本k是passive prep階段一次性授予(非everyRound資源池), 縮放在授予當下算好
+        // 即等同「準備階段鎖定」, 不需額外scaleAtPrep旗標(對稱extra k既有e.scale/e.rateScale
+        // 消費寫法, 見上方k==="extra"分支)。
         else if (k === "skipPrepChance") {
-          u.skipPrepChance = Math.max(u.skipPrepChance || 0, e.val ?? 0.2);
+          let _spcVal = e.val ?? 0.2;
+          if (e.scale) _spcVal *= scaleOf(caster, e.scale, e.scaleDiv);
+          else if (e.rateScale) _spcVal *= rateScaleOf(caster, e.rateScale, e.rateScaleDiv);
+          _spcVal = Math.min(1, _spcVal);
+          u.skipPrepChance = Math.max(u.skipPrepChance || 0, _spcVal);
           if (TRACE) lg(`　▸ ${u.nm} 獲得【跳過準備機率】${Math.round((u.skipPrepChance || 0) * 100)}%`);
         }
         else if (k === "chargeup") {                    // 提高(自身或對象)突擊戰法發動機率; 排除 t.proc===true 特技偽戰法見突擊擲骰處註解
@@ -8127,6 +8159,20 @@
             // 批52f: 預設不要求 dmg>0(抵禦/虛弱歸零仍算); 僅 e.requireDmg===true 才過濾
             if ((e.requireDmg != null ? e.requireDmg : false) && !(dmg > 0)) continue;
             let evRate = e.rate ?? t.rate ?? 1;
+            // 批160(禁近似戰役chunk2 A建): e.rateIfLeaderIs({names,rate}) —— 對稱既有頂層
+            // t0.rateIfLeaderIs(批145, 只作用在command/passive/active「每回合固定擲骰」old
+            // dispatch的baseRate), 這裡是效果級dealtDamage反應式派發專屬——大戟士「進行普通
+            // 攻擊時35%機率追傷;若張郃統領,則發動機率提高為40%」拆成真普攻掛鉤(when.on:
+            // dealtDamage+normalOnly)後, 原本掛在頂層的rateIfLeaderIs需要在這條反應式評率
+            // 路徑也能生效, 否則「張郃統領40%」會隨EV折算路徑一起被拆除而失傳。用holder自己
+            // 的隊伍(alliesOf(holder))判斷主將身份(而非src, 對稱本函式其餘holder自身身份判斷
+            // 慣例, 如ifLeaderIs/ifLeader), 覆寫後仍可再被下方e.rateScale等比例縮放。
+            if (e.rateIfLeaderIs) {
+              const ril = e.rateIfLeaderIs;
+              const rilNames = Array.isArray(ril.names) ? ril.names : [ril.names];
+              const ldr160 = alliesOf(holder)[0];
+              if (ldr160 && ldr160.g && rilNames.includes(ldr160.g.name)) evRate = ril.rate;
+            }
             // 批59: e.rateScale —— onDealEffectTacs效果級反應式派發過去完全未消費此欄位,
             // 對稱onHitEffectTacs同款補線(見其註解)。藏器待時「機率(受武力影響)附帶破陣」
             // 首次使用此通道的屬性縮放。

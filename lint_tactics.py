@@ -576,6 +576,13 @@ KNOWN_EFFECT_FIELDS = {
     # 「主將時採用不同值」家族, 但覆寫的是e.n(目標人數)而非傷害率/係數。實作於通用dests解析
     # hasEN分支(見sgz.py/engine.js applyEffects同段落), 跨所有讀e.n的k種類通用(非dot專屬,
     # 無當飛軍dot效果首次使用僅是第一個實例)。
+    "rateIfLeaderIs",  # 批160(禁近似戰役chunk2 A建): {names,rate}——對稱既有頂層
+    # t0.rateIfLeaderIs(批145, 見_ACPA_SHARED登記), 但這裡是effects[]陣列內單一效果自己的
+    # e.rate覆寫(dealtDamage反應式評率專屬通道, dealt_damage_for()/dealtDamageFor()新增
+    # 讀取, 見該處註解), 與頂層版本是兩個獨立的欄位語意(頂層作用於command/passive/active
+    # 「每回合固定擲骰」old dispatch; 效果級作用於onDealEffectTacs反應式派發), 跨所有k種類
+    # 通用(非strike專屬), 大戟士「進行普通攻擊時35%機率追傷;若張郃統領,發動機率提高為
+    # 40%」拆成真普攻掛鉤後首次於效果級使用。
     "stackTopup",  # 批91: CRIT_KINDS(amp/mitig/critUp/critDmgUp)專用的dtSrc topup尾碼旗標,
     # 對稱既有ifLeader/ifLeaderIs同族「base+topup共用dtSrc互相覆蓋」修法, 但topup來源是
     # k=="stackCounter"的e["onMaxStacks"]子效果(血刃爭鋒「消耗酣斗額外提高普攻傷害」, 見
@@ -1110,6 +1117,12 @@ PER_KIND_FIELDS = {
     "healblock": set(), "lifesteal": {"val", "valLeader", "maxStack", "maxStacks", "dmgType"},
     "rateup": {"val", "prepOnly", "nativeOnly", "inheritedOnly", "valLeader",
                "skipPrep", "skipPrepDur", "skipPrepRate", "skipPrepRateLeader"},
+    "skipPrepChance": {"val"},  # 兵書批E0(疾戰突圍首例): 授予u.skipPrepChance機率值, 消費端
+    # 見engine.js/sgz.py needsPrep判定當下rnd()<u.skipPrepChance(語意=發動時才擲骰, 對稱
+    # k=="skipPrep"資源池但這裡是「每次判定各自機率」而非「預先存好的可消耗次數」)。批160
+    # (禁近似戰役chunk2 A建, 奇兵間道首次於tactics_parsed.json使用此k, 過去僅見於
+    # bingshu_parsed.json): 補e["scale"]/e["rateScale"]消費(engine.js/sgz.py同批新增段落),
+    # scale/rateScale/who/dur皆為既有全域欄位(見KNOWN_EFFECT_FIELDS), 本k僅val為專屬欄位。
     # 批84: lifesteal.valLeader —— 對賬時發現經天緯地資料已寫valLeader(「自身為主將時,攻心
     # 效果提高至10%→20%」)但引擎lifesteal分支從未讀取(rateup分支才有), 屬既R9登記缺口
     # 兼真缺口雙重問題, 已補上engine.js/sgz.py k=="lifesteal"消費端(見兩檔案「批84」註解),
@@ -3733,6 +3746,17 @@ ENGINE_CAPABILITY_ALIASES = {
                 "只能隨機選友軍, 無法指定具名優先目標」的缺口, 見engine.js/sgz.py hasEN分支"
                 "e.preferAllyName判斷式。",
     "必定選擇": "preferAllyName(同上)",
+    # 批160新原語登記(R20維護規約) ---------------------------------------------
+    "若張郃統領": "rateIfLeaderIs(大戟士, 批160新增, effects[]陣列內單一效果專屬, dealtDamage"
+                "反應式評率通道)——{names,rate}: 隊伍主將武將名匹配names時, 本效果自己的"
+                "dealtDamage反應式評率(e.rate)整段改用rate覆寫值。對稱既有頂層t0.rateIfLeaderIs"
+                "(批145, 只作用於command/passive/active「每回合固定擲骰」old dispatch), 但這裡"
+                "是效果級、專供dealt_damage_for()/dealtDamageFor()反應式派發使用——大戟士"
+                "「進行普通攻擊時35%機率追傷;若張郃統領,發動機率提高為40%」從頂層EV折算改真"
+                "普攻掛鉤後, 原本掛在頂層的rateIfLeaderIs需要在這條反應式評率路徑重新落地,"
+                "否則「張郃統領40%」會隨EV折算路徑一起被拆除而失傳, 見engine.js/sgz.py"
+                "on_deal_effect_tacs新增段落。",
+    "發動機率提高為": "rateIfLeaderIs(同上)",
 }
 
 # =============================================================================
