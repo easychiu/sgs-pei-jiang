@@ -3229,14 +3229,15 @@
   "prep": 0,
   "effects": [
    {
-    "k": "pierce",
+    "k": "ignoreMitig",
     "who": "self",
     "val": 0.33,
     "dur": 1,
     "scale": "speed",
     "everyRound": true,
     "_note": "原文「每回合...持續1回合」, 批9因無everyRound機制只能開戰套用一次, dur改99以反映常駐(見批9分項註解)。每回合自參照時序修正批: everyRound機制(批30)上線後回頭遷移本段——改回dur:1(對應原文字面「持續1回合」)+補everyRound:true, 使其依own_round每回合重新套用(而非prep一次性套用後靠dur:99撐住整場)。scale:speed現會每回合用當下即時速度重算(而非鎖死在prep當下的速度值), 亦使本效果不再被單次驅散後永久失效(每回合重新授予, 對稱其餘everyRound效果慣例)。無rate欄位(原文無機率修飾詞, 確定觸發, 頂層t.rate=1亦確認無條件)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。"
+    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note3": "批157(看破語意錯置修正, user 2026-08-04裁決「有問題就要修」): k從\"pierce\"改\"ignoreMitig\"——原文「造成傷害時無視目標一定比例的受到傷害降低效果」語意是「無視戰法mitig效果」, 過去借用「破陣」(pierce, 乘法折算mit值本身×(1-val))的既有原語, 但user實戰證言(oracle)「SP馬超觸發看破後,不太懼怕藤甲」要求看破值(33%)>藤甲兵mitig(24%)時應近乎完全抵銷, 乘法折算(24%×(1-0.33)=16.08%仍有殘留)不符; 改用新原語ignoreMitig(減法扣點, 見engine.js/sgz.py damage()消費端), 33%看破可完全蓋過24%藤甲。val/dur/scale/everyRound數值原封不動, 僅k與底層扣減公式改變。scale:speed的svVal縮放此前(pierce分支)實際結算路徑從未套用(唯一影響顯示層/effDesc, 純顯示與實際結算脫節的既有缺口), 本批新增ignoreMitig分支順手補上svVal()包裹(見applyEffects k==\"ignoreMitig\"分支), 舊pierce分支(勝戰/堅強之花/虎痴/坐斷東南, 皆無e.scale)不受影響、維持原樣未修。"
    },
    {
     "k": "enemyLeaderStrike",

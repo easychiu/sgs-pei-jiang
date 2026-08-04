@@ -566,7 +566,7 @@ KNOWN_EFFECT_FIELDS = {
     # 同層級的修飾旗標), 濟貧好施「移交給友軍」首次落地——不排除的話caster剛好是隊上兵力最低
     # 者時會選中自己, 使「自身-40%」與「受贈+40%」同一次施放內互相抵銷, 見engine.js/sgz.py
     # applyEffects()/apply_effects()對e.excludeSelf的targetSel pool過濾判斷。
-    "undispellable", "_est", "_todo", "_note", "_note2", "_approx", "_src",
+    "undispellable", "_est", "_todo", "_note", "_note2", "_note3", "_approx", "_src",
     "n", "nMax", "rate", "ifLeader",  # ifLeader: 批26 B1, 施放者須為隊伍主將(index 0)才套用該效果段
     "ifLeaderIs",  # 批44 A: 施放者須為隊伍主將(index 0)且武將名匹配指定值(字串或陣列OR)才套用該效果段, 對稱ifLeader, 跨所有k種類通用
     "nIfLeaderIs",  # 批146(重啟檢查chunk2): {names,n}——對稱既有coefLeader/coefIfLeaderIs
@@ -926,6 +926,9 @@ PER_KIND_FIELDS = {
     # amp()/addbonus消費端(奮突「使自己造成兵刃傷害提高」, 過去stack無條件全額計入連謀略
     # 傷害也放大, 對稱既有amp加成的dmgType過濾補上)。
     "decay": {"v0", "rounds"}, "swap": set(), "pierce": {"val", "onKill"},
+    "ignoreMitig": {"val"},  # 批157: 看破——與pierce對偶原語, 見damage() ignoreMitig消費端/R43。
+    # who/dur/scale/everyRound皆全域欄位, 不重複列出; 本k僅專屬val(無視戰法mitig的扣點量,
+    # 對稱pierce登記val的既有慣例; 不支援onKill, 現行唯一用戶威武並昭無此需求)。
     # 批K7: onKill(engine_wiring_gaps_misc族) —— 不立即套用, 改登記待hit()偵測到本單位親手
     # 擊敗某目標時才真正授予, 虎痴首次落地, 見上方別名「擊敗後授予」條目。
     "preAttackHook": {"hookKind", "coef", "scale", "guard",
@@ -2794,6 +2797,10 @@ ENGINE_CAPABILITY_ALIASES = {
     "無視防禦": "e.pierce:true(批K新增, dot效果級, engine_wiring_gaps_misc族)——強制該dot段"
                 "damage()呼叫時forcePierce=true, 完全無視目標mitig(獅子奮迅), 見damage()"
                 "forcePierce第9參數。",
+    "看破": "k:\"ignoreMitig\"(批157新增)——與k:\"pierce\"(破陣, 無視屬性減傷)是對偶原語:"
+            "看破無視「所有受到傷害降低%類效果, 不限來源」(戰法/兵書/裝備/緣分/兵種營, 只要"
+            "落在同一個mitig bucket裡), 減法扣點(從dst mitig總額直接扣除看破值, 下限0), 見"
+            "damage() ignoreMitig消費端與R43(看破↔破陣不得互借原語)。",
     "攔截傷害": "preDmgHook(同上, hookKind:\"probVoid\")",
     # 批K: force_attack_reverse族 —— k:"taunt"+e.tauntTarget("leader"/"select")
     "反向taunt": "e.tauntTarget(批K新增, force_attack_reverse族)——\"leader\"=強制目標改為"
@@ -4261,7 +4268,7 @@ def check_r24(p, txt):
 #   (2)「使(自己/自身/我軍主將/...)造成的?(兵刃)?傷害提高/提升/降低/增加」(這是amp增傷/
 #      減傷描述, "造成傷害"是被修飾的受詞而非本戰法直接輸出的傷害宣告, 如乘勝長驅"使自身
 #      造成傷害提高5.5%"、長驅直入"使自己造成兵刃傷害提升7.5%"、威武並昭"造成傷害時無視
-#      目標降低效果"(看破/pierce機制) 皆屬此類, 全庫核對後確認此排除不影響真正的零輸出案例)。
+#      目標降低效果"(看破/ignoreMitig機制, 批157由pierce改名, 見R43) 皆屬此類, 全庫核對後確認此排除不影響真正的零輸出案例)。
 # - 若戰法已有 extraHits 且其中至少一段有 coef>0(傷害由額外段承載, 如屠几上肉的雙段結構),
 #   或有 choices 且其中至少一分支的 effects 含傷害段, 皆視為已建模(承載管道不同, 非零輸出),
 #   不算違規。
@@ -6213,6 +6220,83 @@ def check_r42(p, txt, _groups=None):
     }]
 
 
+# =============================================================================
+# R43(批157, 看破語意錯置修正防線): 「看破」與「破陣」是兩個對偶類型, 不得互相借用彼此的
+# 原語(user 2026-08-04教義定版, 已記入scratchpad/_recheck_user_rulings.md)——
+#   破陣 = 無視「屬性」減傷(兵刃傷害的統率減傷/謀略傷害的智力減傷) → k="pierce"(乘法折算
+#          dst身上mitig總額之後; forcePierce/e.pierce則是另一個獨立通道, 把deff直接歸零,
+#          見damage()實作, 不在本規則管轄範圍)
+#   看破 = 無視「戰法」減傷(戰法/陣法/兵種戰法施加的「受到傷害降低xx%」buff) → k="ignoreMitig"
+#          (批157新原語, 減法扣點, 上限=戰法來源mitig份額, 見damage() tacticMitig消費端)
+# 全庫盤點(批157)確認: 唯一含「看破」字面的戰法是威武並昭(已改k="ignoreMitig"); 其餘pierce
+# 用戶(勝戰/堅強之花/虎痴/坐斷東南等)文字皆是「破陣」/「無視統率智力」, 是正當的pierce族
+# 用戶(user教義定版明確裁定「全庫pierce正當用戶一律不動」), 不受本規則影響、不應被誤傷。
+# 本規則機械化防止未來新戰法/回寫誤把兩者接反(只咬 effects[].k 這個list-level原語欄位,
+# 不涉top-level forcePierce/dot效果級e.pierce布林旗標, 那是另一條獨立的100%全免通道)。
+# =============================================================================
+R43_KANPO_RE = re.compile(r"看破")
+R43_PODONG_RE = re.compile(r"破陣|無視(?:目標)?(?:的)?(?:統率|統帥|智力|防禦)")
+
+
+def check_r43(p, txt):
+    violations = []
+    effects = p.get("effects") or []
+    has_pierce = any(e.get("k") == "pierce" for e in effects)
+    has_ignore_mitig = any(e.get("k") == "ignoreMitig" for e in effects)
+    if R43_KANPO_RE.search(txt) and has_pierce:
+        violations.append({
+            "name": p["nameZh"], "rule": "R43",
+            "message": "原文含「看破」(無視戰法減傷), 但落地用了 k=\"pierce\"(破陣族, 乘法折算"
+                       "屬性減傷語意)——兩者是user 2026-08-04教義定版的對偶類型, 看破須改用"
+                       "k=\"ignoreMitig\"(批157新原語, 見damage() tacticMitig消費端), 不得借用pierce",
+            "evidence": txt[:100].strip(),
+        })
+    if R43_PODONG_RE.search(txt) and has_ignore_mitig:
+        violations.append({
+            "name": p["nameZh"], "rule": "R43",
+            "message": "原文含「破陣/無視統率智力/無視防禦」(無視屬性減傷), 但落地用了"
+                       " k=\"ignoreMitig\"(看破族, 減法扣點戰法mitig語意)——兩者是user 2026-08-04"
+                       "教義定版的對偶類型, 破陣須改用k=\"pierce\", 不得借用ignoreMitig",
+            "evidence": txt[:100].strip(),
+        })
+    return violations
+
+
+# =============================================================================
+# R44(批157, 破陣百分比鐵則防線): 「沒特別寫百分比的破陣/無視防禦」=100%(user既有鐵則, 見
+# 批137"user權威裁決"/批144"user 2026-07-30令"「沒特別寫的破陣都是100%」, 過去僅靠人工個案
+# 覆核如批144坐斷東南val:0.5→1.0修正, 未有機械化防線, 批157(第4點"順帶檢查")補上)。
+# 掃描: 子句含「破陣」或「無視(目標的)?(統率|統帥|智力|防禦)」且該子句內無百分比數字者,
+# 對應k=="pierce"效果的val必須為1.0——僅單一pierce效果候選時才能明確歸因(對稱R24"多個候選
+# 退回不強制"既有慣例, 避免誤傷多段pierce戰法), 多個候選時保守跳過。
+# =============================================================================
+R44_PODONG_RE = re.compile(r"破陣|無視(?:目標)?(?:的)?(?:統率|統帥|智力|防禦)")
+R44_PCT_RE = re.compile(r"\d+(?:\.\d+)?\s*%")
+
+
+def check_r44(p, txt):
+    violations = []
+    pierce_effects = [e for e in (p.get("effects") or []) if e.get("k") == "pierce"]
+    if len(pierce_effects) != 1:
+        return violations
+    eff = pierce_effects[0]
+    for clause in split_clauses(txt):
+        if not R44_PODONG_RE.search(clause):
+            continue
+        if R44_PCT_RE.search(clause):
+            continue  # 該子句已自帶百分比修飾語, 屬合法的部分穿透pierce(如65%破陣), 不受本規則約束
+        if eff.get("val") != 1.0:
+            violations.append({
+                "name": p["nameZh"], "rule": "R44",
+                "message": f"子句「{clause.strip()}」含「破陣/無視防禦」但無百分比修飾語, 依"
+                           f"user鐵則(批137/144)應為100%全免, 但k=\"pierce\"效果val={eff.get('val')!r}"
+                           "(非1.0)",
+                "evidence": clause.strip(),
+            })
+        break  # 對稱R24: 找到第一個相關子句即判定, 避免同戰法多個「破陣」措辭子句重複計次
+    return violations
+
+
 RULES = [
     ("R1", check_r1), ("R2", check_r2), ("R3", check_r3), ("R4", check_r4),
     ("R5", check_r5), ("R6", check_r6), ("R7", check_r7), ("R8", check_r8),
@@ -6224,7 +6308,8 @@ RULES = [
     ("R27", check_r27), ("R28", check_r28), ("R29", check_r29), ("R30", check_r30),
     ("R31", check_r31), ("R32", check_r32), ("R33", check_r33), ("R34", check_r34),
     ("R35", check_r35), ("R36", check_r36), ("R37", check_r37), ("R38", check_r38),
-    ("R39", check_r39), ("R40", check_r40), ("R42", check_r42),
+    ("R39", check_r39), ("R40", check_r40), ("R42", check_r42), ("R43", check_r43),
+    ("R44", check_r44),
 ]
 
 
@@ -7052,6 +7137,45 @@ SELFTEST_CASES = {
         ("劉曄自帶「料事如神」不應被誤報共用",
          _base_tactic(nameZh="料事如神"), "", False),
         ("與共用無關的任意戰法名不應誤報", _base_tactic(nameZh="測試戰法999不存在"), "", False),
+    ],
+    # R43(批157): 看破↔破陣對偶原語不得互借。
+    "R43": [
+        ("看破文字配pierce應抓到(借用破陣族原語)",
+         _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 0.33, "dur": 1}]),
+         "自身每回合獲得33%看破，造成傷害時無視目標一定比例的受到傷害降低效果", True),
+        ("看破文字配ignoreMitig不應誤報(批157正確建模)",
+         _base_tactic(effects=[{"k": "ignoreMitig", "who": "self", "val": 0.33, "dur": 1}]),
+         "自身每回合獲得33%看破，造成傷害時無視目標一定比例的受到傷害降低效果", False),
+        ("破陣文字配pierce不應誤報(正當既有用戶, 如勝戰/堅強之花/虎痴)",
+         _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 0.65, "dur": 99}]),
+         "造成傷害時有65%機率附帶破陣", False),
+        ("無視統率智力文字配pierce不應誤報(虎痴onKill precedent)",
+         _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 1.0, "dur": 99, "onKill": True}]),
+         "如果擊敗目標，會使自身獲得破陣狀態（造成傷害時無視目標的統率和智力），直到戰鬥結束", False),
+        ("破陣文字配ignoreMitig應抓到(借用看破族原語)",
+         _base_tactic(effects=[{"k": "ignoreMitig", "who": "self", "val": 0.65, "dur": 99}]),
+         "造成傷害時有65%機率附帶破陣", True),
+        ("無關文字(無看破/無破陣措辭)配pierce不應誤報", _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 1.0, "dur": 99}]), "對敵軍單體造成兵刃傷害", False),
+        ("無pierce/ignoreMitig效果的看破文字不應誤報(本規則只管k欄位是否借錯, 未落地是另一議題)",
+         _base_tactic(effects=[{"k": "stun", "who": "enemy", "dur": 1}]),
+         "看破敵軍陣型", False),
+    ],
+    # R44(批157): 破陣無標百分比=100%鐵則。
+    "R44": [
+        ("無視防禦無百分比但val非1.0應抓到",
+         _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 0.5, "dur": 99, "onKill": True}]),
+         "如果擊敗目標，會使自身獲得破陣狀態（造成傷害時無視目標的統率和智力），直到戰鬥結束", True),
+        ("無視防禦無百分比且val=1.0不應誤報(虎痴既有正確值)",
+         _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 1.0, "dur": 99, "onKill": True}]),
+         "如果擊敗目標，會使自身獲得破陣狀態（造成傷害時無視目標的統率和智力），直到戰鬥結束", False),
+        ("破陣帶明確百分比不應誤報(勝戰/堅強之花類, val可以<1.0)",
+         _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 0.65, "dur": 99}]),
+         "造成傷害時有65%機率附帶65%破陣", False),
+        ("多個pierce候選時保守跳過不誤報(對稱R24多候選退回慣例)",
+         _base_tactic(effects=[{"k": "pierce", "who": "self", "val": 0.5, "dur": 1},
+                                {"k": "pierce", "who": "enemy", "val": 0.3, "dur": 1}]),
+         "造成傷害時無視防禦", False),
+        ("無pierce效果的無關文字不應誤報", _base_tactic(effects=[{"k": "amp", "who": "enemy", "val": 0.1, "dur": 1}]), "對敵軍單體造成傷害", False),
     ],
 }
 

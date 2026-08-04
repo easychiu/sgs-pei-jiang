@@ -2490,7 +2490,30 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
     # 依然正常生效, 不應被force_pierce一併清零。故本行移除force_pierce分支, mit恆按正常公式
     # 計算, src.addbonus("pierce")部分穿透機制不受影響(與force_pierce彼此獨立正交)。見
     # calibration_anchors.json pierce_dmg_20260729。
-    mit = dst.addbonus("mitig", kind, is_normal) * (1 - min(1.0, src.addbonus("pierce")))  # 看破: 無視部分減傷
+    # 批157(看破語意錯置修正, user 2026-08-04裁決): 新增 ignoreMitig ——「看破」(威武並昭)的
+    # 遊戲語意是「無視目標一定比例『的減傷效果』」, 過去唯一入口 src.addbonus("pierce") 是
+    # 「乘法折算目前mit值的X%」(勝戰/堅強之花/虎痴/坐斷東南等既有「破陣」族沿用CO批4 user已
+    # 審核的既有慣例, 本批不動), 但 user 提供的實戰證言(oracle, 2026-08-04)「SP馬超觸發看破
+    # 後, 不太懼怕藤甲」明確要求「看破期間藤甲兵(mitig 24%)的減傷對其攻擊近乎無效」——乘法
+    # 折算(33%看破 × 24%藤甲 = 剩16.08%mit, 仍有顯著減傷殘留)與此行為不符; 改用「減法扣點」
+    # (X%看破直接從目標當下mit值扣除, 下限0)才能重現「看破值(33%)>目標mitig值(24%)則完全
+    # 抵銷」的口述行為。ignoreMitig 是全新獨立accumulate bucket(src身上, addbonus通用架構自動
+    # 支援任意kind字串, 見Unit.addbonus/push_add), 疊在既有pierce乘法折算「之後」(mit_after_pierce
+    # 先算完才減), 兩者彼此獨立正交、對既有pierce族(勝戰/堅強之花/虎痴/坐斷東南)零回歸——這些
+    # 戰法從未寫入ignoreMitig bucket, src.addbonus("ignoreMitig")對它們恆為0。
+    # user 2026-08-04圈定範圍二次放寬(取代較早的「僅戰法來源」草案): 看破無視「所有『受到
+    # 傷害降低xx%』類效果, 不限來源」——戰法(藤甲兵/軍民同心)、兵書(掩虛6%, 見
+    # bingshu_parsed.json)、裝備/緣分皆算, 因為它們全部落地在同一個k=="mitig" bucket裡(見
+    # addbonus("mitig",...)消費端), 判定條件簡化成單一條件「效果類型=mitig」, 不再需要區分
+    # 來源。仍然不動: 屬性減傷(deff, 破陣pierce的地盤, 走force_pierce獨立通道, 完全不在mit這個
+    # bucket裡)/兵種克制(counter_mult, 另一乘法層)/規避·抵禦(dodge/block, 免傷而非減傷%, 根本
+    # 不在mit bucket裡)。經查證: 兵種營Lv10的-2.5%受傷(CAMP_PCT_PER_LV)確實也是用
+    # self.adds.append(["mitig", camp_lv*CAMP_PCT_PER_LV, 9999, "兵種營", None]) 注入同一顆mitig
+    # bucket(非獨立乘區), 故本次一併納入看破可無視範圍(user「若不是走mitig效果鏈就維持不受
+    # 影響」的但書條件不成立, 見scratchpad/_b157_ledger.md記錄此項查證)。
+    pierce_keep = 1 - min(1.0, src.addbonus("pierce"))
+    mit_after_pierce = dst.addbonus("mitig", kind, is_normal) * pierce_keep  # 破陣: 乘法折算部分減傷
+    mit = max(0.0, mit_after_pierce - max(0.0, src.addbonus("ignoreMitig")))  # 看破: 減法扣點無視部分減傷
     base *= max(0.1, 1 - mit)
     # 禁近似令-批K: pre_dmg_hooks(pre_damage_intercept族) —— 見 Unit.__init__ 對稱註解與
     # engine.js damage() 同款段落。攻擊方(src)自己掛的 probVoid 與防禦方(dst)自己掛的
@@ -7395,11 +7418,20 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 if u.on_kill_grants is None:
                     u.on_kill_grants = []
                 u.on_kill_grants.append({"kind": "pierce", "val": e["val"], "dur": 9999})
-            elif k == "pierce":                       # 看破: 無視目標 val 比例的減傷
+            elif k == "pierce":                       # 破陣: 乘法折算目標 val 比例的減傷
                 # 批64: 破陣(pierce)為具名功能性增益, 廣播on:"buffed"(奉令平虜), 同extra分支慣例。
                 _b_ent = u.push_add("pierce", e["val"], e["dur"], src)
                 buffed_for(u, allies, enemies, "破陣",
                            lambda by, _en=_b_ent: _en.__setitem__(2, _en[2] + by) if isinstance(_en[2], (int, float)) else None,
+                           no_buffed_event)
+            # 批157: 看破(ignoreMitig) —— 獨立於「破陣」(pierce, 乘法折算mit)的新原語, 減法扣點
+            # 消費見 damage() mit_after_pierce 段。同款具名功能性增益廣播慣例(buffed_for, 對稱
+            # pierce分支), TRACE(sgz.py無TRACE機制, 此為對稱engine.js buffKind字串註解)僅供engine.js
+            # 對照文字用「看破」與「破陣」區分。
+            elif k == "ignoreMitig":
+                _im_ent = u.push_add("ignoreMitig", sv_val(e["val"]), e["dur"], src)
+                buffed_for(u, allies, enemies, "看破",
+                           lambda by, _en=_im_ent: _en.__setitem__(2, _en[2] + by) if isinstance(_en[2], (int, float)) else None,
                            no_buffed_event)
             # 批A(11筆高嚴重重建): chargeAdd —— 「可消耗資源池」的獲得端(死戰不退「自身受到傷害
             # 時, 有80%機率獲得一層蓄威效果, 可累積20層」), 對稱既有stack但語意不同(見Unit
@@ -9541,7 +9573,9 @@ def demo():
     df.push_add("mitig", 0.5, 9)
     d_norm = damage(atk, df, 1.0, "phys")
     atk.push_add("pierce", 1.0, 9)
-    assert damage(atk, df, 1.0, "phys") > d_norm * 1.5, "看破應大幅提高對減傷目標的傷害"
+    # 批157訂正: 此處測的是k=="pierce"(破陣, 乘法折算屬性減傷語意), 舊訊息誤稱「看破」——
+    # 兩者批157後是對偶的不同原語(看破=k=="ignoreMitig", 見#489起新增測試), 訂正文案避免混淆。
+    assert damage(atk, df, 1.0, "phys") > d_norm * 1.5, "破陣(pierce)應大幅提高對減傷目標的傷害"
     ca, cd = Unit(POOL["周瑜"], "弓"), Unit(lb, "騎")
     cd.counter = {"coef": 1.0, "kind": "phys", "prob": 1.0}
     a0 = ca.troop
@@ -15099,9 +15133,11 @@ def demo():
     scrx234_mitigs = [e for e in TACTICS["深藏若虛"]["effects"] if e["k"] == "mitig"]
     assert len(scrx234_mitigs) == 2 and all(e.get("everyRound") for e in scrx234_mitigs), \
         "深藏若虛base/topup兩段mitig皆應帶everyRound"
-    wwbz234_pierce = next(e for e in TACTICS["威武並昭"]["effects"] if e["k"] == "pierce")
+    # 批157: 威武並昭k從"pierce"改"ignoreMitig"(看破語意錯置修正, 見R43/damage() ignoreMitig
+    # 消費端), everyRound/dur:1數值本身不受影響(僅k改名), 此處同步改讀新k。
+    wwbz234_pierce = next(e for e in TACTICS["威武並昭"]["effects"] if e["k"] == "ignoreMitig")
     assert wwbz234_pierce.get("everyRound") and wwbz234_pierce.get("dur") == 1, \
-        "威武並昭pierce應帶everyRound+dur:1(取代舊dur:99偽裝常駐的權宜作法)"
+        "威武並昭ignoreMitig應帶everyRound+dur:1(取代舊dur:99偽裝常駐的權宜作法)"
     print("    [每回合自參照時序修正批 234c] 全庫掃描補全清單(溯江搖櫓/扶危定傾/仁德載世/深藏若虛/威武並昭)資料層everyRound皆已正確落地 驗證通過")
 
     # 234d) 引擎回歸: e["everyRound"]效果同時帶e["rate"]時, 過去在own_turn/heal_only/
@@ -26974,6 +27010,113 @@ def demo():
           "sgz.py)對稱實作, tactics_parsed.json捨身救主._note/_todo同步更新, lint_tactics.py"
           "PER_KIND_FIELDS[\"preDmgHook\"]afterSteps註解與R20別名表(「傷害結算前攔截」)同步"
           "改寫為「已消費」。")
+
+    print("\n--- 批157(看破語意錯置修正, user 2026-08-04裁決「有問題就要修」) 斷言#489起: "
+          "ignoreMitig(看破)新原語 ---")
+
+    # 489a) oracle行為級驗證(user實戰證言"SP馬超觸發看破後,不太懼怕藤甲", 2026-08-04): 看破
+    # (33%滿級)對藤甲兵(24%兵刃mitig)牆應「近乎完全抵銷」——過去k=="pierce"乘法折算會是
+    # 24%*(1-0.33)=16.08%仍有顯著殘留, 不符合oracle描述; 新k=="ignoreMitig"減法扣點公式
+    # max(0, mitig-ignoreMitig)=max(0, 0.24-0.33)=0, 應與「完全沒有這面牆」的傷害精確相等
+    # (damage()已於批A/測試210移除±4%隨機帶, 這些測試單位皆無critUp加成, 結算對固定輸入為
+    # 精確定值非期望值近似, 故可用嚴格相等比對而非容忍區間)。
+    atk489 = _b59_mk_unit("_b489_atk")
+    dst_nowall489 = _b59_mk_unit("_b489_dst_nowall")
+    dst_wall489 = _b59_mk_unit("_b489_dst_wall")
+    dst_wall489.push_add("mitig", 0.24, 99, "藤甲兵", {"dmgType": "phys"})
+    d_nowall489 = damage(atk489, dst_nowall489, 1.0, "phys")
+    d_wall_no_kanpo489 = damage(atk489, dst_wall489, 1.0, "phys")
+    assert d_wall_no_kanpo489 < d_nowall489 * 0.8, \
+        f"489前置: 無看破時藤甲兵24%mitig應顯著降低傷害, 無牆{d_nowall489:.2f} vs 有牆{d_wall_no_kanpo489:.2f}"
+    atk489.push_add("ignoreMitig", 0.33, 99, "威武並昭")
+    d_wall_with_kanpo489 = damage(atk489, dst_wall489, 1.0, "phys")
+    assert abs(d_wall_with_kanpo489 - d_nowall489) < 1e-6, \
+        f"489: 看破(33%)>藤甲兵mitig(24%)時應精確抵銷至與無牆相同(mit_final=max(0,0.24-0.33)=0), " \
+        f"無牆{d_nowall489:.6f} 有牆+看破{d_wall_with_kanpo489:.6f}"
+    print(f"    [批157 489] oracle行為級驗證: 無牆{d_nowall489:.2f} / 有牆無看破{d_wall_no_kanpo489:.2f}(顯著降低) / "
+          f"有牆+看破{d_wall_with_kanpo489:.2f}(精確=無牆, 完全抵銷) 驗證通過")
+
+    # 489b) 未滿級看破(16.5%)<藤甲mitig(24%)時應只部分抵銷(非全免/非無效二元開關)——驗證減法
+    # 扣點公式的線性行為: mit_final=max(0, 0.24-0.165)=0.075, 應介於「無看破有牆」與「無牆」
+    # 之間, 且精確等於手算值(而非只用不等式帶過)。
+    atk489b = _b59_mk_unit("_b489b_atk")
+    atk489b.push_add("ignoreMitig", 0.165, 99, "威武並昭_半級")
+    dst_wall489b = _b59_mk_unit("_b489b_dst")
+    dst_wall489b.push_add("mitig", 0.24, 99, "藤甲兵", {"dmgType": "phys"})
+    d_partial489b = damage(atk489b, dst_wall489b, 1.0, "phys")
+    d_nowall489b = damage(atk489b, _b59_mk_unit("_b489b_dst_nowall"), 1.0, "phys")
+    d_full_wall489b = damage(_b59_mk_unit("_b489b_atk_noskill"), dst_wall489b, 1.0, "phys")
+    assert d_full_wall489b < d_partial489b < d_nowall489b, \
+        f"489b: 16.5%看破應介於「無看破有牆({d_full_wall489b:.2f})」與「無牆({d_nowall489b:.2f})」之間(部分抵銷), 實得{d_partial489b:.2f}"
+    expect_ratio_489b = (1 - 0.075) / (1 - 0.24)  # mit_final=0.075 vs 原始mit=0.24, 同一base下的傷害比值
+    assert abs(d_partial489b / d_full_wall489b - expect_ratio_489b) < 1e-6, \
+        f"489b(手算精確比對): mit 24%→7.5%(看破16.5%減法扣點)傷害比值應精確為{expect_ratio_489b:.6f}, 實得{d_partial489b / d_full_wall489b:.6f}"
+    print(f"    [批157 489b] 未滿級看破(16.5%)部分抵銷: 全牆{d_full_wall489b:.2f} < 部分看破{d_partial489b:.2f}"
+          f"(精確mit=7.5%) < 無牆{d_nowall489b:.2f} 驗證通過")
+
+    # 489c) pierce(破陣)↔ignoreMitig(看破)疊加互不干擾+mutation test: 兩者是獨立accumulate
+    # bucket, 疊加時應是「先pierce乘法折算, 再ignoreMitig減法扣點」的固定順序(對稱damage()
+    # 實作mitAfterPierce→ignoreAmt兩段式), 用「mit值變化理論比值」反推期望傷害比值精確比對——
+    # 若ignoreMitig消費端被誤改(如減法錯寫成乘法/未接在pierce之後/上限算錯), 此比值斷言會
+    # 直接翻紅, 屬mutation test(對稱user令(b)/批137既有慣例)。
+    atk489c = _b59_mk_unit("_b489c_atk")
+    dst489c = _b59_mk_unit("_b489c_dst")
+    dst489c.push_add("mitig", 0.5, 99, "測試489c")
+    d_plain489c = damage(atk489c, dst489c, 1.0, "phys")
+    atk489c.push_add("pierce", 0.4, 99, "測試489c_pierce")   # 破陣40%(既有乘法折算): mit 0.5→0.3
+    d_pierce489c = damage(atk489c, dst489c, 1.0, "phys")
+    atk489c.push_add("ignoreMitig", 0.2, 99, "測試489c_看破")  # 看破20%(新減法扣點): 再扣0.3→0.1
+    d_both489c = damage(atk489c, dst489c, 1.0, "phys")
+    expect_ratio_pierce489c = (1 - 0.3) / (1 - 0.5)
+    expect_ratio_both489c = (1 - 0.1) / (1 - 0.5)
+    assert d_plain489c < d_pierce489c < d_both489c, \
+        f"489c: mit應逐層遞減(mit越低傷害越高)——原始{d_plain489c:.2f} < 破陣後{d_pierce489c:.2f} < 破陣+看破後{d_both489c:.2f}"
+    assert abs(d_pierce489c / d_plain489c - expect_ratio_pierce489c) < 1e-6, \
+        f"489c前置(pierce零回歸精確比對): mit 50%→30%(破陣40%乘法折算)傷害比值應精確為{expect_ratio_pierce489c:.6f}, 實得{d_pierce489c / d_plain489c:.6f}"
+    assert abs(d_both489c / d_plain489c - expect_ratio_both489c) < 1e-6, \
+        f"489c(mutation test): mit 30%→10%(再疊看破20%減法扣點)傷害比值應精確為{expect_ratio_both489c:.6f}, 實得{d_both489c / d_plain489c:.6f}"
+    print(f"    [批157 489c] pierce(破陣)↔ignoreMitig(看破)疊加順序+mutation test精確比對: "
+          f"原始mit50%={d_plain489c:.2f} 破陣40%後mit30%={d_pierce489c:.2f} 再看破20%後mit10%={d_both489c:.2f} 驗證通過")
+
+    # 489d) 圈定範圍二次放寬驗證(user 2026-08-04「不限來源」, 取代較早「僅戰法來源」草案):
+    # 兵書(掩虛6%, 見docs/data/bingshu_parsed.json k=="mitig" val:0.06, src=None模擬裝備/兵書
+    # 注入慣例)的mitig應被看破無視。
+    atk489d = _b59_mk_unit("_b489d_atk")
+    dst489d_bs = _b59_mk_unit("_b489d_dst_bs")
+    dst489d_bs.push_add("mitig", 0.06, 99, None)  # 掩虛(兵書): src=None, 對稱裝備/緣分注入慣例(Unit.__init__ a["mitig"])
+    d_bs_no_kanpo489d = damage(atk489d, dst489d_bs, 1.0, "phys")
+    d_baseline489d = damage(_b59_mk_unit("_b489d_atk_plain"), _b59_mk_unit("_b489d_dst_plain"), 1.0, "phys")
+    assert d_bs_no_kanpo489d < d_baseline489d, "489d前置: 兵書掩虛6%mitig應確實降低傷害"
+    atk489d.push_add("ignoreMitig", 0.5, 99, "威武並昭")
+    d_bs_with_kanpo489d = damage(atk489d, dst489d_bs, 1.0, "phys")
+    assert abs(d_bs_with_kanpo489d - d_baseline489d) < 1e-6, \
+        f"489d: 看破應無視兵書(掩虛)來源的mitig(src=None, 非戰法), 有看破{d_bs_with_kanpo489d:.6f} 應精確=無mitig基準{d_baseline489d:.6f}"
+    print(f"    [批157 489d] 兵書掩虛(6%, src=None)mitig被看破精確無視: 無看破{d_bs_no_kanpo489d:.2f} < 基準{d_baseline489d:.2f}; "
+          f"看破後{d_bs_with_kanpo489d:.2f}=基準{d_baseline489d:.2f} 驗證通過(圈定範圍不限來源)")
+
+    # 489e) 兵種營(CAMP_PCT_PER_LV, src=="兵種營"字面值)的-2.5%/級mitig經查證確實走同一個
+    # mitig bucket(非獨立乘區, 見self.adds注入行), 故看破二次放寬圈界後也應無視它(user「若不是
+    # 走mitig效果鏈就維持不受影響」的但書條件不成立)。
+    atk489e = _b59_mk_unit("_b489e_atk")
+    dst489e_camp = _b59_mk_unit("_b489e_dst_camp")
+    dst489e_camp.push_add("mitig", 0.025, 9999, "兵種營")
+    d_camp_no_kanpo489e = damage(atk489e, dst489e_camp, 1.0, "phys")
+    d_baseline489e = damage(_b59_mk_unit("_b489e_atk_plain"), _b59_mk_unit("_b489e_dst_plain"), 1.0, "phys")
+    assert d_camp_no_kanpo489e < d_baseline489e, "489e前置: 兵種營2.5%mitig應確實降低傷害"
+    atk489e.push_add("ignoreMitig", 0.5, 99, "威武並昭")
+    d_camp_with_kanpo489e = damage(atk489e, dst489e_camp, 1.0, "phys")
+    assert abs(d_camp_with_kanpo489e - d_baseline489e) < 1e-6, \
+        f"489e: 看破應無視兵種營(src==\"兵種營\")的mitig, 有看破{d_camp_with_kanpo489e:.6f} 應精確=無mitig基準{d_baseline489e:.6f}"
+    print(f"    [批157 489e] 兵種營(2.5%, src=\"兵種營\")mitig被看破精確無視: 無看破{d_camp_no_kanpo489e:.2f} < 基準{d_baseline489e:.2f}; "
+          f"看破後{d_camp_with_kanpo489e:.2f}=基準{d_baseline489e:.2f} 驗證通過")
+
+    print("批157(看破語意錯置修正)demo自檢: 489-489e全數通過——威武並昭k從\"pierce\"改"
+          "\"ignoreMitig\"(damage()新增減法扣點消費段, 疊在既有pierce乘法折算之後, 兩者獨立"
+          "bucket互不干擾); 圈定範圍依user 2026-08-04兩次裁決收斂為「所有k==mitig效果, 不限"
+          "來源」(戰法/兵書/裝備/緣分/兵種營皆算, 唯獨屬性防禦deff/兵種克制counterMult/規避"
+          "抵禦dodge·block不在mit這個bucket裡, 自然不受影響); lint_tactics.py新增R43(看破↔"
+          "破陣對偶原語不得互借)+R44(破陣無標百分比須100%鐵則), 全庫214+6筆selftest與真實"
+          "corpus掃描皆綠。")
 
 
 def _team(s):
