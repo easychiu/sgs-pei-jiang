@@ -776,6 +776,19 @@ KNOWN_EFFECT_FIELDS = {
     # engine.js/sgz.py applyEffects()/apply_effects()對e.ifNoEnemyHasStatus的判斷式與
     # targetHas()/target_has()既有OR語意(值可為陣列)。坐釣鯨鰲(CO朱然)「每回合若沒有敵軍
     # 處於灼燒狀態, 則獲得1次抵禦」首次落地。
+    # 批159新原語(禁近似戰役chunk1 pass2) --------------------------------------------
+    "preferAllyName",  # 字串或陣列, 跨k種類通用(目前用於hasEN+who:"ally"選標分支cnt<=1情形,
+    # 見applyEffects/apply_effects的dests解析) —— 「若與XX同時出戰, 友軍單體必定選擇XX」選標
+    # 優先。pool內若有名字命中的存活合格友軍, 直接鎖定; 找不到才落回既有隨機/tgt-follow邏輯。
+    # 刀出如霆「若與張苞同時出戰, 友軍單體必定選擇張苞」首次落地。
+    "globalPoolShare",  # truthy旗標, 僅k=="stat"+e.stackKey專屬(對稱既有e.maxStacks, 但這裡是
+    # 動態計算而非寫死常數) —— 「本地池上限」改為e.globalMax(場上總量)在首次真正觸發時當下
+    # 存活的敵軍間平均分配(向下取整, 餘數依陣列順序分給前面的敵軍多1顆), 取代舊版「假設恆為
+    # 3人隊每敵固定5個上限」的硬編近似。傲睨王侯首次落地, 見engine.js/sgz.py k=="stat"+
+    # e.stackKey分支caster.exploitShareBase消費端。
+    "conv", "decayPct",  # k=="danyangFill"專屬(見PER_KIND_FIELDS["danyangFill"]), 跨k場景
+    # 目前僅此一處使用, 但欄位語意(轉換率/衰減率)本身不限定k, 與scaleDiv/capVal同層級的
+    # 全域數值調校旋鈕慣例一致, 故登記為全域欄位而非PER_KIND_FIELDS專屬。
     # 批61新原語 --------------------------------------------------------------------
     "randomTarget",  # truthy旗標, 跨k種類通用(目前用於CTRL_K/hasEN選標分支, 見applyEffects/
     # apply_effects的dests解析cnt<=1分支) —— 強制真隨機選標, 忽略ambient tgt(反應式
@@ -829,7 +842,14 @@ KNOWN_EFFECT_FIELDS = {
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
              "stackKey", "perStack", "maxStacks", "stackId", "dmgFromStatus", "triggerDecayRounds",
-             "bonusStackIfTargetHas"},
+             "bonusStackIfTargetHas", "nativeOnly", "consumeOnUse"},
+    # 批159(禁近似戰役chunk1 pass2): nativeOnly(僅k=="amp") —— 對稱既有activeOnly/chargeOnly,
+    # 限定只對「caster自帶(native)戰法所致」的傷害生效, 功不唐捐「自身自帶主動戰法傷害提升」
+    # 首次落地, 見engine.js/sgz.py addbonus()新增isNative參數/damage()→hit()沿isActive既有
+    # 傳遞鏈補傳t.native。consumeOnUse(僅k=="amp") —— 「下一個主動戰法」one-shot語意: 本條
+    # amp通過activeOnly過濾、確定真正計入某次主動戰法傷害後即從adds陣列移除, 取代dur:2「賭
+    # 時序」近似, 勇者得前首次落地, 見engine.js/sgz.py Unit.addbonus()新增consumeOnUse消費
+    # 邏輯(收集待移除清單, 迴圈結束後統一過濾)。
     # 批146(重啟檢查chunk2): bonusStackIfTargetHas({statuses,rate}, 僅k=="amp"+stackKey) ——
     # 江天長焰「若敵軍已處於灼燒或水攻狀態, 則有50%機率額外疊加1層」首次使用, 見sgz.py
     # k=="amp"分支/engine.js同名分支消費端(bonusAdd邏輯)。
@@ -1026,7 +1046,17 @@ PER_KIND_FIELDS = {
     "taunt": {"tauntTarget"},  # 批K: tauntTarget(force_attack_reverse族) —— "leader"/"select",
     # 定謀貴決/武鋒陣首次落地, 見上方別名「反向taunt」條目。
     "preDmgHook": {"hookKind", "val", "step", "max", "dmgType", "pct", "delayRounds", "reducePct",
-                   "afterSteps", "selfAmp"},
+                   "afterSteps", "selfAmp", "mitigPct", "mitigPctIfLeaderIs"},
+    # 批159(禁近似戰役chunk1 pass2): hookKind:"resourceMitig"專屬——mitigPct(受到傷害時消耗
+    # 共享資源池可抵擋的比例上限)/mitigPctIfLeaderIs({names,val}, 指定武將統領時上限比例改為
+    # val, 對稱既有ifLeaderIs同族但作用在preDmgHook push端而非整段效果閘門)。丹陽兵首次落地,
+    # 見engine.js/sgz.py damage()消費端hookKind==="resourceMitig"分支(讀取holder.danyangPool
+    # 共享池, holder由push端存caster物件參照, 見k=="preDmgHook"分支)。
+    "danyangFill": set(),  # 批159(禁近似戰役chunk1 pass2): 全新k, 僅用everyRound+broadcast+
+    # decayPct(全域欄位, 見KNOWN_EFFECT_FIELDS)驅動, 本身無專屬效果欄位。「每回合開始前, 根據
+    # 上一回合我軍全體造成的兵刃傷害獲得一定比例丹陽兵, 可疊加」+「丹陽兵數量每回合衰減10%」,
+    # 丹陽兵首次落地, 見engine.js/sgz.py k=="danyangFill"分支(讀取ally._physDmgThisRound累計,
+    # 寫入caster.danyangPool共享池)。
     # 批147(蕙質蘭心, 重啟檢查chunk3): selfAmp(true/省略) —— hookKind:"stepMitig"專屬旗標,
     # 同一組val/step/max/hits既表達「受到傷害降低」(dst迴圈消費, 既有)也表達「造成傷害降低」
     # (src迴圈新增消費, 只讀不遞增hits), 見damage()/engine.js同名分支docstring。
@@ -3685,6 +3715,24 @@ ENGINE_CAPABILITY_ALIASES = {
                 "不同不可直接沿用」的缺口, 見applyEffects/apply_effects k===\"amp\"分支。",
     "遞減1/3": "triggerDecayRounds(同上)",
     "每回合遞減1/3": "triggerDecayRounds(同上)",
+    # 批159新原語登記(R20維護規約) ---------------------------------------------
+    "下一個主動戰法": "consumeOnUse(勇者得前, 批159新增, 僅k===\"amp\", 需搭配activeOnly)——"
+                "one-shot語意: 本條amp通過activeOnly過濾、確定真正計入某次主動戰法傷害後即"
+                "從adds陣列移除。取代舊有「引擎只能用dur跨回合時間窗近似『下一個』, 會連帶"
+                "增幅範圍外的傷害」的缺口, 見Unit.addbonus()/addbonus consumeOnUse消費邏輯。",
+    "下一次主動戰法": "consumeOnUse(同上)",
+    "分散於全體敵軍": "globalPoolShare(傲睨王侯, 批159新增, 僅k===\"stat\"+e.stackKey)——"
+                "「本地池上限」不再是寫死常數, 改為e.globalMax(場上總量)在首次真正觸發時當下"
+                "存活的敵軍間平均分配(向下取整, 餘數依陣列順序分給前面的敵軍多1顆)。取代舊有"
+                "「引擎只能假設固定人數隊伍均攤, 非3人隊/有陣亡時分配失真」的缺口, 見"
+                "engine.js/sgz.py caster.exploitShareBase/exploit_share_base消費端。",
+    "破綻分布全體敵軍": "globalPoolShare(同上)",
+    "若與XX同時出戰": "preferAllyName(刀出如霆, 批159新增, hasEN+who:\"ally\"選標分支通用"
+                "欄位, 字串或陣列)——「友軍單體必定選擇XX」選標優先: pool內若有名字命中的"
+                "存活合格友軍, 直接鎖定; 找不到才落回既有隨機/tgt-follow邏輯。取代舊有「引擎"
+                "只能隨機選友軍, 無法指定具名優先目標」的缺口, 見engine.js/sgz.py hasEN分支"
+                "e.preferAllyName判斷式。",
+    "必定選擇": "preferAllyName(同上)",
 }
 
 # =============================================================================
@@ -3904,6 +3952,13 @@ CAPABILITY_INVENTORY_IGNORE = {
     # ENGINE_CAPABILITY_ALIASES(觸發後遞減本身的自然語言描述已由triggerDecayRounds承接,
     # 見ENGINE_CAPABILITY_ALIASES「觸發後每回合遞減」條目)。
     "recheckAfterWhen",
+    # 批159(禁近似戰役chunk1 pass2): danyangFill(丹陽兵專屬k, 對稱既有danyang_pool系列)/
+    # decayPct/mitigPct/mitigPctIfLeaderIs(preDmgHook hookKind:"resourceMitig"專屬內部欄位,
+    # 見PER_KIND_FIELDS["preDmgHook"]已登記)——單一戰法(丹陽兵)專屬窄機制, 無自然語言對照
+    # 措辭會被誤稱「引擎不支援」(不像consumeOnUse/globalPoolShare/preferAllyName有清楚可
+    # 對應的原文常見措辭, 那三者已登記進ENGINE_CAPABILITY_ALIASES), 比照capture/huchen/
+    # rigorous等同類窄用機制慣例列入忽略清單。
+    "danyangFill", "decayPct", "mitigPct", "mitigPctIfLeaderIs",
 }
 
 

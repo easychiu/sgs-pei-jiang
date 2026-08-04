@@ -1,0 +1,1063 @@
+{
+ "generated": "2026-08-04",
+ "total": 151,
+ "items": [
+  {
+   "nameZh": "一力拒守",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "一身是膽",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "三軍之眾",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "上兵伐謀",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "丹陽兵",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 285
+  },
+  {
+   "nameZh": "以逸待勞",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "偽書相間",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "傲睨王侯",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 253
+  },
+  {
+   "nameZh": "先登死士",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "克敵制勝",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 786
+  },
+  {
+   "nameZh": "刀出如霆",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "剛柔並濟",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 313
+  },
+  {
+   "nameZh": "功不唐捐",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "勇者得前",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "勠力同心",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "十二奇策",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "十勝十敗",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "合軍聚眾",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "國之楨榦",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "國士將風",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "圍師必闕",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "坐斷東南",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "垂心萬物",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "大戟士",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "天下無雙",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "奇兵間道",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "奇計良謀",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "奉令平虜",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 196
+  },
+  {
+   "nameZh": "奪魂挾魄",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "奮矛英姿",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "威武並昭",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "定謀貴決",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 73
+  },
+  {
+   "nameZh": "定軍討將",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 395
+  },
+  {
+   "nameZh": "宜城之志",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "密計誅逆",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 907
+  },
+  {
+   "nameZh": "將行其疾",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "工神",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "帷內擅權",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "弓腰姬",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "形一陣",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "才辯機捷",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "扶危定傾",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "承天靖世",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 774
+  },
+  {
+   "nameZh": "捨身救主",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "摧鋒斷刃",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "擊其惰歸",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 514
+  },
+  {
+   "nameZh": "整軍經武",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "文武雙全",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 606
+  },
+  {
+   "nameZh": "暗箭難防",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "暫避其鋒",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "桃園結義",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 462
+  },
+  {
+   "nameZh": "梳妝擲戟",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 493
+  },
+  {
+   "nameZh": "槊血縱橫",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "槍舞如風",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "機鑑先識",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "橫戈躍馬",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "權僭九鼎",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "死戰不退",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "毒泉拒蜀",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 1018
+  },
+  {
+   "nameZh": "氣凌三軍",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "水淹七軍",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "江天長焰",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 802
+  },
+  {
+   "nameZh": "決水潰城",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 22
+  },
+  {
+   "nameZh": "淑懿之德",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 304
+  },
+  {
+   "nameZh": "深藏若虛",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "溯江搖櫓",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "潛龍陣",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 258
+  },
+  {
+   "nameZh": "火神英風",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "無當飛軍",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "燕人咆哮",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "獅子奮迅",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "疾風驟雨",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 453
+  },
+  {
+   "nameZh": "白毦兵",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "白馬義從",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "監統震軍",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 442
+  },
+  {
+   "nameZh": "眾志成城",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 203
+  },
+  {
+   "nameZh": "神機妙算",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 494
+  },
+  {
+   "nameZh": "神機莫測",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "神火計",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 570
+  },
+  {
+   "nameZh": "移花接木",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 209
+  },
+  {
+   "nameZh": "符命自立",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 346
+  },
+  {
+   "nameZh": "箕形陣",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 266
+  },
+  {
+   "nameZh": "結盟",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 815
+  },
+  {
+   "nameZh": "絕地反擊",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "經天緯地",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "義心昭烈",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "義膽雄心",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 260
+  },
+  {
+   "nameZh": "聚石成金",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 182
+  },
+  {
+   "nameZh": "肉身鐵壁",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "胡笳十八拍",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "臨機制勝",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 350
+  },
+  {
+   "nameZh": "臻於至善",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 632
+  },
+  {
+   "nameZh": "舌戰群儒",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 58
+  },
+  {
+   "nameZh": "萬軍奪帥",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 295
+  },
+  {
+   "nameZh": "蓄勢待發",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "蕙質蘭心",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 437
+  },
+  {
+   "nameZh": "藤甲兵",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "虎侯",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "虎衛軍",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "虎踞鷹揚",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "裸衣血戰",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 167
+  },
+  {
+   "nameZh": "西涼鐵騎",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 831
+  },
+  {
+   "nameZh": "解煩衛",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 144
+  },
+  {
+   "nameZh": "象兵",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 652
+  },
+  {
+   "nameZh": "赴湯蹈火",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 1399
+  },
+  {
+   "nameZh": "連環計",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "鋒芒畢露",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 217
+  },
+  {
+   "nameZh": "錦囊妙計",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 1
+  },
+  {
+   "nameZh": "鎮扼防拒",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 204
+  },
+  {
+   "nameZh": "鐵騎驅馳",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 185
+  },
+  {
+   "nameZh": "陷陣營",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 750
+  },
+  {
+   "nameZh": "陷陣突襲",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 1004
+  },
+  {
+   "nameZh": "離月",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 331
+  },
+  {
+   "nameZh": "雲聚影從",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 134
+  },
+  {
+   "nameZh": "靈機一動",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 118
+  },
+  {
+   "nameZh": "青州兵",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 101
+  },
+  {
+   "nameZh": "韜心惑敵",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 116
+  },
+  {
+   "nameZh": "顧盼生姿",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 919
+  },
+  {
+   "nameZh": "飛熊軍",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 151
+  },
+  {
+   "nameZh": "高櫓連營",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 738
+  },
+  {
+   "nameZh": "鬼神霆威",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 342
+  },
+  {
+   "nameZh": "魅惑",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "魚鱗陣",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 85
+  },
+  {
+   "nameZh": "鴆毒",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 60
+  },
+  {
+   "nameZh": "鴟苕鳳姿",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 492
+  },
+  {
+   "nameZh": "不辱使命",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "千里饋糧",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "威風凜凜",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 144
+  },
+  {
+   "nameZh": "屠几上肉",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "明察秋毫",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "機略縱橫",
+   "est": false,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 299
+  },
+  {
+   "nameZh": "爭分奪秒",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "白眉",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "矢志不移",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 216
+  },
+  {
+   "nameZh": "知己知彼",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "短兵相接",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "腹背受敵",
+   "est": true,
+   "todo": true,
+   "hint": "A_build",
+   "len": 134
+  },
+  {
+   "nameZh": "落雷",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 193
+  },
+  {
+   "nameZh": "驅散",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "挑釁",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 242
+  },
+  {
+   "nameZh": "援救",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 168
+  },
+  {
+   "nameZh": "殿後",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "牽制",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "牽連",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "識破",
+   "est": false,
+   "todo": true,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "鬥智",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  },
+  {
+   "nameZh": "破軍",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 639
+  },
+  {
+   "nameZh": "守禦",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 569
+  },
+  {
+   "nameZh": "齊射",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 1031
+  },
+  {
+   "nameZh": "疾馳",
+   "est": true,
+   "todo": true,
+   "hint": "B_anchor",
+   "len": 550
+  },
+  {
+   "nameZh": "負重",
+   "est": true,
+   "todo": false,
+   "hint": "A_build",
+   "len": 0
+  }
+ ]
+}

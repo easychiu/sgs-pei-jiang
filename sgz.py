@@ -1451,6 +1451,12 @@ class Unit:
         # 不消耗)不同: 本欄位在「下一次控制施加嘗試」當下即消耗歸None(不論本次擲骰命中與否,
         # 見roll_next_ctrl_immune()/roll_ctrl_immune_gate())。{prob,scale,scaleDiv}或None。
         self.ctrl_immune_chance = None
+        # 批159 A建(丹陽兵資源池): _phys_dmg_this_round(本回合累計造成兵刃傷害, 見damage()
+        # 尾端累計/k=="danyangFill"讀取後歸零) + danyang_pool(丹陽兵池存量, 僅持有者/caster
+        # 使用, 隊友身上的preDmgHook["holder"]引用同一個caster物件, 消費端見damage()
+        # hookKind=="resourceMitig")。對稱engine.js同批新增欄位。
+        self._phys_dmg_this_round = 0
+        self.danyang_pool = 0
         # 批61新原語: auto_undispel_chance —— 「自身施加的負面狀態有X%機率(可受scale影響)不可
         # 被驅散」(功不唐捐), 施加時(而非資料撰寫時靜態e["undispellable"])動態擲骰決定該次
         # 施加是否加上undispellable旗標。現僅接線k=="dot"施加點(見dot_entry構築處
@@ -1558,6 +1564,9 @@ class Unit:
         # 批42: exploit_global —— 持有者(caster)視角跨目標累計觸發次數, dict[id(效果物件) ->
         # {"n":int,"fired":bool}], 掛在持有者身上(對稱 engine.js exploitGlobal)。
         self.exploit_global = None
+        # 批159 A建(傲睨王侯升格): exploit_share_base —— 見apply_effects k=="stat"+
+        # e["stackKey"]+e["globalPoolShare"]分支消費端, 對稱engine.js caster.exploitShareBase。
+        self.exploit_share_base = None
         # 批A(11筆高嚴重重建): amp_layers —— dict[id(效果物件) -> 已疊層數], k=="amp"+
         # e["stackKey"]的per-target疊層計數(對稱exploit_layers, 但獨立欄位避免不同k共用同一份
         # 計數器混淆語意)。密計誅逆「使敵軍單體(隨機)造成的最終傷害降低15%,最多疊加3次」首次
@@ -1979,7 +1988,7 @@ class Unit:
             v += self.stack.get("statPerVal", 0) * self.stack["n"]
         return v
 
-    def addbonus(self, kind, dmg_type=None, is_normal=None, is_active=None, is_charge=None, dot_status=None):
+    def addbonus(self, kind, dmg_type=None, is_normal=None, is_active=None, is_charge=None, dot_status=None, is_native=None):
         """批24 D2: dmg_type(可選) —— 只加總「該條目未宣告 dmgType, 或宣告的 dmgType 與呼叫端
         指定的 dmg_type 相符」的項目, 供 amp/mitig 依「兵刃/謀略」傷害類型過濾(見 damage() 呼叫端)。
         省略時完全維持原行為(不分類型全部加總), 向後相容全庫既有未帶 dmgType 的 amp/mitig 資料。
@@ -2000,7 +2009,14 @@ class Unit:
         game機制上互斥的分類混為一談, 本批修正呼叫點改傳 is_charge, is_active 維持只在
         t["type"]=="active" 時為 True。normalOnly/activeOnly/chargeOnly 三者互斥(資料上
         不會同時宣告)。"""
+        # 批159(禁近似戰役chunk1 pass2): is_native(可選, 尾端新增, 向後相容既有全部呼叫點) ——
+        # 對稱is_active/is_charge, 供amp表達「僅caster自帶(native)戰法造成的傷害生效」(功不
+        # 唐捐「自身自帶主動戰法傷害提升」)。與addbonus_for()既有的nativeOnly(依「本次擲骰
+        # 判定發動率的戰法t」判斷)不同維度: 這裡依「造成本次傷害的具體戰法是否為caster自帶」
+        # 判斷, 呼叫端(damage()→hit()/Unit.amp())沿isActive既有傳遞鏈補傳t["native"], 未傳
+        # (None)時安全側不套用nativeOnly加成。
         s = 0.0
+        consumed = None  # 批159: consumeOnUse(僅kind=="amp")待移除清單, 見下方註解
         for a in self.adds:
             k, v = a[0], a[1]
             src = a[3] if len(a) > 3 else None
@@ -2015,12 +2031,29 @@ class Unit:
                 continue
             if flags and flags.get("chargeOnly") and is_charge is not True:
                 continue
+            if flags and flags.get("nativeOnly") and is_native is not True:
+                continue
             # 禁近似令-批L: dmgFromStatus(僅amp) —— 帶此限定的條目只在本次傷害是「dot結算且
             # 其具名狀態在清單內」(dot_status命中flags["dmgFromStatus"])時才計入, 一般傷害
             # 路徑(dot_status未傳/None)一律跳過這類條目, 見才辯機捷。
             if flags and flags.get("dmgFromStatus") and not (dot_status and dot_status in flags["dmgFromStatus"]):
                 continue
             s += v
+            # 批159(勇者得前): consumeOnUse —— 本條amp通過以上全部過濾(含activeOnly=True, 保證
+            # is_active為True才走到這裡)、確定真正計入本次主動戰法傷害後即視為「已用掉」, 標記
+            # 待移除(不可在for迴圈中直接修改self.adds, 先收集、迴圈結束後統一過濾)。
+            if kind == "amp" and flags and flags.get("consumeOnUse") and is_active is True:
+                if consumed is None:
+                    consumed = []
+                consumed.append(a)
+        if consumed:
+            # 批159: id()身分比較(取代==值比較)——self.adds是list of lists, Python的`in`對
+            # list-of-list用值相等(深比較), 若有兩筆內容完全相同的entry(同kind/val/dur/src/
+            # flags, 罕見但非不可能)會誤刪成兩筆都消失, 對稱JS版Array.includes()對物件是
+            # reference identity比較(SameValueZero), 這裡改用id()確保只精確移除真正命中的
+            # 那個物件參照, 不影響內容相同的其餘entry。
+            consumed_ids = set(id(a) for a in consumed)
+            self.adds = [a for a in self.adds if id(a) not in consumed_ids]
         return s
 
     def addbonus_for(self, kind, t):
@@ -2050,8 +2083,8 @@ class Unit:
             s += self.stack["per"] * self.stack["n"]
         return s
 
-    def amp(self, dmg_type=None, is_normal=None, is_active=None, is_charge=None, dot_status=None):      # 總增傷 = 一般+疊加層+衰減; 批24 D2: dmg_type過濾amp部分(decay無此概念,全額計入); 批28 B3: is_normal過濾normalOnly標記的amp(僅普攻生效); 批31 A: is_active過濾activeOnly標記的amp(僅主動戰法傷害生效); 批40 B: is_charge過濾chargeOnly標記的amp(僅突擊戰法傷害生效); 禁近似令-批L: dot_status過濾dmgFromStatus標記的amp(僅限定狀態的dot傷害生效, 才辯機捷); 批76: stack["dmgType"](可選, 見k=="stack"消費端)過濾stack部分(奮突「使自己造成兵刃傷害提高」, 過去stack無條件全額計入, 連謀略傷害也一併放大, 對稱amp加成早已支援的dmgType過濾, 未設stack["dmgType"]時維持無條件全額計入, 零回歸既有全部stack用例)
-        a = self.addbonus("amp", dmg_type, is_normal, is_active, is_charge, dot_status)
+    def amp(self, dmg_type=None, is_normal=None, is_active=None, is_charge=None, dot_status=None, is_native=None):      # 總增傷 = 一般+疊加層+衰減; 批24 D2: dmg_type過濾amp部分(decay無此概念,全額計入); 批28 B3: is_normal過濾normalOnly標記的amp(僅普攻生效); 批31 A: is_active過濾activeOnly標記的amp(僅主動戰法傷害生效); 批40 B: is_charge過濾chargeOnly標記的amp(僅突擊戰法傷害生效); 禁近似令-批L: dot_status過濾dmgFromStatus標記的amp(僅限定狀態的dot傷害生效, 才辯機捷); 批76: stack["dmgType"](可選, 見k=="stack"消費端)過濾stack部分(奮突「使自己造成兵刃傷害提高」, 過去stack無條件全額計入, 連謀略傷害也一併放大, 對稱amp加成早已支援的dmgType過濾, 未設stack["dmgType"]時維持無條件全額計入, 零回歸既有全部stack用例); 批159: is_native過濾nativeOnly標記的amp(僅caster自帶戰法傷害生效, 功不唐捐)
+        a = self.addbonus("amp", dmg_type, is_normal, is_active, is_charge, dot_status, is_native)
         # 批125: stack.get("stackTo")(見k=="stack"分支/addbonus_for()新增段落)——陷陣突襲
         # 「stack累積應轉為chargeup而非傷害amp」, 設stackTo時本stack份額改由addbonus_for
         # (kind==stackTo)讀取, 這裡不再重複計入amp(對稱engine.js amp()同批新增的!stackTo判斷式)。
@@ -2437,8 +2470,15 @@ DMG_A = 4.76
 DMG_B = 1.44
 DMG_FLOOR = 0.9
 
+# 批159(禁近似戰役chunk1 pass2, 丹陽兵資源池機制, 對稱engine.js同批常數): 「每回合開始前,
+# 根據上一回合我軍全體造成的兵刃傷害獲得一定比例丹陽兵」——日版wiki與繁中本文皆確認機制存在
+# 但均未給兌換比例數字。DANYANG_CONV是此比例的唯一具名常數(丹陽兵池以「傷害等效單位」計量),
+# 現值1.0(=identity mapping)是「無資訊時最保守的中性預設」而非精確校準值, 待user戰報樣本
+# 校準前誠實維持此placeholder, 見tactics_parsed.json丹陽兵._todo與engine.js同名常數註解。
+DANYANG_CONV = 1.0
 
-def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None, is_charge=None, force_pierce=False, dot_status=None):
+
+def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None, is_charge=None, force_pierce=False, dot_status=None, is_native=None):
     troop = src.troop if src_troop is None else src_troop  # 結算傷害用施毒當下定格兵力
     atk = src.eff("intel") if kind == "intel" else src.eff("force")
     # 英雄命世: force_pierce 無視統率/智力「屬性」帶來的防禦(deff=0), 蕭芷「無視防禦」。
@@ -2475,7 +2515,7 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
     if getattr(src, "fear_dur", 0) > 0:
         if random.random() < fear_fail_chance(src):
             return 0.0
-    total_amp = src.amp(kind, is_normal, is_active, is_charge, dot_status)  # 禁近似令-批L: dot_status(可選, 尾端新增, 向後相容既有全部呼叫點)—— 供k=="dot"分支傳入該次dot的具名狀態(才辯機捷 e["dmgFromStatus"] 過濾用)
+    total_amp = src.amp(kind, is_normal, is_active, is_charge, dot_status, is_native)  # 禁近似令-批L: dot_status(可選, 尾端新增, 向後相容既有全部呼叫點)—— 供k=="dot"分支傳入該次dot的具名狀態(才辯機捷 e["dmgFromStatus"] 過濾用); 批159: is_native同理(功不唐捐 nativeOnly)
     # 批126: amp_vs_lock —— 虎痴僅對 focus_target 額外增傷
     if getattr(src, "amp_vs_lock", 0) and getattr(src, "focus_target", None) is dst:
         total_amp += src.amp_vs_lock
@@ -2562,6 +2602,17 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
             rounds = h.get("delay_rounds") or 3
             dst.deferred_dmg = dst.deferred_dmg or []
             dst.deferred_dmg.append({"amt": (defer_amt * (1 - (h.get("reduce_pct") or 0))) / rounds, "left": rounds})
+        elif hk == "resourceMitig":
+            # 批159 A建(丹陽兵): 消耗共享資源池(h["holder"].danyang_pool)抵擋這一下傷害,
+            # 上限h["mitigPct"]比例(陶謙統領時已在push端算好較高值), 消耗量=實際折抵掉的
+            # 傷害額(1:1傷害等效單位, 池不足時只折抵到池耗盡為止, 對稱engine.js同名分支)。
+            holder = h.get("holder")
+            if holder is not None and getattr(holder, "danyang_pool", 0) > 0:
+                want = base * (h.get("mitigPct") or 0)
+                consumed_amt = min(holder.danyang_pool, want)
+                if consumed_amt > 0:
+                    base -= consumed_amt
+                    holder.danyang_pool -= consumed_amt
     # 批H: 會心(兵刃暴擊)/奇謀(謀略暴擊)真擲骰層 —— 禁近似令下取代全庫14筆「crit-ev」期望值
     # 折算(見 no_approx_inventory.json crit_system_primitive族/engine_limitations.md本節)。
     # 機制: 每次造成傷害時, 先擲一次crit判定, rate=src此刻所有「會心/奇謀機率」來源加總
@@ -2586,7 +2637,14 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
         base *= (1 + crit_bonus)
     # 傷害不浮動(user權威規則2026-07-11): 同條件傷害為定值, 移除舊±4%隨機帶
     # (早期存疑保留, 現經user確認遊戲傷害數字不浮動)。會心仍是離散擲骰(上方), 非連續浮動。
-    return max(0, base)
+    final_dmg = max(0, base)
+    # 批159 A建(丹陽兵資源池前置): 累計src本回合造成的兵刃傷害總量(_phys_dmg_this_round),
+    # 供k=="danyangFill"(見apply_effects同批新增分支)於下回合開始前讀取「上一回合我軍全體
+    # 造成的兵刃傷害」並歸零重新計數。掛在damage()尾端(全庫唯一傷害結算出口), 對稱engine.js
+    # 同批段落。
+    if kind == "phys" and src is not None:
+        src._phys_dmg_this_round = getattr(src, "_phys_dmg_this_round", 0) + final_dmg
+    return final_dmg
 
 
 def apply_team_split(dst, amt, wr):
@@ -2669,7 +2727,7 @@ def fire_counters(dst, src, dmg, is_normal, kind, on_deal):
             dst.counter_fire_count[id(c)] = dst.counter_fire_count.get(id(c), 0) + 1
 
 
-def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_active=None, is_charge=None, force_pierce=False, src_tag=None):  # 造成傷害(含規避/護盾/代承轉移/反擊), 累積結算層數; 批31 A: is_active(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: is_charge(可選, 對稱is_active)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: force_pierce(可選)透傳damage; 批107: src_tag(可選, 尾端新增, 向後相容既有全部呼叫點)—— 本次傷害歸屬的統計來源名, 對稱engine.js同名參數
+def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_active=None, is_charge=None, force_pierce=False, src_tag=None, is_native=None):  # 造成傷害(含規避/護盾/代承轉移/反擊), 累積結算層數; 批31 A: is_active(可選, 尾端新增, 向後相容既有全部呼叫點)—— 傳入本次傷害是否為主動戰法所致; 批40 B: is_charge(可選, 對稱is_active)—— 傳入本次傷害是否為突擊戰法所致; 英雄命世: force_pierce(可選)透傳damage; 批107: src_tag(可選, 尾端新增, 向後相容既有全部呼叫點)—— 本次傷害歸屬的統計來源名, 對稱engine.js同名參數; 批159: is_native(可選, 尾端新增, 向後相容)—— 傳入本次傷害是否為caster自帶戰法所致(功不唐捐 nativeOnly)
     # 禁近似令-批K: was_alive(engine_wiring_gaps_misc族, on-kill事件, 對稱engine.js同名變數)
     # —— 記錄本次命中前dst是否存活, 供下方擊殺判定精準抓「這一下才是致命一擊」, 見虎痴
     # pierce.onKill 消費端。
@@ -2678,7 +2736,7 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
         if on_event:
             on_event(dst, src, is_normal, 0, kind)  # 批39 C: 補傳kind(本次傷害類型), 供on_hit()對稱dealt_damage的when.dmgType過濾
         return
-    dmg = damage(src, dst, coef, kind, is_normal=is_normal, is_active=is_active, is_charge=is_charge, force_pierce=force_pierce)  # 批28 B3/批31 A/批40 B + 英雄命世 force_pierce
+    dmg = damage(src, dst, coef, kind, is_normal=is_normal, is_active=is_active, is_charge=is_charge, force_pierce=force_pierce, is_native=is_native)  # 批28 B3/批31 A/批40 B + 英雄命世 force_pierce; 批159: is_native透傳
     # 批22: block(次數型格擋, 抵禦/警戒同族) —— 判定順序 dodge→block→shield→傷害(見紅線指示)。
     # 每次受擊消耗1次(不論本次傷害量多寡), val=1.0(如「抵禦」)完全格擋歸零本次傷害,
     # val=0.x(如「警戒」-75.35%)按比例打折。用光即從陣列移除。
@@ -3237,6 +3295,17 @@ DOT_NAME_BY_TACTIC = {
     "誘敵深入": "沙暴",
     "熯天熾地": "灼燒",
     "機略縱橫": "灼燒",
+    # 批159(禁近似戰役chunk1 pass2, 克敵制勝A建前置工程, 對稱engine.js同批段落): 全庫dot
+    # 具名化掃描, 逐筆核對data/tactics.json本文措辭確認(coef數值與滿級值對照吻合)。
+    "十面埋伏": "叛逃", "四面楚歌": "中毒", "威謀靡亢": "叛逃", "據水斷橋": "潰逃",
+    "決水潰城": "水攻", "無當飛軍": "中毒", "累世立名": "灼燒", "臨機制勝": "中毒",
+    "苦肉計": "灼燒", "萬箭齊發": "潰逃", "妖術": "沙暴", "左右開弓": "潰逃",
+    "神上使": "潰逃", "刺傷": "潰逃",
+    # 鴆毒: 本文用詞是「施加鴆毒...1回合後毒發」, 非全庫其餘6個canonical dot名稱之一, 誠實
+    # 登記為獨立具名「鴆毒」(見engine.js同名常數詳細註解), 不併入克敵制勝等既有OR名單。
+    "鴆毒": "鴆毒",
+    # 士別三日/用武通神/絕地反擊/義膽雄心: 本文皆為排程一次性爆發傷害, 借dot dur=1機制當
+    # 延遲觸發載體, 本文查無具名狀態字樣, 誠實不登記(見engine.js同名常數docstring)。
 }
 
 
@@ -5928,7 +5997,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 coef = e.get("altCoef", 5.3)
                 hit(caster, v, coef, e.get("kind") or t.get("kind", "phys"), False,
                     _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), is_active=True,
-                    src_tag=effect_src_name(t, e) or t.get("nameZh"))
+                    src_tag=effect_src_name(t, e) or t.get("nameZh"), is_native=bool(t.get("native")))  # 批159: is_native透傳(功不唐捐 nativeOnly)
             else:
                 r = e.get("rate", 1.0)
                 if e.get("scale"):
@@ -6091,7 +6160,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         stat_fire(caster, effect_src_name(t, e) or t.get("nameZh"))
                     hit(caster, v, e.get("coef", 1), e.get("kind") or t.get("kind", "phys"), False,
                         _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), is_active=True,
-                        src_tag=effect_src_name(t, e) or t.get("nameZh"))
+                        src_tag=effect_src_name(t, e) or t.get("nameZh"), is_native=bool(t.get("native")))  # 批159: is_native透傳
                 cur_rate -= decay_per
             continue
         # 無雙CO批3新原語: shanrang(受禪) —— 「事件計數器+閾值質變」複合原語(受禪稱帝, 對稱
@@ -6250,7 +6319,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             if caster.alive and e.get("coef"):
                 _sd_kind = e.get("kind") or t.get("kind", "phys")
                 _sd_dmg = damage(caster, caster, e["coef"], _sd_kind,
-                                  is_active=(t.get("type") == "active") or None)
+                                  is_active=(t.get("type") == "active") or None, is_native=bool(t.get("native")))  # 批159: is_native透傳
                 caster.troop -= _sd_dmg
                 caster.wounded += _sd_dmg * wounded_rate(CUR_ROUND)
                 fire_self_reactive(caster, "dmgThreshold", bump_dmg_accum(caster, _sd_dmg))
@@ -6386,7 +6455,18 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 ally_pool = [u for u in ally_pool if u is not caster]
             n = e["n"]
             cnt = n + random.randint(0, e["nMax"] - n) if e.get("nMax") else n
-            if cnt <= 1:
+            # 批159 A建(刀出如霆, 對稱engine.js同批段落): e["preferAllyName"](字串或陣列) ——
+            # 「若與XX同時出戰, 友軍單體必定選擇XX」選標優先。只在cnt<=1(單體選標)時生效, pool
+            # 內若有名字命中的存活合格友軍, 直接鎖定; 找不到才落回既有隨機/tgt-follow邏輯。
+            if cnt <= 1 and e.get("preferAllyName"):
+                want_names = e["preferAllyName"] if isinstance(e["preferAllyName"], list) else [e["preferAllyName"]]
+                named = next((u for u in ally_pool if getattr(u, "g", None) and u.g.name in want_names), None)
+                if named is not None:
+                    dests = [named]
+                else:
+                    dests = [tgt] if (tgt and tgt.alive and tgt in allies and not e.get("randomTarget")
+                                       and not (e.get("excludeSelf") and tgt is caster)) else pick_targets(ally_pool, 1)
+            elif cnt <= 1:
                 dests = [tgt] if (tgt and tgt.alive and tgt in allies and not e.get("randomTarget")
                                    and not (e.get("excludeSelf") and tgt is caster)) else pick_targets(ally_pool, 1)
             else:
@@ -6532,6 +6612,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         normal_only = bool(e.get("normalOnly")) if k in crit_kinds else False
         active_only = bool(e.get("activeOnly")) if k == "amp" else False  # 批31 A: 對稱於normalOnly, 目前僅amp支援(士爭先赴)
         charge_only = bool(e.get("chargeOnly")) if k == "amp" else False  # 批40 B: 對稱activeOnly, 僅amp支援(一鼓作氣/藏刀)
+        native_only = bool(e.get("nativeOnly")) if k == "amp" else False  # 批159 A建: 對稱activeOnly/chargeOnly, 限定只對「caster自帶(native)戰法所致」的傷害生效(功不唐捐)
+        consume_on_use = bool(e.get("consumeOnUse")) if k == "amp" else False  # 批159 A建(勇者得前): 標記後addbonus()消費一次即從adds移除(one-shot), 見Unit.addbonus()
         if_leader_topup = bool(e.get("ifLeader")) if k in crit_kinds else False  # 批41 B: 見下方dt_src註解
         if_leader_is_topup = bool(e.get("ifLeaderIs")) if k in crit_kinds else False  # 批44 A: 同if_leader_topup, 見下方dt_src註解
         # 批91(chunk10 finding-10-1, 對稱engine.js同名分支): stack_topup —— k=="stackCounter"
@@ -6550,8 +6632,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 共用的唯一flags建構點(下方多個k分支皆共用同一個ud_flags變數, 見各自push_add/
         # push_mod/push_stat_add呼叫), 在此單點注入attr_flags(施放者歸因)即可讓上述全部kind
         # 自動繼承歸因, 不需逐一call site修改(對稱engine.js同批udFlags單點注入)。
-        ud_base = {"undispellable": bool(e.get("undispellable")), "dmgType": dmg_type, "normalOnly": normal_only, "activeOnly": active_only, "chargeOnly": charge_only, "dmgFromStatus": dmg_from_status} \
-            if (e.get("undispellable") or dmg_type or normal_only or active_only or charge_only or dmg_from_status) else None
+        ud_base = {"undispellable": bool(e.get("undispellable")), "dmgType": dmg_type, "normalOnly": normal_only, "activeOnly": active_only, "chargeOnly": charge_only, "nativeOnly": native_only, "consumeOnUse": consume_on_use, "dmgFromStatus": dmg_from_status} \
+            if (e.get("undispellable") or dmg_type or normal_only or active_only or charge_only or native_only or consume_on_use or dmg_from_status) else None
         ud_flags = {**(ud_base or {}), **(attr_flags or {})} if (ud_base or attr_flags) else None
         # dmgType 存在時, src 附加類型尾碼區分 dedup key(同一戰法內若有兩條不同 dmgType 的
         # amp/mitig, 如暫避其鋒「智力最高者減兵刃傷害」+「武力最高者減謀略傷害」, 兩者若共用
@@ -6575,6 +6657,8 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             dt_src = (dt_src or src) + ":activeOnly"
         if charge_only and src:
             dt_src = (dt_src or src) + ":chargeOnly"
+        if native_only and src:
+            dt_src = (dt_src or src) + ":nativeOnly"  # 批159 A建: 對稱activeOnly/chargeOnly尾碼慣例
         if dmg_from_status and src:
             dt_src = (dt_src or src) + ":dmgFromStatus"  # 禁近似令-批L: 避免與同戰法內其餘amp段共用dt_src互相覆蓋(才辯機捷目前只有單一amp段, 此尾碼為未來多段並存預留)
         if if_leader_topup and src:
@@ -7010,6 +7094,23 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 ekey = id(e)
                 already = u.exploit_layers.get(ekey, 0)
                 max_stacks = e.get("maxStacks")
+                # 批159 A建(禁近似戰役chunk1 pass2, 傲睨王侯升格, 對稱engine.js同批段落):
+                # e["globalPoolShare"](truthy) —— 「本地池上限」不是寫死常數, 而是
+                # e["globalMax"](場上總量)在首次真正觸發時當下存活的敵軍間平均分配(向下取整,
+                # 餘數依陣列順序分給前面的敵軍多1顆), 取代舊版「假設恆為3人隊每敵固定5個上限」
+                # 的硬編近似。分配結果一次性快照存於caster.exploit_share_base(整場戰鬥固定)。
+                if e.get("globalPoolShare") and e.get("globalMax") is not None:
+                    if getattr(caster, "exploit_share_base", None) is None:
+                        _alive_enemies = [x for x in enemies if x.alive]
+                        _n = max(1, len(_alive_enemies))
+                        caster.exploit_share_base = {
+                            "list": _alive_enemies,
+                            "base": e["globalMax"] // _n,
+                            "extra": e["globalMax"] % _n,
+                        }
+                    _sb = caster.exploit_share_base
+                    _idx = _sb["list"].index(u) if u in _sb["list"] else -1
+                    max_stacks = _sb["base"] + (1 if (0 <= _idx < _sb["extra"]) else 0)
                 if max_stacks is not None and already >= max_stacks:
                     continue  # 本地池已耗盡: 不再刷新/計入, 對稱 engine.js continue(非return, 避免誤跳過t["effects"]其餘效果段)
                 layers = already + 1
@@ -7327,6 +7428,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 st = e.get("stat") or "intel"
                 u.push_mod(st, _mult, e.get("dur", 99), src)
             elif k == "preDmgHook":                    # 禁近似令-批K: pre_damage_intercept族, 對稱 engine.js 同名分支
+                # 批159 A建(丹陽兵, 對稱engine.js同批段落): hookKind:"resourceMitig"專屬
+                # mitig_pct(受到傷害時消耗共享資源池可抵擋的比例上限)/mitigPctIfLeaderIs
+                # ({names,val}, 指定武將統領時上限比例改為val)。
+                _mitig_pct = e.get("mitigPct")
+                _mpil = e.get("mitigPctIfLeaderIs")
+                if _mpil and allies and allies[0] is caster and caster.g:
+                    _mil_names = _mpil["names"] if isinstance(_mpil.get("names"), list) else [_mpil.get("names")]
+                    if caster.g.name in _mil_names:
+                        _mitig_pct = _mpil.get("val")
                 u.pre_dmg_hooks.append({
                     "hook_kind": e.get("hookKind"), "val": e.get("val"), "step": e.get("step"),
                     "max": e.get("max"), "hits": 0, "rate": e.get("rate"),
@@ -7338,7 +7448,22 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     # (見hit()尾端消費端), 其餘既有hookKind完全不讀, 對它們是None的no-op, 零回歸。
                     "after_steps": e.get("afterSteps"), "scale": e.get("scale"),
                     "scale_div": e.get("scaleDiv"), "base": e.get("base"),
+                    "holder": caster if e.get("hookKind") == "resourceMitig" else None, "mitigPct": _mitig_pct,
                 })
+            # 批159 A建(丹陽兵, 對稱engine.js同批段落): k=="danyangFill" —— 「每回合開始前,
+            # 根據上一回合我軍全體造成的兵刃傷害獲得一定比例丹陽兵(可疊加), 丹陽兵數量每回合
+            # 衰減10%」。掛在everyRound+broadcast(相一全局round-start廣播通道), 於fight()
+            # 主迴圈回合頂端/任何單位行動前呼叫apply_passives(broadcast_only=True)時觸發——
+            # 執行時當下caster身上每個ally的_phys_dmg_this_round累計值正是「上一回合」總量
+            # (本回合尚未有任何單位行動), 讀取後立即歸零供本回合重新計數。
+            elif k == "danyangFill":
+                _last_round_phys_dmg = 0.0
+                for _a in allies:
+                    _last_round_phys_dmg += getattr(_a, "_phys_dmg_this_round", 0) or 0
+                    _a._phys_dmg_this_round = 0
+                _decay_pct = e.get("decayPct", 0.1)
+                _conv = e.get("conv") if e.get("conv") is not None else DANYANG_CONV
+                caster.danyang_pool = max(0.0, (getattr(caster, "danyang_pool", 0) or 0) * (1 - _decay_pct)) + _last_round_phys_dmg * _conv
             # 禁近似令-批K: k=="preAttackHook" 註冊(對稱engine.js同名分支) —— 見 Unit.__init__
             # pre_attack_hooks 詳細註解與 do_normal_attack() 消費端。hook_kind: "redirectPre"
             # (即將受到普攻時,依guard準則轉由隊友代承, 雲聚影從)/"healAllyPre"(即將受到普攻時,
@@ -8774,7 +8899,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     _af_coef = t["coefLeader"] if (t.get("coefLeader") is not None and _af_al and _af_al[0] is holder) else t["coef"]
                     for v in vs:
                         c = _af_coef * scale_compare_of(holder, v, t["scaleCompare"]) if t.get("scaleCompare") else _af_coef
-                        hit(holder, v, c, af_kind, False, on_hit, dealt_damage, is_active=True, force_pierce=_af_fp, src_tag=t.get("nameZh"))  # 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, 供同戰法/其他戰法的e.activeOnly amp判定
+                        hit(holder, v, c, af_kind, False, on_hit, dealt_damage, is_active=True, force_pierce=_af_fp, src_tag=t.get("nameZh"), is_native=bool(t.get("native")))  # 批31 A: 本段傷害本身即「主動戰法發動觸發的反應式傷害」, 供同戰法/其他戰法的e.activeOnly amp判定; 批159: is_native透傳
                     if len(vs) == 1:
                         main_hit_tgt = vs[0]
                 if t.get("extraHits"):
@@ -9262,6 +9387,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                             main_hit_tgt = None  # 批13: 記錄主 coef 段命中的(單體)目標, 供 extraHits 同目標段沿用
                             main_hit_tgts = None  # 批45 A: 記錄主 coef 段命中的(群體)目標陣列, 供效果段 e["sameTargets"] 沿用同一批目標(對稱 main_hit_tgt 的單體版本)
                             is_active_dmg = t0["type"] == "active" or None  # 批31 A: 供e.activeOnly amp判定「本段傷害是否為主動戰法所致」; command/passive走同一段程式碼但非主動戰法, 傳None(安全側不套用activeOnly加成, 見addbonus()docstring)
+                            is_native_dmg = bool(t0.get("native")) if is_active_dmg else None  # 批159 A建(功不唐捐): 供e.nativeOnly amp判定「本段傷害是否為caster自帶戰法所致」——只在is_active_dmg為真(確實是主動戰法傷害)時才有意義計算t0["native"], 對稱engine.js同批新增
                             # 批H: active型戰法「提高自身X%會心機率...隨後造成攻擊」(百步穿楊/左右開弓)——
                             # 在主coef攻擊之前先套用施放者自身的critUp/critDmgUp會心buff, 使該次AoE本身
                             # 得以吃到真會心擲骰(取代舊有把會心EV折入coef本身的近似)。post-coef的常規
@@ -9356,25 +9482,25 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                         _rr = max(0.0, min(1.0, _rr))
                                         if random.random() < _rr:
                                             hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage,
-                                                is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"))
+                                                is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                                             main_hit_tgt = v
                                 elif t.get("targetSelIfLeader") and _is_leader:
                                     v = pick_by_criterion(foes_of(u), t["targetSelIfLeader"])
                                     if v and t["coef"]:
                                         hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage,
-                                            is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"))
+                                            is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                                         main_hit_tgt = v
                                 elif t.get("targetSel"):
                                     v = pick_by_criterion(foes_of(u), t["targetSel"])
                                     if v:
                                         if t["coef"]:
-                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"))
+                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                                         main_hit_tgt = v
                                 elif t.get("lockTarget") and cnt <= 1 and not t.get("hitsRepeat"):
                                     v = resolve_locked_target(u, t0, foes_of(u))  # lockTarget 鍵用 t0(原始戰法物件), 避免 choices 每次合成新dict破壞跨回合鎖定
                                     if v:
                                         if t["coef"]:
-                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"))
+                                            hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                                         main_hit_tgt = v
                                 elif t.get("hitsRepeat"):
                                     # 批76: 補齊 main_hit_tgts(群體版本)記錄——過去 hitsRepeat 只更新
@@ -9390,7 +9516,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                         v = pick_target(foes_of(u), u)
                                         if v:
                                             if t["coef"]:
-                                                hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"))
+                                                hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                                             main_hit_tgt = v
                                             _hits_repeat_tgts.append(v)
                                             if _eff_per_hit and t["type"] == "active":
@@ -9403,7 +9529,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                 elif t["coef"]:
                                     vs = pick_targets(foes_of(u), cnt)
                                     for v in vs:
-                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"))
+                                        hit(u, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                                     if len(vs) == 1:
                                         main_hit_tgt = vs[0]
                                     elif len(vs) > 1:
@@ -11952,10 +12078,15 @@ def demo():
         # 是ifLeaderIs同族但巢狀掛在k=="mitig"效果的companion欄位下(非頂層effects[].ifLeaderIs),
         # has_ili109原判斷式漏收此形式——藤甲兵「若兀突骨統領則250%」已真實落地(斷言#437覆蓋),
         # _todo因此於本批(judgment③)清空, 若不補收會誤判退回「文字揭露」分支而失敗。
-        has_ili109 = any(e.get("ifLeaderIs") or e.get("maxStackIfLeaderIs") or (e.get("dotBurnPenalty") or {}).get("coefIfLeaderIs") for e in tac109.get("effects", []) or []) or \
+        # 批159(丹陽兵資源池機制重建): mitigPctIfLeaderIs是preDmgHook效果的companion欄位
+        # (hookKind:"resourceMitig"專屬, 對稱dotBurnPenalty.coefIfLeaderIs的巢狀掛法但載體
+        # 是preDmgHook非mitig), 「若陶謙統領則抵擋比例提升至40%」現由此欄位精確落地(見
+        # tactics_parsed.json丹陽兵effects[1]), has_ili109同步承認此形式(對稱批147藤甲兵
+        # dotBurnPenalty.coefIfLeaderIs的既有擴充慣例)。
+        has_ili109 = any(e.get("ifLeaderIs") or e.get("maxStackIfLeaderIs") or (e.get("dotBurnPenalty") or {}).get("coefIfLeaderIs") or e.get("mitigPctIfLeaderIs") for e in tac109.get("effects", []) or []) or \
                      any(eh.get("ifLeaderIs") for eh in tac109.get("extraHits", []) or [])
         assert has_ili109 or "統領" in todo109, \
-            f"{nm109} 應「有ifLeaderIs/maxStackIfLeaderIs/dotBurnPenalty.coefIfLeaderIs落地」或「含統領條件的_todo揭露」二擇一(批39 B/R26, 批44放寬, 批L/批147再放寬)"
+            f"{nm109} 應「有ifLeaderIs/maxStackIfLeaderIs/dotBurnPenalty.coefIfLeaderIs/mitigPctIfLeaderIs落地」或「含統領條件的_todo揭露」二擇一(批39 B/R26, 批44放寬, 批L/批147/批159再放寬)"
 
     # 110) onHit dmgType 過濾(剛勇無前真實資料): 原文「受到兵刃傷害後」限定, when.dmgType應為
     # "phys"。用 inherit=["剛勇無前"] 走真實 Unit 建構(正確填 on_hit_tacs), 搭配與正式 on_hit()
@@ -12069,21 +12200,26 @@ def demo():
     # 模擬on_hit_for廣播路徑(who=="enemy")的呼叫慣例, 驗證(a)只有evt_target這個目標的
     # force/intel/command/speed受影響, 隊伍另一人不受影響(b)連續5次觸發後該目標force應為
     # 基準值×(1-0.03×5×scale)(c)第6次觸發時(已達maxStacks)不再繼續疊加(mult不變)。
+    # 批159(禁近似戰役chunk1 pass2, 傲睨王侯升格重建): maxStacks:5固定值已改為
+    # globalPoolShare動態均分(globalMax=15在「首次真正觸發時當下存活敵軍」間平均分配), 3
+    # 人隊時15÷3=5/5/5, 與舊版寫死5零回歸——本測試enemies補到3人(aowh115_third)以維持
+    # 原本「5層封頂」assertion的零回歸驗證意圖, 動態分配本身的獨立驗證見#490系列新斷言。
     aowh115_holder = Unit(POOL["張飛"], "槍")     # 傲睨王侯持有者(智力決定scale基準)
     aowh115_holder.intel = 328.36
     aowh115_tgt = Unit(POOL["張飛"], "槍")        # 被普攻的敵方目標(evt_target)
     aowh115_other = Unit(POOL["張飛"], "槍")      # 同隊另一人, 不應受影響
+    aowh115_third = Unit(POOL["張飛"], "槍")      # 批159新增: 第3名敵軍, 使globalPoolShare 15÷3=5/5/5零回歸舊版maxStacks:5
     aowh115_force_base = aowh115_tgt.eff("force")
     for _ in range(5):
         apply_effects(aowh115_holder, None, {"effects": [aowh114_e], "kind": "intel", "nameZh": "傲睨王侯"},
-                      [aowh115_holder], [aowh115_tgt, aowh115_other], reactive=True, evt_target=aowh115_tgt)
+                      [aowh115_holder], [aowh115_tgt, aowh115_other, aowh115_third], reactive=True, evt_target=aowh115_tgt)
     expect_mult115 = 1 - 0.03 * 5 * SCALE_G(328.36, 385)
     assert abs(aowh115_tgt.eff("force") / aowh115_force_base - expect_mult115) < 1e-6, \
         f"傲睨王侯5層疊加後force應為基準×{expect_mult115:.4f}, 實得比例{aowh115_tgt.eff('force')/aowh115_force_base:.4f}"
     assert abs(aowh115_other.eff("force") - aowh115_other.force) < 1e-6, "傲睨王侯: who=='eventTarget'應只影響evt_target這一個目標, 同隊/同敵隊其他人不受影響"
-    # 第6次觸發: 本地池已耗盡(maxStacks:5), 不應再繼續疊加
+    # 第6次觸發: 本地池已耗盡(3人隊globalPoolShare均分5層), 不應再繼續疊加
     apply_effects(aowh115_holder, None, {"effects": [aowh114_e], "kind": "intel", "nameZh": "傲睨王侯"},
-                  [aowh115_holder], [aowh115_tgt, aowh115_other], reactive=True, evt_target=aowh115_tgt)
+                  [aowh115_holder], [aowh115_tgt, aowh115_other, aowh115_third], reactive=True, evt_target=aowh115_tgt)
     assert abs(aowh115_tgt.eff("force") / aowh115_force_base - expect_mult115) < 1e-6, "傲睨王侯: 第6次觸發時本地破綻池已耗盡, 不應再繼續疊加(mult應維持5層時的值不變)"
 
     # 116) onMaxStacks: 該目標5層全觸發後應獲得1回合虛弱(amp val:-1.0, 對dmg歸零)+受傷提高
@@ -27199,6 +27335,241 @@ def demo():
           "皆算, 批157確立)批158不動; lint_tactics.py R43(看破↔破陣對偶原語不得互借)/R44"
           "(破陣無標百分比須100%鐵則)/PER_KIND_FIELDS[\"ignoreMitig\"]同步改寫說明文字; "
           "全庫214+6筆selftest與真實corpus掃描皆綠。")
+
+    print("\n--- 批159(禁近似戰役chunk1 pass2) 斷言#490起: A建7項機制級驗證 ---")
+
+    # 490) 功不唐捐: amp新增nativeOnly+activeOnly雙旗標(取代舊_est裸amp)。mutation test:
+    # 同一條amp(val=0.3, activeOnly+nativeOnly)只在is_active=True且is_native=True時生效,
+    # is_native=False(傳承主動戰法)/is_active=None(普攻)皆不應吃到。
+    gbtj490_src = Unit(POOL["張飛"], "槍")
+    gbtj490_dst1 = Unit(POOL["張飛"], "槍")
+    gbtj490_dst2 = Unit(POOL["張飛"], "槍")
+    gbtj490_dst3 = Unit(POOL["張飛"], "槍")
+    gbtj490_src.push_add("amp", 0.3, 99, "功不唐捐", {"activeOnly": True, "nativeOnly": True})
+    d_native490 = damage(gbtj490_src, gbtj490_dst1, 1.0, "phys", is_active=True, is_native=True)
+    d_inherited490 = damage(gbtj490_src, gbtj490_dst2, 1.0, "phys", is_active=True, is_native=False)
+    d_normal490 = damage(gbtj490_src, gbtj490_dst3, 1.0, "phys", is_active=None, is_native=None)
+    assert d_native490 > d_inherited490 * 1.25, \
+        f"490a: 功不唐捐nativeOnly應只對is_native=True生效: 自帶{d_native490:.1f} vs 傳承{d_inherited490:.1f}"
+    assert abs(d_inherited490 - d_normal490) < 1e-6, \
+        f"490b: 傳承主動戰法(is_native=False)不應吃到nativeOnly加成, 應與普攻等值: {d_inherited490:.1f} vs {d_normal490:.1f}"
+    _gbtj490_e = TACTICS["功不唐捐"]["effects"][0]
+    assert _gbtj490_e.get("activeOnly") is True and _gbtj490_e.get("nativeOnly") is True and "_est" not in _gbtj490_e, \
+        "490c: 真實TACTICS資料應已補activeOnly+nativeOnly且移除_est"
+    print(f"    [批159 490] 功不唐捐nativeOnly+activeOnly驗證: 自帶主動{d_native490:.1f} > 傳承主動{d_inherited490:.1f}"
+          f"={d_normal490:.1f}(普攻基準)(a/b); 真實資料已補雙旗標(c) 驗證通過")
+
+    # 491) 勇者得前: amp新增consumeOnUse(取代舊dur:2「賭時序」近似)。mutation test: 同一條
+    # amp(val=0.8, activeOnly+consumeOnUse)第一次主動戰法傷害吃到+80%後即從adds移除, 第二次
+    # 主動戰法傷害不再吃到(而非dur到期前持續整整2回合誤傷次回合普攻)。
+    yzdq491_src = Unit(POOL["張飛"], "槍")
+    yzdq491_dst1 = Unit(POOL["張飛"], "槍")
+    yzdq491_dst2 = Unit(POOL["張飛"], "槍")
+    yzdq491_src.push_add("amp", 0.8, 99, "勇者得前", {"activeOnly": True, "consumeOnUse": True})
+    assert len(yzdq491_src.adds) == 1, "491a: consumeOnUse落地前adds應有1筆amp"
+    d_first491 = damage(yzdq491_src, yzdq491_dst1, 1.0, "phys", is_active=True)
+    assert len(yzdq491_src.adds) == 0, "491b: 第一次is_active=True的傷害結算後, consumeOnUse應已移除該筆amp"
+    d_second491 = damage(yzdq491_src, yzdq491_dst2, 1.0, "phys", is_active=True)
+    assert abs(d_first491 - d_second491 * 1.8) < 1e-6, \
+        f"491c: 第一次(吃到+80%){d_first491:.1f}應為第二次(已consume,無加成){d_second491:.1f}的1.8倍"
+    _yzdq491_e = TACTICS["勇者得前"]["effects"][0]
+    assert _yzdq491_e.get("consumeOnUse") is True and _yzdq491_e.get("activeOnly") is True and _yzdq491_e.get("dur") != 2, \
+        "491d: 真實TACTICS資料應已改consumeOnUse+activeOnly, dur不再是2"
+    print(f"    [批159 491] 勇者得前consumeOnUse驗證: 首次主動戰法傷害{d_first491:.1f}(吃到+80%)→"
+          f"amp已消費, 次次主動戰法傷害{d_second491:.1f}(無加成, a/b/c); 真實資料已改consumeOnUse(d) 驗證通過")
+
+    # 492) 克敵制勝: ifTargetHas改精確三態陣列(取代泛用"dot"), 前置dot具名化工程覆蓋14筆。
+    # mutation test: 目標具名狀態為水攻(本文未授權三態之一)時不應觸發; 具名狀態為潰逃(本文
+    # 授權三態之一, 且是本批dot具名化新登記的狀態)時應觸發。
+    kdzs492_e = TACTICS["克敵制勝"]["effects"][0]
+    assert kdzs492_e.get("ifTargetHas") == ["潰逃", "中毒", "灼燒"], \
+        f"492a: 克敵制勝ifTargetHas應已改為精確三態陣列, 實得{kdzs492_e.get('ifTargetHas')!r}"
+    kdzs492_u1 = Unit(POOL["張飛"], "槍")
+    kdzs492_u1.dots.append([10, 2, False, "水攻", "測試492水攻"])
+    assert not target_has(kdzs492_u1, kdzs492_e["ifTargetHas"]), "492b: 水攻不在三態授權清單內, 不應命中"
+    kdzs492_u2 = Unit(POOL["張飛"], "槍")
+    kdzs492_u2.dots.append([10, 2, False, "潰逃", "測試492潰逃"])
+    assert target_has(kdzs492_u2, kdzs492_e["ifTargetHas"]), "492c: 潰逃在三態授權清單內, 應命中"
+    # 492d) 前置工程驗證: 本批dot具名化新登記的14個戰法名稱應全數resolve_dot_name()精確命中
+    _dotmap492 = {"十面埋伏": "叛逃", "四面楚歌": "中毒", "威謀靡亢": "叛逃", "據水斷橋": "潰逃",
+                  "決水潰城": "水攻", "無當飛軍": "中毒", "累世立名": "灼燒", "臨機制勝": "中毒",
+                  "苦肉計": "灼燒", "萬箭齊發": "潰逃", "妖術": "沙暴", "左右開弓": "潰逃",
+                  "神上使": "潰逃", "刺傷": "潰逃"}
+    for _nm492, _want492 in _dotmap492.items():
+        _got492 = resolve_dot_name({}, TACTICS[_nm492])
+        assert _got492 == _want492, f"492d: {_nm492}的dot應resolve_dot_name()回傳{_want492!r}, 實得{_got492!r}"
+    print(f"    [批159 492] 克敵制勝ifTargetHas三態陣列驗證: 資料已改精確陣列(a); 水攻不命中(b)/"
+          f"潰逃命中(c); dot具名化前置工程14筆全數精確命中(d) 驗證通過")
+
+    # 493) 以逸待勞: block×3+ctrlImmuneChance新增sameTargets, 沿用heal段實際命中的同一批人
+    # (取代各自獨立who:"ally"+n:1隨機選標, 3人隊過去僅約1/3機率精確命中同一人)。mutation
+    # test: 直接指定main_hit_tgts=[caster, ally2](模擬heal已選定這2人), pool另有ally3
+    # (3人隊常見規模)——驗證block/ctrlImmuneChance只落在main_hit_tgts那2人身上, ally3全無。
+    yidl493_t = TACTICS["以逸待勞"]
+    yidl493_caster = Unit(POOL["張飛"], "槍")
+    yidl493_ally2 = Unit(POOL["張飛"], "槍")
+    yidl493_ally3 = Unit(POOL["張飛"], "槍")
+    apply_effects(yidl493_caster, None, yidl493_t, [yidl493_caster, yidl493_ally2, yidl493_ally3], [],
+                   rate_checked=True, main_hit_tgts=[yidl493_caster, yidl493_ally2])
+    assert len(yidl493_caster.block) == 3 and len(yidl493_ally2.block) == 3, \
+        f"493a: main_hit_tgts內的2人應各自取得3層block, 實得caster={len(yidl493_caster.block)} ally2={len(yidl493_ally2.block)}"
+    assert len(yidl493_ally3.block) == 0, f"493b: 未在main_hit_tgts內的ally3不應取得任何block, 實得{len(yidl493_ally3.block)}"
+    assert yidl493_caster.ctrl_immune_chance is not None and yidl493_ally2.ctrl_immune_chance is not None, \
+        "493c: main_hit_tgts內的2人應各自取得ctrlImmuneChance"
+    assert yidl493_ally3.ctrl_immune_chance is None, "493d: 未在main_hit_tgts內的ally3不應取得ctrlImmuneChance"
+    print("    [批159 493] 以逸待勞sameTargets驗證: main_hit_tgts內2人各得3層block+ctrlImmuneChance(a/c),"
+          " 第3人(ally3)全無(b/d) 驗證通過")
+
+    # 494) 刀出如霆: 友軍倒戈段新增preferAllyName:"張苞"(取代全庫查無出處的完全未建模缺口)。
+    # mutation test: 場上有張苞時, 20次獨立發動皆精確鎖定張苞(非機率性, 每次必中); 無張苞時
+    # 落回既有隨機邏輯(仍可正常選中其餘友軍, 不crash/不空手)。
+    dcrt494_e = TACTICS["刀出如霆"]["effects"][2]
+    assert dcrt494_e.get("preferAllyName") == "張苞", f"494a: 刀出如霆ally段應已補preferAllyName:張苞, 實得{dcrt494_e.get('preferAllyName')!r}"
+    dcrt494_caster = Unit(POOL["張飛"], "槍")
+    dcrt494_zhangbao = Unit(POOL["張苞"], "槍")
+    dcrt494_other = Unit(POOL["張飛"], "槍")
+    # dcrt494_e帶perHit:true+hitIndex:0(批145既有原語, 限定只在hitsRepeat第1次迭代生效),
+    # apply_effects需搭配only_hit_index=0(對稱既有#440/#455測試呼叫慣例)才會真正判定通過此
+    # 閘門並套用效果, 否則(only_hit_index預設None!=0)整段直接continue跳過。lifesteal寫入
+    # u.lifesteals(非u.adds, 見k=="lifesteal"分支upsert_named_status)——同一效果物件id(e)
+    # 跨呼叫會upsert刷新同一筆而非新增, 故每次呼叫前先清空lifesteals以偵測「這次呼叫是否
+    # 真的命中」。
+    _zb_ok494 = True
+    _other_hit494 = False
+    for _ in range(20):
+        dcrt494_zhangbao.lifesteals = []
+        dcrt494_other.lifesteals = []
+        apply_effects(dcrt494_caster, None, {"effects": [dcrt494_e], "kind": "phys", "nameZh": "刀出如霆測試"},
+                       [dcrt494_caster, dcrt494_zhangbao, dcrt494_other], [], rate_checked=True, only_hit_index=0)
+        if not dcrt494_zhangbao.lifesteals:
+            _zb_ok494 = False
+        if dcrt494_other.lifesteals:
+            _other_hit494 = True
+    assert _zb_ok494, "494b: 場上有張苞時, ally倒戈應每次(20/20)精確鎖定張苞"
+    assert not _other_hit494, "494c: 有張苞在場時, 另一名友軍不應被誤選"
+    # 無張苞對照組: 應落回既有隨機邏輯(不crash, 仍能選中某個友軍)
+    dcrt494_caster2 = Unit(POOL["張飛"], "槍")
+    dcrt494_o1 = Unit(POOL["張飛"], "槍")
+    dcrt494_o2 = Unit(POOL["張飛"], "槍")
+    apply_effects(dcrt494_caster2, None, {"effects": [dcrt494_e], "kind": "phys", "nameZh": "刀出如霆測試"},
+                   [dcrt494_caster2, dcrt494_o1, dcrt494_o2], [], rate_checked=True, only_hit_index=0)
+    assert dcrt494_o1.lifesteals or dcrt494_o2.lifesteals, "494d: 無張苞時應落回既有隨機邏輯, 仍需選中某個友軍"
+    print(f"    [批159 494] 刀出如霆preferAllyName驗證: 資料已補preferAllyName(a); 有張苞時20/20次精確鎖定"
+          f"(b), 另一友軍全無誤選(c); 無張苞時落回隨機仍正常選中(d) 驗證通過")
+
+    # 495) 傲睨王侯: maxStacks:5固定值改globalPoolShare動態均分(取代「假設恆為3人隊」的硬編
+    # 近似, agy查證日版wiki確認15個破綻分散全體敵軍但未載明確切分配公式)。mutation test:
+    # 2人隊(非3人隊邊界情形)時應動態均分為8/7(15÷2, 餘數給陣列第1人), 而非死板沿用5。用兩組
+    # 各自獨立的holder/enemies(而非同一holder共用同一對e1/e2連續觸發兩人), 避免e1(8層)+
+    # e2(7層)=15恰好觸發globalMax全場效果(who:"enemy"+n:2對e1/e2皆額外套用stat×0.8), 使
+    # 「本地池封頂」與「全場池觸發」兩個獨立機制互相干擾驗證結果——每組各自只推進其中一人到
+    # 封頂, 另一人(dummy)全程不觸發, 全場計數上限15不會被單組10次觸發打滿(8<15/7<15), 乾淨
+    # 隔離驗證本地動態分配這一個機制點。
+    aowh495_e = TACTICS["傲睨王侯"]["effects"][0]
+    aowh495_holder1 = Unit(POOL["張飛"], "槍")
+    aowh495_holder1.intel = 100  # SCALE_G(100,385)==1.0, 中性縮放基準便於算式驗證
+    aowh495_e1 = Unit(POOL["張飛"], "槍")
+    aowh495_dummy1 = Unit(POOL["張飛"], "槍")  # 2人隊分母, 全程不觸發
+    for _ in range(10):  # 遠超8層, 驗證封頂
+        apply_effects(aowh495_holder1, None, {"effects": [aowh495_e], "kind": "intel", "nameZh": "傲睨王侯"},
+                      [aowh495_holder1], [aowh495_e1, aowh495_dummy1], reactive=True, evt_target=aowh495_e1)
+    assert aowh495_holder1.exploit_share_base["base"] == 7 and aowh495_holder1.exploit_share_base["extra"] == 1, \
+        f"495a: 2人隊15÷2應算出base=7,extra=1, 實得{aowh495_holder1.exploit_share_base}"
+    _expect_mult495_1 = 1 - 0.03 * 8 * SCALE_G(100, 385)
+    assert abs(aowh495_e1.eff("force") / aowh495_e1.force - _expect_mult495_1) < 1e-6, \
+        f"495b: 陣列第1人(索引0, 分到餘數+1)應封頂8層(全場計數僅8<15不會誤觸globalEffects), 實得mult={aowh495_e1.eff('force')/aowh495_e1.force:.4f} 預期{_expect_mult495_1:.4f}"
+    aowh495_holder2 = Unit(POOL["張飛"], "槍")
+    aowh495_holder2.intel = 100
+    aowh495_dummy2 = Unit(POOL["張飛"], "槍")  # 2人隊分母, 全程不觸發
+    aowh495_e2 = Unit(POOL["張飛"], "槍")
+    for _ in range(10):
+        apply_effects(aowh495_holder2, None, {"effects": [aowh495_e], "kind": "intel", "nameZh": "傲睨王侯"},
+                      [aowh495_holder2], [aowh495_dummy2, aowh495_e2], reactive=True, evt_target=aowh495_e2)
+    _expect_mult495_2 = 1 - 0.03 * 7 * SCALE_G(100, 385)
+    assert abs(aowh495_e2.eff("force") / aowh495_e2.force - _expect_mult495_2) < 1e-6, \
+        f"495c: 陣列第2人(索引1, 無餘數)應封頂7層(全場計數僅7<15不會誤觸globalEffects), 實得mult={aowh495_e2.eff('force')/aowh495_e2.force:.4f} 預期{_expect_mult495_2:.4f}"
+    print(f"    [批159 495] 傲睨王侯globalPoolShare動態均分驗證: 2人隊15÷2=base7/extra1(a); 第1人封頂8層"
+          f"(b)/第2人封頂7層(c), 取代舊版死板假設恆5層 驗證通過")
+
+    # 496) 丹陽兵: mitig(EV對折近似)改建為preDmgHook資源池(跨回合記憶+每回合衰減10%+消耗式
+    # 減傷), 取代舊「無池/無消耗/無上回合掛鉤/無衰減」的完全未建模缺口。mutation test:
+    # (a) danyangFill正確讀取_phys_dmg_this_round並按decay+conv公式寫入danyang_pool, 讀取後
+    #     歸零供下回合重新計數;
+    # (b) resourceMitig消費端: 池不足時只折抵到耗盡為止(非全有全無);
+    # (c) 池充足時折抵滿mitigPct上限;
+    # (d) mitigPctIfLeaderIs: 陶謙統領時上限比例改為0.40(非陶謙維持0.36)。
+    dyb496 = TACTICS["丹陽兵"]
+    dyb496_fill_e = dyb496["effects"][2]
+    assert dyb496_fill_e["k"] == "danyangFill", f"496a-pre: 丹陽兵effects[2]應為danyangFill, 實得{dyb496_fill_e['k']!r}"
+    dyb496_caster = Unit(POOL["張飛"], "槍")
+    dyb496_ally = Unit(POOL["張飛"], "槍")
+    dyb496_caster._phys_dmg_this_round = 1000.0
+    dyb496_ally._phys_dmg_this_round = 500.0
+    dyb496_caster.danyang_pool = 200.0
+    apply_effects(dyb496_caster, None, {"effects": [dyb496_fill_e], "kind": "phys", "nameZh": "丹陽兵"},
+                  [dyb496_caster, dyb496_ally], [], broadcast_only=True)
+    _expect_pool496 = 200.0 * (1 - 0.1) + (1000.0 + 500.0) * DANYANG_CONV
+    assert abs(dyb496_caster.danyang_pool - _expect_pool496) < 1e-6, \
+        f"496a: 丹陽兵池應為(200×0.9)+((1000+500)×DANYANG_CONV)={_expect_pool496:.1f}, 實得{dyb496_caster.danyang_pool:.1f}"
+    assert dyb496_caster._phys_dmg_this_round == 0 and dyb496_ally._phys_dmg_this_round == 0, \
+        "496a-2: 讀取後應歸零_phys_dmg_this_round供下回合重新計數"
+
+    dyb496_hook_e = dyb496["effects"][1]
+    dyb496_src = Unit(POOL["諸葛亮"], "弓")
+    dyb496_base_dst = Unit(POOL["張飛"], "槍")
+    d0_496 = damage(dyb496_src, dyb496_base_dst, 1.0, "intel")  # 無丹陽兵基準
+    # (b) 池不足(50 < 36%×d0)時只折抵到耗盡為止
+    dyb496_caster.danyang_pool = 50.0
+    dyb496_dst_partial = Unit(POOL["張飛"], "槍")
+    dyb496_dst_partial.pre_dmg_hooks.append({"hook_kind": "resourceMitig", "dmg_type": "intel", "mitigPct": 0.36, "holder": dyb496_caster, "hits": 0, "dur": 99})
+    d_partial496 = damage(dyb496_src, dyb496_dst_partial, 1.0, "intel")
+    assert abs(d_partial496 - (d0_496 - 50.0)) < 1e-6, \
+        f"496b: 池僅50時應只折抵50(非36%全額), 預期{d0_496-50.0:.1f} 實得{d_partial496:.1f}"
+    assert abs(dyb496_caster.danyang_pool) < 1e-6, f"496b-2: 池應耗盡歸0, 實得{dyb496_caster.danyang_pool:.1f}"
+    # (c) 池充足時折抵滿mitigPct上限
+    dyb496_caster.danyang_pool = 1_000_000.0
+    dyb496_dst_full = Unit(POOL["張飛"], "槍")
+    dyb496_dst_full.pre_dmg_hooks.append({"hook_kind": "resourceMitig", "dmg_type": "intel", "mitigPct": 0.36, "holder": dyb496_caster, "hits": 0, "dur": 99})
+    d_full496 = damage(dyb496_src, dyb496_dst_full, 1.0, "intel")
+    assert abs(d_full496 - d0_496 * (1 - 0.36)) < 1e-6, \
+        f"496c: 池充足時應精確折抵36%, 預期{d0_496*(1-0.36):.1f} 實得{d_full496:.1f}"
+    assert abs(dyb496_caster.danyang_pool - (1_000_000.0 - d0_496 * 0.36)) < 1e-6, "496c-2: 池應精確扣減已折抵金額"
+
+    # (d) mitigPctIfLeaderIs: 陶謙統領時上限比例改為0.40
+    class _Dyb496FakeG:
+        name = "陶謙"
+    dyb496_tq_caster = Unit(POOL["張飛"], "盾")
+    dyb496_tq_caster.g = _Dyb496FakeG()  # 輕量替身(POOL無陶謙資料), 不影響eff()等既有屬性快照
+    dyb496_tq_tgt = Unit(POOL["張飛"], "槍")
+    apply_effects(dyb496_tq_caster, None, {"effects": [dyb496_hook_e], "kind": "phys", "nameZh": "丹陽兵"},
+                  [dyb496_tq_caster, dyb496_tq_tgt], [])
+    _tq_hook496 = dyb496_tq_tgt.pre_dmg_hooks[-1]
+    assert _tq_hook496["mitigPct"] == 0.40, f"496d: 陶謙統領時preDmgHook.mitigPct應為0.40, 實得{_tq_hook496['mitigPct']}"
+    dyb496_nontq_caster = Unit(POOL["張飛"], "盾")
+    dyb496_nontq_tgt = Unit(POOL["張飛"], "槍")
+    apply_effects(dyb496_nontq_caster, None, {"effects": [dyb496_hook_e], "kind": "phys", "nameZh": "丹陽兵"},
+                  [dyb496_nontq_caster, dyb496_nontq_tgt], [])
+    _nontq_hook496 = dyb496_nontq_tgt.pre_dmg_hooks[-1]
+    assert _nontq_hook496["mitigPct"] == 0.36, f"496d-2: 非陶謙統領時preDmgHook.mitigPct應維持0.36, 實得{_nontq_hook496['mitigPct']}"
+
+    print(f"    [批159 496] 丹陽兵資源池機制驗證: danyangFill正確衰減+補充+歸零重計(a); resourceMitig"
+          f"池不足時只折抵到耗盡{d_partial496:.1f}(b)/池充足時精確折抵36%{d_full496:.1f}(c); "
+          f"陶謙統領上限0.40 vs 非陶謙0.36(d) 驗證通過")
+
+    print("批159(禁近似戰役chunk1 pass2, A建7項)demo自檢: 490-496全數通過——功不唐捐amp新增"
+          "nativeOnly(引擎新接線isNative貫穿damage()/hit()/Unit.amp()/addbonus())+activeOnly"
+          "雙旗標(490)/勇者得前amp新增consumeOnUse(one-shot消費, 取代dur:2賭時序近似, 491)/"
+          "克敵制勝ifTargetHas改精確三態陣列, 前置dot具名化工程14筆新登記(全庫掃描22筆未具名"
+          "dot效果段中14筆本文有明確狀態字樣佐證, 4筆本文查無出處誠實不登記, 492)/以逸待勞"
+          "block×3+ctrlImmuneChance新增sameTargets沿用heal段命中同一批人(零新原語拼裝既有"
+          "sameTargets/mainHitTgts機制, 493)/刀出如霆ally倒戈段新增preferAllyName選標優先"
+          "(引擎新接線hasEN+who:ally分支, 494)/傲睨王侯maxStacks:5固定值改globalPoolShare動態"
+          "均分(agy查證日版wiki確認機制存在但未載分配公式, 引擎依當下存活敵軍數動態均分"
+          "globalMax, 3人隊零回歸舊版5/5/5, 495)/丹陽兵mitig EV對折近似改建為preDmgHook資源"
+          "池(跨回合傷害記憶danyangFill+消耗式減傷resourceMitig+陶謙topup, 兌換係數收斂至單一"
+          "具名常數DANYANG_CONV, 唯一殘留缺口, 496); 雙引擎(engine.js/sgz.py)對稱實作, lint_"
+          "tactics.py PER_KIND_FIELDS/KNOWN_EFFECT_FIELDS/ENGINE_CAPABILITY_ALIASES/"
+          "CAPABILITY_INVENTORY_IGNORE同步登記, R20漂移偵測全綠。")
 
 
 def _team(s):
