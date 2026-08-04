@@ -2138,12 +2138,7 @@
     // 「乘法折算目前mit值的X%」(勝戰/堅強之花/虎痴/坐斷東南等既有「破陣」族沿用CO批4 user已
     // 審核的既有慣例, 本批不動), 但 user 提供的實戰證言(oracle, 2026-08-04)「SP馬超觸發看破
     // 後, 不太懼怕藤甲」明確要求「看破期間藤甲兵(mitig 24%)的減傷對其攻擊近乎無效」——乘法
-    // 折算(33%看破 × 24%藤甲 = 剩16.08%mit, 仍有顯著減傷殘留)與此行為不符; 改用「減法扣點」
-    // (X%看破直接從目標當下mit值扣除, 下限0)才能重現「看破值(33%)>目標mitig值(24%)則完全
-    // 抵銷」的口述行為。ignoreMitig 是全新獨立accumulate bucket(src身上, addbonus通用架構自動
-    // 支援任意kind字串, 見Unit.addbonus/pushAdd), 疊在既有pierce乘法折算「之後」(mitAfterPierce
-    // 先算完才減), 兩者彼此獨立正交、對既有pierce族(勝戰/堅強之花/虎痴/坐斷東南)零回歸——這些
-    // 戰法從未寫入ignoreMitig bucket, src.addbonus("ignoreMitig")對它們恆為0。
+    // 折算(33%看破 × 24%藤甲 = 剩16.08%mit, 仍有顯著減傷殘留)與此行為不符。
     // user 2026-08-04圈定範圍二次放寬(取代較早的「僅戰法來源」草案): 看破無視「所有『受到
     // 傷害降低xx%』類效果, 不限來源」——戰法(藤甲兵/軍民同心)、兵書(掩虛6%, 見
     // bingshu_parsed.json)、裝備/緣分皆算, 因為它們全部落地在同一個k=="mitig" bucket裡(此
@@ -2153,10 +2148,25 @@
     // 而非減傷%, 根本不在mit bucket裡)。經查證: 兵種營Lv10的-2.5%受傷(CAMP_PCT_PER_LV)確實
     // 也是用 this.adds.push(["mitig", camp_lv*CAMP_PCT_PER_LV, 9999, "兵種營", ...]) 注入同一顆
     // mitig bucket(非獨立乘區), 故本次一併納入看破可無視範圍(user「若不是走mitig效果鏈就維持
-    // 不受影響」的但書條件不成立, 見scratchpad/_b157_ledger.md記錄此項查證)。
+    // 不受影響」的但書條件不成立, 見scratchpad/_b157_ledger.md記錄此項查證)——此圈界批158不動。
+    // 批158(機率制重修, user 2026-08-04裁決「33%受速度影響 發動看破 不是33%-24%藤甲 不要
+    // 自作主張」駁回批157): 批157把「每回合...獲得16.5%→33%看破」誤讀成「33%是無視減傷的
+    // 幅度」, 據此發明的「減法扣點」(mit-ignoreMitigVal, 上一段所述)是統籌過度推導, 已被
+    // user推翻。原文語法其實是「每回合[獲得]33%[的]看破」——33%是『這一回合是否獲得看破狀態』
+    // 這件事本身的發動機率(受速度影響縮放, 見tactics_parsed.json威武並昭effects[0].rate+
+    // rateScale:"speed", 沿用全庫既有effects[].rate+rateScale機率縮放慣例, applyEffects()
+    // 通用eRate前置區塊+everyRound分支已完整支援, 無需引擎新增擲骰邏輯), 一旦當回合成功
+    // 判定, 造成傷害時對目標的mitig是完全無視(歸零), 並非按33%打折扣。ignoreMitig 現在只是
+    // 一個「存在即代表本回合已判定成功, 数值本身不再有意義」的binary旗標(val 恆為1, 見
+    // tactics_parsed.json effects[0]._note4), 疊在既有pierce乘法折算「之後」(mitAfterPierce
+    // 先算完才判定是否歸零), 兩者彼此獨立正交、對既有pierce族(勝戰/堅強之花/虎痴/坐斷東南)
+    // 零回歸——這些戰法從未寫入ignoreMitig bucket, src.addbonus("ignoreMitig")對它們恆為0。
     const pierceKeep = 1 - Math.min(1, src.addbonus("pierce"));
     const mitAfterPierce = dst.addbonus("mitig", kind, isNormal) * pierceKeep;
-    const mit = Math.max(0, mitAfterPierce - Math.max(0, src.addbonus("ignoreMitig")));
+    // 批158: 二元歸零(取代批157的減法扣點) —— 看破狀態存在(src.addbonus("ignoreMitig")>0)則
+    // 本次mit直接歸零(完全無視mitAfterPierce, 不論其原始值多大), 不存在則mit=mitAfterPierce
+    // 原樣, 兩態之間無中間值(不再有「未滿級部分抵銷」這種按幅度折算的行為)。
+    const mit = src.addbonus("ignoreMitig") > 0 ? 0 : mitAfterPierce;
     base *= Math.max(0.1, 1 - mit);
     // 禁近似令-批K: preDmgHook —— 「傷害結算前攔截修正」(pre_damage_intercept族, 見 Unit
     // 建構式 this.preDmgHooks 註解)。攻擊方(src)自己掛的 probVoid 與防禦方(dst)自己掛的
@@ -3963,7 +3973,7 @@
       case "decay": return "遞減增傷(開場高)";
       case "swap": return `武智互換${d}`;
       case "pierce": return "無視減傷";
-      case "ignoreMitig": return `看破·無視受到傷害降低${p(val)}${d}` + sfx;  // 批157: 與pierce(破陣)分家的新原語, 減法扣點消費見damage()
+      case "ignoreMitig": return `看破·完全無視受到傷害降低${d}`;  // 批158: val已改為binary旗標(恆為1, 非扣點量), 不再顯示%數(對稱既有k=="pierce"/"insight"等binary狀態的顯示慣例); 機率(rate+rateScale)由通用eRate前置區塊的失敗/成功TRACE行另外顯示, 見damage() mit段二元歸零消費
       case "counter": return "反擊";
       case "redirect": return `代承傷害(分擔${Math.round((e.share ?? 0.3) * 100)}%)`;
       case "settle": return "猛毒·結算傷害";
@@ -6947,10 +6957,17 @@
         else if (k === "pierce" && e.onKill) { u.onKillGrants = u.onKillGrants || []; u.onKillGrants.push({ kind: "pierce", val: e.val, dur: 9999 }); }
         // 批64: 破陣(pierce)為具名功能性增益, 廣播on:"buffed"(奉令平虜), 同extra分支慣例。
         else if (k === "pierce") { const bEnt = u.pushAdd("pierce", e.val, e.dur, src); buffedFor(u, allies, enemies, "破陣", by => { if (Number.isFinite(bEnt[2])) bEnt[2] += by; }, opt); }
-        // 批157: 看破(ignoreMitig) —— 獨立於「破陣」(pierce, 乘法折算mit)的新原語, 減法扣點
-        // 消費見 damage() mitAfterPierce 段。同款具名功能性增益廣播慣例(buffedFor, 對稱pierce
-        // 分支), TRACE文字用「看破」與「破陣」區分(buffKind僅影響顯示字串, 不影響任何判定邏輯,
-        // 見buffedFor()docstring)。
+        // 批157: 看破(ignoreMitig) —— 獨立於「破陣」(pierce, 乘法折算mit)的新原語。同款具名
+        // 功能性增益廣播慣例(buffedFor, 對稱pierce分支), TRACE文字用「看破」與「破陣」區分
+        // (buffKind僅影響顯示字串, 不影響任何判定邏輯, 見buffedFor()docstring)。
+        // 批158(機率制重修, 見damage() mit段/tactics_parsed.json威武並昭effects[0]._note4):
+        // 這行本身不變(仍是無條件push, 因為進到這裡代表上方通用eRate/everyRound機率閘門已經
+        // 判定成功, 見applyEffects()頂端eRate前置區塊——rate:0.33+rateScale:"speed"已在那裡
+        // 擲骰完畢, 這裡只負責「記錄本回合已持有看破」)。e.val 現在恆為 1(binary旗標, 不再是
+        // 批157時代的扣點量), pushAdd直接寫入(不再需要svVal()數值縮放包裝——批158移除了
+        // e.scale欄位, svVal()對缺scale的效果本就是no-op passthrough, 故此處等價於直接push
+        // e.val, 保留svVal()呼叫純粹是零額外行為差異下的最小改動)。消費端見 damage() mit段
+        // 二元判斷 src.addbonus("ignoreMitig")>0。
         else if (k === "ignoreMitig") { const bEnt = u.pushAdd("ignoreMitig", svVal(e.val), e.dur, src); buffedFor(u, allies, enemies, "看破", by => { if (Number.isFinite(bEnt[2])) bEnt[2] += by; }, opt); }
         // 批A(11筆高嚴重重建): chargeAdd —— 「可消耗資源池」的獲得端(死戰不退「自身受到傷害時,
         // 有80%機率獲得一層蓄威效果,可累積20層」), 對稱既有stack但語意不同(見Unit建構式

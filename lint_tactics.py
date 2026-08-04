@@ -566,7 +566,10 @@ KNOWN_EFFECT_FIELDS = {
     # 同層級的修飾旗標), 濟貧好施「移交給友軍」首次落地——不排除的話caster剛好是隊上兵力最低
     # 者時會選中自己, 使「自身-40%」與「受贈+40%」同一次施放內互相抵銷, 見engine.js/sgz.py
     # applyEffects()/apply_effects()對e.excludeSelf的targetSel pool過濾判斷。
-    "undispellable", "_est", "_todo", "_note", "_note2", "_note3", "_approx", "_src",
+    "undispellable", "_est", "_todo", "_note", "_note2", "_note3", "_note4", "_approx", "_src",
+    # 批158: _note4 —— 對稱既有_note/_note2/_note3的「累加式歷史記錄」慣例(每次重大修正新增
+    # 一層note而非覆寫舊note, 保留完整審核軌跡), 威武並昭ignoreMitig效果首次疊到第4層
+    # (批9/30/35/157/158歷次修正各自留一層), 純文件性全域欄位, 不影響任何引擎消費邏輯。
     "n", "nMax", "rate", "ifLeader",  # ifLeader: 批26 B1, 施放者須為隊伍主將(index 0)才套用該效果段
     "ifLeaderIs",  # 批44 A: 施放者須為隊伍主將(index 0)且武將名匹配指定值(字串或陣列OR)才套用該效果段, 對稱ifLeader, 跨所有k種類通用
     "nIfLeaderIs",  # 批146(重啟檢查chunk2): {names,n}——對稱既有coefLeader/coefIfLeaderIs
@@ -927,8 +930,11 @@ PER_KIND_FIELDS = {
     # 傷害也放大, 對稱既有amp加成的dmgType過濾補上)。
     "decay": {"v0", "rounds"}, "swap": set(), "pierce": {"val", "onKill"},
     "ignoreMitig": {"val"},  # 批157: 看破——與pierce對偶原語, 見damage() ignoreMitig消費端/R43。
-    # who/dur/scale/everyRound皆全域欄位, 不重複列出; 本k僅專屬val(無視戰法mitig的扣點量,
-    # 對稱pierce登記val的既有慣例; 不支援onKill, 現行唯一用戶威武並昭無此需求)。
+    # who/dur/rate/rateScale/rateScaleDiv/everyRound皆全域欄位, 不重複列出; 本k僅專屬val
+    # (批158機率制重修後, val已改為binary旗標(現行唯一用戶威武並昭恆寫1), 不再是批157時代
+    # 「無視戰法mitig的扣點量」數值——真正的機率修飾語意改由全域rate+rateScale承載, 見damage()
+    # 二元歸零消費端與tactics_parsed.json威武並昭effects[0]._note4; 對稱pierce登記val的既有
+    # 慣例純粹保留欄位形狀); 不支援onKill, 現行唯一用戶威武並昭無此需求)。
     # 批K7: onKill(engine_wiring_gaps_misc族) —— 不立即套用, 改登記待hit()偵測到本單位親手
     # 擊敗某目標時才真正授予, 虎痴首次落地, 見上方別名「擊敗後授予」條目。
     "preAttackHook": {"hookKind", "coef", "scale", "guard",
@@ -2797,10 +2803,14 @@ ENGINE_CAPABILITY_ALIASES = {
     "無視防禦": "e.pierce:true(批K新增, dot效果級, engine_wiring_gaps_misc族)——強制該dot段"
                 "damage()呼叫時forcePierce=true, 完全無視目標mitig(獅子奮迅), 見damage()"
                 "forcePierce第9參數。",
-    "看破": "k:\"ignoreMitig\"(批157新增)——與k:\"pierce\"(破陣, 無視屬性減傷)是對偶原語:"
-            "看破無視「所有受到傷害降低%類效果, 不限來源」(戰法/兵書/裝備/緣分/兵種營, 只要"
-            "落在同一個mitig bucket裡), 減法扣點(從dst mitig總額直接扣除看破值, 下限0), 見"
-            "damage() ignoreMitig消費端與R43(看破↔破陣不得互借原語)。",
+    "看破": "k:\"ignoreMitig\"(批157新增, 批158機率制重修)——與k:\"pierce\"(破陣, 無視屬性減傷)"
+            "是對偶原語: 看破無視「所有受到傷害降低%類效果, 不限來源」(戰法/兵書/裝備/緣分/"
+            "兵種營, 只要落在同一個mitig bucket裡)。批158前(批157版本)曾是「減法扣點」(從dst "
+            "mitig總額直接扣除看破值, 下限0)——user 2026-08-04裁決駁回, 原文33%是「每回合是否"
+            "獲得看破狀態」的發動機率(rate+rateScale:\"speed\", 受速度影響縮放), 非無視幅度; "
+            "現行改為二元歸零(看破狀態存在則本回合mit直接歸零, 不存在則mit原樣, 兩態間無中間"
+            "值), val已改為binary旗標(恆1)。見damage() ignoreMitig消費端與R43(看破↔破陣不得"
+            "互借原語)。",
     "攔截傷害": "preDmgHook(同上, hookKind:\"probVoid\")",
     # 批K: force_attack_reverse族 —— k:"taunt"+e.tauntTarget("leader"/"select")
     "反向taunt": "e.tauntTarget(批K新增, force_attack_reverse族)——\"leader\"=強制目標改為"
@@ -6227,7 +6237,9 @@ def check_r42(p, txt, _groups=None):
 #          dst身上mitig總額之後; forcePierce/e.pierce則是另一個獨立通道, 把deff直接歸零,
 #          見damage()實作, 不在本規則管轄範圍)
 #   看破 = 無視「戰法」減傷(戰法/陣法/兵種戰法施加的「受到傷害降低xx%」buff) → k="ignoreMitig"
-#          (批157新原語, 減法扣點, 上限=戰法來源mitig份額, 見damage() tacticMitig消費端)
+#          (批157新原語; 批158機率制重修: 33%是「每回合是否獲得看破狀態」的發動機率
+#          [rate+rateScale:"speed"], 命中則本回合mit二元歸零[非批157版本的減法扣點], 見
+#          damage() ignoreMitig消費段/tactics_parsed.json威武並昭effects[0]._note4)
 # 全庫盤點(批157)確認: 唯一含「看破」字面的戰法是威武並昭(已改k="ignoreMitig"); 其餘pierce
 # 用戶(勝戰/堅強之花/虎痴/坐斷東南等)文字皆是「破陣」/「無視統率智力」, 是正當的pierce族
 # 用戶(user教義定版明確裁定「全庫pierce正當用戶一律不動」), 不受本規則影響、不應被誤傷。

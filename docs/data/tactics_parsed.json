@@ -3231,13 +3231,15 @@
    {
     "k": "ignoreMitig",
     "who": "self",
-    "val": 0.33,
+    "val": 1,
     "dur": 1,
-    "scale": "speed",
+    "rate": 0.33,
+    "rateScale": "speed",
     "everyRound": true,
-    "_note": "原文「每回合...持續1回合」, 批9因無everyRound機制只能開戰套用一次, dur改99以反映常駐(見批9分項註解)。每回合自參照時序修正批: everyRound機制(批30)上線後回頭遷移本段——改回dur:1(對應原文字面「持續1回合」)+補everyRound:true, 使其依own_round每回合重新套用(而非prep一次性套用後靠dur:99撐住整場)。scale:speed現會每回合用當下即時速度重算(而非鎖死在prep當下的速度值), 亦使本效果不再被單次驅散後永久失效(每回合重新授予, 對稱其餘everyRound效果慣例)。無rate欄位(原文無機率修飾詞, 確定觸發, 頂層t.rate=1亦確認無條件)。",
-    "_note2": "批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
-    "_note3": "批157(看破語意錯置修正, user 2026-08-04裁決「有問題就要修」): k從\"pierce\"改\"ignoreMitig\"——原文「造成傷害時無視目標一定比例的受到傷害降低效果」語意是「無視戰法mitig效果」, 過去借用「破陣」(pierce, 乘法折算mit值本身×(1-val))的既有原語, 但user實戰證言(oracle)「SP馬超觸發看破後,不太懼怕藤甲」要求看破值(33%)>藤甲兵mitig(24%)時應近乎完全抵銷, 乘法折算(24%×(1-0.33)=16.08%仍有殘留)不符; 改用新原語ignoreMitig(減法扣點, 見engine.js/sgz.py damage()消費端), 33%看破可完全蓋過24%藤甲。val/dur/scale/everyRound數值原封不動, 僅k與底層扣減公式改變。scale:speed的svVal縮放此前(pierce分支)實際結算路徑從未套用(唯一影響顯示層/effDesc, 純顯示與實際結算脫節的既有缺口), 本批新增ignoreMitig分支順手補上svVal()包裹(見applyEffects k==\"ignoreMitig\"分支), 舊pierce分支(勝戰/堅強之花/虎痴/坐斷東南, 皆無e.scale)不受影響、維持原樣未修。"
+    "_note": "原文「每回合...持續1回合」, 批9因無everyRound機制只能開戰套用一次, dur改99以反映常駐(見批9分項註解)。每回合自參照時序修正批: everyRound機制(批30)上線後回頭遷移本段——改回dur:1(對應原文字面「持續1回合」)+補everyRound:true, 使其依own_round每回合重新套用(而非prep一次性套用後靠dur:99撐住整場)。批158後: 「受速度影響」現由rateScale:\"speed\"承載(見_note4), 本note描述的dur:1/everyRound:true設計本身不受批158影響。",
+    "_note2": "(批158: 本效果已移除\"scale\"欄位, 以下描述的SCALE_G(除數350/375)數值曲線族問題不再適用於本效果本身——現行「受速度影響」縮放的是發動機率, 走獨立的rateScaleOf()曲線(見_note4), 非此處討論的SCALE_G數值曲線, 本note純供歷史脈絡保留, 非待裁決項) 批35 C: 兄弟掃描(狀態屬性曲線375族) —— 本效果帶scale但曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(除數350)預設, 曲線族未定(350/375待實測); 僅機鑑先識(警戒)有六點實測錨點佐證375(見calibration_anchors status_scale_375_20260704), 本效果不擅自套用375, 待未來實測樣本才裁決。",
+    "_note3": "批157(看破語意錯置修正, user 2026-08-04裁決「有問題就要修」): k從\"pierce\"改\"ignoreMitig\"——原文「造成傷害時無視目標一定比例的受到傷害降低效果」語意是「無視戰法mitig效果」, 過去借用「破陣」(pierce, 乘法折算mit值本身×(1-val))的既有原語, 但user實戰證言(oracle)「SP馬超觸發看破後,不太懼怕藤甲」要求看破值(33%)>藤甲兵mitig(24%)時應近乎完全抵銷, 乘法折算(24%×(1-0.33)=16.08%仍有殘留)不符; 改用新原語ignoreMitig(減法扣點, 見engine.js/sgz.py damage()消費端), 33%看破可完全蓋過24%藤甲。val/dur/scale/everyRound數值原封不動, 僅k與底層扣減公式改變。scale:speed的svVal縮放此前(pierce分支)實際結算路徑從未套用(唯一影響顯示層/effDesc, 純顯示與實際結算脫節的既有缺口), 本批新增ignoreMitig分支順手補上svVal()包裹(見applyEffects k==\"ignoreMitig\"分支), 舊pierce分支(勝戰/堅強之花/虎痴/坐斷東南, 皆無e.scale)不受影響、維持原樣未修。※本note是批157留下的歷史記錄——其「減法扣點」模型已於批158被user駁回並整批重修, 見_note4, 不再是現行結算邏輯。",
+    "_note4": "批158(機率制重修, user 2026-08-04裁決「33%受速度影響 發動看破 不是33%-24%藤甲 不要自作主張」駁回批157): 批157把本文「每回合...獲得16.5%→33%看破」誤讀成「看破值(33%)本身就是無視減傷的幅度」, 據此發明「減法扣點」公式mit=max(0,mitAfterPierce-ignoreMitigVal)——但原文語法明確是「每回合[獲得]33%[的]看破」, 33%是『這一回合是否獲得看破狀態』這件事本身的發動機率(受速度影響縮放), 不是『無視多少減傷』的幅度; 一旦當回合成功獲得看破, 造成傷害時對目標的mitig是完全無視(歸零), 並非按33%打折扣。修正: val從0.33(舊·扣點量)改為1(新·binary旗標, 純粹代表「本回合是否持有看破狀態」, 不再是數值幅度)+新增rate:0.33(機率欄, 每回合擲骰基準值)/rateScale:\"speed\"(機率受速度縮放, 沿用全庫既有effects[].rate+rateScale慣例, 見applyEffects()通用eRate前置區塊+lockedRateScaleOf/rateScaleOf, 與everyRound族既有既有原語零新增); 曲線走rateScaleOf()(獨立於SCALE_G的「發動率」曲線族), 無威武並昭專屬實測錨點佐證別的除數, 沿用預設RATE_SCALE_DEFAULT_DIV(≈384.6), 對稱十二奇策/一身是膽等既有戰法在缺乏專屬校準樣本時沿用預設值的既有慣例, 不擅自杜撰除數。刪除舊\"scale\":\"speed\"欄位——批157用它縮放『扣點量的數值』(scaleOf曲線, SCALE_G家族), 現行val已改為binary旗標不再需要數值縮放, 「受速度影響」的縮放對象換成了『發動機率』本身(rateScaleOf曲線, 與scaleOf是完全不同的曲線家族), 故scale欄位由rateScale取代、不再共存。dur:1+everyRound:true維持不變(每回合重新擲骰判定, 對稱_note既有設計)。damage()消費端(engine.js/sgz.py)同步從『減法扣點: mit=max(0,mitAfterPierce-ignoreMitig)』改為『二元歸零: 看破在場(src.addbonus(\"ignoreMitig\")>0)則mit=0, 不在場則mit=mitAfterPierce原樣』, 看破狀態存在與否之間無中間值(不再有「16.5%半級部分抵銷」這種按幅度折算的行為, 見sgz.py斷言#489系列批158重寫)。effDesc()顯示文字(engine.js)同步從「看破·無視受到傷害降低33%」改為不顯示val%的binary描述(對稱既有k==\"pierce\"/\"insight\"顯示慣例), 因val已非可讀百分比。R43(看破↔破陣對偶原語, lint_tactics.py)判定邏輯只認k欄位是否為\"ignoreMitig\", 不涉及val/rate數值形狀, 本批模型變更不影響R43規則本身是否觸發, 僅PER_KIND_FIELDS[\"ignoreMitig\"]/相關文字說明同步改寫。詳細台帳見scratchpad/_b158_ledger.md。"
    },
    {
     "k": "enemyLeaderStrike",
