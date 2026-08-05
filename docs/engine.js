@@ -706,6 +706,22 @@
   // 集合條件), 不同於 leaderTypes(僅主將一人的單一純量)。"allSame": 三人自帶戰法type皆相同
   // 且皆為有效值(any undefined 直接視為不符合"類型相同"的前提, 不把「三人都沒自帶戰法」
   // 這種degenerate情形誤判為滿足)。
+  // 批163(禁近似戰役chunk5 pass2, 潛龍陣A1): isLeaderCtx(u, allies) —— 「身份向」主將判斷
+  // 統一入口, 對稱既有全庫散落的 allies[0]===caster/u 裸比對(該寫法本身無誤, 只是無法容納
+  // 潛龍陣「副將可以觸發戰法的主將效果」這種『非實際主將但視同主將』的例外情形)。原文只賦予
+  // 潛龍陣持有隊伍的兩名副將「觸發能力」, 不是「變成真主將」——故只在u.treatAsLeaderForEffects
+  // 為真時OR放行, 不影響allies[0]本身的真實定義(alliesOf(u)[0]===u這條「誰是隊伍主將」的判斷
+  // 完全不變, 只有「是否放行主將專屬效果」這一步驟額外放寬)。只套用在「泛用(任一主將皆同一
+  // 待遇)」的身份向判斷族(e.ifLeader/e.rateLeader/e.coefLeader/e.valLeader/e.scaleIfLeader/
+  // e.skipPrepRateLeader/t0.rateLeader/t0.whenLeader/t0.coefWhenLeader等), 刻意不覆蓋「具名
+  // (檢查caster.g.name是否為特定武將)」族(e.ifLeaderIs/e.nIfLeaderIs/e.mitigPctIfLeaderIs/
+  // e.leaderBonus等)——潛龍陣要的是『副將也能觸發主將專屬分支』, 不是『副將被冒充成某個具名
+  // 武將』, 兩者語意不同不可混用(見tactics_parsed.json潛龍陣effects段A1註解)。同理不影響
+  // e.ifSub/e.scaleIfSub(「副將」方向判斷維持嚴格看allies[0]!==caster, 潛龍陣只是新增能力
+  // 而非讓副將的原有身分消失, 見同批A1註解)。
+  function isLeaderCtx(u, allies) {
+    return !!(allies && (allies[0] === u || u.treatAsLeaderForEffects));
+  }
   function teamGateOk(gate, factions, apts, leaderType, innateTypes) {
     if (!gate) return true;
     if (gate.factions) {
@@ -1168,6 +1184,14 @@
       // `t0===u.disabledTactic`跳過判斷。施放端(k:"disableOneSkill")從dst.tactics過濾掉
       // cat==="FORMATION"(除陣法外)後隨機挑一個。
       this.disabledTactic = null; this.disabledTacticDur = 0;
+      // 批163(禁近似戰役chunk5 pass2, 決水潰城A1新原語): equipDisabledDur —— 「破壞(禁用裝備)」
+      // 狀態剩餘回合數, >0時suppressed()對flags.fromEquip標記的stat/amp/mitig條目一律視為
+      // 抑制(見k:"destroyEquip"施加端與suppressed()/udFlags新增段落)。逐回合遞減同disabledTacticDur。
+      this.equipDisabledDur = 0;
+      // 批163(禁近似戰役chunk5 pass2, 潛龍陣A1): treatAsLeaderForEffects —— 「副將可以觸發
+      // 戰法的主將效果」旗標, 預設false(向後相容); 由fight()建構完隊伍A/B後統一掃描設定
+      // (見 new Unit(...) 呼叫端下方的潛龍陣後處理段), 消費端見isLeaderCtx()定義處。
+      this.treatAsLeaderForEffects = false;
       // 無雙CO批3新原語 k:"noBasicAttack" —— 永久旗標(prep套用一次, 無dur/不衰減), 不進
       // adds/mods等dispelUnit()會掃描的清單, 天然「不可被淨化」(原文明確要求)。消費端見
       // doNormalAttack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
@@ -1610,6 +1634,13 @@
     // 舊路徑(僅認「持有者自己」的cmdPassiveSrcs比對), 不使既有行為回歸。
     suppressed(src, flags) {
       if (flags && (flags.srcTacType === "command" || flags.srcTacType === "passive") && flags.srcCaster && flags.srcCaster.fakeReportDur > 0) return true;
+      // 批163(禁近似戰役chunk5 pass2, 決水潰城A1新原語): 破壞(禁用裝備) —— 統一查核點, 對稱
+      // 上一行既有偽報抑制設計原則(同一函式、同一批呼叫端, 只是換一組來源判準)。**不可**用src
+      // 比對(裝備批次呼叫的合成t無nameZh, src恆為null——見applyEffects()「const src = t.nameZh
+      // || null」註解「兵書/裝備/緣分無nameZh → null」, 若沿用src比對本判斷永遠不會命中, 曾在
+      // 開發階段實測踩坑發現此陷阱)。改讀flags.fromEquip(見applyEffects() udFlags單點注入,
+      // 讀自e本身的_eqNm——effect層級, 不受batch層級t.nameZh缺席影響)。
+      if (flags && flags.fromEquip && this.equipDisabledDur > 0) return true;
       if (!src || this.fakeReportDur <= 0) return false;
       const base = src.includes(":") ? src.slice(0, src.indexOf(":")) : src;
       return this.cmdPassiveSrcs.has(base);
@@ -2102,6 +2133,7 @@
       // 參照——雖無害因主派發迴圈只在dur>0時才可能命中比對, 但清乾淨較不易誤導debug)。
       this.disabledTacticDur = Math.max(0, this.disabledTacticDur - 1);
       if (this.disabledTacticDur <= 0) this.disabledTactic = null;
+      this.equipDisabledDur = Math.max(0, this.equipDisabledDur - 1);  // 批163(決水潰城A1): 破壞(禁用裝備) 逐回合遞減(同disabledTacticDur慣例)
       this.surehitDur = Math.max(0, this.surehitDur - 1);
       if (this.shield && --this.shield.dur <= 0) this.shield = null;
       // 批23 A2: 反擊到期清除(過去 dur 幽靈欄位從不遞減, 帶時限的反擊變永久)。狀態疊加語意
@@ -3304,6 +3336,24 @@
   // 「指定」類戰法(按準則選目標: 兵力最低/武力最高/智力最低/我方最殘等)不受混亂影響, 因為
   // 這些戰法根本不是隨機選標, 而是每次發動當下依準則重新篩選(非鎖定, 見批12/避實擊虛的
   // lockTarget vs 依屬性選標之辨)。KEY_FN: 準則→(單位→比較值), CMP: "min"取最小/"max"取最大。
+  // 批163(禁近似戰役chunk5 pass2, 監統震軍A2/A3共用): countWeakStates(u) —— 「弱體狀態數量」
+  // 計數(見TARGETSEL_KEY.mostDebuffs/hasNoWeakState共用)。CTRL六態(對稱既有多處CTRL_K慣例
+  // 集合: stun/silence/disarm/chaos/tauntDur/fearDur)各自>0各計1層, u.dots(持續傷害狀態)
+  // 逐條各計1層。healblock刻意不計入(監統震軍效果[0].extendAllyAppliedDebuff本身把healblock
+  // 當CTRL延長對象, 但「弱體數量」這裡的最小defensible集合維持CTRL六態+dot, 見同批A2/A3
+  // _note誠實揭露此邊界)。
+  function countWeakStates(u) {
+    if (!u || !u.alive) return 0;
+    let n = 0;
+    if (u.stun > 0) n++;
+    if (u.silence > 0) n++;
+    if (u.disarm > 0) n++;
+    if (u.chaos > 0) n++;
+    if (u.tauntDur > 0) n++;
+    if (u.fearDur > 0) n++;
+    n += (u.dots || []).length;
+    return n;
+  }
   const TARGETSEL_KEY = {
     minTroop: u => u.troop, maxForce: u => u.eff("force"), minIntel: u => u.eff("intel"),
     maxIntel: u => u.eff("intel"), minCommand: u => u.eff("command"), mostDamaged: u => u.troop,
@@ -3328,6 +3378,14 @@
     // 時視為-1(排最低)。搭配 who:"subs"(既有機制, 見4421-4426行「who==='subs'+targetSel」
     // 分支) 即可從兩名副將中精確挑出適性較高者, 不新增其餘任何呼叫端。
     maxApt: u => APT_RANK[(u.g.apt || {})[u.ttype]] ?? -1,
+    // 批163(禁近似戰役chunk5 pass2, 監統震軍A2): mostDebuffs —— 「弱體狀態數量最多」準則,
+    // 取代舊誤用mostDamaged(=兵力損失最多, 與「弱體層數/種類」是完全不同維度, 見同批A2
+    // _note詳述選標真錯發現)。countWeakStates()計數CTRL六態(stun/silence/disarm/chaos/
+    // tauntDur/fearDur, 對稱既有onHit()等處引擎自身CTRL_K慣例集合)各>0各計1 + u.dots.length
+    // (逐條持續傷害狀態各計1)——禁近似令下先建「至少CTRL+dot」defensible最小集(pass1工單
+    // 原話), 「弱體」是否應計入易傷amp/屬性下降等更廣義維度無官方/wiki錨點可裁, 誠實保留
+    // 待future(不阻塞本次A2最小集落地, 見tactic-level _note)。
+    mostDebuffs: u => countWeakStates(u),
   };
   const TARGETSEL_MIN = new Set(["minTroop", "minIntel", "minCommand", "mostDamaged"]);  // maxTroop/maxSpeed故意不加入此集合, 使pickByCriterion對它們用max()而非min()
   function pickByCriterion(units, sel) {
@@ -4872,7 +4930,7 @@
       // e.rate, 傳此旗標避免在這裡對同一效果重複擲骰(機率會被平方, 造成低估)。
       // 批52续: e.rateLeader / rateSub —— 主將/副將時用不同觸發率
       let eRate = e.rate;
-      if (e.rateLeader != null && allies && allies[0] === caster) eRate = e.rateLeader;
+      if (e.rateLeader != null && isLeaderCtx(caster, allies)) eRate = e.rateLeader;  // 批163: 潛龍陣treatAsLeaderForEffects放行(見isLeaderCtx定義)
       if (e.rateSub != null && allies && allies[0] !== caster) eRate = e.rateSub;
       // 禁近似令-批K: rateFactionBonus(faction_count_scale族) —— 依隊伍陣營構成人數線性加成
       // 觸發率(南蠻渠魁/象兵「部隊每多一名蠻族武將額外提高X%機率」)。額外加成=per×max(0,
@@ -4944,7 +5002,7 @@
       // 主將時，額外XX」措辭(南蠻渠魁/江東小霸王/酒池肉林等), 過去無對應原語, 該效果段只能
       // 被迫「無條件對所有施放者套用」(高估非主將情形)或完全不建模。allies[0] 是隊伍主將慣例
       // (同 who==="leader" 分支既有假設), 只在 caster 就是 allies[0] 時才放行本效果段。
-      if (e.ifLeader && !(allies && allies[0] === caster)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限主將〕${caster.nm}非主將, 未觸發`); continue; }
+      if (e.ifLeader && !isLeaderCtx(caster, allies)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限主將〕${caster.nm}非主將, 未觸發`); continue; }  // 批163: 潛龍陣treatAsLeaderForEffects放行
       // 批52: e.ifSub —— 施放者須為副將; e.ifGender —— Male/Female
       if (e.ifSub && (!allies || allies[0] === caster)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限副將〕${caster.nm}為主將, 未觸發`); continue; }
       if (e.ifGender) {
@@ -5305,7 +5363,7 @@
         // 批52: scaleIfSub / scaleIfLeader —— 僅副將/主將套用 scale
         let scaleOk = true;
         if (e.scaleIfSub) scaleOk = !!(allies && allies[0] !== caster);
-        if (e.scaleIfLeader) scaleOk = !!(allies && allies[0] === caster);
+        if (e.scaleIfLeader) scaleOk = isLeaderCtx(caster, allies);  // 批163: 潛龍陣treatAsLeaderForEffects放行
         // 批134: e.coefPerEnemyDotType(dot_type_diversity族) —— coef本身=係數×countEnemyDotTypes
         // (enemies)(取代e.coef, 對稱既有e.valPerEnemyCmdPassive「係數×countEnemyCmdPassive」
         // 慣例, 見k==="mitig"分支baseVal同款設計), 興雲布雨「敵軍每持有1種持續傷害狀態,便
@@ -5819,7 +5877,10 @@
         const evtT = opt.evtTarget;
         if (evtT && evtT.alive) {
           const addVal = Number(e.val) || 1;
-          for (const fld of ["stun", "silence", "disarm", "chaos", "healblock"]) {
+          // 批163(禁近似戰役chunk5 pass2, 監統震軍A1): 原文「混亂與偽報狀態不適用」——移除
+          // chaos(混亂), 偽報(fakeReportDur)本就從未在此列表內(獨立u.fakeReportDur欄位,
+          // 非CTRL類延長對象), 過去只有chaos一項真正需要排除的殘留缺口。
+          for (const fld of ["stun", "silence", "disarm", "healblock"]) {
             if ((evtT[fld] || 0) > 0) evtT[fld] = evtT[fld] + addVal;
           }
           for (const d of evtT.dots) {
@@ -5834,7 +5895,7 @@
       // 為全域已知欄位但只在「dests泛化路徑」生效, early-continue的本k繞過該路徑, 需自行
       // 檢查)——只有施放者恰為隊伍主將(allies[0])時才武裝此標記。
       if (k === "normalLock") {
-        if (e.ifLeader && !(allies && allies[0] === caster)) { continue; }
+        if (e.ifLeader && !isLeaderCtx(caster, allies)) { continue; }  // 批163: 潛龍陣treatAsLeaderForEffects放行
         // 批146: scale/scaleDiv透傳(見doNormalAttack()消費端, 槊血縱橫「受武力影響」首次使用)。
         caster.normalLock = { rate: e.rate ?? 0.68, target: e.target || "enemyLeader", scale: e.scale, scaleDiv: e.scaleDiv };
         if (TRACE) lg(`　▸ ${caster.nm} 普攻將有${Math.round((caster.normalLock.rate) * 100)}%機率鎖定敵方主將`);
@@ -5988,7 +6049,7 @@
         // 「自身為主將時, 觸發受禪時, 我方全體受到的傷害降低12%(受智力影響), 持續2回合」——
         // 每次受禪皆套用(含第3次「同時」達門檻觸發稱帝的那一次, 兩者不互斥, 皆是「受禪」),
         // dur:2覆蓋刷新(同源pushAdd預設語意, 每次受禪重新刷新成2回合, 非疊加)。
-        const isLeaderNow = !!(allies && allies[0] === caster);
+        const isLeaderNow = isLeaderCtx(caster, allies);  // 批163: 潛龍陣treatAsLeaderForEffects放行
         if (isLeaderNow && e.leaderMitig) {
           const lm = e.leaderMitig;
           const rawMv = lm.val ?? 0.12;
@@ -6334,7 +6395,7 @@
           const b = e.rateStatusBonus;
           if (b) {
             const needL = !!b.ifLeader;
-            if (!needL || (allies && allies[0] === caster)) {
+            if (!needL || isLeaderCtx(caster, allies)) {  // 批163: 潛龍陣treatAsLeaderForEffects放行
               const nst = countNamedStatuses(d, b.statuses || []);
               r = r + Math.min(b.maxBonus ?? 99, nst * (b.per ?? 0));
             }
@@ -6356,7 +6417,7 @@
       const scaleOkE = () => {
         if (!e.scale) return false;
         if (e.scaleIfSub && !(allies && allies[0] !== caster)) return false;
-        if (e.scaleIfLeader && !(allies && allies[0] === caster)) return false;
+        if (e.scaleIfLeader && !isLeaderCtx(caster, allies)) return false;  // 批163: 潛龍陣treatAsLeaderForEffects放行
         // 批146(重啟檢查chunk2): scaleIfGender —— 對稱sgz.py同名分支(見其docstring)。梳妝擲戟
         // 「智力降低50→100點(自身為女性時, 受魅力影響)」首次使用: 非女性施放者仍降智力固定
         // 100點, 只是不受魅力縮放(對比e.ifGender整段效果binary開關, 這裡只影響scale是否生效)。
@@ -6431,7 +6492,13 @@
       // pushStatAdd呼叫), 在此單點注入attrFlags(施放者歸因)即可讓上述全部kind自動繼承歸因,
       // 不需逐一call site修改。
       const consumeOnUse = k === "amp" && !!e.consumeOnUse;  // 批159 A建(勇者得前): 對稱activeOnly/nativeOnly, 標記後amp()addbonus()消費一次即從adds移除(one-shot)
-      const udBase = (e.undispellable || e.dmgType || normalOnly || activeOnly || chargeOnly || nativeOnly || consumeOnUse || dmgFromStatus) ? { undispellable: !!e.undispellable, dmgType: e.dmgType, normalOnly, activeOnly, chargeOnly, nativeOnly, consumeOnUse, dmgFromStatus } : null;
+      // 批163(禁近似戰役chunk5 pass2, 決水潰城A1新原語): fromEquip —— 對稱上方attrFlags(施放
+      // 者歸因)的單點注入設計, 供suppressed()判斷此條amp/mitig/stat(add/mult)條目是否來自裝備。
+      // 不可沿用src比對(見下方"const src = t.nameZh || null"註解: 裝備/兵書/緣分批次呼叫的
+      // 合成t無nameZh, src恆為null, 無法用src辨識來源), 改讀e本身的_eqNm(見Unit建構式裝備
+      // 效果淺拷貝附加此欄位)——e層級每條效果各自獨立, 不受batch層級t.nameZh缺席影響。
+      const fromEquip = e._eqNm || null;
+      const udBase = (e.undispellable || e.dmgType || normalOnly || activeOnly || chargeOnly || nativeOnly || consumeOnUse || dmgFromStatus || fromEquip) ? { undispellable: !!e.undispellable, dmgType: e.dmgType, normalOnly, activeOnly, chargeOnly, nativeOnly, consumeOnUse, dmgFromStatus, fromEquip } : null;
       const udFlags = (udBase || attrFlags) ? Object.assign({}, udBase, attrFlags) : undefined;
       // dmgType 存在時, src 附加類型尾碼區分 dedup key(同一戰法內若有兩條不同 dmgType 的
       // amp/mitig, 如暫避其鋒「智力最高者減兵刃傷害」+「武力最高者減謀略傷害」, 兩者若共用
@@ -6970,6 +7037,19 @@
             const cnt = Math.min(e.addPerBuffType.maxCount ?? 99, countActiveBuffTypes(caster, e.addPerBuffType.types || []));
             u.pushStatAdd(statField, svAdd((e.addPerBuffType.per ?? 0) * cnt), resolveDur(e, caster, allies), src, udFlags, ms);
           }
+          // 批163(禁近似戰役chunk5 pass2, 淑懿之德A1新原語, 對稱sgz.py同批段落, 取代批126於
+          // engine.js從未落地的缺口——jS原本完全無multPerBuffType消費端, pass1「sgz.py已有
+          // e.multPerBuffType分支」複核後發現sgz.py那個分支本身是死代碼(見sgz.py同批註解),
+          // 本批兩引擎同時真正落地): e.multPerBuffType({types,per,maxCount})——「每擁有1種
+          // 功能性狀態,提升X%」, mult=1+per×countActiveBuffTypes(caster,types)(封頂maxCount,
+          // 對稱既有addPerBuffType)。用svMult()縮放(delta=mult-1受e.scale/e.scaleAtPrep影響,
+          // 與既有mult分支一致)。用caster(施放者)計數, 對稱addPerBuffType同款設計。
+          else if (e.multPerBuffType) {
+            const cnt = Math.min(e.multPerBuffType.maxCount ?? 99, countActiveBuffTypes(caster, e.multPerBuffType.types || []));
+            const mv = svMult(1 + (e.multPerBuffType.per ?? 0) * cnt);
+            if (who === "enemy" && mv < 1 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `${STAT_ZH[statField] || statField}降低`)); }
+            else u.pushMod(statField, mv, resolveDur(e, caster, allies), src, udFlags, ms);
+          }
           // 批140: 剛毅查核 —— who==="enemy"時, e.add<0(平點降低)/e.mult<1(乘算降低)是屬性
           // 下降debuff(gangyiBlocks()涵蓋清單(b), 如武聖之子「降低敵軍統率最高武將統率」);
           // addOfCasterStat/addPerBuffType兩支(轉移/事件計數族)全庫既有全部使用場景皆
@@ -7017,7 +7097,7 @@
         else if (k === "dot") {
           // 批52续: e.coefLeader —— 主將時更高傷害率
           let dotCoef = e.coef ?? 0.5;
-          if (e.coefLeader != null && allies && allies[0] === caster) dotCoef = e.coefLeader;
+          if (e.coefLeader != null && isLeaderCtx(caster, allies)) dotCoef = e.coefLeader;  // 批163: 潛龍陣treatAsLeaderForEffects放行
           // 禁近似令-批K: e.coefFromStack(dynamic_coef_from_counter族) —— coef不是固定值,
           // 而是「基礎值+每層增量×caster身上具名疊層計數器(見k==="stat"+e.stackKey+e.stackId
           // 消費端寫入ampLayersById)的當下層數」。絕地反擊「第5回合根據(自己受兵刃傷害觸發的)
@@ -7129,7 +7209,7 @@
         // 100%的比例), 累加式(pushAdd, 同extra/pierce既有慣例), 消費端見 doNormalAttack()。
         else if (k === "splash") {
           // 批125: e.valLeader —— 槊血縱橫「群攻54%/主將60%」; 對稱 rateup/lifesteal valLeader
-          const _spVal = (e.valLeader != null && allies[0] === caster) ? e.valLeader : e.val;
+          const _spVal = (e.valLeader != null && isLeaderCtx(caster, allies)) ? e.valLeader : e.val;  // 批163: 潛龍陣treatAsLeaderForEffects放行
           u.pushAdd("splash", _spVal, e.dur, src);
         }
         // 批26 B2: e.stackPer(可選, "round"預設/"cast") —— 過去疊層只有「每回合+1層」(見下方
@@ -7445,6 +7525,22 @@
             }
           }
         }
+        // 批163(禁近似戰役chunk5 pass2, 決水潰城A1新原語, 對稱disableOneSkill/威懾precedent):
+        // destroyEquip(破壞, 禁用裝備) —— 「造成破壞(禁用裝備)狀態」, 持續期間目標身上裝備
+        // 來源的stat(add/mult)/amp/mitig加成暫停生效(見suppressed()新增分支+applyEffects()
+        // udFlags單點注入的flags.fromEquip標記, 與既有偽報fakeReport抑制指揮/被動的機制同一
+        // 設計原則但換一組來源判準)。u.equipDisabledDur(單一duration欄位, 覆寫式取Math.max,
+        // 對稱untargetableDur/disabledTacticDur慣例)逐回合遞減, 見decayDurations()。
+        // **已知邊界(誠實揭露, 不阻塞本次A建骨架)**: 本次落地涵蓋裝備的stat(add/mult)/amp/
+        // mitig/critUp/critDmgUp(udFlags共用注入點覆蓋的k家族, 見其定義處docstring), 但
+        // **不涵蓋**裝備的lifesteal(攻心倒戈, 走獨立this.lifesteals清單非adds)/反應式觸發
+        // 效果(onHitEq/onDealEq/delayedEq/preDmgHooks等獨立事件掛鉤通道, 未經suppressed()
+        // 統一查核)——「禁用裝備」精確範圍(是否含這些額外類型)無官方/wiki錨點可裁, 待future
+        // 若有錨點再收緊, 見決水潰城tactic-level _note。
+        else if (k === "destroyEquip") {
+          u.equipDisabledDur = Math.max(u.equipDisabledDur || 0, e.dur ?? 1);
+          if (TRACE) lg(`　▸ ${u.nm} 遭破壞, 裝備效果失效(${u.equipDisabledDur}回合)`);
+        }
         // 批22: block(次數型格擋, 抵禦/警戒同族) —— times:N(剩餘次數), val:1.0全擋/0.x部分減傷
         // (如警戒基礎40%受智力影響)。同源(同一戰法名 src)再次施加時疊加次數(pushBlock 內部
         // 處理), 不像 pushAdd/pushMod 的「同源刷新覆蓋」慣例 —— 貼合戰報「目前抵禦總次數為N」
@@ -7519,7 +7615,7 @@
           // (受統率影響)」首次需要「攻心/倒戈量值本身受施放者統率縮放」, 比照amp/mitig/
           // dmgShare等既有k分支同樣的svVal()包裹寫法(對稱svVal定義處docstring「stat的mult
           // 對1.0的偏移量乘SCALE」一段所述縮放家族), 供e.scale:"command"接線。
-          const lsVal = svVal((e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val);
+          const lsVal = svVal((e.valLeader != null && isLeaderCtx(caster, allies)) ? e.valLeader : e.val);  // 批163: 潛龍陣treatAsLeaderForEffects放行
           // 批103: 施放者歸因(user點名「倒戈」在範圍內) —— srcCaster/srcTacType掛在攻心/倒戈
           // 實例上, 供 hit() 結算處(this.lifesteals消費點)查核施放者當下是否偽報中。
           // 批122: e.maxStack/e.maxStacks —— 經天緯地「可疊加3次攻心值」。同效果物件可並存
@@ -7568,7 +7664,7 @@
           // 依caster是否為主將二擇一決定用哪個值, 保證同一次觸發只會產生一個確定結果(8%或
           // 15%擇一, 不會兩者部分疊加或都不生效), 對稱既有rateLeader/coefLeader的「單一觸發,
           // 值依身份切換」語意, 非「多觸發, 值疊加」語意。
-          const rvBase = (e.valLeader != null && allies && allies[0] === caster) ? e.valLeader : e.val;
+          const rvBase = (e.valLeader != null && isLeaderCtx(caster, allies)) ? e.valLeader : e.val;  // 批163: 潛龍陣treatAsLeaderForEffects放行
           // scale: 施放當下(caster 戰鬥內即時素質)用 rateScaleOf(獨立於全域 SCALE) 縮放實際加成
           // (批7: 太平道法「受智力影響」, 見 docs/data/calibration_anchors.json → rate_scale)。
           // prepOnly/nativeOnly/inheritedOnly(批8, nativeOnly反向) 修飾旗標存進 adds[4], 由
@@ -7594,7 +7690,7 @@
           // 與 rateup 同一次觸發/同一目標; skipPrepRate 為附加子判定(主將可用 skipPrepRateLeader)。
           if (e.skipPrepRate != null || e.skipPrep) {
             let spR = e.skipPrepRate != null ? e.skipPrepRate : 1;
-            if (e.skipPrepRateLeader != null && allies && allies[0] === caster) spR = e.skipPrepRateLeader;
+            if (e.skipPrepRateLeader != null && isLeaderCtx(caster, allies)) spR = e.skipPrepRateLeader;  // 批163: 潛龍陣treatAsLeaderForEffects放行
             if (rnd() < spR) {
               u.skipPrepDur = Math.max(u.skipPrepDur || 0, e.skipPrepDur ?? e.dur ?? 1);
               if (TRACE) lg(`　▸ ${u.nm} 獲得【跳過準備】(${u.skipPrepDur}回合)`);
@@ -7727,6 +7823,17 @@
     const innateTypesB = teamB.map(n => (POOL[n].tactic || {}).type);
     const A = teamA.map((n, i) => Object.assign(new Unit(POOL[n], troopA, bsA[i], eqA[i], addA[i], inhA[i], seasonModsFor(POOL, POOL[n], i, teamA, scenario), factionsA, campLvA, i === holderIdxA, aptsA, leaderTypeA, innateTypesA), { nm: n, side: "我" }));
     const B = teamB.map((n, i) => Object.assign(new Unit(POOL[n], troopB, bsB[i], eqB[i], addB[i], inhB[i], seasonModsFor(POOL, POOL[n], i, teamB, scenario), factionsB, campLvB, i === holderIdxB, aptsB, leaderTypeB, innateTypesB), { nm: n, side: "敵" }));
+    // 批163(禁近似戰役chunk5 pass2, 潛龍陣A1): 「副將可以觸發戰法的主將效果」—— 隊伍若持有
+    // 「潛龍陣」(teamGate已在Unit建構子內判過, 仍留在u.tactics內代表隊伍前提已滿足), 該隊
+    // index 1/2(=真實主將allies[0]以外的兩名副將, 與潛龍陣本身由誰實際持有無關——「主將」
+    // 恆指allies[0], 見全庫isLeaderCtx既有慣例)各自標記treatAsLeaderForEffects=true, 供
+    // isLeaderCtx()在判斷「是否視為主將」時額外放行(見其定義處docstring)。只在隊伍實際帶
+    // 潛龍陣時才標記, 未帶潛龍陣的隊伍此旗標維持預設undefined(falsy), 零回歸。
+    for (const team of [A, B]) {
+      if (team.length > 1 && team.some(u => u.tactics.some(t => t.nameZh === "潛龍陣"))) {
+        for (let i = 1; i < team.length; i++) team[i].treatAsLeaderForEffects = true;
+      }
+    }
     // 批117: 戰損比一級指標 —— remainOf(team)=該邊「當下」存活troop和(殲滅時全員troop<=0,
     // Math.max(0,·)天然歸零, 無需額外分支), 供fight()三處return點共用回傳remainA/remainB。
     // 起始兵力=team.length×START_TROOP(讀模組常數×實際隊伍人數, 非硬編30000——Unit建構子
@@ -8336,7 +8443,14 @@
           // 準則的目標時不出手(而非退回 dst, 避免誤傷/誤選)。
           if (t.targetSel) {
             const dv = pickByCriterion(foesOf(holder), t.targetSel);
-            if (dv) hit(holder, dv, t.coef, t.kind, false, onHit, dealtDamage, undefined, undefined, undefined, t.nameZh);
+            // 批163(禁近似戰役chunk5 pass2, 監統震軍A3新原語): t.elseHeal(選填, {coef,targetSel})
+            // ——「若敵軍中無人處於弱體狀態，則改為治療我軍已損兵力最多的單體」。只在
+            // t.targetSel==="mostDebuffs"且選出的目標弱體數量為0(=敵軍全體皆無弱體, 而非
+            // 「找不到任何存活敵人」那種dv本身為null的情形——那種情形兩分支皆不出手)才切換到
+            // 治療分支; 命中即互斥(不會同時打謀傷又治療, 對稱原文「則改為」的替代語意, 非疊加)。
+            if (t.elseHeal && t.targetSel === "mostDebuffs" && dv && countWeakStates(dv) === 0) {
+              applyEffects(holder, null, { effects: [{ k: "heal", who: "ally", coef: t.elseHeal.coef ?? t.coef, targetSel: t.elseHeal.targetSel || "mostDamaged", scale: t.elseHeal.scale, scaleDiv: t.elseHeal.scaleDiv }], kind: t.kind || "intel", nameZh: t.nameZh }, alliesOf(holder), foesOf(holder), { reactive: true });
+            } else if (dv) hit(holder, dv, t.coef, t.kind, false, onHit, dealtDamage, undefined, undefined, undefined, t.nameZh);
           } else if (t.coef) hit(holder, holder === src ? dst : (foesOf(holder)[0] || dst), t.coef, t.kind, false, onHit, dealtDamage, undefined, undefined, undefined, t.nameZh);  // 廣播情形(holder!==src)下, 觸發事件的原始dst未必是holder的敵人(可能同隊), 退回holder自己的固定敵方位0近似選標(見同批B節遷移逐筆核對是否需要targetSel精確指定)
           if (t.extraHits) fireExtraHits(holder, t, holder === src ? dst : null, alliesOf, foesOf, onHit, dealtDamage);
           if (t.effects.length) applyEffects(holder, holder === src ? dst : null, t, alliesOf(holder), foesOf(holder), { reactive: true, dmg });  // 批33: 傳入dmg供e.ofDamage使用
@@ -8805,7 +8919,7 @@
           // dur鍵)無回歸(roundOk 對未知鍵一律回傳true)。
           // 批52: 冷卻攔截 + 發動成功後寫入 cd+1
           const onCd = !!(t0.cd && u.tacCd && (u.tacCd[t0.nameZh] || 0) > 0);
-          const isLeader = !!(alliesOf(u)[0] === u);
+          const isLeader = isLeaderCtx(u, alliesOf(u));  // 批163(潛龍陣A1): 涵蓋t0.rateLeader/whenLeader/coefWhenLeader三者的共用主將旗標, 潛龍陣treatAsLeaderForEffects放行
           let baseRate = t0.rate;
           if (isLeader && t0.rateLeader != null) baseRate = t0.rateLeader;
           // 批145(重啟檢查戰役chunk1): t0.rateIfLeaderIs({names,rate}) —— 對稱既有
@@ -9026,8 +9140,17 @@
             // 只在isLeader時切換; t0.coefWhenLeader優先權最高但只在fire恰好透過whenLeader
             // 額外視窗通過時才切換, 兩者可獨立存在於同一戰法(視需要組合), 皆省略時完全維持
             // t.coef既有行為, 向後相容全庫既有資料)。
+            // 批163(禁近似戰役chunk5 pass2, 淑懿之德A2新原語): t0.coefPerBuffType({types,per})
+            // —— 「傷害率12.5%→25%×功能性增益狀態數」, coef本身=係數×countActiveBuffTypes(u,
+            // types)(對稱既有e.addPerBuffType/e.multPerBuffType的stat族設計, 但這裡是頂層
+            // coef乘算, 供main coef段/hitsRepeat/targetSel/plain群體AoE等全部fireTacticExec
+            // 分支共用同一個coefEff值)。優先權低於coefWhenLeader/coefLeader(與其互斥, 全庫
+            // 現無戰法同時使用兩族, 保留優先序供未來組合)。N=0時coefEff=0(該次不擲骰仍會
+            // 呼叫hit()但coef=0=零傷害, 對稱本文「×功能性增益狀態數」在0種狀態時的字面解讀,
+            // 非「0種狀態時仍按固定值打」)。
             const coefEff = (firedViaLeaderWindow && t0.coefWhenLeader != null) ? t0.coefWhenLeader
               : (isLeader && t0.coefLeader != null) ? t0.coefLeader
+              : (t0.coefPerBuffType != null) ? (t0.coefPerBuffType.per || 0) * countActiveBuffTypes(u, t0.coefPerBuffType.types || [])
               : t.coef;
             // 批161(禁近似戰役chunk3 A建, 密計誅逆A1): t0.srcWho==="leader" —— 主coef段(本區塊
             // 下方「else if (t.coef)」群體AoE分支)的真正攻擊者(hit()的src, 決定傷害公式讀誰的
@@ -9141,10 +9264,19 @@
                 // 現逐次收集進 _hitsRepeatTgts, 迴圈結束後若命中>=1次即賦值給 _mainHitTgts,
                 // 供 e.sameTargets 精確沿用(對稱既有群體 coef 段 vs.length>1 時的既有寫法)。
                 const _hitsRepeatTgts = [];
+                // 批163(禁近似戰役chunk5 pass2, 疾風驟雨A1): t0.hitCoefs(選填, 陣列) —— 「每次
+                // 提升6%」逐hit精確遞增係數陣列, 取代t.coef單一均值近似(見tactics_parsed.json
+                // 該戰法_todo詳述: 原coef:0.84是三/四次均值EV折算, 禁近似令下必須逐hit陣列)。
+                // 與既有perHit+hitIndex(單一索引on/off開關語意)不同構, 這裡是「每個索引各自
+                // 不同數值」——第i次hit用hitCoefs[i], 超出陣列長度(如n:3但hitCoefs定義4格供
+                // nMax:4使用)時取最後一格(封頂延伸, 對稱多數「至多X次」戰法的既有慣例)。省略
+                // t0.hitCoefs時完全維持既有coefEff行為(全庫其餘hitsRepeat戰法零回歸)。
+                const _hc163 = t0.hitCoefs;
                 for (let i = 0; i < cnt; i++) {
                   const v = pickTarget(foesOf(u), u);
                   if (v) {
-                    if (t.coef) hit(u, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg);
+                    const _coefForHit163 = (_hc163 && _hc163.length) ? _hc163[Math.min(i, _hc163.length - 1)] : coefEff;
+                    if (t.coef) hit(u, v, _coefForHit163, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg);
                     _mainHitTgt = v;
                     _hitsRepeatTgts.push(v);
                     // 批125(R9補實作): 傳入onlyHitIndex:i, 供e.perHit+e.hitIndex效果段精確

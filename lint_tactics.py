@@ -920,7 +920,11 @@ PER_KIND_FIELDS = {
     "stat": {"stat", "add", "mult",
               "stackKey", "perStack", "maxStacks", "onMaxStacks", "globalMax", "globalEffects",
               "addPerBuffType", "stackId", "fromStack", "perStackVal", "addOfCasterStat",
-              "stats"},
+              "stats", "multPerBuffType"},
+    # 批163(禁近似戰役chunk5 pass2, 淑懿之德A1新原語): multPerBuffType({types,per,maxCount})
+    # —— addPerBuffType的乘算版本(mult=1+per×N取代add=per×N), 對稱既有addPerBuffType登記
+    # 慣例。取代批126遺留的死代碼(sgz.py舊分支從未被消費、engine.js完全無此分支), 見
+    # engine.js/sgz.py k=="stat"分支同批新增段落docstring。淑懿之德首次真正落地使用。
     # 批113: stats(陣列, 對稱既有k=="stealStat"+e["stats"]) —— add型stackKey疊層(e["add"]:true)
     # 「單一次擲骰/單一份疊層計數同時套用多項屬性」語意, 權僭九鼎「統率+智力兩維同時增加」
     # user裁決(2026-07-24)首次落地, 見engine.js/sgz.py k=="stat"&&e.stackKey分支e.add路由
@@ -976,6 +980,11 @@ PER_KIND_FIELDS = {
     # (caster.ampLayersById), 供另一段k=="dot"+coefFromStack讀取同一id動態放大每回合傷害率
     # (承天靖世A2「威懾次數」)。who/dur/rate/rateScale/everyRound/broadcast/when皆全域欄位。
     "disableOneSkill": {"casterStackId"},
+    # 批163(禁近似戰役chunk5 pass2, 決水潰城A1新原語, 對稱disableOneSkill precedent):
+    # destroyEquip——「破壞(禁用裝備)」, u.equipDisabledDur>0時suppressed()對裝備來源
+    # (u.eqNames)的stat/mods/adds條目視為抑制。無專屬欄位(who/dur/n/nMax/sameTargets皆
+    # 全域欄位), 登記空集合避免R9誤判未知kind無登記。
+    "destroyEquip": set(),
     "ignoreMitig": {"val"},  # 批157: 看破——與pierce對偶原語, 見damage() ignoreMitig消費端/R43。
     # who/dur/rate/rateScale/rateScaleDiv/everyRound皆全域欄位, 不重複列出; 本k僅專屬val
     # (批158機率制重修後, val已改為binary旗標(現行唯一用戶威武並昭恆寫1), 不再是批157時代
@@ -3854,6 +3863,19 @@ ENGINE_CAPABILITY_ALIASES = {
     "80%機率選擇統率最高": "settle.rateMaxCommand(毒泉拒蜀, 批162新增)——選標機率分流: 該"
                 "機率選統率最高, 餘下機率落回引擎預設單體選標(pickTarget/pick_target), 見"
                 "k===\"settle\"分支docstring。省略時維持既有100%確定性max(command)選標。",
+    "禁用裝備": "k:\"destroyEquip\"(破壞, 決水潰城, 批163新增)——持續期間目標身上裝備來源的"
+                "stat(add/mult)/amp/mitig加成暫停生效, 見Unit.suppressed()新增分支+"
+                "applyEffects() udFlags.fromEquip單點注入(對稱既有udFlags.srcCaster歸因設計,"
+                "e本身的_eqNm標記是否來自裝備, 不可用src比對——裝備批次呼叫的合成t無nameZh,"
+                "src恆為null)。u.equipDisabledDur逐回合遞減, 見decayDurations()/"
+                "decay_durations()。「引擎無禁用裝備機制」這類措辭是destroyEquip落地前的舊"
+                "近似說明, 落地後應改寫並補上k:\"destroyEquip\"(全庫其餘同缺口戰法如萬軍奪帥"
+                "亦可比照接線)。",
+    "每擁有1種功能性狀態": "e.multPerBuffType(淑懿之德, 批163新增)——k:\"stat\"效果族新分支,"
+                "{types,per,maxCount}, mult=1+per×countActiveBuffTypes(caster,types)(封頂"
+                "maxCount, 對稱既有addPerBuffType的乘算版本), 見engine.js/sgz.py k===\"stat\""
+                "分支新增段落。取代批126遺留的死代碼(sgz.py舊分支`\"count_active_buff_types\""
+                "in dir()`恆假永遠命中fallback、engine.js完全無此分支)。",
 }
 
 # =============================================================================
@@ -5202,6 +5224,19 @@ _ACPA_SHARED = {
     # 只是誘發者, 真正出手/傷害讀值的是隊伍主將, 兩者在馬岱非主將時是不同單位。密計誅逆為
     # 全庫頂層t0.srcWho首例, 補上登記避免被R32誤判孤兒。
     "srcWho",
+    # 批163(禁近似戰役chunk5 pass2, 疾風驟雨A1新原語): hitCoefs(頂層, 新增, 陣列) —— fight()
+    # 主迴圈hitsRepeat迴圈內既有讀取(engine.js「t0.hitCoefs」/sgz.py「t0.get("hitCoefs")」,
+    # active/command/passive三形狀共用同一段hitsRepeat消費程式碼, 見該處批163註解)——「每次
+    # 提升6%」逐hit精確遞增係數, 取代單一t.coef均值近似。疾風驟雨為全庫頂層t0.hitCoefs首例,
+    # 補上登記避免被R32誤判孤兒。
+    "hitCoefs",
+    # 批163(禁近似戰役chunk5 pass2, 淑懿之德A2新原語): coefPerBuffType(頂層, 新增, {types,per})
+    # —— fight()主迴圈main coef段coefEff/coef_eff計算式既有讀取(engine.js/sgz.py同批新增段落,
+    # 見fireTacticExec()/_fire_tactic_exec()), active/command/passive三形狀共用同一段coefEff
+    # 計算(hitsRepeat/plain群體AoE/targetSel等分支皆讀同一個coefEff變數)。「傷害率×功能性
+    # 增益狀態數」, 取代單一t.coef靜態值。淑懿之德為全庫頂層t0.coefPerBuffType首例, 補上登記
+    # 避免被R32誤判孤兒。
+    "coefPerBuffType",
 }
 _ACPA_COEF_GATED = {"lockTarget"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
@@ -5251,7 +5286,10 @@ PER_SHAPE_TOP_FIELDS = {
     # 支援, 見dealt_damage_for()/dealtDamageFor()新增段落)——此前本規則的註解明確標記「若
     # 未來新增必須同步在此登記」, 全庫目前仍無戰法實際使用(坐斷東南/監統震軍皆未設此二
     # 欄位), 純粹補齊通道完整性, 對既有資料零回歸。
-    "reactive:dealtDamage": {"targetSel", "rateLeader", "rateScale", "rateScaleDiv"},
+    # 批163(禁近似戰役chunk5 pass2, 監統震軍A3新原語): elseHeal({coef,targetSel,scale}) ——
+    # dealt_damage_for()/dealtDamageFor() 在 t["targetSel"]=="mostDebuffs" 且選出目標弱體數為0
+    # 時改走的治療替代分支(見同批tactics_parsed.json監統震軍_note詳述), 監統震軍為全庫首例。
+    "reactive:dealtDamage": {"targetSel", "rateLeader", "rateScale", "rateScaleDiv", "elseHeal"},
     # active_fired_for()/healed_for()/fire_controlled(): 逐一讀原始碼確認皆不讀本規則
     # 列管的任何頂層稀有欄位(active_fired_for()的coef傷害段固定用pick_targets(), 無
     # lockTarget/targetSel/rateLeader任何分支) —— 陷陣突襲的lockTarget死欄位即屬此類。
