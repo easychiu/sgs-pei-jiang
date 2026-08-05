@@ -89,8 +89,12 @@
     // hpAbove只認caster自身, 這裡是ref/target雙方各自讀u.hpPct, 走既有ifStatCompare的op/vs
     // 骨架, 零新增比較邏輯, 只新增一種可讀的stat名稱)。
     // 批165: charm併入eff(stat)通用讀法(見scaleOf同批註解), 不再特例讀裸值。
-    const rv = stat === "hpPct" ? refU.hpPct : refU.eff(stat);
-    const tv = stat === "hpPct" ? target.hpPct : target.eff(stat);
+    // 批166(禁近似戰役chunk8 pass2, 鐵騎驅馳A1): stat==="troop" —— 比較雙方「絕對兵力」
+    // (u.troop本身, 非hpPct的百分比)。鐵騎驅馳原文「若該敵軍武將當前兵力低於我軍主將」是
+    // 絕對量比較, 與hpPct(troop/START_TROOP)語意不同(兩隊若非同時滿編/同時掛彩, hpPct
+    // 同分但troop不同的邊角案例會被誤判), 對稱既有hpPct特例分支直接讀u.troop裸值。
+    const rv = stat === "hpPct" ? refU.hpPct : stat === "troop" ? refU.troop : refU.eff(stat);
+    const tv = stat === "hpPct" ? target.hpPct : stat === "troop" ? target.troop : target.eff(stat);
     if (op === "gt") return rv > tv;
     if (op === "gte") return rv >= tv;
     if (op === "lt") return rv < tv;
@@ -3774,6 +3778,16 @@
           let guard = tgtMates[0];
           if (h.guard === "max_force") for (const a of tgtMates) if (a.eff("force") > guard.eff("force")) guard = a;
           if (TRACE) lg(`　▸ ${tgt.nm} 觸發代承(preAttack), 改由 ${guard.nm} 承受此次普通攻擊`);
+          // 批166(禁近似戰役chunk8 pass2, 雲聚影從A1): h.grantEffects(陣列, 選填) —— 「使…
+          // 武將獲得反擊效果和急救狀態, 持續1回合, 隨後使該友軍為自身承受」——反擊/急救授予窗
+          // 應僅給「本次真正代承的guard」1回合, 而非常駐套用整支隊伍。guard確定後就地(inline)
+          // 以guard為caster、沿用本次已通過的preAttackHooks判定(rateChecked:true, 不重新
+          // 擲骰)套用子效果(子效果的who應寫"self", 相對guard而非原tgt)。對稱鎮扼防拒
+          // e.alsoApply(redirect族grant包)同族設計, 但這裡掛在preAttackHooks(hookKind
+          // grantEffects)。guard的allies/enemies=tgt(原holder)視角的fo/al互換(guard∈fo)。
+          if (h.grantEffects && h.grantEffects.length && guard.alive) {
+            applyEffects(guard, null, { effects: h.grantEffects, kind: "phys", nameZh: h.src }, fo, al, { rateChecked: true });
+          }
           tgt = guard;
         } else if (h.hookKind === "healAllyPre" && tgtMates.length) {
           const recv = tgtMates[Math.floor(rnd() * tgtMates.length)];
@@ -4009,6 +4023,9 @@
             }
           }
         }
+        // 批166(禁近似戰役chunk8 pass2, 陷陣突襲A1): 標記本次firer是透過charge(突擊)路徑
+        // 觸發activeFired, 供t.chargeOnly閘門(見activeFiredFor)判讀「這次是主動還是突擊」。
+        caster._lastFireKind = "charge";
         if (activeFiredFn) activeFiredFn(caster);
       };
       for (const t of u.tactics) {
@@ -5489,7 +5506,25 @@
         // 慣例, 見k==="mitig"分支baseVal同款設計), 興雲布雨「敵軍每持有1種持續傷害狀態,便
         // 治療我軍單體一次」首次落地。未帶此欄位的既有全部heal資料維持原行為(零回歸)。
         const baseHc = e.coefPerEnemyDotType != null ? e.coefPerEnemyDotType * countEnemyDotTypes(enemies) : (e.coef ?? 0.8);
-        const hcoef = baseHc * (e.scale && e.ofDamage == null && scaleOk ? scaleOf(caster, e.scale) : 1);
+        // 批166(禁近似戰役chunk8 pass2, 陷陣營A1/青州兵A2): e.ifLeaderIsScale({names,scale,
+        // scaleDiv}) —— 「若高順統領,則...治療率將額外受統率影響」/「若曹操統領,治療額外受
+        // 統率影響」——條件式疊乘一個「額外」scale係數(乘積, 非topup疊加值), 只在caster所屬
+        // 隊伍主將的具名武將match時生效, 對稱既有e.scaleIfLeaderIs(critUp覆寫式縮放)但這裡是
+        // 「疊乘在原有scale之上」而非「覆寫取代」——原文用詞「額外受...影響」暗示在既有基礎上
+        // 疊加一層縮放, 而非改用另一種縮放取代原本那個。
+        const ilScale = (e.ifLeaderIsScale && allies && allies[0] && allies[0].g &&
+          (Array.isArray(e.ifLeaderIsScale.names) ? e.ifLeaderIsScale.names : [e.ifLeaderIsScale.names]).includes(allies[0].g.name))
+          ? scaleOf(caster, e.ifLeaderIsScale.scale, e.ifLeaderIsScale.scaleDiv) : 1;
+        // 批166(禁近似戰役chunk8 pass2, 青州兵A3): e.healScaleByTeamDmgTaken({div}) ——
+        // 「總治療率...額外受敵軍造成傷害影響」——我軍全體「敵軍已對我方造成的累計傷害」
+        // (逐盟友u.dmgAccum加總, 批L既有累計器, 全戰鬥單調遞增)代入曲線縮放本次治療倍率,
+        // mult=1+teamDmg/div(div=_est佔位常數, 曲線殘留待戰報校準, 不阻塞骨架落地)。敵軍
+        // 輸出越高, 這次群體回血越多, 對稱overflowStrike「溢出量/累計量代入係數」既有設計
+        // 精神, 但這裡讀的是「受到的傷害」而非「造成的溢出治療」, 各自獨立累計器互不干擾。
+        const teamDmgScale = e.healScaleByTeamDmgTaken
+          ? (1 + Math.max(0, (allies || []).reduce((s, a) => s + (a.dmgAccum || 0), 0)) / (e.healScaleByTeamDmgTaken.div || 10000))
+          : 1;
+        const hcoef = baseHc * (e.scale && e.ofDamage == null && scaleOk ? scaleOf(caster, e.scale) : 1) * ilScale * teamDmgScale;
         const healTroopBase = t.type === "active" ? caster.troop * HEAL_TROOP_C : caster.healBase;
         // 批A(11筆高嚴重重建): e.ofDamage 原本只讀 opt.dmg(傷害比例治療, 批33), on:"healed"
         // 反應式(批43 C)呼叫 healedFor() 時傳的是 opt.healAmt(本次觸發事件的實際治療量), 從未
@@ -5578,11 +5613,17 @@
       // 反應式 heal(requireJiuJi) 僅當 eventTarget.jiuJiUntil >= ownRound 才 ofDamage 治療。
       // 相二 ownRound(非全局 CUR_R)。對稱 sgz.py 同名分支。
       if (k === "jiuJi") {
-        const poolJ = allies.filter(a => a.alive);
-        const nJ = e.n ?? 2;
-        const nMaxJ = e.nMax;
-        const cntJ = nMaxJ != null ? nJ + Math.floor(rnd() * (nMaxJ - nJ + 1)) : nJ;
-        const destsJ = pickTargets(poolJ, cntJ);
+        // 批166(禁近似戰役chunk8 pass2, 雲聚影從A1): e.who==="self" —— 對稱既有who=="self"
+        // 全庫慣例(dests=[caster]單體早退), 供雲聚影從redirectPre grantEffects就地授予「本次
+        // 真正代承的guard」1回合jiuJi窗(caster在此inline呼叫語境=guard本人), 取代舊版恆定
+        // 「隨機挑n名友軍」的草船借箭專屬邏輯(未帶此欄位的既有全部jiuJi資料零回歸)。
+        const destsJ = e.who === "self" ? (caster.alive ? [caster] : []) : (() => {
+          const poolJ = allies.filter(a => a.alive);
+          const nJ = e.n ?? 2;
+          const nMaxJ = e.nMax;
+          const cntJ = nMaxJ != null ? nJ + Math.floor(rnd() * (nMaxJ - nJ + 1)) : nJ;
+          return pickTargets(poolJ, cntJ);
+        })();
         const durJ = e.dur ?? 2;
         for (const v of destsJ) v.jiuJiUntil = Math.max(v.jiuJiUntil || 0, v.ownRound + durJ);
         continue;
@@ -5705,6 +5746,21 @@
           const subs = allies.filter(a => a.alive && a !== allies[0]);
           guard = subs.length ? subs[Math.floor(rnd() * subs.length)] : caster;
         }
+        // 批166(禁近似戰役chunk8 pass2, 鎮扼防拒A2): e.guard==="prefer_sub_exclude_self" ——
+        // 「我軍單體(優先鎖定自身以外的副將)」——與既有random_sub的差異: random_sub的候選池
+        // (非主將全體)未排除caster自己(caster若恰為副將, 可能選中自己, 與「自身以外」矛盾)。
+        // 三層fallback: (1)副將且非caster的存活者隨機挑一(最貼合「優先...副將」); (2)找不到
+        // 時退而求其次, 任何非caster的存活友軍(如caster自己是主將且隊上僅1名副將已陣亡,
+        // 仍優先「非自己」這個較弱條件); (3)全隊只剩caster自己存活時別無選擇, 落回caster本身
+        // (與random_sub同款「找不到轉嫁對象則不轉嫁」安全側收斂)。
+        else if (e.guard === "prefer_sub_exclude_self") {
+          const subsExSelf = allies.filter(a => a.alive && a !== allies[0] && a !== caster);
+          if (subsExSelf.length) guard = subsExSelf[Math.floor(rnd() * subsExSelf.length)];
+          else {
+            const anyExSelf = allies.filter(a => a.alive && a !== caster);
+            guard = anyExSelf.length ? anyExSelf[Math.floor(rnd() * anyExSelf.length)] : caster;
+          }
+        }
         // 批G: who 分流(leader/subs) —— 過去無條件對「除guard外的全體allies」套用同一share,
         // 不像其他k類型已支援who:leader(僅index0主將)/who:subs(index0以外副將)分流, 導致
         // 「為副將分擔30%/為主將分擔60%」這類依受益者身份給不同share值的戰法(肉身鐵壁)只能
@@ -5726,6 +5782,19 @@
         }
         for (const a of recipients) if (a.alive && a !== guard && !a.captured) { a.guardian = guard; a.guardShare = e.share ?? 0.3; a.guardDur = e.dur ?? 99; a.guardNormalOnly = !!e.normalOnly; }  // 讀 e.dur(預設99=近似全程, 向後相容) + e.normalOnly(只代承普攻); 到期由 tick 清除
         if (TRACE) lg(`　▸ ${guard.nm} 代承友軍傷害(分擔${Math.round((e.share ?? 0.3) * 100)}%${e.dur && e.dur < 90 ? `, ${e.dur}回合` : ""})`);
+        // 批166(禁近似戰役chunk8 pass2, 鎮扼防拒A3): e.alsoApply(陣列, 選填) —— 「使我軍單體
+        // 獲得以下效果: 援護友軍全體, 並進入休整狀態(...)」——援護(redirect)與休整(heal)是
+        // 同一次50%骰命中後, 授予「同一位」guard的兩個並列效果, 而非各自獨立擲骰/各自獨立選標
+        // (那樣redirect與heal可能選中不同人, 且觸發率各自獨立疊乘)。改在guard確定後,
+        // 就地(inline)以guard為caster、原樣沿用本次已通過的判定(不重新擲骰, rateChecked:true)
+        // 套用e.alsoApply內的子效果(子效果的who應寫"self", 相對guard而非原caster)。對稱
+        // 赴湯蹈火grantRigorous(同一次骰同步授予)/雲聚影從未來redirectPre grant包同族設計,
+        // 但這裡是通用陣列而非單一固定子效果, 供redirect族戰法泛用。guard若因找不到候選而落回
+        // caster本身(見上方guard選標fallback), alsoApply仍正常套用在caster自己身上(合理: 找不到
+        // 別人代承時, 效果理應留在自己身上, 而非憑空消失)。
+        if (guard.alive && e.alsoApply && e.alsoApply.length) {
+          applyEffects(guard, null, { effects: e.alsoApply, kind: t.kind || "phys", nameZh: t.nameZh }, allies, enemies, { rateChecked: true });
+        }
         continue;
       }
       // 批J(禁近似令-transfer轉移族): stealStat —— 偷屬性原語(雁行陣「使我軍統率最低單體
@@ -6557,6 +6626,14 @@
           // e.rate 會漏掉智力縮放, 使 25%→50%(受智力影響)的高階值退化成一律用基礎rate, 精確度
           // 倒退。
           let r = eRate != null ? eRate : (e.rate ?? 1);
+          // 批166(禁近似戰役chunk8 pass2, 韜心惑敵A1): e.rateCompare(spec:{stat,div}) ——
+          // 對稱既有resolveEnemyLeaderAction()內部同名欄位(威武並昭「受雙方速度差影響」),
+          // 泛化到通用perTgtRate逐目標機率通道: 每個目標各自依「施放者vs該目標」同一屬性差值
+          // (scaleCompareOf)縮放本次判定機率, 精確表達「受雙方智力差影響」這類逐目標動態機率
+          // 縮放(區別於既有e.rateScale只讀施放者單方屬性)。韜心惑敵「首回合機率使敵軍全體陷入
+          // 計窮,每個目標獨立判定(受雙方智力差影響)」首次使用: 需要perTgtRate(逐目標獨立骰,
+          // 取代整段效果單一擲骰的舊近似)與rateCompare(智力差縮放)兩者同時成立。
+          if (e.rateCompare) r = Math.max(0, Math.min(1, r * scaleCompareOf(caster, d, e.rateCompare)));
           const b = e.rateStatusBonus;
           if (b) {
             const needL = !!b.ifLeader;
@@ -6782,6 +6859,13 @@
           // ——不可把此狀態存在e本身: TACTICS表內同一戰法物件會被多個caster共享參照, 存在e上
           // 會讓不同caster的觸發時間互相污染)。未帶e.triggerDecayRounds的既有全部amp效果不
           // 受影響(v維持svVal(e.val)原值, 零回歸)。
+          // 批166(禁近似戰役chunk8 pass2, 韜心惑敵A2): e.scaleCompare(spec:{stat,div}) ——
+          // amp的v在此已於per-dest迴圈(for u of dests)內逐一計算, 天然可讀到「本次這個u」,
+          // 補上「施放者vs本次這個目標」同一屬性差值縮放(scaleCompareOf, 對稱既有t.scaleCompare/
+          // eh.scaleCompare族但這裡是效果級val本身), 精確表達「受雙方智力差影響」這類逐目標
+          // 動態magnitude縮放(區別於e.scale只讀施放者單方屬性)。韜心惑敵「敵軍智力低於自身
+          // 的武將造成主動戰法傷害降低15%→30%(受雙方智力差影響)」首次使用。
+          if (e.scaleCompare) v *= scaleCompareOf(caster, u, e.scaleCompare);
           if (e.triggerDecayRounds) {
             if (!caster.decayTriggerRound) caster.decayTriggerRound = new Map();
             if (!caster.decayTriggerRound.has(e)) caster.decayTriggerRound.set(e, caster.ownRound);
@@ -7558,6 +7642,10 @@
             // (healAllyPre專用, 縮放的是治療係數而非觸發率)獨立欄位, 比照全庫rateScale/
             // rateScaleDiv命名慣例, 消費端見doNormalAttack()對h.rateScale的判讀。
             rateScale: e.rateScale, rateScaleDiv: e.rateScaleDiv,
+            // 批166(禁近似戰役chunk8 pass2, 雲聚影從A1): grantEffects(陣列, 選填, 僅
+            // hookKind:"redirectPre"讀取)——guard確定後就地inline套用的子效果, 見
+            // doNormalAttack()對h.grantEffects的消費端。
+            grantEffects: e.grantEffects,
             // 無雙CO批4新增: hookKind:"contestPre"(堅強之花「角力」)專屬欄位, 其餘hookKind
             // (redirectPre/healAllyPre)不讀這些欄位(皆為undefined, 無副作用)。caster/src供
             // fireContestPre()回溯持有者身分(動態衰減機率計數器掛在caster身上, 非掛在受益的
@@ -8586,6 +8674,17 @@
             // 欄位。承天靖世「機率(受統帥影響)威懾隨機敵軍」/蕙質蘭心「機率(受智力影響)治療」
             // 首次使用此通道的屬性縮放。
             if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
+            // 批166(禁近似戰役chunk8 pass2, 陷陣營A1): e.ifLeaderIsRateScale({names,scale,
+            // scaleDiv}) —— 對稱上方k=="heal"分支新增的e.ifLeaderIsScale(magnitude版), 但這裡
+            // 縮放的是觸發機率本身(陷陣營「若高順統領,則觸發率...將額外受統率影響」, 基礎40%
+            // 觸發率本無scale, 只有高順統領時才條件式疊乘一層command縮放)。
+            if (e.ifLeaderIsRateScale) {
+              const ilAl = alliesOf(holder);
+              const ilNames = Array.isArray(e.ifLeaderIsRateScale.names) ? e.ifLeaderIsRateScale.names : [e.ifLeaderIsRateScale.names];
+              if (ilAl && ilAl[0] && ilAl[0].g && ilNames.includes(ilAl[0].g.name)) {
+                evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.ifLeaderIsRateScale.scale, e.ifLeaderIsRateScale.scaleDiv)));
+              }
+            }
             if (rnd() >= evRate) continue;
             holder.hitFlags.add(e);
             if (e.once) holder.whenFired.add(e);
@@ -8856,6 +8955,12 @@
           if (!whoOk(t.when)) continue;
           if (!casterIsLeaderOk(t.when)) continue;
           if (!casterIsCostMaxOk(t.when)) continue;
+          // 批166(禁近似戰役chunk8 pass2, 陷陣突襲A1): t.chargeOnly —— 「自身成功發動突擊
+          // 戰法後」精確限定僅突擊(非任意主動)才觸發本戰法。u._lastFireKind(fight()主迴圈
+          // active分支/runChargeWithRecast各自標記, 見其呼叫點)記錄本次firer(u, 實際發動
+          // 主動/突擊的那個單位, 不論holder是否為u本人)這次走的是active還是charge路徑。
+          // 未帶t.chargeOnly的既有全部activeFiredTacs資料零回歸。
+          if (t.chargeOnly && u._lastFireKind !== "charge") continue;
           // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
           if (!roundOk(t, holder.ownRound)) continue;
           // 批123(user 經天緯地全文 2026-07-27): 「當我軍全體發動主動/突擊戰法時…有機率對敵
@@ -9406,7 +9511,10 @@
             // 實際套用觸發戰法本身效果之前, 讓士爭先赴一類「成功發動...前」的反應式效果搶在
             // 本次觸發戰法的傷害/效果結算前廣播(見 activeFired() 定義處對 before/after 語意
             // 取捨的說明)。
-            if (t0.type === "active") activeFired(u);
+            // 批166(禁近似戰役chunk8 pass2, 陷陣突襲A1): 標記本次firer是透過active(主動)
+            // 路徑觸發activeFired, 對稱上方runChargeWithRecast同批標記, 供t.chargeOnly閘門
+            // (見activeFiredFor)判讀。
+            if (t0.type === "active") { u._lastFireKind = "active"; activeFired(u); }
             // 無雙CO批1: fireTacticExec —— 抽出「t0已成功fire後的完整效果結算」(choices合成/
             // 主coef段/extraHits/尾端applyEffects派發)為具名函式, 供本批新原語recast(k:"recast")
             // 重用: recast觸發時對同一t0(剛成功發動的主動戰法)重新呼叫本函式完整結算一次,
@@ -9491,7 +9599,15 @@
             // R32 _ACPA_SHARED 登記註解), 純新增能力, 對既有 coef>0 戰法零回歸(該分支
             // 本來就會進入, `if (t.coef)` 內層guard恆真)。
             if (t.coef || t.targetSel || (t.hitsRepeat && t.effectsPerHit)) {
-              let cnt = t.nMax ? (t.n + Math.floor(rnd() * (t.nMax - t.n + 1))) : t.n;
+              // 批166(禁近似戰役chunk8 pass2, 高櫓連營A1): t.extraRate(+t.extraRateScale/
+              // extraRateScaleDiv, 選填) —— 「每回合發射2次,有50%機率(受武力影響)額外發射
+              // 1次」——取代舊版nMax均勻擲骰(cnt=n+randint(0,nMax-n), 固定50/50無scale)的
+              // count-roll新通道: cnt=n+(單次判定<extraRate×rateScaleOf(...)?1:0), 精確表達
+              // 「要不要多打這1發」是一個獨立機率閘門(可scale), 而非「在[n,nMax]區間均勻亂數」。
+              // 與t.nMax互斥(帶extraRate時忽略nMax, 未帶時完全維持原行為, 零回歸)。
+              let cnt = t.extraRate != null
+                ? t.n + (rnd() < Math.max(0, Math.min(1, t.extraRate * (t.extraRateScale ? rateScaleOf(u, t.extraRateScale, t.extraRateScaleDiv) : 1))) ? 1 : 0)
+                : (t.nMax ? (t.n + Math.floor(rnd() * (t.nMax - t.n + 1))) : t.n);
               // 批52g: ammo 限制本回合發射次數
               if (t0.ammo != null && t0.nameZh) {
                 const left = u.ammo[t0.nameZh] || 0;

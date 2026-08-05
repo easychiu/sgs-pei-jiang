@@ -858,7 +858,11 @@ KNOWN_EFFECT_FIELDS = {
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
              "stackKey", "perStack", "maxStacks", "stackId", "dmgFromStatus", "triggerDecayRounds",
-             "bonusStackIfTargetHas", "nativeOnly", "consumeOnUse", "recipientSel"},
+             "bonusStackIfTargetHas", "nativeOnly", "consumeOnUse", "recipientSel",
+             # 批166(禁近似戰役chunk8 pass2, 韜心惑敵A2): scaleCompare({stat,div}) —— per-dest
+             # 迴圈內逐目標讀「施放者vs該目標」同一屬性差值縮放val本身(magnitude), 對稱既有
+             # t.scaleCompare/eh.scaleCompare族但這裡是效果級val, 見k=="amp"分支消費端。
+             "scaleCompare"},
     # 批159(禁近似戰役chunk1 pass2): nativeOnly(僅k=="amp") —— 對稱既有activeOnly/chargeOnly,
     # 限定只對「caster自帶(native)戰法所致」的傷害生效, 功不唐捐「自身自帶主動戰法傷害提升」
     # 首次落地, 見engine.js/sgz.py addbonus()新增isNative參數/damage()→hit()沿isActive既有
@@ -919,7 +923,12 @@ PER_KIND_FIELDS = {
     # 不新增獨立effect), 施加時額外標記受益者u.dotBurnPenalty(dur比照本效果), dotSettle()/
     # dot_settle()每回合消費(當下處於指定具名DoT狀態時額外自損, 公式比照k=="selfDamage"),
     # 見engine.js/sgz.py k=="mitig"分支/dotSettle()「批119工單A」註解。藤甲兵首次落地。
-    "stun": set(), "silence": set(), "disarm": set(),  # dmgType: 批24 D2, 兵刃/謀略傷害類型過濾; normalOnly: 批28 B3, 僅普攻傷害生效/受影響; activeOnly: 批31 A, 僅主動/突擊戰法傷害生效(amp限定)
+    "stun": set(), "disarm": set(),  # dmgType: 批24 D2, 兵刃/謀略傷害類型過濾; normalOnly: 批28 B3, 僅普攻傷害生效/受影響; activeOnly: 批31 A, 僅主動/突擊戰法傷害生效(amp限定)
+    # 批166(禁近似戰役chunk8 pass2, 韜心惑敵A1): silence獨立於stun/disarm的空集合, 補
+    # ratePerTarget(逐目標各自獨立擲骰, 既有原語泛化消費)+rateCompare({stat,div}, 新原語,
+    # 對稱既有resolveEnemyLeaderAction()內部同名欄位)——每個目標各自依「施放者vs該目標」
+    # 屬性差值縮放本次判定機率, 見applyEffects()通用perTgtRate過濾迴圈消費端。
+    "silence": {"ratePerTarget", "rateCompare"},
     "chaos": set(), "ambush": set(), "insight": set(), "immune": {"types"}, "first": set(),
     "gangyi": {"blockRate", "blockRateScale", "blockRateScaleDiv"},
     # 批140: 剛毅狀態重建為機率性弱體免疫(user 2026-07-29實錘+日版wiki SP法正頁逐字覆核)——
@@ -1021,7 +1030,11 @@ PER_KIND_FIELDS = {
                        "baseRate", "baseRateScale", "rateDecayStep",
                        "ampVal", "ampScale", "ampDur",
                        "winProb", "winProbScale", "winPickMin", "winPickMax", "winPool",
-                       "loseProb", "loseProbScale", "healPct", "healScale"},
+                       "loseProb", "loseProbScale", "healPct", "healScale",
+                       # 批166(禁近似戰役chunk8 pass2, 雲聚影從A1): grantEffects(list, 僅
+                       # hookKind=="redirectPre"讀取)——guard確定後就地inline套用的子效果,
+                       # 見do_normal_attack()/doNormalAttack()對h["grantEffects"]的消費端。
+                       "grantEffects"},
     # 批K7: engine_wiring_gaps_misc族 —— 「即將受到普通攻擊」真反應式掛鉤點, hookKind:
     # "redirectPre"(guard準則轉由隊友代承)/"healAllyPre"(coef/scale治療隨機隊友), 消費於
     # do_normal_attack()/doNormalAttack(), 雲聚影從/益其金鼓首次落地, 見上方別名「即將受到
@@ -1210,6 +1223,13 @@ PER_KIND_FIELDS = {
     "heal": {"coef", "once", "rate", "ofDamage",
                                                                               "all", "preferLowest", "sharedPool", "maxPerRound",
                                                                               "ofMissingTroop", "timesRandom", "stealFromHealed",
+                                                                              # 批166(禁近似戰役chunk8 pass2, 陷陣營A1/青州兵A2/A3):
+                                                                              # ifLeaderIsScale({names,scale,scaleDiv})——條件式疊乘一個
+                                                                              # 「額外」scale係數(magnitude, 乘積非topup); ifLeaderIsRateScale
+                                                                              # (同結構)——同一族但縮放的是觸發率(evRate); healScaleByTeamDmgTaken
+                                                                              # ({div})——我軍全體累計受敵傷害代入治療倍率, 三者見k=="heal"分支/
+                                                                              # on_hit_effect_tacs評率計算消費端。
+                                                                              "ifLeaderIsScale", "ifLeaderIsRateScale", "healScaleByTeamDmgTaken",
                                                                               # 皇馬槍定稿: requireJiuJi —— 急救授予窗閘門(草船借箭),
                                                                               # 僅 eventTarget.jiuJiUntil>=ownRound 才 ofDamage 治療。
                                                                               "requireJiuJi",
@@ -1296,7 +1316,9 @@ PER_KIND_FIELDS = {
     # e.guardFor==="leader"的判斷。guard欄位新增合法值"random_sub"(隨機非主將副將, 夢中弒臣
     # 「使隨機副將為自己分擔」), 沿用既有guard欄位本身(R9只檢查欄位名而非列舉值), 不需額外
     # 登記。
-    "redirect": {"guard", "share", "normalOnly", "guardFor"},
+    # 批166(禁近似戰役chunk8 pass2, 鎮扼防拒A3): alsoApply(list)——guard確定後就地inline套用
+    # 的子效果, 使援護與休整精確綁定同一位guard, 見k=="redirect"分支消費端。
+    "redirect": {"guard", "share", "normalOnly", "guardFor", "alsoApply"},
     "settle": {"init", "max", "base", "per", "perStackFrom", "singleTarget", "rateMaxCommand",
                "dispelTriggersBurst", "clearCasterCdOnBurst", "normalOnly"},
     # 批K: perStackFrom(讀取指定stackId的疊層數代入coef公式)/singleTarget(結算只打單一目標
@@ -3952,6 +3974,28 @@ ENGINE_CAPABILITY_ALIASES = {
                 "非乘算複利), 持續e.dur(預設1)回合。見engine.js/sgz.py k===\"statDoubleChance\""
                 "分支。「需要引擎新增條件式二次縮放已有buff的原語, 全庫僅此一例」這類措辭是"
                 "本原語落地前的舊近似說明(臻於至善_todo原文)。",
+    # 批166(禁近似戰役chunk8 pass2)新原語登記(R20-drift清零)
+    "同一次骰授予": "e.alsoApply(鎮扼防拒, 批166新增)——k==\"redirect\"效果的陣列欄位: guard"
+                "(代承者)確定後, 就地(inline)以guard為caster、沿用本次已通過的判定(不重新擲骰)"
+                "套用子效果陣列, 使「援護」與另一項並列效果(如休整)精確綁定同一位guard、共用同"
+                "一次骰。見engine.js/sgz.py k===\"redirect\"分支consumeOn端。「redirect與heal各自"
+                "獨立選標, 可能選中不同人」這類措辭是alsoApply落地前的舊近似說明。",
+    "就地授予子效果": "e.grantEffects(雲聚影從, 批166新增)——preAttackHook(hookKind:"
+                "\"redirectPre\")效果的陣列欄位: guard(代承者)確定後, 就地以guard為caster套用"
+                "子效果陣列(不重新擲骰), 精確表達「反擊+急救僅授予本次真正代承的guard, 持續1"
+                "回合」, 取代常駐隊級套用。見do_normal_attack()/doNormalAttack()對"
+                "h[\"grantEffects\"]/h.grantEffects的消費端。",
+    "受敵軍造成傷害影響": "e.healScaleByTeamDmgTaken({div}, 青州兵, 批166新增)——heal效果欄位:"
+                "我軍全體「敵軍已對我方造成的累計傷害」(逐盟友dmgAccum/dmg_accum加總)代入治療"
+                "倍率mult=1+teamDmg/div, 見k==\"heal\"分支hcoef計算式。div為_est佔位曲線常數,"
+                "待戰報樣本校準(骨架已真建, 非未建模)。",
+    "治療額外受統率影響": "e.ifLeaderIsScale/e.ifLeaderIsRateScale({names,scale,scaleDiv},"
+                "陷陣營/青州兵, 批166新增)——heal效果欄位: 僅隊伍主將(allies[0])武將名匹配"
+                "names時, 疊乘(非topup)一個「額外」scale係數在治療magnitude(ifLeaderIsScale)"
+                "或觸發率(ifLeaderIsRateScale)上, 對稱既有ifLeaderIs(僅布林條件門)但這裡是"
+                "條件式疊乘縮放係數。見k==\"heal\"分支hcoef計算式/on_hit_effect_tacs評率計算"
+                "消費端。「若高順/曹操統領則額外受統率影響, 引擎缺乏雙屬性條件式縮放原語」這類"
+                "措辭是本二原語落地前的舊近似說明。",
 }
 
 # =============================================================================
@@ -5329,6 +5373,12 @@ _ACPA_SHARED = {
     "coefPerBuffType",
 }
 _ACPA_COEF_GATED = {"lockTarget"}
+# 批166(禁近似戰役chunk8 pass2, 高櫓連營A1): extraRate/extraRateScale(+extraRateScaleDiv)——
+# 新count-roll通道, 取代舊版nMax均勻擲骰, 讀取點與lockTarget同一個
+# `if t["coef"] or t["targetSel"] or (...)` coef-gated區塊內(見fight()主迴圈cnt計算段,
+# sgz.py/engine.js同批新增), 故同列coef-gated而非universal(nMax本身是universal因CTRL_K等
+# 其餘路徑也讀t.n/t.nMax, extraRate/extraRateScale目前只有這一個消費點)。
+_ACPA_COEF_GATED = _ACPA_COEF_GATED | {"extraRate", "extraRateScale", "extraRateScaleDiv"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
 # 批125(R32補登記+補實作, 對稱engine.js同批新增段落): 南蠻渠魁ratePity/江天長焰
 # rateBonusPerEnemyStatus/火神英風ratePerTarget+rateStatusBonus+targetSelIfLeader—— 逐一讀
@@ -5406,7 +5456,11 @@ PER_SHAPE_TOP_FIELDS = {
     # u._cast_cancelled=True, 供fight()主迴圈剛成功fire的呼叫點於_fireTacticExec()/
     # _fire_tactic_exec()執行前讀取後整段跳過, 精確表達「令其發動失敗」取代舊silence事後
     # 近似)。神機妙算為全庫本欄位首例。
-    "reactive:activeFired": {"scaleCompare", "coefLeader", "rateScale", "rateScaleDiv", "cancelActiveCast"},
+    # 批166(禁近似戰役chunk8 pass2, 陷陣突襲A1): chargeOnly —— active_fired_for()/
+    # activeFiredFor() 戰法級迴圈(for t in holder.active_fired_tacs)新增讀取, 命中u._last_fire_kind
+    # !="charge"時整段跳過, 精確表達「自身成功發動突擊戰法後」僅突擊觸發(取代舊版activeFired
+    # 亦吃任意主動成功的過寬近似)。陷陣突襲為全庫本欄位首例。
+    "reactive:activeFired": {"scaleCompare", "coefLeader", "rateScale", "rateScaleDiv", "cancelActiveCast", "chargeOnly"},
     "reactive:healed": set(),
     "reactive:controlled": set(),
 }
