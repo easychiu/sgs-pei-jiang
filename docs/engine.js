@@ -875,6 +875,11 @@
       // convertNormal落地時的遺漏而非刻意設計。null=向後相容既有全部普攻(維持1.0基準),
       // 由k==="convertNormal"效果(若帶e.coef)設定, 見applyEffects消費端。
       this.normalCoefOverride = null;
+      // 批167(禁近似戰役chunk9, 鴟苕鳳姿A2): normalTargetSel —— 「普通攻擊...且鎖定敵方
+      // 兵力最低單體」(engine_limitations.md§13缺口)。null=向後相容既有全部普攻(維持隨機
+      // 選標, pickTarget()原行為), 由k==="normalTargetSel"效果(見applyEffects消費端)設定
+      // 固定targetSel準則字串(如"minTroop"), 消費見pickTarget()。
+      this.normalTargetSel = null;
       // 狀態疊加精修批(user規則 status_stacking_detail_20260712): 嚴密 —— 赴湯蹈火「賦予我軍
       // 群體抵禦狀態與特殊護盾『嚴密』」的第二個狀態(過去只建模了抵禦/block那一半, 嚴密本身
       // 完全未編碼)。本批新增此欄位純粹作為「持有者是否處於嚴密」的偵測旗標(單一剩餘回合數
@@ -3020,13 +3025,21 @@
     // 處於群攻狀態」需要判斷持有者自身是否已有extra加成)。
     if (type === "extra" || type === "群攻") return u.addbonus("extra") > 0;
     // 批52g: 具名 dot(水攻/沙暴…)
-    if (u.dots.some(d => d[3] === type)) return true;
+    // 批167(禁近似戰役chunk9, 機略縱橫A1): d[7](選填, 雙/多態dot別名陣列, 見k=="dot"
+    // 消費端e.names) —— 「造成灼燒，中毒狀態」單一dot實例同時具備兩個具名, d[3](主名,
+    // 已登記「灼燒」)不變(TRACE顯示/dotBurnPenalty等既有消費端維持讀主名), 這裡額外
+    // OR比對d[7]別名陣列(如["中毒"]), 使ifTargetHas("中毒")也能命中同一筆dot。
+    if (u.dots.some(d => d[3] === type || (Array.isArray(d[7]) && d[7].includes(type)))) return true;
     return false;
   }
   function countNamedStatuses(u, names) {
     if (!u || !names || !names.length) return 0;
     const want = new Set(names), found = new Set();
-    for (const d of u.dots) if (d[3] && want.has(d[3])) found.add(d[3]);
+    for (const d of u.dots) {
+      if (d[3] && want.has(d[3])) found.add(d[3]);
+      // 批167(禁近似戰役chunk9, 機略縱橫A1): 別名陣列(d[7])同樣納入計數, 對稱targetHas()同批新增。
+      if (Array.isArray(d[7])) for (const alias of d[7]) if (want.has(alias)) found.add(alias);
+    }
     return found.size;
   }
 
@@ -3204,7 +3217,17 @@
     // scratchpad/_deapprox_chunk1_ledger.md。
   };
   function resolveDotName(e, t) {
+    // 批167(禁近似戰役chunk9, 機略縱橫A1): e.names(陣列, 選填) —— 雙/多態dot具名(「造成
+    // 灼燒，中毒狀態」單一實例同時具備兩個具名)。陣列第一項作為主名(對稱既有單一字串行為,
+    // TRACE顯示/dotBurnPenalty/dotKey覆蓋比對等既有消費端讀d[3]維持不變), 其餘項見
+    // resolveDotAliasNames()。
+    if (Array.isArray(e.names) && e.names.length) return e.names[0];
     return e.name || e.dotName || DOT_NAME_BY_TACTIC[t.nameZh || ""] || null;
+  }
+  // 批167(禁近似戰役chunk9, 機略縱橫A1): resolveDotAliasNames —— e.names陣列第2項起(次名),
+  // 存入dots[7](見k=="dot"消費端), targetHas()/countNamedStatuses()額外OR比對此陣列。
+  function resolveDotAliasNames(e) {
+    return (Array.isArray(e.names) && e.names.length > 1) ? e.names.slice(1) : null;
   }
   // 批16: dispel(驅散/淨化) —— 移除目標身上對應方向(buffs=正向增益/debuffs=負向減益)的條目,
   // 略過帶 undispellable 旗標(flags.undispellable, 見 pushAdd/pushMod/pushStatAdd 呼叫端 udFlags)的條目。
@@ -3375,7 +3398,7 @@
       for (const d of u.dots) if (!d[2]) {   // d[2]=undispellable旗標(見dot k-type施加處), 對稱dispelUnit保留undispellable dot的慣例
         // 狀態疊加精修批: 轉移時一併保留 d[4](refresh覆蓋比對鍵, 見k==="dot"分支新增註解)——
         // 若不保留, 轉移後的DoT會退化成「無鍵」永遠不參與同名覆蓋比對(保守起見延續既有鍵)。
-        out.push({ kind: "dot:" + (d[3] || "?"), unit: u, move: (dest, dur) => { u.dots.splice(u.dots.indexOf(d), 1); dest.dots.push([d[0], dur, d[2], d[3], d[4], d[5], d[6]]); } });  // 批107: 一併攜帶d[5]/d[6](施放者/統計來源名), 轉移後仍歸因回原施放者
+        out.push({ kind: "dot:" + (d[3] || "?"), unit: u, move: (dest, dur) => { u.dots.splice(u.dots.indexOf(d), 1); dest.dots.push([d[0], dur, d[2], d[3], d[4], d[5], d[6], d[7]]); } });  // 批107: 一併攜帶d[5]/d[6](施放者/統計來源名), 轉移後仍歸因回原施放者; 批167: 一併攜帶d[7](別名陣列, 機略縱橫A1)
       }
       // 批63: stun/silence/disarm/chaos/ambush(per-instance結構)新增ctrlNotUD()守門——對稱
       // 本函式上方大段註解原本就聲明的「與dispelUnit同樣略過undispellable旗標的條目」承諾,
@@ -3403,7 +3426,18 @@
     if (attacker && attacker.tauntDur && attacker.tauntBy && attacker.tauntBy.alive && units.includes(attacker.tauntBy)
         && !(allyPool && attacker.tauntBy.captured)) return attacker.tauntBy;
     const live = units.filter(u => u.alive && !(allyPool && u.captured));
-    return live.length ? live[Math.floor(rnd() * live.length)] : null;
+    if (!live.length) return null;
+    // 批167(禁近似戰役chunk9, 鴟苕鳳姿A2): attacker.normalTargetSel —— 「普通攻擊...且鎖定
+    // 敵方兵力最低單體」(engine_limitations.md§13缺口, 首次落地), 持有者的普攻改用
+    // pickByCriterion固定準則挑選(取代隨機)。!allyPool限定只在真正的敵方選標情境生效
+    // (allyPool情境是揀選友軍/自身池, 與「鎖定敵方」語意無關); 混亂狀態走pickTargetChaos
+    // 獨立分支不受影響(控制狀態覆蓋個人選標偏好, 與taunt同一取捨)。未帶此欄位的既有全部
+    // 單位(attacker.normalTargetSel恆為null)零回歸。
+    if (attacker && attacker.normalTargetSel && !allyPool) {
+      const picked = pickByCriterion(live, attacker.normalTargetSel);
+      if (picked) return picked;
+    }
+    return live[Math.floor(rnd() * live.length)];
   }
   // 批12 ModeF: 混亂(chaos)單體選標 —— 普攻/單體主動戰法目標選擇改為「敵我不分」: 從友軍+敵軍
   // (排除自己)中隨機挑一個存活目標, 而非只從敵方挑。非混亂狀態時退回一般 pickTarget(含嘲諷判定)。
@@ -3808,7 +3842,17 @@
     // 於此處之前就已陣亡(如我方角力先出手直接打死u), 陣亡單位不應再發動這一下「原本」的
     // 普通攻擊。對既有redirectPre/healAllyPre兩個hookKind無影響(兩者皆不造成傷害, u必然
     // 仍存活), 純粹是本批新增contestPre才會真正觸發此分支。
-    if (u.alive) { hit(u, tgt, u.normalCoefOverride ?? 1.0, u.normalKindOverride || "phys", true, onHit, onDeal, undefined, undefined, undefined, "普攻"); statFire(u, "普攻"); }  // 批76: normalKindOverride(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸); 批89: normalCoefOverride——同上補上傷害率倍率, 未設定時維持1.0基準(零回歸); 批107: srcTag="普攻"+發動計數
+    // 批167(禁近似戰役chunk9, 鴟苕鳳姿A1): u.addbonus("ampTargetLossMax") —— 「普通攻擊
+    // 傷害提高X%(受目標損失兵力影響)」自身普攻增傷, 過去用固定amp(val:0.8)近似, 與目標
+    // 當下損兵比例無關。amp()/addbonus()一路只吃caster自身屬性, 無法讀取「本次攻擊目標」
+    // (engine_limitations.md§12「依目標狀態縮放」缺口, 對稱鬼神霆威A1同一缺口但那裡走
+    // charge主coef段, 這裡是普攻主段, 消費點不同但精神一致)。獨立通道"ampTargetLossMax"
+    // (見applyEffects k==="amp"+e.targetLossScaleMax push端)存最大值(0.8), 這裡讀tgt(本次
+    // 普攻目標)的損兵比例(0~1連續)動態算出這一下的真實倍率, 未帶此加成的既有全部單位
+    // (_atlMax恆為0)乘數維持1, 零回歸。
+    const _atlMax = u.addbonus("ampTargetLossMax", u.normalKindOverride || "phys", true);
+    const _atlMult = (_atlMax > 0 && tgt) ? (1 + Math.max(0, Math.min(1, (START_TROOP - tgt.troop) / START_TROOP)) * _atlMax) : 1;
+    if (u.alive) { hit(u, tgt, (u.normalCoefOverride ?? 1.0) * _atlMult, u.normalKindOverride || "phys", true, onHit, onDeal, undefined, undefined, undefined, "普攻"); statFire(u, "普攻"); }  // 批76: normalKindOverride(見Unit建構式)——深謀遠慮「普攻轉為謀略傷害」, 未設定時維持"phys"(零回歸); 批89: normalCoefOverride——同上補上傷害率倍率, 未設定時維持1.0基準(零回歸); 批107: srcTag="普攻"+發動計數; 批167: ×_atlMult(鴟苕鳳姿目標損兵動態縮放, 見上方)
     // 批106: 主攻擊本體這一下普攻instance觸發一次弓腰姬類「普攻前」rider(見fireNormalAtkRiders()定義)
     if (u.alive) fireNormalAtkRiders(u, al, fo, onHit, onDeal);
     // 禁近似令-批K: splash(splash_aoe_primitive族) —— 普攻命中tgt後, 若u持有splash加成
@@ -3817,7 +3861,12 @@
     // 這裡精確鎖定tgt本人的隊友, 真正的多目標同時結算(瞋目橫矛/象兵)。
     const splashRatio = u.addbonus("splash");
     if (splashRatio > 0) {
-      for (const mate of fo) if (mate !== tgt && mate.alive) hit(u, mate, splashRatio, "phys", true, onHit, onDeal, undefined, undefined, undefined, "普攻");
+      // 批167(矢志不移A1): splashRate通道存在時真骰判定(取代舊版val EV折算), 通道為0
+      // (未帶e.rate的既有splash戰法)則維持零回歸的無骰必觸發。
+      const splashRate = u.addbonus("splashRate");
+      if (splashRate <= 0 || rnd() < splashRate) {
+        for (const mate of fo) if (mate !== tgt && mate.alive) hit(u, mate, splashRatio, "phys", true, onHit, onDeal, undefined, undefined, undefined, "普攻");
+      }
     }
     if (allowExtra !== false) {
       for (let i = 0; i < extraCount(u.addbonus("extra")); i++) {
@@ -3969,7 +4018,24 @@
           let cnt = t.n || 1;
           if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
           if (cnt <= 1) {
-            hit(caster, tgt, coefEff165, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            // 批167(禁近似戰役chunk9, 鬼神霆威A1): t.targetLossScaleMax —— 「額外提高傷害
+            // (受目標損失兵力影響, 最多提高X%)」, 取代舊版固定extraHits半幅二元近似(見
+            // tactics_parsed.json鬼神霆威舊_note)。對稱既有counterGuards的g.lossScaleMax
+            // (批91, 但那讀反擊者自身損兵), 這裡改讀目標(tgt)的損兵比例, 只在
+            // t.targetLossScaleIfLeader(選填)/t.targetLossScaleIfTargetHpBelow(選填)兩個
+            // 條件閘門(對稱t.coefIfLeaderIs同款「頂層charge主coef條件覆寫」慣例)皆通過時,
+            // 才對這一下的coef疊乘(1+lostPct×targetLossScaleMax); 未帶此欄位的既有全部
+            // charge型戰法(全庫26筆)coefFinal===coefEff165, 零回歸。
+            let coefFinal167 = coefEff165;
+            if (t.targetLossScaleMax && tgt) {
+              const passLeader167 = !t.targetLossScaleIfLeader || isLeaderCtx(caster, cAl);
+              const passHp167 = t.targetLossScaleIfTargetHpBelow == null || tgt.hpPct < t.targetLossScaleIfTargetHpBelow;
+              if (passLeader167 && passHp167) {
+                const lostPct167 = Math.max(0, Math.min(1, (START_TROOP - tgt.troop) / START_TROOP));
+                coefFinal167 = coefEff165 * (1 + lostPct167 * t.targetLossScaleMax);
+              }
+            }
+            hit(caster, tgt, coefFinal167, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
             _chargeSingleTgt102 = [tgt];  // 批102: 供尾端applyEffects()的e.sameTargets精確沿用這一下命中的單一目標(見上方docstring)
           } else if (t.hitsRepeat) {
             // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
@@ -6881,6 +6947,12 @@
           // 戰報實錘「[賈詡]由於『剛毅』的效果, 『受到兵刃傷害增加』對其無效」的用語但改為機率
           // 事件。dmgType措辭沿用e.dmgType(phys/intel), 未帶則用通用「傷害」。
           if (who === "enemy" && v !== 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, v > 0 ? `受到${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害增加` : `造成${e.dmgType === "intel" ? "謀略" : e.dmgType === "phys" ? "兵刃" : ""}傷害降低`)); }
+          // 批167(禁近似戰役chunk9, 鴟苕鳳姿A1): e.scaleByTargetLoss(truthy旗標, 非數值本身
+          // ——量級仍讀e.val, 對稱既有stackKey/scaleAtPrep等布林路由旗標慣例) —— 本amp效果
+          // 改推入獨立"ampTargetLossMax"通道(消費見doNormalAttack()普攻主段, 讀取當次攻擊
+          // 目標的損兵比例動態縮放), 不進一般"amp"通道(那裡只吃caster自身固定值, 無法表達
+          // 「受目標損失兵力影響」)。
+          else if (e.scaleByTargetLoss) u.pushAdd("ampTargetLossMax", v, e.dur, dtSrc, udFlags, ms);
           else who === "enemy" && v > 0 ? u.pushAdd("mitig", -v, e.dur, dtSrc, udFlags, ms) : u.pushAdd("amp", v, e.dur, dtSrc, udFlags, ms);
         }
         // 禁近似令-批K: k==="dmgShare"(engine_wiring_gaps_misc族) —— 「使其任一目標受到傷害時
@@ -7069,6 +7141,11 @@
         // (見Unit建構式/doNormalAttack()消費端), 常駐(dur無需追蹤, 對稱其餘"直到戰鬥結束"類
         // 一次性設定寫法, 如teamGate/pierce等)。
         else if (k === "convertNormal") { u.normalKindOverride = e.kind || "intel"; if (e.coef != null) u.normalCoefOverride = e.coef; }  // 批89: e.coef(可選)——轉換後普攻本體的傷害率倍率(深謀遠慮1.2), 見Unit建構式normalCoefOverride註解
+        // 批167(禁近似戰役chunk9, 鴟苕鳳姿A2): k==="normalTargetSel" —— 「普通攻擊...且
+        // 鎖定敵方兵力最低單體」(engine_limitations.md§13缺口, 首次落地), 設定持有者
+        // normalTargetSel旗標(見Unit建構式/pickTarget()消費端), e.sel(targetSel準則字串,
+        // 預設"minTroop")。
+        else if (k === "normalTargetSel") { u.normalTargetSel = e.sel || "minTroop"; }
         // 狀態疊加精修批: 嚴密(赴湯蹈火賦予, 見 Unit 建構子 this.rigorous 欄位註解) —— 純
         // 偵測旗標buff, 對稱既有first/insight單值buff慣例(取max, 不套用unique_strongest,
         // 非user規則列舉的9個具名狀態之一, 屬本批為實作抵禦conditional例外開關新增的輔助
@@ -7331,7 +7408,12 @@
           else if (e.add != null) {
             const av = svAdd(e.add);
             if (who === "enemy" && av < 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `${STAT_ZH[statField] || statField}降低`)); }
-            else u.pushStatAdd(statField, av, resolveDur(e, caster, allies), src, udFlags, ms);
+            // 批167(禁近似戰役chunk9, 鴆毒A1): e.trueStack —— 本文明寫「可無限疊加」(無封頂
+            // 字樣)時, 取代舊版同src(t.nameZh)刷新覆蓋(每次重施只刷新為單次值, 無法表達
+            // 無限疊加語意)。傳undefined取代src, 對稱既有「src為假值時pushStatAdd略過去重,
+            // 每次呼叫皆新增獨立實例」慣例(見resolveEnemyLeaderAction()「威武並昭」selfSpeedIfLeader
+            // 段落precedent), 每次命中各自成一筆獨立statAdds entry, 永久累加不刷新、不封頂。
+            else u.pushStatAdd(statField, av, resolveDur(e, caster, allies), e.trueStack ? undefined : src, udFlags, ms);
           }
           else {
             const mv = svMult(e.mult ?? 1);
@@ -7430,7 +7512,7 @@
           // 批107: dotEntry[5]=caster/[6]=srcTag(施放者+統計來源名, 供dotSettle()逐回合掉血
           // 時歸因回caster的對戰列表統計), 沿用第7/8欄新增(對稱既有dots[4]新增擴充慣例), 不
           // 影響既有只讀前5欄的消費端(collectDebuffTokens/decayDurations等)。
-          const dotEntry = [damage(caster, u, dotCoef, dotKind, undefined, undefined, undefined, undefined, !!e.pierce, dotStatusName), e.dur, dotUD, dotStatusName, dotKey, caster, effectSrcName(t, e) || t.nameZh];
+          const dotEntry = [damage(caster, u, dotCoef, dotKind, undefined, undefined, undefined, undefined, !!e.pierce, dotStatusName), e.dur, dotUD, dotStatusName, dotKey, caster, effectSrcName(t, e) || t.nameZh, resolveDotAliasNames(e)];
           const dotIdx = u.dots.findIndex(dd => dd.length > 4 && dd[4] === dotKey);
           if (dotIdx >= 0) u.dots[dotIdx] = dotEntry; else u.dots.push(dotEntry);
           // 遊戲式戰報批: DoT施加瞬間過去無TRACE(見上方dotSettle()逐回合掉血的對應補充), 用
@@ -7511,6 +7593,16 @@
           // 批125: e.valLeader —— 槊血縱橫「群攻54%/主將60%」; 對稱 rateup/lifesteal valLeader
           const _spVal = (e.valLeader != null && isLeaderCtx(caster, allies)) ? e.valLeader : e.val;  // 批163: 潛龍陣treatAsLeaderForEffects放行
           u.pushAdd("splash", _spVal, e.dur, src);
+          // 批167(禁近似戰役chunk9, 矢志不移A1): e.procRate(**刻意不用e.rate**——applyEffects()
+          // 通用eRate前置閘門會把任何效果的e.rate當成「這個效果段這次要不要套用」的一次性
+          // 機率消耗掉, 若沿用e.rate會使splash推入bonus本身在prep擲骰階段就被那道通用閘門
+          // 攔下, 與doNormalAttack()每次攻擊各自判定的per-attack語意衝突、機率被複合稀釋,
+          // 踩坑記錄見下方) —— 濺射本身帶機率(取代舊版val EV折算, 如「群攻100%但只有50%
+          // 機率發動」不再寫成val:0.5固定折半, 而是val:1.0+procRate:0.5真骰)。另開獨立
+          // "splashRate"加成通道(同dur/src, 累加式), 消費端doNormalAttack()讀取後對splash
+          // 判定骰(rnd()<splashRate)才觸發；未帶e.procRate的既有splash戰法(瞋目橫矛/象兵/
+          // 橫掃千軍/虎踞鷹揚)splashRate通道恆為0, 消費端維持無骰必觸發(零回歸)。
+          if (e.procRate != null) u.pushAdd("splashRate", e.procRate, e.dur, src);
         }
         // 批26 B2: e.stackPer(可選, "round"預設/"cast") —— 過去疊層只有「每回合+1層」(見下方
         // fight() 主迴圈 tick 遞增), 原文常見「每次發動後傷害率提升X」(如水淹七軍/陷陣突襲)是
@@ -8627,6 +8719,11 @@
             if (e.when.normalOnly && !isNormal) continue;
             if (!dmgTypeOk(e.when.dmgType)) continue;  // 批39 C: 效果級when.dmgType過濾
             if (!dmgAboveOk(e.when)) continue;
+            // 批167(禁近似戰役chunk9, 魚鱗陣A1): e.when.subsOnly —— 「副將受到傷害時」限定,
+            // 排除事件單位(dst)恰為其所在隊伍主將(index0)的情形, 對稱既有e.when.normalOnly
+            // 等布林閘門。搭配e.when.who:"ally"廣播(監聽整隊, 含holder自己), 使兩名副將任一
+            // 受傷皆可觸發持有者(不論持有者本人是主將或副將)反應。
+            if (e.when.subsOnly) { const _sal = alliesOf(dst); if (!_sal || !_sal.length || _sal[0] === dst) continue; }
             // 皇馬槍定稿: e.requireJiuJi —— 急救授予窗(草船借箭)。僅當 eventTarget
             // (本次受傷單位 dst) 的 jiuJiUntil >= 其 ownRound 時才放行 ofDamage heal;
             // 授予由 k:"jiuJi" 於 active 成功發動時寫入。
@@ -8683,6 +8780,18 @@
               const ilNames = Array.isArray(e.ifLeaderIsRateScale.names) ? e.ifLeaderIsRateScale.names : [e.ifLeaderIsRateScale.names];
               if (ilAl && ilAl[0] && ilAl[0].g && ilNames.includes(ilAl[0].g.name)) {
                 evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(holder, e.ifLeaderIsRateScale.scale, e.ifLeaderIsRateScale.scaleDiv)));
+              }
+            }
+            // 批167(禁近似戰役chunk9, 魚鱗陣A2): e.rateScaleFromLeader(陣列) —— 觸發率受
+            // 【我軍主將】(非施放者/持有者自身, 對稱既有e.rateScale讀holder自身單一屬性但
+            // 這裡改讀alliesOf(holder)[0]的屬性, 不論holder本人是否即為主將)複數屬性複合
+            // 縮放, 逐項疊乘(魚鱗陣「受主將武力和統率影響」武+統雙屬複合曲線形狀無實測樣本
+            // 佐證乘/加/取高, 疊乘沿用既有雙屬複合慣例如陷陣營ifLeaderIsRateScale單屬precedent
+            // 的組合擴充, 曲線殘留_est, 待戰報校準)。
+            if (e.rateScaleFromLeader) {
+              const flAl = alliesOf(holder);
+              if (flAl && flAl[0] && flAl[0].alive) {
+                for (const st of e.rateScaleFromLeader) evRate = Math.max(0, Math.min(1, evRate * rateScaleOf(flAl[0], st)));
               }
             }
             if (rnd() >= evRate) continue;
@@ -8880,7 +8989,12 @@
             if (e.once) holder.whenFired.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（${holder === src ? "造成傷害觸發" : "友軍/敵軍造成傷害觸發"}）發動`);
             statFire(holder, t.nameZh);  // 批107
-            applyEffects(holder, holder === src ? dst : null, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true, dmg });  // 已擲過 e.rate, 避免重複擲骰; reactive 供 e.when.on 閘門放行; 批33: dmg供e.ofDamage使用
+            // 批167(禁近似戰役chunk9, 鴟苕鳳姿A3): 補opt.evtTarget(holder===src時=dst, 本次
+            // 造成傷害的那個目標)——過去onDealEffectTacs效果級派發從未傳此參數, 使
+            // who:"eventTarget"(對稱onHitEffectTacs早已支援的既有精確選標, 見evtTarget:dst
+            // 慣例)在dealtDamage方向完全落空回傳[](who==="eventTarget"消費端見applyEffects
+            // dests解析), 純加法補線, 未使用此who值的既有全部onDealEffectTacs效果零回歸。
+            applyEffects(holder, holder === src ? dst : null, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, alliesOf(holder), foesOf(holder), { rateChecked: true, reactive: true, dmg, evtTarget: holder === src ? dst : null });  // 已擲過 e.rate, 避免重複擲骰; reactive 供 e.when.on 閘門放行; 批33: dmg供e.ofDamage使用
           }
         }
         // 批G: 裝備效果級 e.when.on==="dealtDamage"(見 onDealEq 註解) —— 同上, 用合成單效果戰法

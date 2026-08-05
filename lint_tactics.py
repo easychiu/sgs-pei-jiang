@@ -862,7 +862,12 @@ PER_KIND_FIELDS = {
              # 批166(禁近似戰役chunk8 pass2, 韜心惑敵A2): scaleCompare({stat,div}) —— per-dest
              # 迴圈內逐目標讀「施放者vs該目標」同一屬性差值縮放val本身(magnitude), 對稱既有
              # t.scaleCompare/eh.scaleCompare族但這裡是效果級val, 見k=="amp"分支消費端。
-             "scaleCompare"},
+             "scaleCompare",
+             # 批167(禁近似戰役chunk9, 鴟苕鳳姿A1): scaleByTargetLoss(truthy旗標, 非數值本身
+             # ——量級仍讀e.val) —— 改推入獨立"ampTargetLossMax"通道(消費見doNormalAttack()
+             # 普攻主段, 讀取當次攻擊目標損兵比例動態縮放), 不進一般"amp"通道, 見k=="amp"
+             # 分支消費端。
+             "scaleByTargetLoss"},
     # 批159(禁近似戰役chunk1 pass2): nativeOnly(僅k=="amp") —— 對稱既有activeOnly/chargeOnly,
     # 限定只對「caster自帶(native)戰法所致」的傷害生效, 功不唐捐「自身自帶主動戰法傷害提升」
     # 首次落地, 見engine.js/sgz.py addbonus()新增isNative參數/damage()→hit()沿isActive既有
@@ -943,7 +948,12 @@ PER_KIND_FIELDS = {
     "stat": {"stat", "add", "mult",
               "stackKey", "perStack", "maxStacks", "onMaxStacks", "globalMax", "globalEffects",
               "addPerBuffType", "stackId", "fromStack", "perStackVal", "addOfCasterStat",
-              "stats", "multPerBuffType"},
+              "stats", "multPerBuffType",
+              # 批167(禁近似戰役chunk9, 鴆毒A1): trueStack(truthy旗標) —— 本文明寫「可無限
+              # 疊加」(無封頂字樣)時, 傳undefined/None取代src, 每次命中各自成一筆獨立
+              # statAdds/stat_adds entry, 永久累加不刷新、不封頂, 見k=="stat"分支e.add!=null
+              # 消費端。
+              "trueStack"},
     # 批163(禁近似戰役chunk5 pass2, 淑懿之德A1新原語): multPerBuffType({types,per,maxCount})
     # —— addPerBuffType的乘算版本(mult=1+per×N取代add=per×N), 對稱既有addPerBuffType登記
     # 慣例。取代批126遺留的死代碼(sgz.py舊分支從未被消費、engine.js完全無此分支), 見
@@ -969,7 +979,11 @@ PER_KIND_FIELDS = {
     # globalEffects(全場觸發後套用的效果陣列) —— 傲睨王侯「敵軍目標受普攻時觸發1個破綻,
     # 該目標降3%可疊…單目標破綻全觸發→…全場破綻觸發後→…」per-target疊層+雙閾值原語,
     # 見 engine.js/sgz.py k=="stat"&&e.stackKey 分支與 engine_limitations.md 第40節。
-    "dot": {"coef", "kind", "coefLeader", "pierce", "coefFromStack", "name"},  # 批23 A3: e.kind(dot段自帶傷害類型, 優先於t.kind,
+    "dot": {"coef", "kind", "coefLeader", "pierce", "coefFromStack", "name", "names"},  # 批23 A3: e.kind(dot段自帶傷害類型, 優先於t.kind,
+    # 批167(禁近似戰役chunk9, 機略縱橫A1): names(陣列, 選填) —— 雙/多態dot具名(「造成灼燒，
+    # 中毒狀態」單一實例同時具備兩個具名), 陣列第一項為主名(d[3], 沿用既有e.name單一字串
+    # 行為), 其餘項存入d[7]別名陣列, targetHas()/countNamedStatuses()額外OR比對, 見
+    # resolveDotName()/resolveDotAliasNames()消費端。
     # 見damage()呼叫端); coefLeader: 批52續, 主將時採用較高傷害率(取代基礎e.coef), 見sgz.py
     # 2270-2273行/engine.js 1825-1827行, 火燒連營首次登記(雖然該戰法實際案例是extraHits段
     # 用ifLeader/ifSub互斥拆分, 非dot段本身用coefLeader, 但欄位本身確實只在k=="dot"分支實作)。
@@ -982,7 +996,9 @@ PER_KIND_FIELDS = {
     # 影響」條目)。全庫dot段的scale/scaleDiv欄位批68已清空(tactics_parsed.json), 若未來有人
     # 誤把scale加回某個dot效果, R9不會攔下(全域欄位), 需仰賴人工複核比對本表註解與
     # calibration_anchors.json haozhao_dot_20260714。
-    "extra": {"val"}, "splash": {"val", "valLeader"},  # 批K: splash; 批125: valLeader(槊血縱橫主將60%)
+    "extra": {"val"}, "splash": {"val", "valLeader", "procRate"},  # 批K: splash; 批125: valLeader(槊血縱橫主將60%);
+    # 批167(禁近似戰役chunk9, 矢志不移A1): procRate——per-attack真骰機率(刻意不用rate, 見
+    # k=="splash"消費端踩坑記錄: rate會撞上apply_effects()通用一次性機率閘門)。
     # 消費於doNormalAttack/do_normal_attack(非damage()內), 瞋目橫矛/象兵/橫掃首次落地, 見上方
     # 別名「濺射」條目。
     "stack": {"per", "max", "stackPer", "dmgType", "stackTo"},  # stackPer: 批26 B2, "round"預設/"cast"每次發動遞增
@@ -1251,7 +1267,11 @@ PER_KIND_FIELDS = {
                                                                               # 端「選擇一名異性友軍」鎖定對象)時才放行, 取代舊版
                                                                               # who:"otherAlly"監聽「隊中任一其他人」的過寬近似, 見
                                                                               # healedFor()/healed_for()新增消費端。結盟首次落地。
-                                                                              "requireAllyLock"},
+                                                                              "requireAllyLock",
+                                                                              # 批167(禁近似戰役chunk9, 魚鱗陣A3): rateScaleFromLeader(陣列)
+                                                                              # —— 同k=="block"同名欄位(見上方PER_KIND_FIELDS["block"]),
+                                                                              # 觸發率受我軍主將複數屬性複合縮放。
+                                                                              "rateScaleFromLeader"},
     # 皇馬槍定稿: k=="jiuJi" —— active 成功發動時授予 n 名友軍急救窗(jiuJiUntil),
     # 供 heal.requireJiuJi 閘門消費。見 engine.js/sgz.py applyEffects k==="jiuJi"。
     "jiuJi": {"n", "dur"},
@@ -1360,10 +1380,12 @@ PER_KIND_FIELDS = {
     # 去向側隨機單位身上)——from/to同transferMitig。n/nMax/dur皆屬KNOWN_EFFECT_FIELDS全域
     # 欄位。見engine.js/sgz.py k==="transferDebuff"分支, 雁行陣「轉移負面狀態」首次落地。
     "transferDebuff": {"from", "to"},
-    "block": {"val", "times", "expireRounds", "grantRigorous", "grantRigorousDur"},  # 批22: 次數型格擋(抵禦/警戒同族) —— val:1.0全擋/0.x部分減傷, times:剩餘次數
+    "block": {"val", "times", "expireRounds", "grantRigorous", "grantRigorousDur", "rateScaleFromLeader"},  # 批22: 次數型格擋(抵禦/警戒同族) —— val:1.0全擋/0.x部分減傷, times:剩餘次數
     # 批165(禁近似戰役chunk7 pass2, 赴湯蹈火A1): grantRigorous(布林)+grantRigorousDur(選填,
     # 未帶則fallback e.dur或2) —— 「並使其進入嚴密狀態」與抵禦授予同一次骰同步套用, 見
     # engine.js/sgz.py k=="block"消費端grantRigorous分支。
+    # 批167(禁近似戰役chunk9, 魚鱗陣A2): rateScaleFromLeader(陣列) —— 觸發率受【我軍主將】
+    # (非持有者自身)複數屬性複合縮放, 逐項疊乘, 見onHitEffectTacs評率消費端。
     # 無雙CO批3新增 expireRounds: 「持續N回合, 過期未消耗則作廢」的計時機制(對稱既有
     # e.broadcast「相一全局round-start」慣例但方向是清理), 與既有block「不限時, 持續到被
     # 消耗為止」(機鑑先識等全庫既有資料, 未帶此欄位)並存不衝突, 見engine.js/sgz.py
@@ -1418,6 +1440,10 @@ PER_KIND_FIELDS = {
     # 傷害」首次使用)。批89: coef(可選)——轉換後普攻本體的傷害率倍率(深謀遠慮1.2, 過去被
     # doNormalAttack()硬編碼1.0吃掉), 見normalCoefOverride/normal_coef_override消費端,
     # 對稱kind(傷害類型)但作用於倍率維度。
+    "normalTargetSel": {"sel"},  # 批167(禁近似戰役chunk9, 鴟苕鳳姿A2): 「普通攻擊...且鎖定
+    # 敵方兵力最低單體」(engine_limitations.md§13缺口, 首次落地), sel(targetSel準則字串,
+    # 預設"minTroop") —— 設定持有者normalTargetSel/normal_target_sel旗標, 消費見
+    # pickTarget()/pick_target()。
     "huchen": {"base", "per", "maxHits", "kind", "ampOnSettle", "ampMaxStack"},  # 批52d: 虎嗔
     # (將門虎女負面狀態, 專為本戰法建置的原語) —— base(初始結算傷害率, 預設0.20)、per(每次
     # 受傷疊加量, 預設0.30)、maxHits(滿幾次疊層立即提前結算, 預設3)、kind(結算時的傷害類型,
@@ -3996,6 +4022,39 @@ ENGINE_CAPABILITY_ALIASES = {
                 "條件式疊乘縮放係數。見k==\"heal\"分支hcoef計算式/on_hit_effect_tacs評率計算"
                 "消費端。「若高順/曹操統領則額外受統率影響, 引擎缺乏雙屬性條件式縮放原語」這類"
                 "措辭是本二原語落地前的舊近似說明。",
+    # 批167(禁近似戰役chunk9)新原語登記(R20-drift清零)
+    "無限疊加": "e.trueStack(鴆毒, 批167新增)——k==\"stat\"效果(e.add分支)欄位: truthy時"
+                "pushStatAdd/push_stat_add傳undefined/None取代src(戰法名), 使每次命中各自"
+                "成一筆獨立statAdds/stat_adds entry, 永久累加不刷新、不封頂, 對稱既有"
+                "「src為假值時pushStatAdd略過去重」慣例(resolveEnemyLeaderAction()"
+                "selfSpeedIfLeader段precedent)。「同src刷新覆蓋, 無法表達無限疊加」這類"
+                "措辭是本原語落地前的舊工程限制說明。",
+    "受目標損失兵力影響": "t.targetLossScaleMax(+targetLossScaleIfLeader/"
+                "targetLossScaleIfTargetHpBelow, 鬼神霆威, 批167新增)/e.scaleByTargetLoss"
+                "(鴟苕鳳姿, 批167新增)——前者是charge型戰法頂層欄位(_fire_charge_once()/"
+                "fireChargeOnce()主coef段讀取, 對本次coef疊乘1+lostPct×max); 後者是amp效果"
+                "欄位(推入獨立ampTargetLossMax通道, 消費見doNormalAttack()/do_normal_attack()"
+                "普攻主段讀取當次攻擊目標損兵比例動態縮放)。兩者皆讀【目標】(非施放者)當下"
+                "損兵比例(0~1連續), 對稱既有counterGuards.lossScaleMax(讀反擊者自身損兵)但"
+                "方向相反。「依目標損失兵力連續縮放無對應scale原語, 只能固定值/EV折算近似」"
+                "這類措辭(engine_limitations.md第12節)是本二原語落地前的舊近似說明。",
+    "鎖定敵方兵力最低": "t.normalTargetSel(值\"minTroop\", 鴟苕鳳姿, 批167新增)——戰法頂層"
+                "欄位, 設定持有者normalTargetSel/normal_target_sel旗標, pickTarget()/"
+                "pick_target()消費(改用pickByCriterion固定準則挑選普攻目標, 取代隨機選標)。"
+                "「引擎缺乏鎖定敵方兵力最低單體的普攻選標原語」(engine_limitations.md第13節)"
+                "這類措辭是本原語落地前的舊近似說明。",
+    "只有50%概率發動": "e.procRate(splash效果專屬, 矢志不移, 批167新增)——splash的per-attack"
+                "真骰機率通道(**刻意不用e.rate**, 因apply_effects()通用機率閘門會把e.rate"
+                "當成整個效果段的一次性套用機率消耗掉, 與splash「每次普攻各自判定」的語意"
+                "衝突), 見k==\"splash\"消費端「splashRate」bonus通道(doNormalAttack()讀取)。"
+                "「群攻100%但只有50%機率發動, 引擎用val:0.5固定折半近似」這類措辭是procRate"
+                "落地前的舊近似說明。",
+    "受主將武力和統率影響": "e.rateScaleFromLeader(陣列, 魚鱗陣, 批167新增)——block/heal效果"
+                "欄位: 讀【我軍主將】(非施放者/持有者自身, alliesOf(holder)[0])複數屬性"
+                "(如[\"force\",\"command\"])逐項疊乘縮放觸發率(evRate), 對稱既有e.rateScale"
+                "(讀caster/holder自身單一屬性)但改讀隊伍主將+支援多屬性陣列。見"
+                "onHitEffectTacs/on_hit_effect_tacs評率計算消費端。「受主將武力和統率影響的"
+                "觸發機率縮放未建模」這類措辭是本原語落地前的舊近似說明。",
 }
 
 # =============================================================================
@@ -5419,7 +5478,14 @@ PER_SHAPE_TOP_FIELDS = {
     # fireChargeOnce() 主coef段新增讀取(coef' = coef × (1 + factor×(SCALE(speed)-1)), 對稱
     # kindByStat/coefIfLeaderIs同一批charge主coef段讀取慣例), 解煩衛「額外受自身速度×40%
     # 影響提高傷害」首次於charge頂層使用此欄位。
-    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed", "coefIfLeaderIs", "kindByStat", "coefSpeedFactor"},
+    # 批167(禁近似戰役chunk9, 鬼神霆威A1): targetLossScaleMax/targetLossScaleIfLeader/
+    # targetLossScaleIfTargetHpBelow —— _fire_charge_once()/fireChargeOnce() 主coef段(cnt<=1
+    # 單體分支)新增讀取, 「額外提高傷害(受目標損失兵力影響, 最多提高X%)」在
+    # 主將(targetLossScaleIfLeader)+目標兵力低於門檻(targetLossScaleIfTargetHpBelow)雙閘門
+    # 皆通過時, 對這一下coef疊乘(1+lostPct×targetLossScaleMax), 取代舊版固定extraHits半幅
+    # 二元近似。對稱coefIfLeaderIs/coefSpeedFactor同一批charge主coef段讀取慣例。
+    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed", "coefIfLeaderIs", "kindByStat", "coefSpeedFactor",
+               "targetLossScaleMax", "targetLossScaleIfLeader", "targetLossScaleIfTargetHpBelow"},
     # 反應式各 on 值分派到不同事件函式, 各自實作進度不同(逐一讀原始碼核對, 非通用假設):
     # on_hit_for(): 讀 rateLeader(批C新增, 對稱active型既有頂層rateLeader分派)/
     # rateScale+rateScaleIfGender(批52既有, 魅惑)。
