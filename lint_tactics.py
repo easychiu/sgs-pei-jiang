@@ -858,7 +858,7 @@ KNOWN_EFFECT_FIELDS = {
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
              "stackKey", "perStack", "maxStacks", "stackId", "dmgFromStatus", "triggerDecayRounds",
-             "bonusStackIfTargetHas", "nativeOnly", "consumeOnUse"},
+             "bonusStackIfTargetHas", "nativeOnly", "consumeOnUse", "recipientSel"},
     # 批159(禁近似戰役chunk1 pass2): nativeOnly(僅k=="amp") —— 對稱既有activeOnly/chargeOnly,
     # 限定只對「caster自帶(native)戰法所致」的傷害生效, 功不唐捐「自身自帶主動戰法傷害提升」
     # 首次落地, 見engine.js/sgz.py addbonus()新增isNative參數/damage()→hit()沿isActive既有
@@ -886,6 +886,11 @@ PER_KIND_FIELDS = {
     # 批A: k=="amp"+e.stackKey(per-target疊層變體, 對稱既有k=="stat"+stackKey, 但不支援
     # onMaxStacks/globalMax/e.add三個延伸, 見engine.js/sgz.py k==="amp"分支的ampLayers/
     # amp_layers計數器, 密計誅逆首次落地, engine_limitations.md第46節)。
+    # 批164(禁近似戰役chunk6 pass2插隊, 胡笳餘音user截圖到貨): recipientSel(值僅
+    # "selfAndAlly", 既有原語批97, 原僅k=="stealStat"自己的targeting早退路徑消費)——泛化至
+    # 通用dests解析鏈最前面(applyEffects/apply_effects頂端, 見其新增段落), 供amp/mitig
+    # 表達「自身[必定]及友軍單體[另1名隨機]」definite+indefinite雙受益者語意, 胡笳餘音amp
+    # 段(50%機率造成傷害提高)首次使用。
     "critUp": {"val", "dmgType", "normalOnly", "stackKey", "perStack", "maxStacks"},
     # 批H: 會心(兵刃暴擊)/奇謀(謀略暴擊)機率, 真擲骰(取代全庫14筆crit-ev EV折算, 見
     # no_approx_inventory.json crit_system_primitive族/engine_limitations.md本節)。val加法
@@ -896,7 +901,13 @@ PER_KIND_FIELDS = {
     # 批H: 會心/奇謀傷害幅度加成(疊在critUp觸發後的基礎+100%之上, 如「+20%會心傷害」使
     # 觸發倍率變成120%), 純幅度修飾語, 若持有者無對應dmgType的critUp來源則不生效(見華服/
     # 長慮「幅度類修飾語缺乏機率類觸發事件」下游消費端precedent)。
-    "mitig": {"val", "dmgType", "normalOnly", "stackKey", "perStack", "maxStacks", "dotBurnPenalty"},
+    # 批164(禁近似戰役chunk6 pass2, 義心昭烈A2/聚石成金A1): activeOnly/chargeOnly由僅k=="amp"
+    # 擴至k=="mitig"(對稱amp既有兩旗標), 見engine.js/sgz.py addbonus()/damage()同批新增
+    # consumption——「僅主動戰法傷害降低」(義心昭烈)/「僅主動以及突擊戰法傷害降低」(聚石成金
+    # 拆兩段各掛一個)首次落地。recipientSel(僅"selfAndAlly", 對稱amp同批新增登記)——見上方
+    # amp同名欄位註解, 胡笳餘音mitig段同批首次使用。
+    "mitig": {"val", "dmgType", "normalOnly", "stackKey", "perStack", "maxStacks", "dotBurnPenalty",
+              "activeOnly", "chargeOnly", "recipientSel"},
     # 批K: mitig+stackKey(對稱既有amp+stackKey per-target疊層變體), 離月首次落地, 見上方
     # 別名「settle讀取指定疊層計數器」相鄰的stackKey家族說明(amp/mitig/critUp三者共用同一套
     # stackKey機制形狀, 僅消費端各自獨立)。
@@ -973,7 +984,17 @@ PER_KIND_FIELDS = {
     # Y%」雙通道同曲線遞減戰法(形一陣)用單一decay物件驅動amp(輸出)與mitig(受到傷害)兩個方向,
     # 取代「decay管輸出+另開一段flat mitig管受到傷害(不遞減)」的不對稱寫法。見engine.js/
     # sgz.py Unit.amp()/addbonus()新增decay.target讀取分支。
-    "decay": {"v0", "rounds", "decayTarget", "mitigV0"}, "swap": set(), "pierce": {"val", "onKill"},
+    # 批164(禁近似戰役chunk6 pass2, 符命自立A1+A2): decayTarget新增支援"critUp"/"rateup"
+    # 兩通道(對稱既有"mitig"通道擴充手法)。critUpV0(critUp通道起始正值, 不分dmgType, 會心
+    # /奇謀共用同一份數值與同一條遞減曲線)+rateupV0/rateupPrepV0(rateup通道的非prepOnly/
+    # prepOnly兩個滿級起始值, 依t.prep決定讀哪一個)——供玉璽「提高會心/奇謀機率...主將時
+    # 提高主動戰法發動機率(準備戰法則提升更多)...皆每回合遞減」取代舊版decay誤掛amp(機制
+    # 錯位)+兩段rateup常駐99回合無遞減的雙重近似。leader-only限定在k=="decay"施放端依
+    # is_leader_ctx(caster,allies)/isLeaderCtx(caster,allies)判斷(見其docstring), 非掛
+    # e.ifLeader(會連坐擋掉critUp部分)。見engine.js/sgz.py addbonus()/addbonus_for()新增
+    # critUp/rateup分支。符命自立為全庫三欄位首例。
+    "decay": {"v0", "rounds", "decayTarget", "mitigV0", "critUpV0", "rateupV0", "rateupPrepV0"},
+    "swap": set(), "pierce": {"val", "onKill"},
     # 批161(重啟檢查戰役chunk3, 承天靖世A1新原語): disableOneSkill——「威懾(使目標一個戰法
     # 失效,除陣法外)」, 從目標u.tactics隨機挑一個cat!="FORMATION"的戰法設為u.disabledTactic
     # (單一slot, 覆寫式)。casterStackId(可選)——每次成功威懾, 在caster身上累加具名計數器
@@ -1192,7 +1213,19 @@ PER_KIND_FIELDS = {
                                                                               # 已登記)「係數×計數函式」慣例。興雲布雨「敵軍每持有1種持續
                                                                               # 傷害狀態,便治療我軍單體一次」首次落地, 見apply_effects/
                                                                               # applyEffects k=="heal"分支hcoef計算式。
-                                                                              "coefPerEnemyDotType"},
+                                                                              "coefPerEnemyDotType",
+                                                                              # 批164(禁近似戰役chunk6 pass2, 移花接木A1新原語):
+                                                                              # requireActiveWindow —— 只在holder.activeWindowDur/
+                                                                              # active_window_dur>0(母ACTIVE戰法本回合仍在k=="activeWindow"
+                                                                              # 設定的啟動窗內)時才放行, 取代舊版per-event各自擲t.rate的
+                                                                              # 近似, 見healedFor()/healed_for()新增消費端。移花接木首次落地。
+                                                                              "requireActiveWindow",
+                                                                              # 批164(結盟A1新原語): requireAllyLock —— 只在hurt(本次受
+                                                                              # 治療者)恰好是holder.allyLock/ally_lock(見k=="allyLock"施放
+                                                                              # 端「選擇一名異性友軍」鎖定對象)時才放行, 取代舊版
+                                                                              # who:"otherAlly"監聽「隊中任一其他人」的過寬近似, 見
+                                                                              # healedFor()/healed_for()新增消費端。結盟首次落地。
+                                                                              "requireAllyLock"},
     # 皇馬槍定稿: k=="jiuJi" —— active 成功發動時授予 n 名友軍急救窗(jiuJiUntil),
     # 供 heal.requireJiuJi 閘門消費。見 engine.js/sgz.py applyEffects k==="jiuJi"。
     "jiuJi": {"n", "dur"},
@@ -3941,6 +3974,15 @@ CAPABILITY_INVENTORY_IGNORE = {
     "proxyNormal", "proxyHit", "srcSel", "checkSrcSel", "ifNoExtra", "ifHasExtra",
     # 批52d: 虎嗔(將門虎女專屬), 見PER_KIND_FIELDS["huchen"]已登記。單一戰法專屬窄機制。
     "huchen", "maxHits", "ampOnSettle", "ampMaxStack",
+    # 批164(禁近似戰役chunk6 pass2): activeWindow/requireActiveWindow(移花接木專屬「ACTIVE
+    # 啟動窗per-round」機制)+allyLock/requireAllyLock(結盟專屬「選擇一名異性友軍鎖定」機制)
+    # +critUpV0/rateupV0/rateupPrepV0(符命自立專屬decay擴充通道起始值三欄位, 見
+    # PER_KIND_FIELDS["decay"]/["heal"]已登記)。皆單一戰法專屬窄機制(技術性內部欄位名,
+    # 非戰法撰寫者會用自然語言誤稱「引擎不支援」的通用能力措辭, 如「per-event」「異性友軍」
+    # 等概念本身已在各自_note內以中文完整揭露, 不需要另建ENGINE_CAPABILITY_ALIASES別名),
+    # 比照proxyNormal/huchen/capture同慣例列入忽略清單。
+    "activeWindow", "requireActiveWindow", "allyLock", "requireAllyLock",
+    "critUpV0", "rateupV0", "rateupPrepV0",
     # 狀態疊加精修批: 嚴密(赴湯蹈火專屬) —— 純內部偵測旗標(供push_block/pushBlock判斷抵禦
     # conditional例外, 見Unit建構子/apply_effects k=="rigorous"分支), 單一戰法專屬窄機制,
     # 無自然語言對照措辭會被誤稱「引擎不支援」(不像block/dot等基礎原語會被泛稱), 比照
@@ -5307,7 +5349,12 @@ PER_SHAPE_TOP_FIELDS = {
     # (scaleCompare), 批74再加coefLeader; rateScale亦為本通道既有讀取(戰法級t.rateScale,
     # 無雙CO批2, 見active_fired_for()的_t_fire_rate計算), 一併補登記(過去漏登, 全庫該
     # shape戰法目前僅神機妙算/十二奇策等少數, 皆未帶頂層rateScale, 零回歸)。
-    "reactive:activeFired": {"scaleCompare", "coefLeader", "rateScale", "rateScaleDiv"},
+    # 批164(禁近似戰役chunk6 pass2, 神機妙算A1新原語): cancelActiveCast —— active_fired_for()/
+    # activeFiredFor() 於t.rate判定成功後新增讀取(見其消費端: 命中則標記u._castCancelled/
+    # u._cast_cancelled=True, 供fight()主迴圈剛成功fire的呼叫點於_fireTacticExec()/
+    # _fire_tactic_exec()執行前讀取後整段跳過, 精確表達「令其發動失敗」取代舊silence事後
+    # 近似)。神機妙算為全庫本欄位首例。
+    "reactive:activeFired": {"scaleCompare", "coefLeader", "rateScale", "rateScaleDiv", "cancelActiveCast"},
     "reactive:healed": set(),
     "reactive:controlled": set(),
 }

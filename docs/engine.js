@@ -1175,6 +1175,15 @@
       this.dodgeDmgType = null;                     // 批G: 規避限定的傷害類型(phys/intel), null=不分類型(向後相容既有全域規避)
       this.surehitDur = 0;                          // 必中: 無視對方 dodge
       this.untargetableDur = 0;                     // 無雙CO批2新原語 k:"untargetable" —— 剩餘回合數, >0時doNormalAttack()的普攻隨機選標池排除此單位(純潔之花「不會被選定為普通攻擊目標」), 對稱既有dodgeDur簡單duration旗標慣例(見k=="untargetable"施放端/decayDurations()到期遞減/doNormalAttack()消費端三處)
+      // 批164(禁近似戰役chunk6 pass2, 移花接木A1): activeWindowDur —— 剩餘回合數, >0時代表
+      // 「本ACTIVE戰法上次成功發動後的啟動窗仍開啟中」, 供on:"healed"等reactive效果的
+      // e.requireActiveWindow閘門(見healedFor()消費端)判斷「這個回合是否處於窗內」, 取代舊版
+      // 「每次治療事件各自獨立擲t.rate」的per-event近似(移花接木「發動機率為50%」應是整個
+      // 戰法一次性啟動的機率, 非每次治療事件各自50%)。由k=="activeWindow"效果段(見其分支)於
+      // ACTIVE本次成功發動、effects[]正常(非reactive)派發時設定, 對稱dodgeDur/untargetableDur
+      // 簡單duration旗標慣例(見k=="activeWindow"施放端/decayDurations()到期遞減/
+      // healedFor()消費端三處)。
+      this.activeWindowDur = 0;
       // 批161(重啟檢查戰役chunk3, 承天靖世A1新原語): disabledTactic/disabledTacticDur ——
       // 「威懾（使目標一個戰法失效，除陣法外）」單一具名戰法失效狀態, 取代舊版誤用silence
       // (計窮=全部主動戰法失效)的過強近似。disabledTactic存放被選中失效的那個戰法物件參照
@@ -1192,6 +1201,25 @@
       // 戰法的主將效果」旗標, 預設false(向後相容); 由fight()建構完隊伍A/B後統一掃描設定
       // (見 new Unit(...) 呼叫端下方的潛龍陣後處理段), 消費端見isLeaderCtx()定義處。
       this.treatAsLeaderForEffects = false;
+      // 批164(禁近似戰役chunk6 pass2, 箕形陣A1): subRoleSwapped —— 隊伍級(全體成員同值)開場
+      // 一次性硬幣(由fight()建構隊伍A/B後統一掃描設定, 見潛龍陣treatAsLeaderForEffects同款
+      // 後處理段), true時who:"sub1"/"sub2"的index1/2互換, 表達「隨機副將防兵刃, 另一名防
+      // 謀略」(取代舊版sub1=index1固定防兵刃/sub2=index2固定防謀略的近似)。預設false(向後
+      // 相容, 未帶箕形陣的隊伍恆為false, sub1/sub2解析行為不變)。消費端見who==="sub1"/"sub2"
+      // dests解析處。
+      this.subRoleSwapped = false;
+      // 批164(禁近似戰役chunk6 pass2, 結盟A1): allyLock/allyLockDur —— 「選擇一名異性友軍,
+      // 持續2回合」的鎖定對象與剩餘回合數(對稱lockTarget鎖定敵方目標的既有慣例, 但方向是
+      // 我方友軍且限異性), 由k=="allyLock"效果段於ACTIVE本次成功發動時選定(見其分支), 供
+      // healedFor()等reactive通道的e.requireAllyLock閘門(見其消費端)判斷「這次事件的對象是否
+      // 剛好是鎖定的那一位」。allyLock為null代表未鎖定或隊中無異性友軍。
+      this.allyLock = null;
+      this.allyLockDur = 0;
+      // 批164(禁近似戰役chunk6 pass2, 神機妙算A1): _castCancelled —— 「令其發動失敗」旗標,
+      // 由activeFiredFor()內t.cancelActiveCast消費端於本次主動戰法fire成功但被敵軍反制時
+      // 標記為true, 供fight()主迴圈fireTacticExec()呼叫前讀取後跳過本次結算, 讀取後立即
+      // 歸位false(見其消費端註解)。
+      this._castCancelled = false;
       // 無雙CO批3新原語 k:"noBasicAttack" —— 永久旗標(prep套用一次, 無dur/不衰減), 不進
       // adds/mods等dispelUnit()會掃描的清單, 天然「不可被淨化」(原文明確要求)。消費端見
       // doNormalAttack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
@@ -1714,6 +1742,16 @@
       if (kind === "mitig" && this.decay && (this.decay.target || []).includes("mitig")) {
         s += (this.decay.mitigV0 ?? 0) * this.decay.left / this.decay.total;
       }
+      // 批164(禁近似戰役chunk6 pass2, 符命自立A1): decay.target包含"critUp"時, 會心/奇謀機率
+      // 隨同一份decay倒數曲線遞減——取代舊版「decay預設target:["amp"]誤把玉璽『提高會心/奇謀
+      // 機率』表達成必中的輸出增傷(amp)」的機制錯位(見符命自立資料_note詳述, k==="decay"
+      // 分支不再對本戰法帶target:["amp"])。critUpV0(獨立正值, 對稱decay.mitigV0慣例)不分
+      // dmgType(phys會心/intel奇謀共用同一份滿級值與同一條遞減曲線, 對應原文「100%會心...及
+      // 奇謀機率...每回合逐漸降低」一體適用兩者), 故不判斷呼叫端傳入的dmgType, 兩種傷害類型
+      // 的critUp呼叫皆會計入此加成。
+      if (kind === "critUp" && this.decay && (this.decay.target || []).includes("critUp")) {
+        s += (this.decay.critUpV0 ?? 0) * this.decay.left / this.decay.total;
+      }
       return s;
     }
     // rateup/chargeup 專用: 依戰法 t 的 prep/native 屬性, 只加總「修飾旗標吻合」的 adds 項。
@@ -1737,6 +1775,17 @@
       // addbonusFor(kind,...)讀取的加成種類(現行rateup/chargeup)皆可作為redirect目標, 對稱
       // sgz.py addbonusFor同批新增段落。
       if (this.stack && this.stack.stackTo === kind) s += this.stack.per * this.stack.n;
+      // 批164(禁近似戰役chunk6 pass2, 符命自立A2): decay.target包含"rateup"時, 主動戰法發動率
+      // 加成也隨同一份decay倒數曲線遞減(玉璽「主將時提高自身主動戰法發動機率...每回合逐漸
+      // 降低」)。prepOnly(準備戰法, t.prep真)/非prepOnly(一般主動戰法)兩個滿級值不同(本戰法
+      // 25%/35%), 各自獨立欄位(decay.rateupV0/rateupPrepV0, 對稱decay.mitigV0既有慣例)依
+      // t.prep決定讀哪一個。leader-only限定已在k==="decay"建構時依isLeaderCtx(caster,allies)
+      // 判斷只在真為主將時才寫入這兩個欄位(非主將時undefined, ??0短路為0, 見其建構處註解),
+      // 不可對整個decay效果掛e.ifLeader(會連坐擋掉本應對全員生效的critUp遞減)。
+      if (kind === "rateup" && this.decay && (this.decay.target || []).includes("rateup")) {
+        const rv0 = t.prep ? (this.decay.rateupPrepV0 ?? 0) : (this.decay.rateupV0 ?? 0);
+        s += rv0 * this.decay.left / this.decay.total;
+      }
       return s;
     }
     // 同來源(戰法名)同種效果預設刷新而非疊加。批52 maxStack: 允許同 src 追加至多 N 層。
@@ -2128,6 +2177,9 @@
       if (this.dodgeDur <= 0) { this.dodgeProb = 0; this.dodgeDmgType = null; }  // 批G: 到期一併清除類型限定, 避免下次無條件dodge誤沿用舊的殘留類型過濾
       this.untargetableDur = Math.max(0, this.untargetableDur - 1);  // 無雙CO批2: 免普攻選中 逐回合遞減(同dodgeDur慣例)
       this.noBasicAttackDur = Math.max(0, this.noBasicAttackDur - 1);  // 批70: 限時禁普攻 逐回合遞減(同untargetableDur慣例)
+      this.activeWindowDur = Math.max(0, this.activeWindowDur - 1);  // 批164(移花接木A1): ACTIVE啟動窗 逐回合遞減(同untargetableDur慣例)
+      this.allyLockDur = Math.max(0, this.allyLockDur - 1);  // 批164(結盟A1): 異性友軍鎖定 逐回合遞減(同untargetableDur慣例)
+      if (this.allyLockDur <= 0) this.allyLock = null;  // 到期清除鎖定參照(對稱dodgeDur到期清除dodgeProb慣例)
       // 批161(承天靖世A1): 威懾(disableOneSkill) 逐回合遞減(同untargetableDur慣例), 到期時
       // 一併清除disabledTactic物件參照(對稱dodgeDur/dodgeProb到期清除慣例, 避免持有stale
       // 參照——雖無害因主派發迴圈只在dur>0時才可能命中比對, 但清乾淨較不易誤導debug)。
@@ -2274,7 +2326,9 @@
     // 先算完才判定是否歸零), 兩者彼此獨立正交、對既有pierce族(勝戰/堅強之花/虎痴/坐斷東南)
     // 零回歸——這些戰法從未寫入ignoreMitig bucket, src.addbonus("ignoreMitig")對它們恆為0。
     const pierceKeep = 1 - Math.min(1, src.addbonus("pierce"));
-    const mitAfterPierce = dst.addbonus("mitig", kind, isNormal) * pierceKeep;
+    // 批164: 補傳isActive/isCharge(damage()既有參數, 過去只傳isNormal)供上方新增的mitig
+    // activeOnly/chargeOnly旗標過濾(見addbonus()內activeOnly/chargeOnly定義處註解)。
+    const mitAfterPierce = dst.addbonus("mitig", kind, isNormal, isActive, isCharge) * pierceKeep;
     // 批158: 二元歸零(取代批157的減法扣點) —— 看破狀態存在(src.addbonus("ignoreMitig")>0)則
     // 本次mit直接歸零(完全無視mitAfterPierce, 不論其原始值多大), 不存在則mit=mitAfterPierce
     // 原樣, 兩態之間無中間值(不再有「未滿級部分抵銷」這種按幅度折算的行為)。
@@ -4138,8 +4192,15 @@
       // 傷害都生效)但顆粒度縮小到只讀這一段的dmg(不透過addbonus通道, 避免誤及本戰法主coef段
       // 等其他傷害來源), 供錦帆軍「若目標已潰逃則造成兵刃攻擊並恢復傷害量的30%兵力」——取代
       // 「30%傷害量回血未建模(保守)」的既有缺口。
+      // 批164(禁近似戰役chunk6 pass2, 神火計A1): eh.scaleCompare —— extraHits段對稱主coef段
+      // 的 t.scaleCompare(見上方activeFiredFor消費點), 逐目標讀atk vs v的屬性差值代入縮放
+      // (神火計「若目標有灼燒狀態則對其造成謀略傷害34%, 並基於雙方智力差額外提高」——此句
+      // 智力差縮放只掛在「已灼燒」extraHits分支, 不可誤放主段68%, 故掛eh層級而非t層級)。
+      // 未帶eh.scaleCompare的既有全部extraHits資料coef不變(scaleCompareOf無spec回傳1, 但這裡
+      // 直接短路跳過整個縮放乘法, 零效能/行為差異)。
       for (const v of dests) {
-        const ehDmg = hit(atk, v, coef, ehKind, false, onHit, onDeal, undefined, undefined, !!eh.forcePierce, t.nameZh);
+        const ehCoef = eh.scaleCompare ? coef * scaleCompareOf(atk, v, eh.scaleCompare) : coef;
+        const ehDmg = hit(atk, v, ehCoef, ehKind, false, onHit, onDeal, undefined, undefined, !!eh.forcePierce, t.nameZh);
         if (eh.lifesteal && ehDmg > 0 && atk.alive) {
           const before = atk.troop;
           atk.troop = Math.min(START_TROOP, atk.troop + ehDmg * eh.lifesteal);
@@ -4325,7 +4386,20 @@
             // 取代即時rateScaleOf, 使發動機率不隨戰鬥中holder自身屬性浮動(含自己疊層buff墊高
             // 自己統率的自我餵養)重新計算。未標e.scaleAtPrep的既有效果(離月等)行為不變。
             if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
-            if (rnd() >= evRate) continue;
+            // 批164(禁近似戰役chunk6 pass2, 移花接木A1): e.requireActiveWindow —— 只在
+            // holder.activeWindowDur>0(母ACTIVE戰法本回合仍在啟動窗內, 見k=="activeWindow"
+            // 施放端)時才放行, 取代舊版每次治療事件各自獨立擲evRate(=t.rate)的per-event近似
+            // (移花接木「發動機率為50%」是整個戰法一次性啟動機率, 非每次治療事件各自50%)。
+            // 帶此旗標的效果完全不吃evRate擲骰(視窗已由母戰法fire成功一次性判定過); 未帶此
+            // 旗標的既有全部on:"healed"效果(權僭九鼎等)零回歸, 仍走原evRate擲骰路徑。
+            // 批164(禁近似戰役chunk6 pass2, 結盟A1): e.requireAllyLock —— 只在hurt(本次受治療
+            // 者)恰好是holder.allyLock(見k=="allyLock"施放端, 「選擇一名異性友軍」鎖定對象)
+            // 時才放行, 取代舊版who:"otherAlly"監聽「隊中任一其他人」的過寬近似(結盟「選擇
+            // 一名異性友軍」語意上只鎖定那一位, 非全隊廣播)。holder無鎖定對象(allyLock為
+            // null, 如隊中無異性友軍)時恆不觸發。
+            if (e.requireAllyLock) { if (hurt !== holder.allyLock) continue; }
+            if (e.requireActiveWindow) { if (!(holder.activeWindowDur > 0)) continue; }
+            else if (rnd() >= evRate) continue;
             if (e.maxPerRound != null) holder.reactFireCount.set(e, (holder.reactFireCount.get(e) || 0) + 1);
             else holder.hitFlags.add(e);
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（受到治療觸發）發動`);
@@ -6207,7 +6281,19 @@
       // 「指定」不受混亂(chaos)影響(混亂只亂「隨機」選目標的普攻/主動/突擊, 見 pickTargetChaos
       // 呼叫端與本函式頂層 tgt 參數 —— targetSel 在此處直接決定 dests, 完全不經過受混亂影響的
       // tgt/pickTargets 隨機路徑)。
-      if (e.targetSel && !tauntAllyForce) {
+      // 批164(禁近似戰役chunk6 pass2插隊, 胡笳餘音user截圖到貨2026-08-05): e.recipientSel===
+      // "selfAndAlly"(既有原語, 批97, 原僅k==="stealStat"自己的targeting早退路徑消費, 見
+      // stealStat「受益者」段落docstring)——泛化至通用dests解析鏈最前面, 供amp/mitig等其餘
+      // k類型的「自身及友軍單體」(必為caster本人+隨機一名其他友軍, definite+indefinite雙
+      // 受益者)措辭使用(胡笳餘音「使自身及友軍單體造成傷害提高...受到傷害降低...」)。與
+      // stealStat自己的版本各自獨立實作(不共用同一段程式碼, 那邊有自己早退的targeting管線),
+      // 但語意/選標邏輯完全一致(隨機池只在「其他友軍」中挑1人, 不會重複挑中caster自己)。
+      if (e.recipientSel === "selfAndAlly") {
+        const others164 = allies.filter(a => a.alive && a !== caster);
+        const pick164 = others164.length ? others164[Math.floor(rnd() * others164.length)] : null;
+        dests = [caster, pick164].filter(u => u && u.alive);
+      }
+      else if (e.targetSel && !tauntAllyForce) {
         // 禁近似令-批K: who==="subs"+targetSel(counter_target_binding/split-ev族) —— pool
         // 限縮到「副將二人」(allies.slice(1)), 供「損失兵力較多的副將/另一名副將」這類只在
         // 兩名副將之間比較(而非全隊)的targetSel使用(三勢陣, 對稱既有enemy/ally兩種pool)。
@@ -6241,8 +6327,12 @@
       // 效果的語意(見箕形陣, engine_limitations.md 第25節/16節)。sub1=allies[1](副將A,
       // index 1), sub2=allies[2](副將B, index 2), 對稱於既有 who:"leader"=allies[0] 慣例。
       // 三人隊固定編制(index 0=主將/1/2=副將), 若隊伍不足3人或該位置陣亡則 dests 為空陣列。
-      else if (who === "sub1") dests = (allies[1] && allies[1].alive) ? [allies[1]] : [];
-      else if (who === "sub2") dests = (allies[2] && allies[2].alive) ? [allies[2]] : [];
+      // 批164(禁近似戰役chunk6 pass2, 箕形陣A1): allies[0].subRoleSwapped(隊伍級開場硬幣,
+      // 見Unit建構式該欄位docstring/fight()建構隊伍A/B後的箕形陣後處理段)為true時index1/2
+      // 互換, 表達「隨機副將」(取代舊版固定index1=sub1/index2=sub2的近似)。未帶箕形陣的隊伍
+      // 此旗標恆為false, 行為完全不變(零回歸)。
+      else if (who === "sub1") { const i1 = (allies[0] && allies[0].subRoleSwapped) ? 2 : 1; dests = (allies[i1] && allies[i1].alive) ? [allies[i1]] : []; }
+      else if (who === "sub2") { const i2 = (allies[0] && allies[0].subRoleSwapped) ? 1 : 2; dests = (allies[i2] && allies[i2].alive) ? [allies[i2]] : []; }
       // 批45 A: e.sameTargets —— 「對敵軍群體(N人)造成傷害並降低其XX」這類措辭, 過去主 coef 段
       // (pickTargets)與效果段(who:"enemy"+e.n, 走下方 CTRL_K/hasEN 分支自己的 pickTargets)各自
       // 獨立擲骰選標, 3人隊只有1/3機率同組(見 engine_limitations.md 對應節, 全庫掃描 R29)。
@@ -6463,8 +6553,16 @@
       // 消費 addbonus("critUp"/"critDmgUp", dmgType, ...)), 故並列進下列判斷式。
       const CRIT_KINDS = k === "amp" || k === "mitig" || k === "critUp" || k === "critDmgUp";
       const normalOnly = CRIT_KINDS && !!e.normalOnly;
-      const activeOnly = k === "amp" && !!e.activeOnly;
-      const chargeOnly = k === "amp" && !!e.chargeOnly;
+      // 批164(禁近似戰役chunk6 pass2, 義心昭烈A2/聚石成金A1): activeOnly/chargeOnly 由僅
+      // k==="amp" 擴至 k==="mitig" —— 過去 mitig 只有 dmgType/normalOnly 兩種傷害路徑過濾
+      // 旗標(CRIT_KINDS 早已含 mitig, 見上方 normalOnly 定義), 缺 activeOnly/chargeOnly 使
+      // 「僅主動戰法傷害降低」「僅主動以及突擊戰法傷害降低」這類本文措辭只能落地成「全來源
+      // 傷害(含普攻)都減傷」的過寬近似(義心昭烈「使其受到的主動戰法傷害降低」/聚石成金
+      // 「我軍受到的主動以及突擊戰法傷害降低」)。damage()呼叫addbonus("mitig",...)同批補傳
+      // isActive/isCharge(見下方mitAfterPierce), 與amp()既有慣例完全對稱, 零回歸(未標
+      // e.activeOnly/e.chargeOnly的既有全部mitig資料行為不變)。
+      const activeOnly = (k === "amp" || k === "mitig") && !!e.activeOnly;
+      const chargeOnly = (k === "amp" || k === "mitig") && !!e.chargeOnly;
       const nativeOnly = k === "amp" && !!e.nativeOnly;  // 批159 A建(功不唐捐): 對稱activeOnly/chargeOnly, 限定只對「caster自帶(native)戰法所致」的傷害生效
       const ifLeaderTopup = CRIT_KINDS && !!e.ifLeader;  // 批41 B: 見下方dtSrc註解
       const ifLeaderIsTopup = CRIT_KINDS && !!e.ifLeaderIs;  // 批44 A: 同ifLeaderTopup, 見下方dtSrc註解
@@ -7260,7 +7358,22 @@
         // X%, 此效果每回合降低Y%」這類雙通道同曲線遞減的戰法(形一陣)用單一decay物件驅動兩邊,
         // 取代「decay管輸出+另開一段flat mitig管受到傷害」的不對稱寫法。未帶e.decayTarget時
         // target默認["amp"], 對既有全部decay用例零回歸。
-        else if (k === "decay") u.decay = { v0: e.v0 ?? 0.5, left: e.rounds ?? 8, total: e.rounds ?? 8, target: e.decayTarget || ["amp"], mitigV0: e.mitigV0 };
+        // 批164(禁近似戰役chunk6 pass2, 符命自立A1/A2): e.critUpV0(decayTarget含"critUp"時的
+        // 會心/奇謀機率起始值, 見addbonus()消費端)+e.rateupV0/e.rateupPrepV0(decayTarget含
+        // "rateup"時的主動/準備戰法發動率加成起始值, 見addbonusFor()消費端)。rateup兩欄位
+        // leader-only: 用isLeaderCtx(caster,allies)在建構當下判斷(而非對整個decay效果掛
+        // e.ifLeader連坐擋掉critUp部分, 見addbonusFor()消費端註解), 非主將時兩欄位皆
+        // undefined(消費端??0短路為0, 等同未生效)。
+        else if (k === "decay") {
+          const rateupLeaderOk = isLeaderCtx(caster, allies);
+          u.decay = {
+            v0: e.v0 ?? 0.5, left: e.rounds ?? 8, total: e.rounds ?? 8,
+            target: e.decayTarget || ["amp"], mitigV0: e.mitigV0,
+            critUpV0: e.critUpV0,
+            rateupV0: rateupLeaderOk ? e.rateupV0 : undefined,
+            rateupPrepV0: rateupLeaderOk ? e.rateupPrepV0 : undefined
+          };
+        }
         // 禁近似令-批K: preDmgHook 註冊 —— 見 Unit 建構式 this.preDmgHooks 詳細註解與 damage()
         // 消費端。e.hookKind 決定方向與語意(probVoid=攻擊方自己掛/probMitig,stepMitig,
         // deferSettle=防禦方自己掛), who 決定掛在誰身上(挫銳 who:"enemy" 掛在目標敵人身上,
@@ -7501,6 +7614,33 @@
         // 首次落地; 「且其他友軍在場時」由本效果掛的ifSelfAllyRank條件天然滿足(見該原語:
         // 無其他存活友軍時回傳false, 見selfAllyRankOk()docstring)。
         else if (k === "untargetable") { u.untargetableDur = Math.max(u.untargetableDur, e.dur ?? 1); }
+        // 批164(禁近似戰役chunk6 pass2, 移花接木A1): activeWindow —— 「發動機率為50%」是整個
+        // ACTIVE戰法一次性啟動的機率(本效果隨母戰法本次成功發動的一般effects[]派發一併觸發,
+        // 與healBoost兩段同一時點, 對稱既有untargetable簡單duration旗標慣例), 設定
+        // u.activeWindowDur供on:"healed"反應式的e.requireActiveWindow閘門判斷(見healedFor()
+        // 消費端)「這個回合是否處於窗內」, 取代舊版「轉移段每次治療事件各自獨立擲t.rate」的
+        // per-event近似——窗開啟後1回合內任何敵軍受治療事件皆100%轉移, 窗外則0%(消費端不再
+        // 讀t.rate)。
+        else if (k === "activeWindow") { u.activeWindowDur = Math.max(u.activeWindowDur, e.dur ?? 1); }
+        // 批164(禁近似戰役chunk6 pass2, 結盟A1): allyLock —— 「選擇一名異性友軍」。從u(who:
+        // "self"預期)所在隊伍(allies)隨機挑1名性別與u相異、存活、非u本人的友軍, 鎖定
+        // dur回合(見allyLock/allyLockDur欄位docstring)。gmap沿用既有e.victimGender/e.ifGender
+        // 同款中英別名正規化(見stealStat victimGender消費端同款寫法)。隊中無異性友軍(如同
+        // 性別3人隊)時allyLock維持null, 本次鎖定靜默落空(不無中生有假造對象)。
+        else if (k === "allyLock") {
+          const gmap164 = { "男": "Male", "女": "Female", male: "Male", female: "Female", Male: "Male", Female: "Female" };
+          const myGender164 = gmap164[(u.g && u.g.gender) || ""] || ((u.g && u.g.gender) || "");
+          const pool164 = allies.filter(a => a.alive && a !== u && a.g && a.g.gender && (gmap164[a.g.gender] || a.g.gender) !== myGender164);
+          const picked164 = pool164.length ? pool164[Math.floor(rnd() * pool164.length)] : null;
+          if (picked164) {
+            u.allyLock = picked164;
+            u.allyLockDur = e.dur ?? 2;
+            if (TRACE) lg(`　▸ ${u.nm} 選定異性友軍 ${picked164.nm} 結盟（持續${e.dur ?? 2}回合）`);
+          } else {
+            u.allyLock = null; u.allyLockDur = 0;
+            if (TRACE) lg(`　▸ ${u.nm} 隊中無異性友軍，結盟未能鎖定目標`);
+          }
+        }
         // 批161(重啟檢查戰役chunk3, 承天靖世A1): disableOneSkill(威懾) —— 「使目標一個戰法
         // 失效(除陣法外), 持續X回合」。從u(=威懾對象)的u.tactics隨機挑一個cat!=="FORMATION"
         // 的戰法, 設為u.disabledTactic(單一slot, 覆寫式——每次成功威懾都是全新一次判定, 對應
@@ -7832,6 +7972,16 @@
     for (const team of [A, B]) {
       if (team.length > 1 && team.some(u => u.tactics.some(t => t.nameZh === "潛龍陣"))) {
         for (let i = 1; i < team.length; i++) team[i].treatAsLeaderForEffects = true;
+      }
+    }
+    // 批164(禁近似戰役chunk6 pass2, 箕形陣A1): 「使我軍隨機副將受到兵刃傷害降低...另一名
+    // 副將受到謀略傷害降低」——隊伍若持有箕形陣, 開場擲一次硬幣決定該隊who:"sub1"/"sub2"
+    // 是否互換index1/2(見subRoleSwapped消費端), 全隊成員同值(單一硬幣, 非逐成員各自擲)。
+    // 只在隊伍實際帶箕形陣時才擲, 未帶的隊伍此旗標維持預設false, 零回歸。
+    for (const team of [A, B]) {
+      if (team.length > 1 && team.some(u => u.tactics.some(t => t.nameZh === "箕形陣"))) {
+        const swapped = rnd() < 0.5;
+        for (const u of team) u.subRoleSwapped = swapped;
       }
     }
     // 批117: 戰損比一級指標 —— remainOf(team)=該邊「當下」存活troop和(殲滅時全員troop<=0,
@@ -8602,6 +8752,15 @@
           if (!perEvent) holder.hitFlags.add(t);
           if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】（${holder === u ? "自身發動主動戰法觸發" : "友軍/敵軍發動主動戰法觸發"}）發動`);
           statFire(holder, t.nameZh);  // 批107
+          // 批164(禁近似戰役chunk6 pass2, 神機妙算A1): t.cancelActiveCast —— 「令其發動失敗」
+          // 精確取代舊silence(1回合)事後近似。標記u._castCancelled=true, 供fight()主迴圈
+          // t0.type==="active"呼叫activeFired(u)後、真正呼叫fireTacticExec()執行coef/
+          // effects/extraHits之前讀取(見該呼叫點), 讀到則整段跳過(u本次主動戰法視為未能
+          // 結算任何傷害/效果)。cd/stack計數已在activeFired(u)呼叫前定案, 不因後來被攔截而
+          // 撤銷——「發動失敗」語意上是「這一手嘗試被打斷」, 非「這一手從未存在過」, 與
+          // 原文「令其發動失敗」(失敗的是這一手的效果落地, 非追溯抹除已耗費的冷卻/次數)
+          // 一致, 維持既有cd/stack慣例不回滾。
+          if (t.cancelActiveCast) u._castCancelled = true;
           let mainHitTgt = null;
           if (t.coef) {
             const cnt = t.nMax ? (t.n + Math.floor(rnd() * (t.nMax - t.n + 1))) : t.n;
@@ -9340,26 +9499,38 @@
               applyEffects(u, pickTargetChaos(u, alliesOf(u), foesOf(u)), t, alliesOf(u), foesOf(u), { onlyViaMainFire: true, mainHitTgts: _mainHitTgts });
             }
             };
-            fireTacticExec();
-            // 無雙CO批1新原語: recast —— t0(自身剛成功發動的主動戰法)有機率(scale可受屬性
-            // 影響)在同回合再執行一次。掃描u身上所有戰法的effects, 每個k==="recast"效果各自
-            // 獨立判定(e.when窗口如parity奇偶 + prob×scale機率, scale沿用resolveDur同一套
-            // 「已滿級基礎值×scaleOf(caster,scale)」慣例, 非rateScaleOf), 命中則呼叫
-            // fireTacticExec()重新完整結算一次(不重新擲骰fire/不重複cd與stack計數/不重新
-            // 廣播activeFired)。刻意不在fireTacticExec內部呼叫本段recast掃描(即不遞迴檢查),
-            // 防無限遞迴——recast觸發出的這次重新執行本身不會再次觸發任何recast判定(見
-            // co_wushuang.json玉肌花貌_note/R20揭露)。只在t0.type==="active"時掃描(原文
-            // 「自身發動主動戰法時」明確限定主動戰法, command/passive的常駐擲骰不算「發動」)。
-            if (t0.type === "active") {
-              for (const rt of u.tactics) {
-                for (const re of (rt.effects || [])) {
-                  if (re.k === "recast") {
-                    if (re.when && !roundOk({ when: re.when }, u.ownRound)) continue;
-                    let p = re.prob ?? re.rate ?? 1;  // 英雄命世: recast 別名 prob←rate(周劭/沈姮)
-                    if (re.scale) p = Math.max(0, Math.min(1, p * scaleOf(u, re.scale, re.scaleDiv)));
-                    if (rnd() < p) {
-                      if (TRACE) lg(`　▸ ${u.nm}〔${rt.nameZh}〕觸發recast機率(${Math.round(p * 100)}%)，再次發動【${t0.nameZh}】`);
-                      fireTacticExec();
+            // 批164(禁近似戰役chunk6 pass2, 神機妙算A1): u._castCancelled —— activeFired(u)
+            // 廣播期間, 若敵軍持有t.cancelActiveCast的反應式戰法(神機妙算)判定成功, 會在此
+            // 呼叫前標記此旗標(見activeFiredFor()消費點)。標記後跳過fireTacticExec()本身
+            // (coef/effects/extraHits皆不執行, 精確表達「令其發動失敗」)及下方recast掃描
+            // (整手都沒發動效果, 無「再次發動一次」的基礎可言), 消費後立即清除旗標(u物件
+            // 存活整場戰鬥, 不清除會誤傷下一次真正成功發動的主動戰法)。未被攔截(旗標
+            // 為false/undefined)時完全維持原行為, 零回歸。
+            if (u._castCancelled) {
+              u._castCancelled = false;
+              if (TRACE) lg(`　▸ ${u.nm}【${t0.nameZh}】發動被攔截, 未能結算`);
+            } else {
+              fireTacticExec();
+              // 無雙CO批1新原語: recast —— t0(自身剛成功發動的主動戰法)有機率(scale可受屬性
+              // 影響)在同回合再執行一次。掃描u身上所有戰法的effects, 每個k==="recast"效果各自
+              // 獨立判定(e.when窗口如parity奇偶 + prob×scale機率, scale沿用resolveDur同一套
+              // 「已滿級基礎值×scaleOf(caster,scale)」慣例, 非rateScaleOf), 命中則呼叫
+              // fireTacticExec()重新完整結算一次(不重新擲骰fire/不重複cd與stack計數/不重新
+              // 廣播activeFired)。刻意不在fireTacticExec內部呼叫本段recast掃描(即不遞迴檢查),
+              // 防無限遞迴——recast觸發出的這次重新執行本身不會再次觸發任何recast判定(見
+              // co_wushuang.json玉肌花貌_note/R20揭露)。只在t0.type==="active"時掃描(原文
+              // 「自身發動主動戰法時」明確限定主動戰法, command/passive的常駐擲骰不算「發動」)。
+              if (t0.type === "active") {
+                for (const rt of u.tactics) {
+                  for (const re of (rt.effects || [])) {
+                    if (re.k === "recast") {
+                      if (re.when && !roundOk({ when: re.when }, u.ownRound)) continue;
+                      let p = re.prob ?? re.rate ?? 1;  // 英雄命世: recast 別名 prob←rate(周劭/沈姮)
+                      if (re.scale) p = Math.max(0, Math.min(1, p * scaleOf(u, re.scale, re.scaleDiv)));
+                      if (rnd() < p) {
+                        if (TRACE) lg(`　▸ ${u.nm}〔${rt.nameZh}〕觸發recast機率(${Math.round(p * 100)}%)，再次發動【${t0.nameZh}】`);
+                        fireTacticExec();
+                      }
                     }
                   }
                 }
