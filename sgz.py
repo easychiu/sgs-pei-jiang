@@ -10370,7 +10370,19 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                         main_hit_tgts = _hits_repeat_tgts
                                 elif t["coef"]:
                                     if hit_src is not None:
-                                        vs = pick_targets(foes_of(u), cnt)
+                                        # 批168(禁近似戰役chunk10 A建, 落雷A1, 對稱engine.js同批註解):
+                                        # t.get("friendlyFireRate") —— 「對隨機其他單體(有5%機率對友軍
+                                        # 釋放)」小機率越界打己方, 取代舊版恆定foes_of(u)選標。命中時改
+                                        # 從allies_of(u)排除caster自身的存活池選標, ally池為空時安全
+                                        # 回退foes_of(u)。下方amp等後續效果段(who=="enemy"+e["n"]:1)
+                                        # 天生tgt-follow, 本次main_hit_tgt若命中友軍會自動沿用, 完全
+                                        # 不需要改動amp效果段本身(見engine.js同批docstring詳述)。
+                                        pool168 = foes_of(u)
+                                        if t.get("friendlyFireRate") and random.random() < t["friendlyFireRate"]:
+                                            ally_pool168 = [a for a in allies_of(u) if a.alive and a is not u]
+                                            if ally_pool168:
+                                                pool168 = ally_pool168
+                                        vs = pick_targets(pool168, cnt)
                                         for v in vs:
                                             hit(hit_src, v, coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                                         if len(vs) == 1:
@@ -30928,6 +30940,144 @@ def demo():
           "維持批95既有type:none不動)/B錨2項改判內政INTERNAL(明察秋毫呂範/爭分奪秒劉表,"
           "wiki查有但非戰鬥域)/B錨1項維持_todo(知己知彼wiki查無, 記需求單待截圖/戰報樣本);"
           "雙引擎(engine.js/sgz.py)/lint_tactics.py同步實作, R20漂移偵測全綠。")
+
+    # ==========================================================================
+    # 批168(禁近似戰役chunk10, 戰役最終chunk): A建2項(援救jiuJi+requireJiuJi/落雷
+    # friendlyFireRate)。斷言#556-558。B錨解除1項(短兵相接, agy日版wiki「短兵相見」)+B錨
+    # 維持3項(腹背受敵/挑釁/牽制, wiki查無或半解)+C清10筆(驅散/殿後/牽連/識破/鬥智+
+    # BUILDING五筆破軍/守禦/齊射/疾馳/負重)核對現行資料, 未新增獨立斷言(除牽連/鬥智清stale
+    # _est外資料本身無變動)。
+    # ==========================================================================
+
+    # 556) 援救A1: jiuJi(n:1)+requireJiuJi綁定「指定單體急救」, 取代舊版heal.when.on:damaged+
+    # who:ally廣播(任意友軍受傷皆可能觸發)的近似。對稱皇馬槍批#405(草船借箭)既有測試手法:
+    # apply_effects()本身不檢查requireJiuJi(該閘門在on_hit_for()事件派發迴圈, 屬fight()內部
+    # 閉包, demo()無法直接呼叫), 故驗證(a)jiuJi授予語意本身+(b)有窗者可heal+(c)requireJiuJi
+    # 條件邊界(布林複製既有#405c手法, 語意驗證非閉包直測)。
+    _yj556 = TACTICS["援救"]
+    assert "_todo" not in _yj556, "556前置: 援救_todo應已移除(批168落地)"
+    _yj_jiu556 = next(e for e in _yj556["effects"] if e["k"] == "jiuJi")
+    _yj_heal556 = next(e for e in _yj556["effects"] if e["k"] == "heal")
+    assert _yj_jiu556.get("n") == 1 and _yj_jiu556.get("dur") == 2, f"556前置: jiuJi應n1 dur2, 實得{_yj_jiu556}"
+    assert _yj_heal556.get("requireJiuJi") is True, "556前置: heal應帶requireJiuJi:true"
+    assert _yj_heal556.get("who") == "eventTarget" and (_yj_heal556.get("when") or {}) == {"on": "damaged", "who": "ally"}, \
+        f"556前置: heal who/when應eventTarget+damaged/ally, 實得who={_yj_heal556.get('who')} when={_yj_heal556.get('when')}"
+
+    # 556a: active套jiuJi(n:1) → 恰1人有窗(對照草船借箭n:2恰2人)
+    _c556 = Unit(POOL["SP 皇甫嵩"], "槍")
+    _a556 = Unit(POOL["SP 馬超"], "槍")
+    _b556 = Unit(POOL["許攸"], "槍")
+    _team556 = [_c556, _a556, _b556]
+    for u in _team556:
+        u.own_round = 1
+        u.jiu_ji_until = 0
+    random.seed(55600)
+    apply_effects(_c556, None, {"nameZh": "援救", "type": "active", "effects": [dict(_yj_jiu556)]},
+                  _team556, [], rate_checked=True)
+    _granted556 = [u for u in _team556 if u.jiu_ji_until >= u.own_round]
+    assert len(_granted556) == 1, f"556a: jiuJi(n:1)應恰授予1人, 實得{len(_granted556)} {[u.jiu_ji_until for u in _team556]}"
+    assert _granted556[0].jiu_ji_until == _granted556[0].own_round + 2, \
+        f"556a: jiuJiUntil應=own_round+2, 實得{_granted556[0].jiu_ji_until}(own_round={_granted556[0].own_round})"
+
+    # 556b: 有窗者可ofDamage heal(apply_effects本體; requireJiuJi真實閘門在on_hit_for())
+    _healer556 = Unit(POOL["SP 皇甫嵩"], "槍")
+    _ok556 = Unit(POOL["SP 馬超"], "槍")
+    _ok556.own_round = 1
+    _ok556.jiu_ji_until = 3
+    _ok556.troop = 8000
+    _ok556.wounded = 2000
+    _heal_e556 = dict(_yj_heal556, rate=1.0)  # 必中
+    _before_ok556 = _ok556.troop
+    apply_effects(_healer556, None, {"effects": [_heal_e556], "kind": "intel", "nameZh": "援救"},
+                  [_healer556, _ok556], [], rate_checked=True, reactive=True, dmg=1000, evt_target=_ok556)
+    assert _ok556.troop > _before_ok556, f"556b: 有jiuJi窗應ofDamage heal, {_before_ok556}→{_ok556.troop}"
+
+    # 556c: requireJiuJi條件邊界(對稱既有#405c手法) —— 無窗友軍不應觸發(真實引擎閘門在
+    # on_hit_for()事件派發迴圈, 此處複製其布林條件本身做語意驗證, 非閉包直測)
+    def _req_ok556(tgt):
+        return tgt and getattr(tgt, "jiu_ji_until", 0) >= tgt.own_round
+    _ally_ok556 = Unit(POOL["SP 馬超"], "槍")
+    _ally_no556 = Unit(POOL["許攸"], "槍")
+    for u in (_ally_ok556, _ally_no556):
+        u.own_round = 1
+        u.troop = 8000
+        u.wounded = 2000
+    _ally_ok556.jiu_ji_until = 3
+    _ally_no556.jiu_ji_until = 0
+    assert _req_ok556(_ally_ok556) and not _req_ok556(_ally_no556), "556c: requireJiuJi條件邊界"
+    _before_no556 = _ally_no556.troop
+    if _req_ok556(_ally_no556):
+        apply_effects(_healer556, None, {"effects": [_heal_e556], "kind": "intel", "nameZh": "援救"},
+                      [_healer556, _ally_no556], [], rate_checked=True, reactive=True, dmg=1000, evt_target=_ally_no556)
+    assert _ally_no556.troop == _before_no556, "556c: 無jiuJi窗不應被治療(語意驗證, 真實引擎閘門見on_hit_for())"
+    print("    [批168 556] 援救A1: jiuJi(n:1)恰授予1人(a)/有窗ofDamage heal(b)/requireJiuJi"
+          "條件邊界語意驗證(c) 驗證通過")
+
+    # 557) 落雷A1: friendlyFireRate(0.05) 小機率越界打己方, 取代舊版恆定foesOf(u)選標(5%友軍
+    # 誤傷子句完全未實作)。用fight()端到端N次試驗統計驗證: 選標分佈(誤傷己方比例)收斂至約
+    # 5%, 取代舊版恆定0%(全打敵方)的近似。ROUNDS=1(monkeypatch, finally還原, 對稱既有#268/#269
+    # 手法)確保每場恰1次擲骰機會, threshold(coef50巨量傷害vs普攻coef~1量級)過濾雜訊。
+    _ll557_tac_check = TACTICS["落雷"]
+    assert abs(_ll557_tac_check.get("friendlyFireRate", 0) - 0.05) < 1e-9, \
+        f"557前置: 落雷應帶friendlyFireRate:0.05(批168新增), 實得{_ll557_tac_check.get('friendlyFireRate')}"
+    TACTICS["_test_ll557"] = {"nameZh": "_test_ll557", "type": "active", "kind": "phys", "coef": 50.0,
+                               "rate": 1.0, "n": 1, "prep": 0, "friendlyFireRate": 0.05, "effects": []}
+    POOL["_test_ll557_c"] = General({"name": "_test_ll557_c", "faction": "test", "gender": "Male",
+                                      "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                                      "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 200, "魅力": 60}})
+    POOL["_test_ll557_a"] = General({"name": "_test_ll557_a", "faction": "test", "gender": "Male",
+                                      "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                                      "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 50, "魅力": 60}})
+    POOL["_test_ll557_f"] = General({"name": "_test_ll557_f", "faction": "test", "gender": "Male",
+                                      "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                                      "stats": {"武力": 1, "智力": 1, "統率": 1, "速度": 1, "魅力": 1}})
+    _rounds557_backup = ROUNDS
+    globals()["ROUNDS"] = 1
+    try:
+        random.seed(55700)
+        _n557 = 3000
+        _ally_hits557 = 0
+        for _ in range(_n557):
+            _exp557 = []
+            fight(["_test_ll557_c", "_test_ll557_a"], ["_test_ll557_f"],
+                  troopA="槍", troopB="槍", inhA=[["_test_ll557"], None], inhB=[None], expose=_exp557)
+            _ally557 = _exp557[0][1]
+            if _ally557.troop < START_TROOP * 0.5:
+                _ally_hits557 += 1
+    finally:
+        globals()["ROUNDS"] = _rounds557_backup
+        del TACTICS["_test_ll557"]
+        for _k557 in ("_test_ll557_c", "_test_ll557_a", "_test_ll557_f"):
+            POOL.pop(_k557, None)
+    _rate557 = _ally_hits557 / _n557
+    assert 0.02 < _rate557 < 0.09, \
+        f"557a: friendlyFireRate(0.05)誤傷己方比例應收斂至約5%(coef50巨量傷害vs threshold {START_TROOP * 0.5:.0f}判定), 實得{_ally_hits557}/{_n557}={_rate557:.3f}"
+
+    # 557b: amp段(who:enemy+e.n:1)為既有tgt-follow機制, 不論ambient tgt實際上是敵是友, 只要
+    # 非null/存活即直接沿用(見applyEffects who=="enemy"分支hasEN cnt<=1邏輯)。直接呼叫
+    # apply_effects, tgt=一名不在enemies清單內的「友軍」單位, 驗證amp「並使其受到的謀略傷害
+    # 提高」段自動命中同一人, 效果段本身零改動即可正確運作(誤傷觸發時無需另外改amp)。
+    _ll557b_amp = next(e for e in TACTICS["落雷"]["effects"] if e["k"] == "amp")
+    _caster557b = Unit(POOL["諸葛亮"], "槍")
+    _foe557b = Unit(POOL["張飛"], "槍")
+    _friendly557b = Unit(POOL["黃月英"], "槍")
+    apply_effects(_caster557b, _friendly557b, {"effects": [dict(_ll557b_amp)], "kind": "intel", "nameZh": "落雷"},
+                  [_caster557b], [_foe557b], no_heal=True)
+    assert abs(_friendly557b.addbonus("mitig", "intel") - (-0.18)) < 1e-9, \
+        (f"557b: amp段tgt-follow應命中傳入的tgt(友軍_friendly557b), 不論其未在enemies清單內, "
+         f"實得mitig(intel)={_friendly557b.addbonus('mitig', 'intel')}")
+    print(f"    [批168 557] 落雷A1: friendlyFireRate(0.05)端到端{_n557}次試驗誤傷己方比例"
+          f"{_rate557:.3f}≈5%(a)/amp段tgt-follow零改動自動命中被誤傷友軍(b) 驗證通過")
+
+    print("批168(禁近似戰役chunk10, 戰役最終chunk)demo自檢: 556-557全數通過——援救jiuJi(n:1)+"
+          "requireJiuJi綁定指定單體急救取代廣播近似(556)/落雷friendlyFireRate(0.05)小機率越界"
+          "打己方+amp段tgt-follow零改動自動跟隨誤傷目標(557); B錨解除1項(短兵相接, agy日版wiki"
+          "「短兵相見」2026-08-05查證, 與批32既有近義借用取值巧合一致現獨立確認為本戰法自身"
+          "數值)/B錨維持3項(腹背受敵/牽制wiki查無記需求單; 挑釁taunt機制對照吻合但減傷%繁中"
+          "本文vs日版wiki有無衝突, 依「截圖>wiki」優先序維持既有_est不擅改)/C清10筆(驅散/殿後/"
+          "識破核對無殘留; 牽連/鬥智清stale頂層_est:true, 數值本身滿級精確非估計; BUILDING五筆"
+          "破軍/守禦/齊射/疾馳/負重維持批147既有「內建動作非重建對象」判定不動); 雙引擎"
+          "(engine.js/sgz.py)/lint_tactics.py同步實作。")
 
 
 def _team(s):

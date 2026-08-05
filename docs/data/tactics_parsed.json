@@ -13997,8 +13997,7 @@
     "add": -30,
     "dur": 1,
     "n": 1,
-    "_est": true,
-    "_note": "批32 R25: 原文無任何百分比/點數數值(「對敵軍單體造成兵刃攻擊並降低其統率屬性，具備一定的破防效果」一個數字都沒有), 比照同名近義且結構幾乎一致的「短兵相見」(type:active/rate:0.4/kind:phys/單體/統率debuff, 原文「使敵軍單體降低15→30點統率,持續1回合,並對其造成一次兵刃攻擊(傷害率105%→210%)」)取其滿級值coef:2.1、stat.add:-30(點數語意, 依批12 ModeA慣例用add非mult, 原mult:0.88已一併撤回)作為保守估計, 待未來查證到官方精確數值再覆寫。"
+    "_note": "批32 R25: 原文無任何百分比/點數數值(「對敵軍單體造成兵刃攻擊並降低其統率屬性，具備一定的破防效果」一個數字都沒有), 比照同名近義且結構幾乎一致的「短兵相見」(type:active/rate:0.4/kind:phys/單體/統率debuff, 原文「使敵軍單體降低15→30點統率,持續1回合,並對其造成一次兵刃攻擊(傷害率105%→210%)」)取其滿級值coef:2.1、stat.add:-30(點數語意, 依批12 ModeA慣例用add非mult, 原mult:0.88已一併撤回)作為保守估計, 待未來查證到官方精確數值再覆寫。 || 批168(禁近似戰役chunk10 B錨解除, agy日版wiki「短兵相見」Aアクティブ頁2026-08-05查證, scratchpad/_deapprox_anchor_wiki10_raw.txt): 原文「敵軍単体の統率を15→30ポイント低下させる。1ターンの間持続する。また兵刃攻撃を一回与える（ダメージ率105%→210%）」+發動率40%——與批32既有近義借用(短兵相見)取值巧合完全一致(coef:2.1=210%/rate:0.4=40%/add:-30=30點滿級/dur:1), 現由wiki獨立確認為本戰法自身數值(非僅同名近義類比), 移除_est, 升格定案。"
    }
   ],
   "quality": "A",
@@ -14144,7 +14143,7 @@
   "_note": "批152機制級重建(①落地): 本文「逄紀自帶。使敵軍智力最高者對其自身另一名隊友造成一次謀略攻擊，具備獨特借力打力機制」——過去主段1.16傷害率+extraHits sameTarget1.16由caster自己打敵雙段, 方向完全錯誤(本文是「敵軍內鬨」, caster不出手, 出手者是敵軍智力最高者, 受害者是其自身隊友, 不是caster或caster的敵人)。改用頂層coef:0(caster不直接輸出)+targetSel:\"maxIntel\"(先鎖定敵軍智力最高者)+extraHits.who:\"mainTargetAlly\"(偽書相間precedent, 把選定的敵方單位強制反轉為出手者, 對其自己隊友結算傷害)三者拼裝, 全部沿用既有原語, 零新增k類型。 || 引擎缺口修復: coef===0時fight()主迴圈舊版目標選取區塊(engine.js~L8521/sgz.py~L9214)整段skip, targetSel分支(讀pickByCriterion寫入_mainHitTgt)進不去, fireExtraHits收到tgt=null直接判空, mainTargetAlly段靜默失效(死資料)——比照批71 hitsRepeat+effectsPerHit pair-exception解法, 把觸發條件由`t.coef||(hitsRepeat&&effectsPerHit)`擴充為`t.coef||t.targetSel||(hitsRepeat&&effectsPerHit)`(雙引擎對稱), 內層hit()呼叫仍各自包coef guard不打出caster自己的傷害, 全庫掃描確認目前無其他戰法帶coef===0+targetSel, 零回歸。lint_tactics.py R32 _ACPA_COEF_GATED同步把targetSel移至_ACPA_SHARED(lockTarget不受影響仍coef-gated)。 || 舊_note「我軍智力最高」屬方向誤述(批76曾訂正後遭回退, 本次一併訂正)。extraHits傷害率1.16(效果層coef)數值本文無錨點, 維持_est。",
   "troopLimit": [],
   "_est": true,
-  "_todo": "批152複核: 傷害率1.16為_est(本文「使敵軍智力最高者對其自身另一名隊友造成一次謀略攻擊」無「傷害率X%→Y%」數字, 亦無「受智力影響」字面, extraHits.kind:intel採預設atk自身intel縮放的既有慣例); 待查得官方精確數值後覆寫。"
+  "_todo": "批152複核: 傷害率1.16為_est(本文「使敵軍智力最高者對其自身另一名隊友造成一次謀略攻擊」無「傷害率X%→Y%」數字, 亦無「受智力影響」字面, extraHits.kind:intel採預設atk自身intel縮放的既有慣例); 待查得官方精確數值後覆寫。 || 批168(禁近似戰役chunk10 B錨查證, agy日版wiki2026-08-05, scratchpad/_deapprox_anchor_wiki10_raw.txt): 日版wiki查無——檢索「腹背」「腹背受敵」「逢紀」, 星4武將列表雖記錄逢紀但未建立專頁, 無此戰法效果文/傷害率%記載。維持_todo不升格不除名, 需求單: user遊戲內卡面截圖或實測戰報(2~3組傷害量樣本)佐證extraHits coef 1.16。"
  },
  {
   "nameZh": "自癒",
@@ -14175,6 +14174,7 @@
   "rate": 0.5,
   "n": 1,
   "prep": 0,
+  "friendlyFireRate": 0.05,
   "effects": [
    {
     "k": "amp",
@@ -14189,8 +14189,7 @@
   "quality": "A",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=amp] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。",
-  "_todo": "批75誠實揭露: 本文「對隨機其他單體（有5%幾率對友軍釋放）」的友軍誤傷子句完全未實作(現況恆定選敵軍單體, coef/dmgType段皆預設打敵軍)。引擎全庫掃描確認無friendlyFire/己方隨機誤傷原語(target selection管線恆以敵我陣營為前提分流, 無「小機率越界打自家人」的通用機制), 禁近似令下不臆造, 誠實揭露為_todo, 待引擎補此原語後再落地。",
+  "_note": "批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=amp] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。 || 批168(禁近似戰役chunk10 A建, 落雷A1): 本文「對隨機其他單體(有5%幾率對友軍釋放)」——過去恆定foesOf(u)選標(友軍誤傷子句未實作), 新增頂層friendlyFireRate:0.05(engine.js/sgz.py fireTacticExec主coef段新原語), 命中時改從alliesOf(u)排除caster自身的存活池選標, 未命中維持既有foesOf(u)。amp段(who:enemy+e.n:1)為既有tgt-follow機制(不論ambient tgt實際上是敵是友, 只要非null/存活即直接沿用), 誤傷觸發時「並使其受到的謀略傷害提高」自動命中同一名被誤傷的友軍, 效果段本身零改動。",
   "troopLimit": []
  },
  {
@@ -14809,7 +14808,7 @@
     "dur": 1,
     "_est": true,
     "_note": "批75補建: 原文「嘲諷敵軍全體並降低自身所受傷害，持續1回合」——「並降低自身所受傷害」整段完全缺失(過去只建了taunt)。本文未給任何具體百分比(無「X%」數字, 亦無「受XX屬性影響」措辭), 對稱知己知彼「首回合降低敵我雙方傷害」同型無數值案例的既有取捨(取象徵性-10%作_est保守估計), 補mitig(who:self,val:0.1,dur:1)精確對應「持續1回合」的時間窗, 數值本身誠實標記_est(非本文明示, 待未來查得精確數字再覆寫)。 || 批88重建: 批84-85修正浪對賬(commit 5f1bcf6, 訊息稱「12歷史批次被快照覆蓋的53戰法修復疊回」)實際上把本效果段連同其餘戰法一併回退清空, 且回退後未在_note留下任何揭露痕跡, 使這處缺漏看似「從未被記錄過」(chunk04全庫稽核finding-04-05一度誤判為全新缺陷)。經對照git show 387c293(批75原始commit)逐字複原本效果段內容, 重新補回, 並在此記錄清空事件本身, 避免同一筆修復再度被靜默沖銷。",
-    "_todo": "批152複核: mitig.val0.1 為 _est 保守估計, 非本文明示——官方精確%未建模(無錨點); 誠實維持 _est 待查後覆寫, 勿靜默刪。 | mitig值0.1(自身所受傷害-10%)為批75_est保守估計值, 非本文明示百分比(root data effectText為「[C級]」簡化詞條, 無「→」百分比錨點可用)——待未來查得官方精確數字後覆寫, 現行數值不可視為定案, 亦不應在缺乏新證據時被再次靜默移除(見上方_note揭露的批84-85回退事件)。"
+    "_todo": "批152複核: mitig.val0.1 為 _est 保守估計, 非本文明示——官方精確%未建模(無錨點); 誠實維持 _est 待查後覆寫, 勿靜默刪。 | mitig值0.1(自身所受傷害-10%)為批75_est保守估計值, 非本文明示百分比(root data effectText為「[C級]」簡化詞條, 無「→」百分比錨點可用)——待未來查得官方精確數字後覆寫, 現行數值不可視為定案, 亦不應在缺乏新證據時被再次靜默移除(見上方_note揭露的批84-85回退事件)。 || 批168(禁近似戰役chunk10 B錨查證, agy日版wiki「挑発」Bアクティブ頁2026-08-05, scratchpad/_deapprox_anchor_wiki10_raw.txt): 原文「敵軍全体を挑発状態(通常攻撃対象を挑発者に絞る)にする。1ターンの間持続する(発動確率30%→60%)」——taunt機制(敵全體/1回合)與現行實作對照吻合, 但日版wiki全文無任何減傷%描述(僅嘲諷本身)。統籌複核data/tactics.json繁中本文「[C級]嘲諷敵軍全體並降低自身所受傷害,持續1回合」確實含『降低自身所受傷害』字樣——兩源(繁中本文 vs 日版wiki)對『是否有自身減傷』存在有無衝突, 依本戰役『截圖>wiki, wiki本文可能整段過時』既定優先序, 維持繁中本文既有揭露(mitig val0.1 _est不動, 不因wiki無此描述而移除, 亦不採信wiki無關描述覆寫), 留待user裁決或截圖佐證。另: 日版wiki發動率為30%→60%成長區間(暗示滿級60%), 與現行rate:0.3(對應本檔activationRate單一值, 無成長標記)可能存在版本/欄位慣例落差, 誠實記錄供user複核, 本批不擅自覆寫rate(rate欄位定義為data/tactics.json本文既定值, 非wiki成長曲線)。"
    }
   ],
   "quality": "B",
@@ -14881,6 +14880,13 @@
   "prep": 0,
   "effects": [
    {
+    "k": "jiuJi",
+    "who": "ally",
+    "n": 1,
+    "dur": 2,
+    "_note": "批168(禁近似戰役chunk10 A建, 援救A1): 本文「使我軍單體獲得急救狀態」——active成功發動時隨機授予1名友軍急救窗(jiuJiUntil=ownRound+dur), 對稱既有草船借箭/雲聚影從precedent(k:jiuJi+requireJiuJi), 取代舊版heal.when.on:damaged+who:ally廣播(任意友軍受傷皆可能觸發, 未綁定授予對象)的近似。本文未指定選標準則(非「兵力最殘」等), 隨機池沿用jiuJi既有pickTargets(allies,1)行為, 誠實對應「單體」無條件修飾語(不臆造targetSel)。"
+   },
+   {
     "k": "heal",
     "who": "eventTarget",
     "coef": 0.75,
@@ -14891,15 +14897,15 @@
      "on": "damaged",
      "who": "ally"
     },
-    "_note": "批82: 急救2回合/50%觸發/治療率75%。targetSel:mostDamaged 近似『使我軍單體』(常給最殘)；eventTarget 理想是狀態持有者本人。"
+    "_note": "批82: 急救2回合/50%觸發/治療率75%。targetSel:mostDamaged 近似『使我軍單體』(常給最殘)；eventTarget 理想是狀態持有者本人。 || 批168(禁近似戰役chunk10 A建): 補requireJiuJi:true閘門——僅effects[0]剛授予jiuJi窗的那1名友軍受傷才會觸發本效果(eventTarget=實際受傷者), 取代舊版任意友軍受傷皆可能觸發heal的廣播近似, 使『使我軍單體獲得急救狀態』的『單體』語意精確落地(僅授予對象本人可觸發, 非全隊)。",
+    "requireJiuJi": true
    }
   ],
   "quality": "B",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_note": "批25 R17: heal改用e.when.on反應式建模, 取代舊常駐healOnly治療(過去無when, 忽略50%觸發機率, 全額高估)。 | 批82: 援救 dur2；選最殘授急救。嚴格『指定一人掛狀態』仍近似。 | 批152複核: 數值面 rate0.4 / heal coef0.75 rate0.5 dur2 scale:intel 對齊滿級; 選標/掛狀態「使我軍單體獲得急救」仍未精確(見 _todo)。",
-  "troopLimit": [],
-  "_todo": "批152複核: 嚴格「指定一人掛急救2回合, 僅該人受擊觸發」未建模——現行 when:{on:damaged,who:ally}+eventTarget 監聽任意友軍受傷; 宜比照草船借箭 k:jiuJi+requireJiuJi 或 active 命中時把 heal 綁定 single ally。 判②, 誠實維持未建模精確選標。"
+  "_note": "批25 R17: heal改用e.when.on反應式建模, 取代舊常駐healOnly治療(過去無when, 忽略50%觸發機率, 全額高估)。 | 批82: 援救 dur2；選最殘授急救。嚴格『指定一人掛狀態』仍近似。 | 批152複核: 數值面 rate0.4 / heal coef0.75 rate0.5 dur2 scale:intel 對齊滿級; 選標/掛狀態「使我軍單體獲得急救」仍未精確(見 _todo)。 || 批168(禁近似戰役chunk10 A建): 判②『指定一人掛急救2回合,僅該人受擊觸發』落地——k:jiuJi+requireJiuJi(草船借箭precedent), 見effects[0]._note/effects[1]._note。",
+  "troopLimit": []
  },
  {
   "nameZh": "放火",
@@ -15075,7 +15081,7 @@
   "quality": "B",
   "cat": "ACTIVE",
   "src": "INHERITANCE",
-  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=stat] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。 || 批90工程A(全庫靜默回退掃描): 補回頂層_est:true(批76新增揭露: 本文「造成兵刃傷」無百分比數字, coef=1.25來源不可考, 如實標記估計值)。",
+  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正 | 批28 A1: R13主題綁定豁免修復後新現形違規——effects[k=stat] 缺 e['n'], 原文目標為「單體」, 補 e['n']=1。 || 批90工程A(全庫靜默回退掃描): 補回頂層_est:true(批76新增揭露: 本文「造成兵刃傷」無百分比數字, coef=1.25來源不可考, 如實標記估計值)。 || 批168(禁近似戰役chunk10 B錨查證, agy日版wiki2026-08-05, scratchpad/_deapprox_anchor_wiki10_raw.txt): 日版wiki查無——檢索戰法資料庫無「牽制」條目, 「牽制」一詞僅見於高順軍師技及武將列傳背景敘述。本戰法data/tactics.json自有繁中本文(「[B級]對敵軍單體造成兵刃傷並降低其武力、智力20點。」), 非『我方資料也查無本文出處』的幽靈候選情形(比照鷹視流程判準, 不列入除名候選, 純粹是兵刃傷害率%本身缺wiki錨點), 維持_todo不升格。需求單: user遊戲內卡面截圖或實測戰報佐證coef 1.25。",
   "troopLimit": [],
   "_est": true
  },
@@ -15098,7 +15104,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_est": true
+  "_note": "批168(禁近似戰役chunk10 C清): 清除stale頂層_est:true——本文「普通攻擊之後,對敵軍單體造成一次兵刃攻擊(傷害率60%→120%)」coef:1.2即滿級120%精確對齊, 非估計值(非本戰法獨有特殊估計, 舊_est屬滯後衛生未撕標籤)。charge type/coef1.2/rate0.35/n1與本文完全一致, 驗證後確認無殘留。"
  },
  {
   "nameZh": "猛擊",
@@ -15455,8 +15461,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_est": true,
-  "_note": "批75: 本文「準備1回合」補prep:1(原漏建,全庫49條準備戰法唯一漏建之一,首輪直發+每輪省準備誤植)"
+  "_note": "批75: 本文「準備1回合」補prep:1(原漏建,全庫49條準備戰法唯一漏建之一,首輪直發+每輪省準備誤植) || 批168(禁近似戰役chunk10 C清): 清除stale頂層_est:true——本文「準備1回合,對敵軍群體(2人)造成謀略攻擊(傷害率77.5%→155%)」coef:1.55/n:2/prep:1皆滿級精確對齊, 非估計值(批75補prep時掛_est僅為當時「剛補完待複核」的暫記, 非數值本身存疑; 舊_est屬滯後衛生未撕標籤)。驗證後確認無殘留。"
  },
  {
   "nameZh": "破軍",

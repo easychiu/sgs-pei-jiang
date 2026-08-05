@@ -9812,7 +9812,29 @@
                 }
                 if (_hitsRepeatTgts.length) _mainHitTgts = _hitsRepeatTgts;
               }
-              else if (t.coef) { if (hitSrc) { const vs = pickTargets(foesOf(u), cnt); for (const v of vs) hit(hitSrc, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg); if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs; } }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列; 批161: hitSrc(=leader若t0.srcWho:"leader", 否則=u)取代u作攻擊來源
+              else if (t.coef) {
+                if (hitSrc) {
+                  // 批168(禁近似戰役chunk10 A建, 落雷A1): t.friendlyFireRate(選填) —— 「對隨機
+                  // 其他單體(有5%機率對友軍釋放)」小機率越界打己方, 取代舊版恆定foesOf(u)選標
+                  // (5%友軍誤傷子句過去完全未實作)。命中時改從alliesOf(u)排除caster自身的存活
+                  // 池選標, ally池為空(如己方僅剩自己一人)時安全回退foesOf(u)。下方amp等後續
+                  // 效果段(who:"enemy"+e.n:1, 見applyEffects who==="enemy"分支dests)天生
+                  // tgt-follow(不論ambient tgt實際上是敵是友, 只要非null/存活即直接沿用, 見
+                  // 該分支docstring)——本次_mainHitTgt若命中友軍, 「並使其受到的謀略傷害提高」
+                  // 段會自動命中同一名被誤傷的友軍, 完全不需要改動amp效果段本身(僅選標池需
+                  // 擴充, 對稱pass1工單「amp/dmg段本身可沿用既有,關鍵只在dest池」判準)。未帶
+                  // t.friendlyFireRate的既有全部active戰法零回歸(擲骰式子句只在此欄位存在時
+                  // 求值)。
+                  let pool168 = foesOf(u);
+                  if (t.friendlyFireRate && rnd() < t.friendlyFireRate) {
+                    const allyPool168 = alliesOf(u).filter(a => a.alive && a !== u);
+                    if (allyPool168.length) pool168 = allyPool168;
+                  }
+                  const vs = pickTargets(pool168, cnt);
+                  for (const v of vs) hit(hitSrc, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg);
+                  if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs;
+                }
+              }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列; 批161: hitSrc(=leader若t0.srcWho:"leader", 否則=u)取代u作攻擊來源
             }
             if (t.extraHits) fireExtraHits(u, t, _mainHitTgt, alliesOf, foesOf, onHit, dealtDamage, _mainHitTgts);  // 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等); 批88: 補傳_mainHitTgts, 供eh.sameTargets(帷內擅權群體補刀候選池限縮)沿用
             // 批12 ModeF: 混亂下單體主動戰法目標改敵我不分(pickTargetChaos); 群體/AoE(who=enemy 全體/

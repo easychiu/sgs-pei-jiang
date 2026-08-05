@@ -5438,6 +5438,13 @@ _ACPA_COEF_GATED = {"lockTarget"}
 # sgz.py/engine.js同批新增), 故同列coef-gated而非universal(nMax本身是universal因CTRL_K等
 # 其餘路徑也讀t.n/t.nMax, extraRate/extraRateScale目前只有這一個消費點)。
 _ACPA_COEF_GATED = _ACPA_COEF_GATED | {"extraRate", "extraRateScale", "extraRateScaleDiv"}
+# 批168(禁近似戰役chunk10 A建, 落雷A1新原語): friendlyFireRate —— 讀取點與lockTarget/
+# extraRate同一個「else if (t.coef)」plain單體AoE分支尾端(見fight()主迴圈, sgz.py/engine.js
+# 同批新增), 只在該分支(無ratePerTarget/targetSelIfLeader/targetSel/lockTarget/hitsRepeat時
+# 的預設群體/單體AoE落點)才被讀取, 故列coef-gated而非universal。「對隨機其他單體(有5%機率
+# 對友軍釋放)」——小機率越界改從alliesOf(u)排除caster自身的存活池選標, 取代舊版恆定
+# foesOf(u)。落雷為全庫頂層t0.friendlyFireRate首例, 補上登記避免被R32誤判孤兒。
+_ACPA_COEF_GATED = _ACPA_COEF_GATED | {"friendlyFireRate"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
 # 批125(R32補登記+補實作, 對稱engine.js同批新增段落): 南蠻渠魁ratePity/江天長焰
 # rateBonusPerEnemyStatus/火神英風ratePerTarget+rateStatusBonus+targetSelIfLeader—— 逐一讀
