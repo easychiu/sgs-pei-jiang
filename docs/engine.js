@@ -58,7 +58,11 @@
     // 既有資料無此字串值不受影響。
     if (scale === "maxCommandIntel") return SCALE_G(Math.max(caster.eff("command"), caster.eff("intel")), scaleDiv);
     if (scale === "maxSpeedCommand") return SCALE_G(Math.max(caster.eff("speed"), caster.eff("command")), scaleDiv);
-    return scale === "charm" ? SCALE_G(caster.charm, scaleDiv) : SCALE_G(caster.eff(scale), scaleDiv);
+    // 批165(禁近似戰役chunk7 pass2, 臻於至善A1): charm不再特例讀caster.charm裸值——
+    // eff(stat)本身早已泛化支援任意stat鍵(含mods/statAdds/stack, 見Unit.eff()定義處),
+    // charm=="charm"時eff()回傳this.charm(無mods時)逐位元等同舊讀法, 但現在k:"stat"+
+    // stat:"charm"效果(臻於至善「魅力提升」)pushMod後才能真正被讀到, 移除孤兒欄位問題。
+    return SCALE_G(caster.eff(scale), scaleDiv);
   };
   // 批I: e.stat==="maxStat" —— 動態解析為 u 當下四維最高的一項欄位名, 供 k==="stat" 效果
   // 動態選定要加成哪個屬性(形一陣「自身最高屬性+30→60點」)。與 scale==="maxStat"(見上)
@@ -84,8 +88,9 @@
     // 四維屬性, 供先登死士「若兵力百分比低於攻擊者」這類跨單位血量比較(對稱既有when.hpBelow/
     // hpAbove只認caster自身, 這裡是ref/target雙方各自讀u.hpPct, 走既有ifStatCompare的op/vs
     // 骨架, 零新增比較邏輯, 只新增一種可讀的stat名稱)。
-    const rv = stat === "charm" ? refU.charm : (stat === "hpPct" ? refU.hpPct : refU.eff(stat));
-    const tv = stat === "charm" ? target.charm : (stat === "hpPct" ? target.hpPct : target.eff(stat));
+    // 批165: charm併入eff(stat)通用讀法(見scaleOf同批註解), 不再特例讀裸值。
+    const rv = stat === "hpPct" ? refU.hpPct : refU.eff(stat);
+    const tv = stat === "hpPct" ? target.hpPct : target.eff(stat);
     if (op === "gt") return rv > tv;
     if (op === "gte") return rv >= tv;
     if (op === "lt") return rv < tv;
@@ -102,10 +107,11 @@
   // 「高於」應是與位置無關的全稱量詞比較)。改為直接的「caster數值嚴格 > 每一位其他存活隊友
   // 的數值」比較, 平手(tie)一律不算「高於」, 結果不受隊伍順序影響。
   //
-  // spec: {stat, rank}。stat 支援四維(force/intel/command/speed)、"charm"(讀u.charm, 不經
-  // eff())、"apt"(兵種適性, 讀aptPct(u.g,u.ttype)——APT_PCT字母S/A/B/C/D轉數值1.20/1.00/
-  // 0.85/0.70/0.55單調遞減, 供純潔之花「兵種適性為我方最低」使用, 對稱既有scale=="charm"/
-  // ifStatCompare stat=="hpPct"等特例字串慣例)。rank: "max"(預設)caster須嚴格大於每個他人;
+  // spec: {stat, rank}。stat 支援四維(force/intel/command/speed)、"charm"(批165起併入
+  // u.eff("charm")通用讀法, 不再特例裸值, 見scaleOf同批註解)、"apt"(兵種適性, 讀
+  // aptPct(u.g,u.ttype)——APT_PCT字母S/A/B/C/D轉數值1.20/1.00/0.85/0.70/0.55單調遞減,
+  // 供純潔之花「兵種適性為我方最低」使用, 對稱既有ifStatCompare stat=="hpPct"等特例字串
+  // 慣例)。rank: "max"(預設)caster須嚴格大於每個他人;
   // "min" caster須嚴格小於每個他人。
   //
   // 無其他存活隊友時(caster是隊伍唯一存活者)一律回傳false(而非真空為真)——刻意選擇, 理由:
@@ -119,7 +125,7 @@
     if (!spec || !caster) return false;
     const stat = spec.stat || "force";
     const rank = spec.rank || "max";
-    const val = u => stat === "charm" ? u.charm : (stat === "apt" ? aptPct(u.g, u.ttype) : u.eff(stat));
+    const val = u => stat === "apt" ? aptPct(u.g, u.ttype) : u.eff(stat);  // 批165: charm併入eff()通用讀法
     const selfV = val(caster);
     const others = (allies || []).filter(a => a && a.alive && a !== caster);
     if (!others.length) return false;
@@ -133,8 +139,7 @@
     if (!spec || !target) return 1;
     const stat = spec.stat || "intel";
     const div = spec.div || 350;
-    const cv = stat === "charm" ? caster.charm : caster.eff(stat);
-    const tv = stat === "charm" ? target.charm : target.eff(stat);
+    const cv = caster.eff(stat), tv = target.eff(stat);  // 批165: charm併入eff()通用讀法, 不再特例裸值
     return Math.max(0, 1 + (cv - tv) / div);
   };
   // 批35: capValOf(v, capVal) —— 效果級可選欄位 e.capVal(值上限), 縮放後 clamp。慣例「狀態效果
@@ -216,8 +221,9 @@
     // 傳base(建議200=intel/charm各自100基準之和, 對稱teamIntelSum「N人×100」precedent), 未傳
     // 時仍用預設100(單屬性基準, 對雙屬性複合而言會系統性偏移, 呼叫端不應省略)。曲線斜率沿用
     // 預設RATE_SCALE_DEFAULT_DIV(未獨立測得複合曲線是否同斜率, 見離月mitig效果_note _est標記)。
-    if (scale === "intelPlusCharm") return 1 + ((caster.eff("intel") + caster.charm) - b) / div;
-    return scale === "charm" ? 1 + (caster.charm - b) / div : (scale ? 1 + (caster.eff(scale) - b) / div : 1);
+    if (scale === "intelPlusCharm") return 1 + ((caster.eff("intel") + caster.eff("charm")) - b) / div;
+    // 批165: charm併入通用eff(scale)讀法(見scaleOf同批註解), 移除特例分支。
+    return scale ? 1 + (caster.eff(scale) - b) / div : 1;
   };
   // 批113: lockedRateScaleOf —— 對稱既有 lockedScaleOf(批35 B, 鎖「數值縮放」的 scaleOf 結果),
   // 但鎖的是「發動機率縮放」的 rateScaleOf 結果。過去 rateScaleOf 每次呼叫都用 caster 當下即時
@@ -1225,6 +1231,11 @@
       // doNormalAttack()頂端, 只跳過「普通攻擊本身」(含連擊/濺射/everyN, 皆普攻直接延伸),
       // 突擊(charge)/主動/反擊不受影響(坐釣鯨鰲「戰鬥中無法發動普通攻擊(無法被淨化)」)。
       this.noBasicAttack = false;
+      // 批165(禁近似戰役chunk7 pass2, 裸衣血戰A1新原語, 對稱noBasicAttack): noActive ——
+      // 「戰鬥中無法發動主動戰法」永久旗標(prep套用一次, 不進adds/mods等dispelUnit()掃描
+      // 清單, 天然不可被淨化)。只擋t0.type==="active"的派發(指揮/被動/突擊/普攻/反擊不受
+      // 影響), 消費端見fight()主迴圈active派發前的!u.noActive閘門。
+      this.noActive = false;
       // 批70(user抓錯登記): noBasicAttackDur —— k:"noBasicAttack"的限時變體, 對稱既有
       // untargetableDur簡單duration旗標慣例(施放端e.dur存在時走此欄位並取max merge/
       // decayDurations()逐回合遞減/doNormalAttack()消費端與永久版this.noBasicAttack做OR
@@ -2783,6 +2794,28 @@
           }
         }
       }
+      // 批165(禁近似戰役chunk7 pass2, 蕙質蘭心A1新hookKind, 對稱doubleTrigger既有afterSteps
+      // 讀法): statBuffOnHits —— 「(selfAmp版)stepMitig首次累計滿afterSteps次受擊(即層數
+      // 首次降至7-afterSteps)」時, 一次性套用hook.effects[](本戰法對應「首次降至4層時,
+      // 敵我全體造成的兵刃傷害降低X%」)。fired旗標防止之後每次受擊重複套用(原文「首次」
+      // 語意, 非每次降層都重觸發; 一旦套用即持續生效, 見effects[]自身dur設定)。與
+      // doubleTrigger的差異: 這裡讀的是**同一持有者(dst)自己身上**帶selfAmp:true的stepMitig
+      // 掛鉤(蕙質蘭心「自身受到傷害時消耗1層」, 而非doubleTrigger讀的非selfAmp版本, 見
+      // 兩者各自hookKind定義處/tactics_parsed.json蕙質蘭心._note)。
+      if (dst.preDmgHooks && dst.preDmgHooks.length && dst.alive) {
+        const sbHook = dst.preDmgHooks.find(h => h.hookKind === "statBuffOnHits");
+        if (sbHook && !sbHook.fired) {
+          const stepHook165 = dst.preDmgHooks.find(h => h.hookKind === "stepMitig" && h.selfAmp);
+          const steps165 = stepHook165 ? Math.min(stepHook165.hits, stepHook165.max ?? 30) : 0;
+          if (sbHook.afterSteps != null && steps165 >= sbHook.afterSteps) {
+            sbHook.fired = true;
+            const bAllies165 = (_FIGHT_CTX.alliesOf ? _FIGHT_CTX.alliesOf(dst) : null) || [dst];
+            const bEnemies165 = (_FIGHT_CTX.foesOf ? _FIGHT_CTX.foesOf(dst) : null) || [];
+            applyEffects(dst, null, { effects: sbHook.effects || [], nameZh: null }, bAllies165, bEnemies165, { rateChecked: true });
+            if (TRACE) lg(`　▸ ${dst.nm} 蘭心首次降至4層, 敵我全體兵刃傷害降低生效`);
+          }
+        }
+      }
     }
     // 禁近似令-批K: hit() 補 return dmg(過去無回傳值, 呼叫端一律另讀 damage() 的回傳值)——
     // 供 fireExtraHits 的 eh.lifesteal(engine_wiring_gaps_misc族)讀取「這一段 extraHits 自己
@@ -3901,6 +3934,19 @@
         // 用caster(本次突擊真正的施放者, teamMaxSpeed下可能≠u)屬性判定。全庫26個既有charge型
         // 戰法皆未帶t.kindByStat, chKind恆等於t.kind, 零回歸。
         const chKind = t.kindByStat === "maxForceIntel" ? (caster.eff("force") >= caster.eff("intel") ? "phys" : "intel") : t.kind;
+        // 批165(禁近似戰役chunk7 pass2, 解煩衛A1新原語): t.coefSpeedFactor —— 「並額外受
+        // 自身速度×40%影響提高傷害」, charge主coef段過去無speed比例加成消費端(_todo判②已
+        // grep確認全庫無speedScale/ofSpeed)。採全域SCALE_G「受X影響」既有曲線(對稱scale:
+        // "speed"既有消費慣例, 不另立speed/100公式), factor(如0.4)是這條scale delta的權重
+        // (非scale本身): coef' = coef × (1 + factor×(SCALE(speed)-1))——speed=100(基準)時
+        // factor不影響coef, speed越高加成越多。僅套用於本函式傷害hit()段(coefEff165), 不
+        // 影響replacesMain治療支路(heal.scale已自行處理縮放, 見effects[1])。curve曲線本身
+        // (是否採/100等其餘公式)無官方錨點佐證, 已誠實維持_todo標記待實測, 見tactics_parsed.
+        // json解煩衛._note。
+        let coefEff165 = coefEff134;
+        if (t.coefSpeedFactor && transformed !== true) {
+          coefEff165 = coefEff134 * (1 + t.coefSpeedFactor * (scaleOf(caster, "speed") - 1));
+        }
         if (t.coef && transformed !== true) {
           // 批D(R32): 對稱 sgz.py 同名分支(見其詳細註解) —— 突擊分派過去無條件只對已選定
           // 的單一 tgt 打一次, 不讀頂層 n/nMax/hitsRepeat, 「對敵軍全體」(一騎當千)AoE與
@@ -3909,7 +3955,7 @@
           let cnt = t.n || 1;
           if (t.nMax) cnt = cnt + Math.floor(rnd() * (t.nMax - cnt + 1));
           if (cnt <= 1) {
-            hit(caster, tgt, coefEff134, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            hit(caster, tgt, coefEff165, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
             _chargeSingleTgt102 = [tgt];  // 批102: 供尾端applyEffects()的e.sameTargets精確沿用這一下命中的單一目標(見上方docstring)
           } else if (t.hitsRepeat) {
             // 批67: t.effectsPerHit —— 對稱批52g「active型hitsRepeat逐hit套effects」慣例
@@ -3923,7 +3969,7 @@
             for (let i = 0; i < cnt; i++) {
               const v = pickTarget(cFo);
               if (v) {
-                hit(caster, v, coefEff134, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+                hit(caster, v, coefEff165, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
                 // 批85: 補 opt.mainHitTgts:[v] —— e.sameTargets 族效果(批82新增, 摧鋒斷刃amp)
                 // 只讀 opt.mainHitTgts, 不吃這裡的顯式 tgt/v 參數(見 applyEffects sameTargets
                 // 分支/126號測試「未傳 mainHitTgts 時應落空」向後相容設計), 過去逐hit呼叫從未
@@ -3933,7 +3979,7 @@
               }
             }
           } else {
-            for (const v of pickTargets(cFo, cnt)) hit(caster, v, coefEff134, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
+            for (const v of pickTargets(cFo, cnt)) hit(caster, v, coefEff165, chKind, false, onHit, onDeal, undefined, true, !!t.forcePierce, t.nameZh);
           }
         }
         // 批94: extraHits 屬「主攻擊」的延伸段, 轉化時一併跳過(見上方rmEff註解); 全庫
@@ -5943,6 +5989,27 @@
         }
         continue;
       }
+      // 批165(禁近似戰役chunk7 pass2, 臻於至善A1新原語): statDoubleChance —— 「每回合X%機率
+      // (受相應屬性影響, 各自獨立判定)使該屬性上升效果倍增(持續1回合)」。who:"self"早退分支
+      // (不進dests迴圈, 對稱either/armNormalFollow既有寫法), 需與e.everyRound搭配(母戰法5個
+      // 效果各自獨立everyRound+e.rate+e.rateScale=自身該維, 見上方通用eRate前置區塊, 已含
+      // rateScale處理, 走到此處代表本次判定已通過)。e.stat=要翻倍的那個基礎stat效果對應的
+      // 屬性欄位; e.baseAdd=該基礎stat效果本身的平加量(對應臻於至善「四維/魅力+18→36」滿級
+      // flat add, 見wiki原文「18→36上昇」不帶%記號, 與同段「毎ターン18%→36%の確率」明確帶%
+      // 形成對比, 判讀為絕對數值平加而非乘算%——資料撰寫時與對應k=="stat"+e.add效果保持同值)。
+      // 「翻倍」對flat add族是單純再加一次同量(v=base+base=2×base, 平加天然疊加, 不像mult
+      // 需要換算比例)——用**不同src**(附加"_dbl_"尾碼)的第二筆pushStatAdd達成, 不可與基礎
+      // add共用同一個src(push_stat_add同stat+同src會filter-then-push覆蓋掉基礎的99回合常駐
+      // 平加, 誤用會被錯誤截斷成只剩1回合)。
+      if (k === "statDoubleChance") {
+        if (caster.alive) {
+          const statField165 = resolveStatField(caster, e.stat);
+          const addAmt165 = e.baseAdd != null ? e.baseAdd : 0;
+          if (addAmt165) caster.pushStatAdd(statField165, addAmt165, e.dur ?? 1, (src || t.nameZh || "?") + "_dbl_" + statField165, attrFlags || undefined);
+          if (TRACE) lg(`　▸ ${caster.nm} ${STAT_ZH[statField165] || statField165}提升效果本回合翻倍`);
+        }
+        continue;
+      }
       // extendAllyAppliedDebuff(監統震軍): 對evt_target(本次「友軍施加負面」事件裡被施加負面
       // 的那個敵人, 見when.on:"debuffed"反應式派發端補傳)身上所有CTRL/dot的剩餘回合數+val
       // (簡化: 對稱sgz.py同名分支, 逐一延長CTRL欄位與dots陣列的dur, 非新建「debuff剩餘回合
@@ -6150,6 +6217,14 @@
           if (e.dur != null) caster.noBasicAttackDur = Math.max(caster.noBasicAttackDur, e.dur);
           else caster.noBasicAttack = true;
         }
+        continue;
+      }
+      // 批165(禁近似戰役chunk7 pass2, 裸衣血戰A1新原語, 對稱noBasicAttack): noActive ——
+      // 「戰鬥中無法發動主動戰法」永久旗標(prep套用一次, 無dur/不衰減, 不進adds/mods等
+      // dispelUnit()會掃描的清單, 天然「不可被淨化」)。消費端見fight()主迴圈t0.type==="active"
+      // 派發前的!u.noActive閘門, 只跳過「主動戰法本身」, 指揮/被動/突擊/普攻/反擊不受影響。
+      if (k === "noActive") {
+        if (caster.alive) caster.noActive = true;
         continue;
       }
       // 無雙CO批3新原語: blockConsumeReact(坐釣鯨鰲「每當自身抵禦被消耗時...」) —— 登記一份
@@ -6645,7 +6720,7 @@
       // 一次, snapshot與即時值本就相等)零回歸。
       // 兵書批E0: snap 含 charm(仙姿 charm→武/智); addOfCasterStat 可為數字(同屬性%)或字串(來源屬性+addRate)
       const casterStatSnap = e.addOfCasterStat != null
-        ? { force: caster.eff("force"), intel: caster.eff("intel"), command: caster.eff("command"), speed: caster.eff("speed"), charm: caster.charm || 0 }
+        ? { force: caster.eff("force"), intel: caster.eff("intel"), command: caster.eff("command"), speed: caster.eff("speed"), charm: caster.eff("charm") || 0 }  // 批165: charm併入eff()通用讀法
         : null;
       for (const u of dests) {
         // 批A(11筆高嚴重重建): k==="amp"+e.stackKey —— 對稱既有k==="stat"+e.stackKey(批42/43,
@@ -6817,7 +6892,23 @@
             if (TRACE) lg(`　▸ ${u.nm} 會心疊層 第${layers}層（累計會心機率${(totalVal * 100).toFixed(1)}%）`);
           }
         }
-        else if (k === "critUp") u.pushAdd("critUp", svVal(e.val), e.dur, dtSrc, udFlags, e.maxStack);
+        else if (k === "critUp") {
+          // 批165(禁近似戰役chunk7 pass2, 西涼鐵騎A1新原語): e.scaleIfLeaderIs({names,scale,
+          // scaleDiv}) —— 「若馬騰統領,則提高會心機率受速度影響」的條件式scale**覆寫**(非
+          // 疊加topup): 對稱既有e.ifLeaderIs(布林門)但這裡不是「門檻」而是「命中時把原本
+          // 無條件的裸值改用scale縮放版本, 未命中維持裸值不縮放」, 與白毦兵/丹陽兵那種
+          // 「base+額外topup(各自獨立val相加)」的雙態語意不同(topup無法表達「同一個base值
+          // 本身在特定條件下改用縮放版本」), 見tactics_parsed.json西涼鐵騎._todo舊揭露。
+          // 用allies[0](隊伍主將, 不論是否為caster本人, 對稱ifLeaderIs既有判斷式)武將名比對。
+          let cuVal165 = e.val;
+          if (e.scaleIfLeaderIs) {
+            const cuNames = Array.isArray(e.scaleIfLeaderIs.names) ? e.scaleIfLeaderIs.names : [e.scaleIfLeaderIs.names];
+            if (allies && allies[0] && allies[0].g && cuNames.includes(allies[0].g.name)) {
+              cuVal165 = e.val * scaleOf(caster, e.scaleIfLeaderIs.scale, e.scaleIfLeaderIs.scaleDiv);
+            }
+          }
+          u.pushAdd("critUp", svVal(cuVal165), e.dur, dtSrc, udFlags, e.maxStack);
+        }
         else if (k === "critDmgUp") u.pushAdd("critDmgUp", svVal(e.val), e.dur, dtSrc, udFlags, e.maxStack);
         // 批16: immuneTo(單項控制免疫) —— isImmuneTo(k) 只免疫清單內控制類型, 與 insight(全免) 並列判斷
         // 批52h: 成功施加後 fireControlled(機鑑反彈); opt.noCtrlReflect 時跳過
@@ -7105,9 +7196,9 @@
           // 本欄位改讀「施放者(caster)當下各屬性值」為基數, ×係數轉flat add, 精確表達
           // 「以捐贈方數值為基準的平移」(取代victim現有值封頂的stealStat語意——這裡caster
           // 必定有此數值可捐, 非「偷取, 可能不足額」)。stat:"all"時武/智/統/速四維各自獨立
-          // 讀caster.eff(該欄位)(不含魅力charm——charm不經eff()查表, 只供scale:"charm"專用
-          // 查表讀u.charm, 見批106驗證docstring/Unit建構式charm欄位註解, 既有all語意天然只
-          // 及於四維, 無需另外exclude), 既有stat:"all"單一劃一數值機制無法表達「各自基數不同」
+          // 讀caster.eff(該欄位)(不含魅力charm——stat:"all"字面就是四維, 見下方fields定義,
+          // 批165起charm雖已併入eff()通用讀法可被stat效果修改, 但"all"語意仍天然只及於四維,
+          // 無需另外exclude), 既有stat:"all"單一劃一數值機制無法表達「各自基數不同」
           // 的per-stat轉移, 故拆成4個獨立pushStatAdd呼叫。user戰報實錘(2026-07-23批106):
           // 受贈者增量精確等於施放者同回合減量(平移, 非各自獨立百分比), 只要本效果與自身
           // mult:0.6減損段共用同一次t.effects陣列迴圈、且本效果排在減損段「之前」(讀取caster
@@ -7262,6 +7353,33 @@
           // effectSrcName(既有函式, 供未來戰報「執行來自X的狀態」的來源顯示名)組訊息。
           if (TRACE) lg(`　▸ ${u.nm} 陷入【${dotStatusName || "持續傷害"}】狀態（來源:${effectSrcName(t, e) || "?"}，每回合${Math.round(dotEntry[0])}，持續${e.dur}回合）`, { etype: "status", status: dotStatusName || null, src: effectSrcName(t, e) || null });
         }
+        // 批165(禁近似戰役chunk7 pass2, 臨機制勝A2新原語): randomStatusDot —— 「若敵軍已有
+        // 中毒狀態,則使其隨機獲得灼燒/叛逃/沙暴狀態中的一種,同等傷害率再疊一份」。dests(本效果
+        // 的who:"enemy"+n:2+ifTargetHas:"中毒", 已由上方通用dests解析段用gatePool
+        // filter-then-pick精確解出「已中毒的敵軍(至多2人)」候選池)內每個目標**各自獨立**
+        // 擲一次三選一——不可用既有k=="either"(鷹視狼顧precedent): 該原語只操作單一tgt並
+        // 遞迴呼叫applyEffects, 對n>1的群體dests無法逐一各自獨立擇一(整批只會擲同一次骰選
+        // 同一種狀態套給所有人, 與原文「隨機獲得...中的一種」逐人独立語意不符), 故新增本k
+        // 直接在dests迴圈內部逐一處理。傷害寫入機制與k=="dot"一致(u.dots push, dotKey用
+        // 選中狀態名, 與主段中毒dotKey="中毒"不同鍵故並存疊加, 非覆蓋刷新)——效果陣列相序
+        // 要求本段排在主中毒段**之前**(見tactics_parsed.json臨機制勝effects[0]._note), 讀到
+        // 的才是「這次中毒尚未套上之前」的舊狀態。
+        else if (k === "randomStatusDot") {
+          const rsdChoices = e.choices || [];
+          if (rsdChoices.length) {
+            const pick = rsdChoices[Math.floor(rnd() * rsdChoices.length)];
+            const rsdKind = pick.kindByStat === "maxForceIntel" ? (caster.eff("force") >= caster.eff("intel") ? "phys" : "intel") : (pick.kind || t.kind || "intel");
+            const rsdName = pick.name || null;
+            const rsdDur = pick.dur ?? e.dur ?? 2;
+            const rsdUD = !!pick.undispellable || !!e.undispellable || rollAutoUndispel(caster);
+            const rsdDmg = damage(caster, u, pick.coef ?? 0.5, rsdKind, undefined, undefined, undefined, undefined, !!pick.pierce, rsdName);
+            const rsdKey = rsdName || ((src ? src : "?") + ":rsd");
+            const rsdEntry = [rsdDmg, rsdDur, rsdUD, rsdName, rsdKey, caster, effectSrcName(t, e) || t.nameZh];
+            const rsdIdx = u.dots.findIndex(dd => dd.length > 4 && dd[4] === rsdKey);
+            if (rsdIdx >= 0) u.dots[rsdIdx] = rsdEntry; else u.dots.push(rsdEntry);
+            if (TRACE) lg(`　▸ ${u.nm} 已中毒, 額外隨機陷入【${rsdName || "持續傷害"}】狀態（每回合${Math.round(rsdEntry[0])}，持續${rsdDur}回合）`, { etype: "status", status: rsdName || null });
+          }
+        }
         // 批62新原語: dotBurstNow —— 「立即結算(剩餘回合×每回合傷害一次打出), 不清除狀態」
         // (水淹七軍「第三次及之後施放時,有40%機率(受武力影響)立即結算敵軍全體的水攻傷害(不
         // 清除狀態)」)。與既有k=="settle"(猛毒/密計誅逆疊層爆發, 結算後u.settle=null清除)
@@ -7404,6 +7522,10 @@
             // 觸發率縮放(見push端註冊時e.scale原樣透傳, 同preAttackHook既有e.scale慣例)。
             afterSteps: e.afterSteps, scale: e.scale, scaleDiv: e.scaleDiv, base: e.base,
             holder: e.hookKind === "resourceMitig" ? caster : undefined, mitigPct,
+            // 批165(禁近似戰役chunk7 pass2, 蕙質蘭心A1新hookKind"statBuffOnHits"): effects
+            // (待套用效果陣列)+fired(一次性旗標)——對其餘既有hookKind是undefined的no-op,
+            // 零回歸。見hit()尾端消費端(對稱doubleTrigger既有afterSteps讀法)。
+            effects: e.effects, fired: false,
           });
           if (TRACE) lg(`　▸ ${u.nm} 獲得傷害結算前攔截〔${e.hookKind}〕`);
         }
@@ -7701,6 +7823,18 @@
           const roundExpireAt = e.expireRounds != null ? CUR_R + e.expireRounds : undefined;
           u.pushBlock(bVal, e.times ?? 1, src, e.dmgType, roundExpireAt);  // 批G: e.dmgType 限定格擋類型(榮光「受謀略傷害時完全免疫」等), 省略時向後相容(不分類型)
           if (TRACE) lg(`　▸ ${u.nm} 獲得${bVal >= 1 ? "抵禦" : `警戒(減傷${Math.round(bVal * 100)}%)`}(${e.times ?? 1}次)` + (roundExpireAt != null ? `（限本回合內使用, 逾期作廢）` : ""));
+          // 批165(禁近似戰役chunk7 pass2, 赴湯蹈火A1): e.grantRigorous —— 「並使其進入嚴密
+          // 狀態」與本次抵禦授予是**同一句話、同一次骰**(非各自獨立e.rate二次判定)。過去
+          // block/rigorous各自獨立成兩個effects段, 各自的everyRound+e.rate各自擲骰, 會產生
+          // 「有嚴密無抵禦」或「有抵禦無嚴密」的邊界不精確(見_todo批147銳化揭露)。折衷方案:
+          // 併入同一個block效果段, 命中(本段已通過上方共用eRate閘門+dests選標)時就地同步
+          // 授予rigorous, 徹底消除雙骰不同步的可能性(對稱pass1「(c)block段成功後alsoApply:
+          // rigorous, 第二棒選風險最低者」建議)。dur取e.grantRigorousDur(赴湯蹈火本文「此
+          // 效果持續2回合」, 與block自身的roundExpireAt=8是兩個不同的時窗, 不可混用)。
+          if (e.grantRigorous) {
+            u.rigorous = Math.max(u.rigorous || 0, e.grantRigorousDur ?? e.dur ?? 2);
+            if (TRACE) lg(`　▸ ${u.nm} 同時進入嚴密狀態(${e.grantRigorousDur ?? e.dur ?? 2}回合)`);
+          }
         }
         // 批64: 必中(surehit)為具名功能性增益, 廣播on:"buffed"(奉令平虜)。
         else if (k === "surehit") { u.surehitDur = Math.max(u.surehitDur, e.dur ?? 1); buffedFor(u, allies, enemies, "必中", by => { u.surehitDur += by; }, opt); }
@@ -9165,11 +9299,14 @@
           //      準備, 當回合 fire, 消耗 skipPrepDur(skipPrepFirstRound非資源池, 不消耗)
           //   D) 無 prep → 舊行為(當回合擲骰 fire)
           // 取代舊版「!(prep && ownRound===1)」僅擋首動一次的近似。
-          if (t0.type === "active" && u.prepPending.has(t0)) {
+          // 批165(禁近似戰役chunk7 pass2, 裸衣血戰A1): !u.noActive —— 「戰鬥中無法發動主動
+          // 戰法」自我限制, 兩個active派發分支(prep完成結算/本回合擲骰進入)皆需擋下(只擋
+          // t.type==="active", 指揮/被動/突擊/普攻不受本旗標影響)。
+          if (t0.type === "active" && !u.noActive && u.prepPending.has(t0)) {
             fire = true;
             u.prepPending.delete(t0);
             if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t0.nameZh}】準備完成，發動`);
-          } else if (t0.type === "active" && (t0.coef || t0.effects.length || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length)) && whenOk(t0) && !onCd) {
+          } else if (t0.type === "active" && !u.noActive && (t0.coef || t0.effects.length || (t0.choices && t0.choices.length) || (t0.extraHits && t0.extraHits.length)) && whenOk(t0) && !onCd) {
             // rateup: 提高自身主動戰法發動機率(如白眉/錦囊); addbonusFor 依 t.prep/t.native 篩選
             if (rnd() < baseRate + u.addbonusFor("rateup", t0)) {
               // 兵書批E0: forcePrep —— 無準備主動視同 prep:1（謀定後動）

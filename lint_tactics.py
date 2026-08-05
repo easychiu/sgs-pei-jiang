@@ -891,7 +891,10 @@ PER_KIND_FIELDS = {
     # 通用dests解析鏈最前面(applyEffects/apply_effects頂端, 見其新增段落), 供amp/mitig
     # 表達「自身[必定]及友軍單體[另1名隨機]」definite+indefinite雙受益者語意, 胡笳餘音amp
     # 段(50%機率造成傷害提高)首次使用。
-    "critUp": {"val", "dmgType", "normalOnly", "stackKey", "perStack", "maxStacks"},
+    "critUp": {"val", "dmgType", "normalOnly", "stackKey", "perStack", "maxStacks",
+               "scaleIfLeaderIs"},  # 批165(禁近似戰役chunk7 pass2, 西涼鐵騎A1新原語):
+    # {names,scale,scaleDiv} —— 條件式scale覆寫(若ifLeaderIs命中, val改乘scaleOf, 非疊加
+    # topup), 見engine.js/sgz.py k=="critUp"消費端。
     # 批H: 會心(兵刃暴擊)/奇謀(謀略暴擊)機率, 真擲骰(取代全庫14筆crit-ev EV折算, 見
     # no_approx_inventory.json crit_system_primitive族/engine_limitations.md本節)。val加法
     # 累積, dmgType路由"phys"=會心/"intel"=奇謀, stackKey+perStack+maxStacks對稱amp的
@@ -1103,7 +1106,10 @@ PER_KIND_FIELDS = {
     "taunt": {"tauntTarget"},  # 批K: tauntTarget(force_attack_reverse族) —— "leader"/"select",
     # 定謀貴決/武鋒陣首次落地, 見上方別名「反向taunt」條目。
     "preDmgHook": {"hookKind", "val", "step", "max", "dmgType", "pct", "delayRounds", "reducePct",
-                   "afterSteps", "selfAmp", "mitigPct", "mitigPctIfLeaderIs"},
+                   "afterSteps", "selfAmp", "mitigPct", "mitigPctIfLeaderIs",
+                   "effects"},  # 批165(禁近似戰役chunk7 pass2, 蕙質蘭心A1新hookKind
+    # "statBuffOnHits"): effects(待套用效果陣列, 首次達afterSteps門檻時一次性套用), 對其餘
+    # hookKind是no-op。見engine.js/sgz.py hit()尾端消費端。
     # 批159(禁近似戰役chunk1 pass2): hookKind:"resourceMitig"專屬——mitigPct(受到傷害時消耗
     # 共享資源池可抵擋的比例上限)/mitigPctIfLeaderIs({names,val}, 指定武將統領時上限比例改為
     # val, 對稱既有ifLeaderIs同族但作用在preDmgHook push端而非整段效果閘門)。丹陽兵首次落地,
@@ -1332,7 +1338,10 @@ PER_KIND_FIELDS = {
     # 去向側隨機單位身上)——from/to同transferMitig。n/nMax/dur皆屬KNOWN_EFFECT_FIELDS全域
     # 欄位。見engine.js/sgz.py k==="transferDebuff"分支, 雁行陣「轉移負面狀態」首次落地。
     "transferDebuff": {"from", "to"},
-    "block": {"val", "times", "expireRounds"},  # 批22: 次數型格擋(抵禦/警戒同族) —— val:1.0全擋/0.x部分減傷, times:剩餘次數
+    "block": {"val", "times", "expireRounds", "grantRigorous", "grantRigorousDur"},  # 批22: 次數型格擋(抵禦/警戒同族) —— val:1.0全擋/0.x部分減傷, times:剩餘次數
+    # 批165(禁近似戰役chunk7 pass2, 赴湯蹈火A1): grantRigorous(布林)+grantRigorousDur(選填,
+    # 未帶則fallback e.dur或2) —— 「並使其進入嚴密狀態」與抵禦授予同一次骰同步套用, 見
+    # engine.js/sgz.py k=="block"消費端grantRigorous分支。
     # 無雙CO批3新增 expireRounds: 「持續N回合, 過期未消耗則作廢」的計時機制(對稱既有
     # e.broadcast「相一全局round-start」慣例但方向是清理), 與既有block「不限時, 持續到被
     # 消耗為止」(機鑑先識等全庫既有資料, 未帶此欄位)並存不衝突, 見engine.js/sgz.py
@@ -1510,6 +1519,14 @@ PER_KIND_FIELDS = {
     "normalLock": {"target"},  # 陷陣突襲: 標記「普攻時以rate機率強制鎖定敵方主將」, 見
     # doNormalAttack()/do_normal_attack()選標前的消費段落。target(現行資料唯一值
     # "enemyLeader")批125已補真正讀值分支(取代先前無條件fo[0]的隱性假設)。
+    "randomStatusDot": {"choices"},  # 批165(禁近似戰役chunk7 pass2, 臨機制勝A2新原語): 對dests
+    # 內每個目標各自獨立三選一(choices陣列, 各子物件自帶name/coef/kind/kindByStat/pierce/dur)
+    # 施加一份dot, 對稱既有k=="either"但支援n>1群體各自獨立擇一(either只操作單一tgt), 見
+    # engine.js/sgz.py k=="randomStatusDot"消費端(effects迴圈內, dests已解析之後)。
+    "statDoubleChance": {"stat", "baseAdd"},  # 批165(禁近似戰役chunk7 pass2, 臻於至善A1新原語):
+    # who="self"早退分支(對稱either/armNormalFollow, 不進dests迴圈)。stat=要翻倍的基礎stat
+    # 效果對應屬性欄位; baseAdd=該基礎stat效果本身的平加量(翻倍=同量再加一次, 用不同src的
+    # 第二筆push_stat_add達成), 見engine.js/sgz.py k=="statDoubleChance"消費端。
 }
 # 資料撰寫慣例裡與戰鬥語意無關的雜項欄位(揭露/註解/來源標記), 任何 k 都可能帶, 不算幽靈:
 MISC_DISCLOSURE_FIELDS = {"note", "name"}
@@ -3909,6 +3926,32 @@ ENGINE_CAPABILITY_ALIASES = {
                 "maxCount, 對稱既有addPerBuffType的乘算版本), 見engine.js/sgz.py k===\"stat\""
                 "分支新增段落。取代批126遺留的死代碼(sgz.py舊分支`\"count_active_buff_types\""
                 "in dir()`恆假永遠命中fallback、engine.js完全無此分支)。",
+    "無法發動主動戰法": "k:\"noActive\"(裸衣血戰, 批165新增, 對稱既有noBasicAttack設計)——"
+                "caster.noActive=true永久旗標(prep套用一次, 不進adds/mods等dispelUnit()掃描"
+                "清單, 天然不可被淨化), 只擋t0.type===\"active\"派發(指揮/被動/突擊/普攻/反擊"
+                "不受影響), 見fight()主迴圈active分派前的!u.noActive/not u.no_active閘門。"
+                "「引擎無自我施加silence的持久化機制」這類措辭是noActive落地前的舊近似說明,"
+                "落地後應改寫並補上k:\"noActive\"。",
+    "已中毒才觸發": "k:\"randomStatusDot\"(臨機制勝, 批165新增)——對dests內每個「已符合"
+                "ifTargetHas條件」的目標各自獨立從choices陣列三選一施加一份dot(對稱既有"
+                "k:\"either\"但支援n>1群體各自獨立擇一, either只操作單一tgt遞迴呼叫), 見"
+                "engine.js/sgz.py k===\"randomStatusDot\"分支(dests已解析之後)。「引擎無法"
+                "判斷目標是否已處於某狀態並據此觸發第二份dot」這類措辭是本原語落地前的舊近似"
+                "說明。",
+    "受速度影響": "e.scaleIfLeaderIs(西涼鐵騎, 批165新增)——{names,scale,scaleDiv}, 效果級"
+                "「條件式scale覆寫」: 若隊伍主將(allies[0])武將名匹配names, 該效果的val改乘"
+                "scaleOf(caster,scale)取代裸值(覆寫, 非額外疊加topup); 未命中維持裸值不縮放。"
+                "見engine.js/sgz.py k===\"critUp\"消費端新增分支。與既有ifLeaderIs(僅布林條件"
+                "門)/rateup的valLeader(僅離散替代值, 非scale覆寫)皆不同, 專解「同一base值本身"
+                "在特定條件下改用縮放版本」這種表達力缺口(白馬義從「公孫瓚統領受速度影響」"
+                "同族缺口, 可比照複用)。",
+    "效果倍增": "k:\"statDoubleChance\"(臻於至善, 批165新增)——who:\"self\"早退分支(對稱"
+                "either/armNormalFollow, 不進dests迴圈), 每回合機率(e.rate+e.rateScale)判定"
+                "成功時, 對e.stat指定的屬性用**不同src**(附加\"_dbl_\"尾碼)的第二筆"
+                "pushStatAdd/push_stat_add疊加e.baseAdd同量(flat add族「翻倍」=同量再加一次,"
+                "非乘算複利), 持續e.dur(預設1)回合。見engine.js/sgz.py k===\"statDoubleChance\""
+                "分支。「需要引擎新增條件式二次縮放已有buff的原語, 全庫僅此一例」這類措辭是"
+                "本原語落地前的舊近似說明(臻於至善_todo原文)。",
 }
 
 # =============================================================================
@@ -3988,6 +4031,11 @@ CAPABILITY_INVENTORY_IGNORE = {
     # 無自然語言對照措辭會被誤稱「引擎不支援」(不像block/dot等基礎原語會被泛稱), 比照
     # huchen/capture同慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
     "rigorous",
+    # 批165(禁近似戰役chunk7 pass2): grantRigorous/grantRigorousDur(赴湯蹈火專屬「block與
+    # rigorous同一次骰同步授予」內部橋接欄位, 見k=="block"消費端grantRigorous分支) —— 單一
+    # 戰法專屬窄機制(技術性內部欄位名, 語意已在k=="block"效果_note內以中文完整揭露), 比照
+    # rigorous/activeWindow同慣例列入忽略清單而非登記進ENGINE_CAPABILITY_ALIASES。
+    "grantRigorous", "grantRigorousDur",
     # 批140: 剛毅(虛實奇謀專屬)機率性弱體免疫的內部機率鎖定值——blockRate/blockRateScale/
     # blockRateScaleDiv(k=="gangyi"施加瞬間以施放者當下intel算好鎖定, 存入
     # u.gangyiBlockRate/u.gangyi_block_rate, 供gangyiBlocks()/gangyi_blocks()統一查核閘門
@@ -5317,7 +5365,11 @@ PER_SHAPE_TOP_FIELDS = {
     # 死板t.kind), 對稱既有active/command/passive三形狀共用的_ACPA_SHARED kindByStat登記(批75),
     # 但charge型戰法主coef段是獨立的_fire_charge_once()函式, 不共用該段程式碼, 故另建charge
     # 專屬登記。解煩衛「傷害率...受武力或智力較高一項影響」首次於charge頂層使用此欄位。
-    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed", "coefIfLeaderIs", "kindByStat"},
+    # 批165(禁近似戰役chunk7 pass2, 解煩衛A1新原語): coefSpeedFactor —— _fire_charge_once()/
+    # fireChargeOnce() 主coef段新增讀取(coef' = coef × (1 + factor×(SCALE(speed)-1)), 對稱
+    # kindByStat/coefIfLeaderIs同一批charge主coef段讀取慣例), 解煩衛「額外受自身速度×40%
+    # 影響提高傷害」首次於charge頂層使用此欄位。
+    "charge": {"hitsRepeat", "effectsPerHit", "teamMaxSpeed", "coefIfLeaderIs", "kindByStat", "coefSpeedFactor"},
     # 反應式各 on 值分派到不同事件函式, 各自實作進度不同(逐一讀原始碼核對, 非通用假設):
     # on_hit_for(): 讀 rateLeader(批C新增, 對稱active型既有頂層rateLeader分派)/
     # rateScale+rateScaleIfGender(批52既有, 魅惑)。
