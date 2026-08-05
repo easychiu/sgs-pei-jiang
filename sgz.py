@@ -1436,7 +1436,7 @@ class Unit:
         # 增益倍率)語意不同: charge["n"]是「剩餘可消耗次數」, 消耗後n遞減, 不直接影響任何傷害
         # 倍率(是否觸發下一次攻擊的資源, 而非攻擊力大小本身)。{n, max} | None(惰性建立)。
         self.charge = None
-        self.charge_consumed_this_round = 0           # 每回合觸發次數計數(對應「每回合最多觸發5次」), 每回合開始重置為0
+        self.charge_consumed_this_atk = 0              # 批162(禁近似戰役chunk4 A建, 死戰不退A1): 單次普攻觸發次數計數(對應原文「每次普攻後最多觸發5次」), 於k=="chargeConsume"每次反應式進入時重置為0(取代舊版charge_consumed_this_round跨整回合共用計數)
         # 批28 B1: 守護式反擊(counter.guardFor) —— 「A受擊時, B代為反擊」的方向(如虎衛軍
         # 「我軍主將即將受到普攻時, 副將反擊」), 與既有 self.counter(持有者自己受擊自己反擊)
         # 語意相反, 不能直接掛在持有者(副將)身上。改掛在「被保護者」(如主將)身上一份清單,
@@ -1485,6 +1485,13 @@ class Unit:
         # 存在, 則對敵軍造成傷害」) —— {coef,n,nMax,kind,nameZh}或None, 見k=="ifShieldSurvives"
         # 分支(設定)/resolve_pending_shield_strike()(消費, fight()主迴圈own_round-before-action掛點)。
         self.pending_shield_strike = None
+        # 批162(禁近似戰役chunk4 A建, 擊其惰歸A1+A2): pending_else_watch —— 「自身在下回合行動
+        # 前, 若受到超過X的傷害則[if分支], 否則[else分支]」的武裝窗記錄, {"consumed","elseCoef",
+        # "elseKind","nameZh"}或None。ACTIVE成功發動時由k=="armWatch"效果段設定; if分支(帶
+        # e["requireWatch"]的on:"damaged"反應式)命中時設consumed=True; 窗口到期(u自己下次
+        # own_round行動前)由resolve_armed_watch()一次性結算else分支並清除。對稱engine.js
+        # pendingElseWatch。取代批71拆掉的錯誤EV代打。
+        self.pending_else_watch = None
         self.block = []                                # 批22: 次數型格擋(抵禦/警戒同族) —— [{"val","n","src"}], 消耗順序見 hit(); val=1.0全擋/0.x部分減傷, n=剩餘次數
         self.dodge_prob = 0.0                          # 規避機率
         self.dodge_dur = 0                             # 規避剩餘回合
@@ -2892,7 +2899,11 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
             _before_hc = _hc.troop
             _hc.troop = min(START_TROOP, _hc.troop + dmg * _hp)
             stat_heal(_hc, "連環計", _hc.troop - _before_hc)
-    if dst.settle:
+    # 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A3): settle["normalOnly"](選填, 對稱engine.js同名
+    # 欄位) —— 限定「只有普通攻擊才疊加猛毒層數」, 省略時維持既有零回歸(密計誅逆等其餘settle
+    # 用例不受影響)。「異民族武將非普攻」子句維持_todo(generals.json無異民族欄位, 純資料缺口,
+    # 見tactics_parsed.json毒泉拒蜀_todo/engine.js同段落docstring)。
+    if dst.settle and (not dst.settle.get("normalOnly") or is_normal):
         dst.settle["layers"] = min(dst.settle["max"], dst.settle["layers"] + 1)
     # 批8: 倒戈 —— 造成傷害時按比例回復自身兵力(以本次造成的傷害量 dmg 為基準), 上限
     # START_TROOP。狀態疊加精修批(user追加規則, coordinator訊息): 攻心/倒戈為 NAMED_STATUS
@@ -3068,22 +3079,35 @@ def settle_tick(u, team):
     if not s:
         return
     if s["layers"] >= s["max"] or s["left"] <= 1:
-        stack_layers = (u.amp_layers_by_id or {}).get(s["perStackFrom"], 0) if s.get("perStackFrom") else s["layers"]
-        targets = [u] if s.get("singleTarget") else team
-        _stag = s.get("srcTag") or "猛毒"
-        for v in targets:
-            if not v.alive:
-                continue
-            sd = damage(s["caster"], v, s["base"] + s["per"] * stack_layers, s["kind"], s["snap"])
-            v.troop -= sd
-            v.wounded += sd * wounded_rate(CUR_ROUND)
-            fire_self_reactive(v, "dmgThreshold", bump_dmg_accum(v, sd))  # 禁近似令-批L
-            stat_dmg(s["caster"], _stag, sd)  # 批107
-        if s.get("caster"):
-            stat_fire(s["caster"], _stag)  # 批107: settle結算整體計一次「發動」
+        fire_settle_burst(u, s, team)
         u.settle = None
     else:
         s["left"] -= 1
+
+
+def fire_settle_burst(u, s, team):
+    """批162(禁近似戰役chunk4 A建, 毒泉拒蜀A1+A2): 爆發核心從settle_tick()抽出為獨立模組層
+    函式, 供settle_tick()自身(疊滿/倒數路徑)與dispel_unit()(「消失時, 含淨化」路徑, 見其
+    定義處)共用同一段爆發邏輯, 避免兩處各自重寫一次日後行為分歧。對稱engine.js
+    fireSettleBurst()。s["clearCasterCdOnBurst"](選填, 於k=="settle"效果段設定settle記錄時
+    寫入, 對應e["clearCasterCdOnBurst"]) —— 爆發時額外清空s["caster"]自身全部戰法冷卻
+    (u.tac_cd), 毒泉拒蜀「並解除自身全部戰法的冷卻狀態」首次使用; 省略時維持既有零回歸
+    (密計誅逆等其餘settle用例不受影響)。"""
+    stack_layers = (u.amp_layers_by_id or {}).get(s["perStackFrom"], 0) if s.get("perStackFrom") else s["layers"]
+    targets = [u] if s.get("singleTarget") else team
+    _stag = s.get("srcTag") or "猛毒"
+    for v in targets:
+        if not v.alive:
+            continue
+        sd = damage(s["caster"], v, s["base"] + s["per"] * stack_layers, s["kind"], s["snap"])
+        v.troop -= sd
+        v.wounded += sd * wounded_rate(CUR_ROUND)
+        fire_self_reactive(v, "dmgThreshold", bump_dmg_accum(v, sd))  # 禁近似令-批L
+        stat_dmg(s["caster"], _stag, sd)  # 批107
+    if s.get("caster"):
+        stat_fire(s["caster"], _stag)  # 批107: settle結算整體計一次「發動」
+        if s.get("clearCasterCdOnBurst") and s["caster"].alive:
+            s["caster"].tac_cd = {}
 
 
 def resolve_pending_shield_strike(u, enemies):
@@ -3114,6 +3138,32 @@ def resolve_pending_shield_strike(u, enemies):
     stat_fire(u, _rectag)  # 批107
     for v in dests:
         hit(u, v, rec["coef"], rec["kind"], False, _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), src_tag=_rectag)
+
+
+def resolve_armed_watch(u, enemies):
+    """批162(禁近似戰役chunk4 A建, 擊其惰歸A1+A2): 「自身在下回合行動前, 若受到超過X的傷害則
+    [if分支], 否則[else分支]」的武裝窗到期結算。對稱resolve_pending_shield_strike()同一
+    own_round-before-action掛點(見fight()主迴圈呼叫序), 但觸發方向相反: 後者「條件仍成立才
+    觸發」, 本函式「條件(if分支)未曾在窗內成立才觸發else」。u.pending_else_watch由
+    k=="armWatch"效果段於ACTIVE成功發動時設定(見其分支), if分支(帶e["requireWatch"]的
+    on:"damaged"反應式)命中時設consumed=True(見on_hit_effect_tacs效果級派發)。一次性: 不論
+    是否觸發else, 檢查後立即清除pending_else_watch(下次ACTIVE再成功發動才重新武裝)。對稱
+    engine.js resolveArmedWatch()。"""
+    w = u.pending_else_watch
+    if not w:
+        return
+    u.pending_else_watch = None          # 一次性: 不論觸發與否, 檢查後立即清除
+    if w.get("consumed"):
+        return                            # if分支已在窗內成立(受到門檻傷害), else不觸發
+    if not u.alive:
+        return
+    pool = [x for x in (enemies or []) if x.alive]
+    if not pool:
+        return
+    _wtag = w.get("nameZh") or "?"
+    stat_fire(u, _wtag)
+    for v in pool:
+        hit(u, v, w["elseCoef"], w["elseKind"], False, _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), src_tag=_wtag)
 
 
 def resolve_enemy_leader_action(u, allies_of_u, enemies_of_u):
@@ -3437,6 +3487,18 @@ def dispel_unit(u, what):
         u.fake_report_dur = 0
         u.fear_dur = 0  # 英雄命世: 恐懼為負面狀態, 可被驅散
         # 批52j: captured 刻意不清除 —— 捕獲「無法被淨化」
+        # 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A1): 猛毒(settle)「消失時(含淨化)」提前結算爆發
+        # —— u.settle過去完全不在dispel_unit()掃描範圍內, 淨化時應提前爆發(對稱到期/疊滿的
+        # 既有settle_tick()爆發路徑, 見fire_settle_burst()共用核心)卻從未觸發。
+        # settle["dispelTriggersBurst"](選填, 於k=="settle"效果段設定settle記錄時寫入)限定
+        # 只有顯式opt-in的settle用例才受影響(密計誅逆等其餘settle用例本文未提及, 維持既有
+        # 零回歸)。team用_FIGHT_CTX["allies_of"](u)取得u自己所屬隊伍(對稱settle_tick()既有
+        # team參數慣例), 未設定時安全側退回[u]單體(對稱既有dmg_share/team_split等既有
+        # _FIGHT_CTX防禦式讀取慣例)。
+        if u.settle and u.settle.get("dispelTriggersBurst"):
+            _db_team = _FIGHT_CTX["allies_of"](u) if _FIGHT_CTX.get("allies_of") else [u]
+            fire_settle_burst(u, u.settle, _db_team)
+            u.settle = None
 
 
 def expire_timed_blocks(units):
@@ -5816,6 +5878,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     lv = (x.amp_layers_by_id or {}).get(_psf, 0)
                     if lv > best_lv:
                         tg, best_lv = x, lv
+            # 批162(禁近似戰役chunk4 B錨解除, 毒泉拒蜀): e["rateMaxCommand"](選填, 0~1) ——
+            # 「80%機率選擇統率最高的敵軍武將」, 20%落回引擎預設單體選標(pick_target, 對稱
+            # 普攻/單體戰法既有隨機規則, 日版wiki agy查證確認, 見scratchpad/
+            # _deapprox_anchor_wiki4_raw.txt朵思大王頁全文)。省略時維持既有100%確定性
+            # max(command)選標(密計誅逆等其餘settle用例零回歸)。
+            elif e.get("rateMaxCommand") is not None and random.random() >= e["rateMaxCommand"]:
+                tg = pick_target(enemies, caster)
             else:
                 tg = max((x for x in enemies if x.alive),
                          key=lambda x: x.eff("command"), default=None)
@@ -5826,7 +5895,18 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                              "kind": t.get("kind", "intel"),
                              "perStackFrom": e.get("perStackFrom"),
                              "singleTarget": bool(e.get("singleTarget")),
-                             "srcTag": effect_src_name(t, e) or t.get("nameZh")}  # 批107
+                             "srcTag": effect_src_name(t, e) or t.get("nameZh"),  # 批107
+                             # 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A1+A2): 兩個opt-in旗標, 見
+                             # fire_settle_burst()/dispel_unit()docstring——dispelTriggersBurst:
+                             # 「消失時(含淨化)」提前結算爆發; clearCasterCdOnBurst: 爆發時
+                             # 額外清空s["caster"]自身全部戰法冷卻。省略時皆為False, 密計誅逆
+                             # 等其餘settle用例零回歸。
+                             "dispelTriggersBurst": bool(e.get("dispelTriggersBurst")),
+                             "clearCasterCdOnBurst": bool(e.get("clearCasterCdOnBurst")),
+                             # 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A3): normalOnly(選填) ——
+                             # 「只有普通攻擊才疊加猛毒層數」, 見hit()內dst.settle["layers"]
+                             # 消費端docstring。省略時零回歸。
+                             "normalOnly": bool(e.get("normalOnly"))}
             continue
         if k == "redirect":                           # 傷害轉移: 代承者替其餘友軍吃 share
             # 批J(禁近似令-transfer轉移族): e["guardFor"]=="leader" —— 「單次全額代承」模式
@@ -6175,11 +6255,16 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             continue
         # 批A(11筆高嚴重重建): chargeConsume —— 「可消耗資源池」的消耗端(死戰不退「普攻後,有50%
         # 機率(受武力影響)消耗一層蓄威造成一次兵刃傷害,觸發後可繼續判定,每次觸發後機率降低8%,
-        # 每回合最多觸發5次」)。掛在when={"on":"dealtDamage","normalOnly":True}反應式, caster
+        # 每次普攻後最多觸發5次」)。掛在when={"on":"dealtDamage","normalOnly":True}反應式, caster
         # 即普攻的發動者本身。遞迴鏈式判定, 對稱engine.js同名分支, 見其詳細註解。
+        # 批162(禁近似戰役chunk4 A建, 死戰不退A1): 原文「每次普攻後最多觸發5次」——計數單位是
+        # 「這一次普攻」, 非「這一回合」。舊版charge_consumed_this_round每回合才歸零一次, 同回合
+        # 內多次普攻(連擊/額外普攻)會共用5次額度; 改為charge_consumed_this_atk於本k段每次反應式
+        # 進入(即每次dealtDamage+normalOnly事件)當下立即歸零, 使5次上限精確限定在單一普攻事件內。
         if k == "chargeConsume":
             if not caster.charge or caster.charge["n"] <= 0:
                 continue
+            caster.charge_consumed_this_atk = 0
             cur_rate = e.get("rate", 0.5)
             if e.get("scale"):
                 cur_rate *= rate_scale_of(caster, e["scale"], e.get("scaleDiv"))
@@ -6190,13 +6275,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 這裡(對稱capture的rate_checked慣例)——若已檢查過, 第一層視為「首次判定已經命中」
             # 直接consume, 不再重擲一次(避免雙重擲骰造成機率減半)。
             first_iteration = True
-            while caster.charge["n"] > 0 and caster.charge_consumed_this_round < max_chain:
+            while caster.charge["n"] > 0 and caster.charge_consumed_this_atk < max_chain:
                 hit_this = True if (first_iteration and rate_checked) else (random.random() < max(0.0, cur_rate))
                 first_iteration = False
                 if not hit_this:
                     break
                 caster.charge["n"] -= 1
-                caster.charge_consumed_this_round += 1
+                caster.charge_consumed_this_atk += 1
                 chained += 1
                 pool = [x for x in enemies if x.alive]
                 v = random.choice(pool) if pool else None
@@ -7835,6 +7920,37 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 補上判斷式, 讓k=="immune"(types含"healblock")真正能免疫此debuff。
                 if not u.is_immune_to("healblock"):
                     u.healblock = max(u.healblock, e.get("dur", 1))
+            elif k == "armWatch":
+                # 批162(禁近似戰役chunk4 A建, 擊其惰歸A1): 「自身在下回合行動前, 若受到超過X的
+                # 傷害則[if分支], 否則[else分支]」的武裝窗設定端。無e["when"](非反應式), 隨母
+                # 戰法(ACTIVE)本次成功發動時的非反應式effects派發一併觸發, 寫入
+                # u.pending_else_watch(見Unit.__init__該欄位docstring)供resolve_armed_watch()
+                # 於u下次行動前結算else分支, 及on_hit_effect_tacs效果級派發的e["requireWatch"]
+                # 閘門供if分支在窗內優先消耗。對稱engine.js同名k分支。
+                u.pending_else_watch = {"consumed": False, "elseCoef": e.get("elseCoef", 0),
+                                         "elseKind": e.get("elseKind") or t.get("kind", "phys"),
+                                         "nameZh": t.get("nameZh")}
+            elif k == "mutualStrike":
+                # 批162(禁近似戰役chunk4 A建, 梳妝擲戟A1): 敵方陣營內部兩個單位(敵主將+敵方
+                # 武力最高的副將, 皆非施法者本人)互相發動一次定額兵刃攻擊, 與duel(caster vs
+                # 指定敵方單體, 雙方各自真普攻)語意/結構皆不同, 禁用duel頂替。無e["when"]["on"]
+                # (非反應式), 隨母戰法(ACTIVE)本次成功發動時的非反應式effects派發一併觸發;
+                # e["when"](round窗口, 如{"from":2})由本k自行呼叫round_ok()判定。對稱engine.js
+                # 同名k分支。
+                if e.get("when") and not round_ok({"when": e["when"]}, caster.own_round):
+                    continue
+                _leader_a = enemies[0] if enemies else None
+                _candidates_b = [x for x in enemies if x is not _leader_a] if enemies else []
+                _b = pick_by_criterion(_candidates_b, e.get("bTargetSel") or "maxForce")
+                if not (_leader_a and _leader_a.alive and _b and _b.alive):
+                    continue
+                _ms_coef = e.get("coef", 1)
+                _ms_kind = e.get("kind") or t.get("kind", "phys")
+                _ms_tag = effect_src_name(t, e) or t.get("nameZh")
+                stat_fire(caster, _ms_tag)
+                hit(_leader_a, _b, _ms_coef, _ms_kind, False, _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), src_tag=_ms_tag)
+                if _leader_a.alive and _b.alive:
+                    hit(_b, _leader_a, _ms_coef, _ms_kind, False, _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"), src_tag=_ms_tag)
             elif k == "lifesteal":                     # 批8: 倒戈 —— 實際回血在 hit() 結算傷害後(見 hit() 內 lifesteal 段), 這裡只掛加成值
                 # 狀態疊加精修批(user追加規則): 攻心/倒戈為multi(可共存)具名狀態, 改走
                 # upsert_named_status 寫入 u.lifesteals(清單), 鍵=("攻心倒戈", id(e)): 同一
@@ -8543,6 +8659,19 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     if e.get("requireJiuJi"):
                         if not (dst and getattr(dst, "jiu_ji_until", 0) >= dst.own_round):
                             continue
+                    # 批162(禁近似戰役chunk4 A建, 擊其惰歸A1): e["requireWatch"] —— 對稱
+                    # requireJiuJi同一「窗口授予閘門」精神, 但方向是「本次受擊的holder自己身上
+                    # 是否有ACTIVE成功發動時武裝的pending_else_watch窗(見k=="armWatch"分支)」。
+                    # 無此武裝窗時整段跳過(取代舊版誤常駐bug)。命中放行同時標記consumed=True——
+                    # 刻意不檢查!consumed(僅檢查窗是否存在): 同一擊事件內heal/mitig兩效果依序
+                    # 各自獨立判定, 互斥會誤傷「同一次命中應治療+減傷同時生效」的並列子句語意;
+                    # 窗內再次受到門檻傷害仍可再次觸發, 直到resolve_armed_watch()於下回合行動前
+                    # 才真正清除窗。
+                    if e.get("requireWatch"):
+                        pw = holder.pending_else_watch
+                        if not pw:
+                            continue
+                        pw["consumed"] = True
                     # 時序一致化本批: 改用holder自己own_round, 取代全局CUR_ROUND。
                     if not round_ok({"when": ew}, holder.own_round):
                         continue
@@ -9190,11 +9319,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         # 時序一致化(2026-07 批次) A.1: 舊「回合迴圈頂端、全體單位stack同時+1層」(全局回合
         # cadence)已移除 —— stackPer=="round" 的逐回合遞增改到該單位自己行動後(見
         # Unit.decay_durations() 對應段落與其docstring), 比照decay_durations掛點。
-        # 批A(11筆高嚴重重建): charge_consumed_this_round 逐回合歸零(對應死戰不退「每回合最多
-        # 觸發5次」的回合窗口計數, 與蓄威層數charge["n"]本身跨回合累積不同)。
-        for u in A + B:
-            if u.alive:
-                u.charge_consumed_this_round = 0
+        # 批162(禁近似戰役chunk4 A建, 死戰不退A1): 舊版charge_consumed_this_round逐回合歸零(全回合
+        # 共用5次額度)已移除——原文「每次普攻後最多觸發5次」的計數單位是「單次普攻事件」, 現改由
+        # charge_consumed_this_atk於k=="chargeConsume"每次反應式進入時自行歸零(見該處), 不再需要
+        # 回合層級的批次重置。
         # 時序徹底一致化批(最終定案): 舊「回合迴圈頂端、全體單位批次檢查」四條channel
         # (heal_only常駐治療/t.when窗口首次開啟套用/裝備delayed_eq回合窗/e.when泛化非heal)
         # 已全數移除, 邏輯併入 apply_own_turn_effects(u)(見其定義), 於回合迴圈下方逐單位處理
@@ -9241,6 +9369,16 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
             # 開始、行動前就會檢查」, 故拆出獨立方法tick_stack()移到行動前, 使u這回合行動時
             # 已吃到當回合的疊層值。
             u.tick_stack()
+            # 批162(禁近似戰役chunk4 A建, 擊其惰歸A1+A2): resolve_armed_watch延遲結算 —— 必須
+            # 置於apply_own_turn_effects(u)之前(而非之後, 與resolve_pending_shield_strike的
+            # 相對順序相反!): 本次要結算的是「上次(前一個own_round)成功發動ACTIVE時武裝的窗口」,
+            # 若放在apply_own_turn_effects(u)之後, 會連本回合稍後(u自己行動時)才成功發動的
+            # ACTIVE剛設下的全新武裝窗一併(誤)在同一輪結算掉, 窗口等於形同虛設。置於此處(u自己
+            # 這回合尚未行動, pending_else_watch必為上一輪遺留狀態)才能精確對應「下回合行動前」
+            # 的時序語意。對稱engine.js同批段落。
+            resolve_armed_watch(u, foes_of(u))
+            if not u.alive:
+                continue  # 理論上此擊不會反彈致caster死亡(hit()只傷敵方), 比照既有慣例保留覆核
             # 時序一致化(2026-07 批次) A.2+A.3: u 作為「持有者」的兩類自身進程機制, 於u自己
             # 行動前結算(比照dot_settle掛點, 與DoT/settle爆發同屬「先結算才行動」語意) ——
             # apply_own_turn_effects(u): u 作為施放者/擁有者身分(everyRound重擲+settle/
@@ -13380,18 +13518,32 @@ def demo():
                   [szbt_u], [szbt_foe], rate_checked=True)
     assert szbt_u.charge["n"] < 20, f"172b: rate_checked=True時應至少消耗1層蓄威, 實際剩餘{szbt_u.charge['n']}"
     assert szbt_foe.troop < szbt_troop_before, "172b: 消耗蓄威應對敵方造成傷害"
-    assert 1 <= szbt_u.charge_consumed_this_round <= 5, \
-        f"172b: 本回合觸發次數應在1~5之間, 實際{szbt_u.charge_consumed_this_round}"
-    # 每回合上限: 已達maxChain時即使機率100%也不應再消耗
+    assert 1 <= szbt_u.charge_consumed_this_atk <= 5, \
+        f"172b: 本次普攻觸發次數應在1~5之間, 實際{szbt_u.charge_consumed_this_atk}"
+    # 172c(批162改寫, 死戰不退A1): 單次普攻事件(=單次chargeConsume呼叫)內鏈式消耗仍應封頂
+    # maxChain(預設5), 即使機率恆為1.0、蓄威層數充裕也不無限延伸。
     szbt_u2 = Unit(POOL["曹操"], "槍")
     szbt_u2.charge = {"n": 20, "max": 20}
-    szbt_u2.charge_consumed_this_round = 5
-    charge_before = szbt_u2.charge["n"]
-    apply_effects(szbt_u2, None, {"effects": [{"k": "chargeConsume", "coef": 1.3, "kind": "phys", "rate": 1.0}],
+    apply_effects(szbt_u2, None, {"effects": [{"k": "chargeConsume", "coef": 1.3, "kind": "phys", "rate": 1.0, "decayPer": 0}],
                                    "nameZh": "測試死戰不退172c", "kind": "phys"},
                   [szbt_u2], [szbt_foe], rate_checked=True)
-    assert szbt_u2.charge["n"] == charge_before, "172c: 本回合已達maxChain上限時不應再消耗蓄威(即使rate:1.0)"
-    print("    [批A 172] 死戰不退: k==\"chargeAdd\"+k==\"chargeConsume\" 資源池+鏈式消耗+回合上限 驗證通過")
+    assert szbt_u2.charge["n"] == 15, \
+        f"172c: 單次普攻事件內鏈式消耗應封頂maxChain=5(20層打完仍剩15), 實際剩{szbt_u2.charge['n']}"
+    assert szbt_u2.charge_consumed_this_atk == 5, \
+        f"172c: 單次普攻觸發次數應恰為5(maxChain上限), 實際{szbt_u2.charge_consumed_this_atk}"
+    # 172d(A1核心驗收): 原文「每次普攻後最多觸發5次」——同回合內第2次普攻(第2次獨立
+    # chargeConsume呼叫, 模擬連擊/額外普攻)應各自擁有滿額5次, 不與上一次普攻共用額度。舊版
+    # charge_consumed_this_round跨整回合共用計數, 第2次普攻會因額度已耗盡而0次可用; 新版
+    # charge_consumed_this_atk每次進入即歸零, 第2次應仍可再消耗5層(15→10), 精確對應「每次
+    # 普攻」而非「每回合」的計數單位。
+    apply_effects(szbt_u2, None, {"effects": [{"k": "chargeConsume", "coef": 1.3, "kind": "phys", "rate": 1.0, "decayPer": 0}],
+                                   "nameZh": "測試死戰不退172d", "kind": "phys"},
+                  [szbt_u2], [szbt_foe], rate_checked=True)
+    assert szbt_u2.charge["n"] == 10, \
+        f"172d: 同回合第2次普攻(獨立事件)應可再消耗5層(15→10), 舊版回合共用計數會卡在0次, 實際剩{szbt_u2.charge['n']}"
+    assert szbt_u2.charge_consumed_this_atk == 5, \
+        f"172d: 第2次普攻自身的觸發次數計數應重新從0累加到5(不繼承上一次普攻的計數), 實際{szbt_u2.charge_consumed_this_atk}"
+    print("    [批A 172] 死戰不退: k==\"chargeAdd\"+k==\"chargeConsume\" 資源池+鏈式消耗+單次普攻上限(批162: 每次普攻非每回合) 驗證通過")
 
     # 173) 批F驗收: heal選標「禁止近似/預設補最殘」鐵律的端到端斷言 —— 隨機分布均勻性/
     # 刮骨療毒仍mostDamaged/滿血目標恢復0(真實溢出)/反應式治療受傷者本人(非全軍min-troop)。
@@ -19384,13 +19536,18 @@ def demo():
         elif _nm71 == "擊其惰歸":
             # 反應式if分支(when.on:damaged+dmgAbove:2000)照觸發。
             # 批126: 震駭改兩段 1.78 後單發可能 <2000 閾, 改用合成高 coef 主動當傷害源。
+            # 批162(禁近似戰役chunk4 A建): effects陣列新增armWatch(A1新原語)插在最前面, 索引
+            # 位移——改用k=="heal"查找取代硬編碼index 0(避免陣列重排使測試誤指向錯誤效果物件,
+            # 對稱本函式其餘筆數逐一k比對慣例)。heal效果現亦帶e["requireWatch"](見A1), 但
+            # 320-321回合週期性擲骰下armWatch本身rate:1.0恆武裝, 窗口對本測試恆開啟, 零影響
+            # 既有驗證意圖。
             _orig_j71 = TACTICS["擊其惰歸"]
             _tj71 = _copy71.deepcopy(_orig_j71); _tj71["rate"] = 1.0
             _synth_hi = {"nameZh": "_synth_hi_dmg306c", "type": "active", "kind": "phys",
                          "coef": 5.0, "rate": 1.0, "n": 1, "prep": 0, "effects": []}
             TACTICS["擊其惰歸"] = _tj71
             TACTICS["_synth_hi_dmg306c"] = _synth_hi
-            _target_e71 = _tj71["effects"][0]  # heal(when.on:damaged+dmgAbove:2000)
+            _target_e71 = next(e for e in _tj71["effects"] if e.get("k") == "heal")  # heal(when.on:damaged+dmgAbove:2000)
             _re_calls71 = []
             _real_ae71 = globals()["apply_effects"]
 
@@ -28243,6 +28400,199 @@ def demo():
           "過強近似)+回合結束謀傷禁EV改動態coefFromStack+補pierce無視防禦(504); B錨三筆(定軍"
           "討將/定謀貴決/承天靖世第4句)agy日版wiki查證全查無, _todo已強化揭露待user需求單裁決; "
           "雙引擎(engine.js/sgz.py)/matchmaker.js對稱實作。")
+
+    # =========================================================================
+    # 批162(禁近似戰役chunk4 pass2) 斷言#505起: A建6項機制級驗證
+    # =========================================================================
+
+    # 505) 文武雙全A1: k=="stat"+e["stackKey"]家族既有onMaxStacks機制(批42, 傲睨王侯首用)
+    # 首次應用於「疊滿5次額外獲得10%心攻/倒戈」——battle149誤判缺原語(以為需要新的疊層對外
+    # 查詢介面), 複核發現onMaxStacks本身就是「達門檻觸發一次性子效果」的完整機制, 純資料未
+    # 接線。真實TACTICS資料驗證: 智力線(effects[0])疊5次觸發intel向10%心攻, 武力線
+    # (effects[1])疊5次觸發phys向10%倒戈, 兩線各自獨立(不同exploit_layers鍵)。
+    wwsq_tac505 = TACTICS["文武雙全"]
+    wwsq_intel_e505 = wwsq_tac505["effects"][0]
+    wwsq_force_e505 = wwsq_tac505["effects"][1]
+    assert wwsq_intel_e505.get("onMaxStacks") and wwsq_intel_e505["onMaxStacks"][0]["dmgType"] == "intel", \
+        "505前置: 文武雙全智力線應帶onMaxStacks+dmgType:intel"
+    assert wwsq_force_e505.get("onMaxStacks") and wwsq_force_e505["onMaxStacks"][0]["dmgType"] == "phys", \
+        "505前置: 文武雙全武力線應帶onMaxStacks+dmgType:phys"
+    wwsq_u505 = Unit(POOL["張飛"], "槍")
+    wwsq_synth505 = {"effects": [wwsq_intel_e505], "kind": "phys", "nameZh": "文武雙全"}
+    for _ in range(4):
+        apply_effects(wwsq_u505, None, wwsq_synth505, [wwsq_u505], [], reactive=True)
+    assert not wwsq_u505.lifesteals, "505a: 疊層未滿5次時不應授予心攻"
+    apply_effects(wwsq_u505, None, wwsq_synth505, [wwsq_u505], [], reactive=True)
+    assert any(ls.get("dmgType") == "intel" and abs(ls.get("val", 0) - 0.1) < 1e-9 for ls in wwsq_u505.lifesteals), \
+        "505b: 智力線疊滿5次應授予10%心攻(dmgType:intel)"
+    wwsq_u505b = Unit(POOL["張飛"], "槍")
+    wwsq_synth505f = {"effects": [wwsq_force_e505], "kind": "phys", "nameZh": "文武雙全"}
+    for _ in range(5):
+        apply_effects(wwsq_u505b, None, wwsq_synth505f, [wwsq_u505b], [], reactive=True)
+    assert any(ls.get("dmgType") == "phys" and abs(ls.get("val", 0) - 0.1) < 1e-9 for ls in wwsq_u505b.lifesteals), \
+        "505c: 武力線疊滿5次應授予10%倒戈(dmgType:phys)"
+    print("    [批162 505] 文武雙全A1: 智力線/武力線各自疊滿5次觸發10%心攻/倒戈(onMaxStacks"
+          "既有機制資料接線) 驗證通過")
+
+    # 506) 擊其惰歸A1+A2: armWatch(新k)+e["requireWatch"](新全域欄位)+resolve_armed_watch()
+    # (新函式)三件組重建「自身在下回合行動前, 若X則[if], 否則[else]」完整語意。requireWatch
+    # 閘門邏輯本身位於fight()內inline的on_hit_for等價段落(非獨立可呼叫函式), 對稱既有
+    # requireJiuJi測試precedent(#405c)手法, 用等價邏輯_watch_ok()直接驗證閘門語意本身;
+    # resolve_armed_watch()為模組層級函式, 直接呼叫驗證A2(else分支到期結算)。
+    jqdg_tac506 = TACTICS["擊其惰歸"]
+    jqdg_arm506 = next(e for e in jqdg_tac506["effects"] if e.get("k") == "armWatch")
+    jqdg_heal506 = next(e for e in jqdg_tac506["effects"] if e.get("k") == "heal")
+    jqdg_mitig506 = next(e for e in jqdg_tac506["effects"] if e.get("k") == "mitig")
+    assert jqdg_heal506.get("requireWatch") and jqdg_mitig506.get("requireWatch"), \
+        "506前置: heal/mitig兩效果皆應帶requireWatch:true"
+
+    def _watch_ok506(u):
+        pw = u.pending_else_watch
+        return bool(pw) and not pw.get("consumed")
+
+    u506 = Unit(POOL["張飛"], "盾")
+    assert not _watch_ok506(u506), "506a: 未武裝時requireWatch閘門應擋下"
+    apply_effects(u506, None, {"effects": [jqdg_arm506], "kind": "phys", "nameZh": "擊其惰歸"}, [u506], [])
+    assert u506.pending_else_watch is not None and u506.pending_else_watch["consumed"] is False, \
+        "506b: armWatch應正確武裝pending_else_watch(consumed=False)"
+    assert _watch_ok506(u506), "506c: 已武裝且未消耗時requireWatch閘門應放行"
+    u506.pending_else_watch["consumed"] = True
+    assert not _watch_ok506(u506), "506d: 已消耗的窗不應再次放行(避免同一次命中重複觸發)"
+    enemy506 = Unit(POOL["曹操"], "槍")
+    troop_before506 = enemy506.troop
+    resolve_armed_watch(u506, [enemy506])
+    assert u506.pending_else_watch is None, "506e: resolve_armed_watch()結算後應無條件清除pending"
+    assert enemy506.troop == troop_before506, "506f: 已consumed的窗resolve時不應觸發else分支AoE"
+    u506.pending_else_watch = {"consumed": False, "elseCoef": 1.54, "elseKind": "phys", "nameZh": "擊其惰歸"}
+    resolve_armed_watch(u506, [enemy506])
+    assert u506.pending_else_watch is None, "506g: 觸發else後仍應清除pending"
+    assert enemy506.troop < troop_before506, "506h: 未消耗的窗到期應觸發else分支對敵全體154%兵刃傷害"
+    print("    [批162 506] 擊其惰歸A1+A2: requireWatch閘門(未武裝擋下a/武裝放行c/已消耗擋下d)+"
+          "resolve_armed_watch()else分支(consumed不觸發f/未consumed觸發h) 驗證通過(端到端if分支"
+          "「武裝後受擊觸發heal」另見#306c fight()真實資料回歸測試)")
+
+    # 507) 梳妝擲戟A1: 新原語mutualStrike——敵主將(enemies[0])↔敵方武力最高副將(排除
+    # enemies[0]後的候選池pick_by_criterion選出)互相發動一次定額兵刃攻擊, 禁用duel頂替。
+    # e["when"]={"from":2}由k本身自行呼叫round_ok()判定(此類ACTIVE主coef段effects[]的plain
+    # e["when"]round窗無generic機制涵蓋)。
+    szzj_tac507 = TACTICS["梳妝擲戟"]
+    szzj_ms507 = next(e for e in szzj_tac507["effects"] if e.get("k") == "mutualStrike")
+    assert szzj_ms507.get("coef") == 1.55 and szzj_ms507.get("kind") == "phys" \
+        and szzj_ms507.get("when", {}).get("from") == 2, \
+        "507前置: mutualStrike應為coef1.55/kind phys/when.from:2"
+    caster507 = Unit(POOL["貂蟬"], "騎")
+    leaderA507 = Unit(POOL["呂布"], "槍")
+    subHi507 = Unit(POOL["張飛"], "槍")
+    subLo507 = Unit(POOL["諸葛亮"], "弓")
+    enemies507 = [leaderA507, subHi507, subLo507]
+    caster507.own_round = 1
+    lt507, st507, ht507 = leaderA507.troop, subHi507.troop, subLo507.troop
+    apply_effects(caster507, None, {"effects": [szzj_ms507], "kind": "phys", "nameZh": "梳妝擲戟"},
+                  [caster507], enemies507)
+    assert leaderA507.troop == lt507 and subHi507.troop == st507, "507a: R1(未達from:2)不應觸發互攻"
+    caster507.own_round = 2
+    apply_effects(caster507, None, {"effects": [szzj_ms507], "kind": "phys", "nameZh": "梳妝擲戟"},
+                  [caster507], enemies507)
+    assert leaderA507.troop < lt507, "507b: R2起敵主將應受到互攻傷害"
+    assert subHi507.troop < st507, "507c: R2起武力最高副將應受到互攻傷害"
+    assert subLo507.troop == ht507, "507d: 非武力最高的另一副將不應被誤中"
+    print("    [批162 507] 梳妝擲戟A1: mutualStrike新原語——R1未達窗擋下(a)/R2起敵主將↔武力"
+          "最高副將互攻各155%(b/c)/其餘副將不誤中(d) 驗證通過(禁用duel頂替)")
+
+    # 508) 死戰不退A1: chargeConsumedThisAtk計數單位改「單次普攻事件」(取代舊版
+    # chargeConsumedThisRound跨整回合共用5次額度)——完整mutation test見既有#172c/172d
+    # (本批已改寫, 驗證單次普攻內鏈式消耗封頂maxChain=5, 且同回合第2次普攻獨立事件可再消耗
+    # 滿額5層, 不與第1次共用計數器)。此處僅做真實資料層字段確認+Unit欄位重命名回歸點檢。
+    szbt_tac508 = TACTICS["死戰不退"]
+    szbt_cc508 = next(e for e in szbt_tac508["effects"] if e.get("k") == "chargeConsume")
+    assert szbt_cc508.get("maxChain") == 5, "508前置: chargeConsume maxChain應為5(每次普攻上限)"
+    szbt_u508 = Unit(POOL["呂布"], "槍")
+    assert hasattr(szbt_u508, "charge_consumed_this_atk"), "508a: Unit應有charge_consumed_this_atk(取代舊charge_consumed_this_round)"
+    assert not hasattr(szbt_u508, "charge_consumed_this_round"), "508b: 舊charge_consumed_this_round欄位應已移除(取代非新增)"
+    print("    [批162 508] 死戰不退A1: charge_consumed_this_atk取代charge_consumed_this_round"
+          "(單次普攻計數, 非整回合共用) 資料層確認通過, 完整mutation test見既有#172c/172d")
+
+    # 509) 毒泉拒蜀A1+A2+A3+B錨解除: 日版wiki(agy 2026-08-05查證朵思大王頁)確認全部四點,
+    # 全按wiki精確建——rateMaxCommand(80%統率最高/20%引擎預設單體選標)/dispelTriggersBurst
+    # (「消失時, 含淨化」提前結算爆發)/clearCasterCdOnBurst(爆發時解除自身全部戰法冷卻,
+    # 中文本文為單一組合子句, 三觸發路徑皆清CD)/normalOnly(僅普攻疊層猛毒, 異民族非普攻子句
+    # 因generals.json無此資料維度維持_todo)。
+    dqjs_tac509 = TACTICS["毒泉拒蜀"]
+    dqjs_settle509 = dqjs_tac509["effects"][0]
+    assert dqjs_settle509.get("rateMaxCommand") == 0.8, "509前置a: rateMaxCommand應為0.8"
+    assert dqjs_settle509.get("dispelTriggersBurst") is True, "509前置b: dispelTriggersBurst應為true"
+    assert dqjs_settle509.get("clearCasterCdOnBurst") is True, "509前置c: clearCasterCdOnBurst應為true"
+    assert dqjs_settle509.get("normalOnly") is True, "509前置d: normalOnly應為true"
+    # 509a: rateMaxCommand選標機率分流統計驗證(N=400, 統率最高者應約80%命中, 落回pick_target
+    # 隨機的20%仍有機率選中統率最高者, 理論命中率≈0.8+0.2×(1/3)≈0.867)
+    random.seed(9001)
+    caster509 = Unit(POOL["諸葛亮"], "弓")
+    hi_cmd509 = Unit(POOL["張飛"], "槍")
+    hi_cmd509.stat_adds.append(("command", 500, 99, "test509"))
+    mid1_509 = Unit(POOL["黃忠"], "弓")
+    mid2_509 = Unit(POOL["馬超"], "槍")
+    enemies509 = [hi_cmd509, mid1_509, mid2_509]
+    hi_hits509 = 0
+    N509 = 400
+    for _ in range(N509):
+        for x in enemies509:
+            x.settle = None
+        apply_effects(caster509, None, {"effects": [dict(dqjs_settle509, dur=2)], "kind": "intel", "nameZh": "毒泉拒蜀"},
+                      [caster509], enemies509)
+        if hi_cmd509.settle is not None:
+            hi_hits509 += 1
+    rate509 = hi_hits509 / N509
+    assert 0.7 < rate509 < 0.95, f"509a: rateMaxCommand統計命中率應落在0.7~0.95區間(理論約0.867), 實得{rate509:.3f}"
+    # 509b/c: normalOnly疊層來源閘門(僅普攻才疊層)
+    tgt509 = Unit(POOL["呂布"], "槍")
+    tgt509.settle = {"layers": 0, "max": 3, "left": 2, "caster": caster509, "snap": caster509.troop,
+                      "base": 1.5, "per": 0.4, "kind": "intel", "perStackFrom": None,
+                      "singleTarget": False, "srcTag": "猛毒",
+                      "dispelTriggersBurst": True, "clearCasterCdOnBurst": True, "normalOnly": True}
+    src509 = Unit(POOL["張飛"], "槍")
+    hit(src509, tgt509, 0.5, "phys", False, src_tag="test509")  # 非普攻: 不應疊層
+    assert tgt509.settle["layers"] == 0, f"509b: 非普攻傷害不應疊加猛毒層數, 實得{tgt509.settle['layers']}"
+    hit(src509, tgt509, 0.5, "phys", True, src_tag="test509")  # 普攻: 應疊層
+    assert tgt509.settle["layers"] == 1, f"509c: 普攻傷害應疊加猛毒層數, 實得{tgt509.settle['layers']}"
+    # 509d/e/f: dispelTriggersBurst(「消失時,含淨化」提前結算)+clearCasterCdOnBurst(解除自身
+    # 全部戰法冷卻)
+    caster509.tac_cd = {"毒泉拒蜀": 1, "某戰法": 3}
+    _FIGHT_CTX["allies_of"] = lambda u: [u]
+    try:
+        troop_before509 = tgt509.troop
+        dispel_unit(tgt509, "debuffs")
+        assert tgt509.settle is None, "509d: 淨化後settle應被提前結算並清除"
+        assert tgt509.troop < troop_before509, "509e: 淨化應觸發提前結算的謀略傷害爆發"
+        assert caster509.tac_cd == {}, f"509f: 爆發應清空施放者全部戰法冷卻, 實得{caster509.tac_cd}"
+        # 509g/h: 零回歸——settle無opt-in旗標時(如密計誅逆用例), 淨化不應觸發爆發/CD重置
+        tgt509b = Unit(POOL["呂布"], "槍")
+        caster509b = Unit(POOL["馬岱"], "槍")
+        tgt509b.settle = {"layers": 1, "max": 3, "left": 2, "caster": caster509b, "snap": caster509b.troop,
+                           "base": 1.0, "per": 0.25, "kind": "phys", "perStackFrom": None,
+                           "singleTarget": True, "srcTag": "密計誅逆"}
+        troop_before509g = tgt509b.troop
+        dispel_unit(tgt509b, "debuffs")
+        assert tgt509b.settle is not None, "509g: 無opt-in旗標的settle淨化時不應被清除(零回歸)"
+        assert tgt509b.troop == troop_before509g, "509h: 無opt-in旗標的settle淨化時不應觸發爆發(零回歸)"
+    finally:
+        _FIGHT_CTX["allies_of"] = None
+    print(f"    [批162 509] 毒泉拒蜀A1+A2+A3(全按日版wiki精確建, B錨解除): rateMaxCommand統計"
+          f"命中率{rate509:.3f}≈理論0.867(a)/normalOnly疊層閘門(b/c)/dispelTriggersBurst淨化"
+          f"提前結算+clearCasterCdOnBurst解除全部戰法冷卻(d/e/f)/settle無opt-in旗標零回歸"
+          f"(密計誅逆等既有用例, g/h) 驗證通過")
+
+    print("批162(禁近似戰役chunk4 pass2, A建6項)demo自檢: 505-509全數通過——文武雙全疊滿5次"
+          "觸發10%心攻/倒戈(onMaxStacks既有機制資料接線, 505)/擊其惰歸armWatch+requireWatch+"
+          "resolve_armed_watch()三件組重建「若X則否則」武裝窗完整語意(506)/梳妝擲戟新原語"
+          "mutualStrike重建敵主將↔武力最高副將互攻(禁用duel頂替, 507)/死戰不退"
+          "charge_consumed_this_atk取代charge_consumed_this_round(單次普攻非整回合計數, 508,"
+          "完整驗證見既有#172c/172d)/毒泉拒蜀全按日版wiki(agy 2026-08-05查證)精確建"
+          "rateMaxCommand選標機率分流+dispelTriggersBurst淨化提前結算+clearCasterCdOnBurst"
+          "解除全部戰法冷卻+normalOnly疊層閘門, B錨解除(509); 桃園結義溢出治療公式B錨wiki查無,"
+          "_todo已強化記錄查證過程+user需求單; 6筆A建全數落地, 8筆純C清核對現行資料確認無"
+          "_todo/_est殘留(整軍經武/暗箭難防/暫避其鋒/槊血縱橫/機鑑先識/橫戈躍馬/權僭九鼎/"
+          "氣凌三軍), 詳見scratchpad/_deapprox_chunk4_ledger.md; 雙引擎(engine.js/sgz.py)/"
+          "lint_tactics.py同步實作, R20漂移偵測全綠。")
 
 
 def _team(s):

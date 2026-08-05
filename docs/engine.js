@@ -1098,7 +1098,7 @@
       // n 遞減, 不直接影響任何傷害倍率(是否觸發下一次攻擊的資源, 而非攻擊力大小本身)。
       // {n: 目前層數, max: 上限} | null(未曾獲得過任何層時為 null, 惰性建立)。
       this.charge = null;
-      this.chargeConsumedThisRound = 0;  // 每回合觸發次數計數(對應原文「每回合最多觸發5次」), 每回合開始重置為0(見 fight() 主迴圈 tick 段)
+      this.chargeConsumedThisAtk = 0;  // 批162(禁近似戰役chunk4 A建, 死戰不退A1): 單次普攻觸發次數計數(對應原文「每次普攻後最多觸發5次」——單位是「這一次普攻」而非「這一回合」), 於k==="chargeConsume"每次反應式進入時重置為0(取代舊版chargeConsumedThisRound跨整回合共用計數, 見該處_note)
       // 批28 B1: 守護式反擊(counter.guardFor) —— 「A受擊時, B代為反擊」的方向(如虎衛軍
       // 「我軍主將即將受到普攻時, 副將反擊」), 與 this.counter(持有者自己受擊自己反擊)方向
       // 相反, 掛在「被保護者」(如主將)身上一份清單, 每個元素是{unit(反擊執行者), coef, kind,
@@ -1143,6 +1143,15 @@
       // 存在, 則對敵軍造成傷害」) —— {coef,n,nMax,kind,nameZh}或null, 見k==="ifShieldSurvives"
       // 分支(設定)/resolvePendingShieldStrike()(消費, fight()主迴圈own_round-before-action掛點)。
       this.pendingShieldStrike = null;
+      // 批162(禁近似戰役chunk4 A建, 擊其惰歸A1+A2): pendingElseWatch —— 「自身在下回合行動前,
+      // 若受到超過X的傷害則[if分支], 否則[else分支]」的武裝窗記錄, {consumed,elseCoef,
+      // elseKind,nameZh}或null。ACTIVE成功發動時由k==="armWatch"效果段設定(見其分支定義);
+      // if分支(e.requireWatch閘門的on:"damaged"反應式)命中時設consumed=true(見onHitEffectTacs
+      // 效果級派發e.requireWatch判斷式); 窗口到期(u自己下次own_round行動前)由
+      // resolveArmedWatch()一次性結算else分支並清除(見其函式定義, 對稱pendingShieldStrike同一
+      // own_round-before-action掛點, 但觸發方向相反: 未消耗才fire)。取代批71拆掉的錯誤EV
+      // 代打(舊頂層coef恆定每回合40%對全體造成傷害, 完全不檢查「受到>20%兵力傷害」前提)。
+      this.pendingElseWatch = null;
       this.block = [];                              // 批22: 次數型格擋(抵禦/警戒同族) —— [{val, n, src}], 消耗順序見 hit(); val=1.0全擋/0.x部分減傷, n=剩餘次數
       this.ammo = {};                               // 批52g: 彈藥計數(高櫓連營) name->剩餘
       this.captured = 0;                            // 批52j: 捕獲(暗箭難防)不可淨化
@@ -2519,7 +2528,15 @@
       }
       src.onKillGrants = [];
     }
-    if (dst.settle) dst.settle.layers = Math.min(dst.settle.max, dst.settle.layers + 1);
+    // 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A3): s.normalOnly(選填, 於k=="settle"效果段設定
+    // settle記錄時寫入, 對應e.normalOnly) —— 限定「只有普通攻擊才疊加猛毒層數」(原文「每次
+    // 該武將受到普通攻擊時疊加1層猛毒」), 取代過去「任意來源傷害皆疊層」的過寬近似(戰法傷害
+    // 也會誤疊層, 較原文寬鬆, 使猛毒提前爆發)。省略時維持既有零回歸(密計誅逆等其餘settle
+    // 用例不受影響)。「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」子句維持_todo
+    // (見資料層說明): generals.json/data/generals.json皆無異民族/種族欄位可供判定, 且兩檔
+    // 列入本戰役鐵律禁碰清單, 純資料缺口非engine可單方面解, 日版wiki已確認機制存在但未提供
+    // 可用資料源(見scratchpad/_deapprox_anchor_wiki4_raw.txt)。
+    if (dst.settle && (!dst.settle.normalOnly || isNormal)) dst.settle.layers = Math.min(dst.settle.max, dst.settle.layers + 1);
     // 禁近似令-批K: dmgShare(engine_wiring_gaps_misc族) —— 「使其任一目標受到傷害時會回饋X%
     // 傷害給其他敵軍」的傷害轉嫁給隊友機制(連環計), 與既有redirect(轉移給我方指定守護者,
     // 承受方向)/absorbGuards/counter(還擊來源自己)方向都不同——這裡是「dst自己已經吃了這下
@@ -2738,14 +2755,27 @@
   // 處理, 見 fight() 主迴圈呼叫點: settleTick(u, alliesOf(u)))。爆發/倒數判斷邏輯本身不變,
   // 只改cadence基準。模組層級函式(對稱 settleHuchen), 供 fight() 主迴圈與測試直接呼叫。
   // team: u 所屬隊伍(A 或 B 陣列), 爆發時對其中存活單位造成傷害(singleTarget 時僅打 u 本人)。
+  // 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A1+A2): fireSettleBurst(u, s, team) —— 爆發核心從
+  // settleTick()抽出為獨立模組層函式, 供settleTick()自身(疊滿/倒數路徑)與dispelUnit()(「消失
+  // 時, 含淨化」路徑, 見其定義處)共用同一段爆發邏輯, 避免兩處各自重寫一次日後行為分歧。
+  // s.clearCasterCdOnBurst(選填, 於k=="settle"效果段設定settle記錄時寫入, 對應e.clearCasterCdOnBurst)
+  // ——爆發時額外清空s.caster自身全部戰法冷卻(u.tacCd), 毒泉拒蜀「並解除自身全部戰法的冷卻
+  // 狀態」首次使用; 省略時維持既有零回歸(密計誅逆等其餘settle用例不受影響)。
+  function fireSettleBurst(u, s, team) {
+    const stackLayers = s.perStackFrom ? ((u.ampLayersById && u.ampLayersById[s.perStackFrom]) || 0) : s.layers;
+    const targets = s.singleTarget ? [u] : team;
+    for (const v of targets) if (v.alive) { const sd = damage(s.caster, v, s.base + s.per * stackLayers, s.kind, s.snap); v.troop -= sd; v.wounded += sd * woundedRate(CUR_R); fireSelfReactive(v, "dmgThreshold", bumpDmgAccum(v, sd)); statDmg(s.caster, s.srcTag || "猛毒", sd); }  // 批107
+    if (s.caster) statFire(s.caster, s.srcTag || "猛毒");  // 批107: settle結算(疊滿/倒數)整體計一次「發動」, 不逐目標重複計
+    if (s.clearCasterCdOnBurst && s.caster && s.caster.alive) {
+      s.caster.tacCd = {};
+      if (TRACE) lg(`　▸ ${s.caster.nm} 解除自身全部戰法冷卻（〔${s.srcTag || "猛毒"}〕結算爆發）`);
+    }
+  }
   function settleTick(u, team) {
     const s = u.settle;
     if (!s) return;
     if (s.layers >= s.max || s.left <= 1) {
-      const stackLayers = s.perStackFrom ? ((u.ampLayersById && u.ampLayersById[s.perStackFrom]) || 0) : s.layers;
-      const targets = s.singleTarget ? [u] : team;
-      for (const v of targets) if (v.alive) { const sd = damage(s.caster, v, s.base + s.per * stackLayers, s.kind, s.snap); v.troop -= sd; v.wounded += sd * woundedRate(CUR_R); fireSelfReactive(v, "dmgThreshold", bumpDmgAccum(v, sd)); statDmg(s.caster, s.srcTag || "猛毒", sd); }  // 批107
-      if (s.caster) statFire(s.caster, s.srcTag || "猛毒");  // 批107: settle結算(疊滿/倒數)整體計一次「發動」, 不逐目標重複計
+      fireSettleBurst(u, s, team);
       u.settle = null;
     } else s.left -= 1;
   }
@@ -2770,6 +2800,25 @@
     if (TRACE) lg(`　▸ ${u.nm} 護盾仍存在，〔${rec.nameZh || "?"}〕觸發延遲反擊`);
     statFire(u, rec.nameZh || "?");  // 批107
     for (const v of dests) hit(u, v, rec.coef, rec.kind, false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, undefined, undefined, undefined, rec.nameZh || "?");
+  }
+  // 批162(禁近似戰役chunk4 A建, 擊其惰歸A1+A2): resolveArmedWatch(u, enemies) —— 「自身在
+  // 下回合行動前, 若受到超過X的傷害則[if分支], 否則[else分支]」的武裝窗到期結算。對稱
+  // resolvePendingShieldStrike()同一own_round-before-action掛點(見fight()主迴圈呼叫序), 但
+  // 觸發方向相反: 後者「條件仍成立才觸發」, 本函式「條件(if分支)未曾在窗內成立才觸發else」。
+  // u.pendingElseWatch由k==="armWatch"效果段於ACTIVE成功發動時設定(見其分支), if分支(帶
+  // e.requireWatch的on:"damaged"反應式)命中時設consumed=true(見onHitEffectTacs效果級派發)。
+  // 一次性: 不論是否觸發else, 檢查後立即清除pendingElseWatch(下次ACTIVE再成功發動才重新武裝)。
+  function resolveArmedWatch(u, enemies) {
+    const w = u.pendingElseWatch;
+    if (!w) return;
+    u.pendingElseWatch = null;                        // 一次性: 不論觸發與否, 檢查後立即清除
+    if (w.consumed) return;                            // if分支已在窗內成立(受到門檻傷害), else不觸發
+    if (!u.alive) return;
+    const pool = (enemies || []).filter(x => x.alive);
+    if (!pool.length) return;
+    if (TRACE) lg(`　▸ ${u.nm}〔${w.nameZh || "?"}〕武裝窗到期未消耗，觸發「否則」分支`);
+    statFire(u, w.nameZh || "?");
+    for (const v of pool) hit(u, v, w.elseCoef, w.elseKind, false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, undefined, undefined, undefined, w.nameZh || "?");
   }
   // 批62新原語: resolveEnemyLeaderAction(u, alliesOfU, enemiesOfU) —— 威武並昭「敵軍主將
   // 每回合行動前，自身有33%概率（受雙方速度差影響）對敵軍速度低於自身的武將發動1次普通攻擊
@@ -3076,6 +3125,21 @@
       u.healblock = 0; u.fakeReportDur = 0;
       u.fearDur = 0;  // 英雄命世: 恐懼為負面狀態, 可被驅散
       // 批52j: captured 不清除(無法被淨化)
+      // 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A1): 猛毒(settle)「消失時(含淨化)」提前結算爆發
+      // —— u.settle過去完全不在dispelUnit()掃描範圍內(settle是獨立欄位, 非adds/mods/dots/
+      // 控制族任一既有清單), 淨化毒泉拒蜀的猛毒debuff時應提前爆發(對稱到期/疊滿的既有
+      // settleTick()爆發路徑, 見fireSettleBurst()共用核心), 卻從未觸發。s.dispelTriggersBurst
+      // (選填, 於k=="settle"效果段設定settle記錄時寫入, 對應e.dispelTriggersBurst)限定只有
+      // 顯式opt-in的settle用例才受此路徑影響(密計誅逆等其餘settle用例本文未提及「淨化提前
+      // 結算」, 維持既有零回歸, 若被淨化只是單純清除, 不觸發爆發)。team用_FIGHT_CTX.alliesOf
+      // (u)取得u自己所屬隊伍(對稱settleTick()既有team參數慣例的「對敵軍全體」語意, u所屬隊伍
+      // 即是相對s.caster的敵軍), 測試harness若未設定_FIGHT_CTX.alliesOf則安全側退回[u]單體
+      // (對稱既有dmgShare/teamSplit等既有_FIGHT_CTX.alliesOf防禦式讀取慣例)。
+      if (u.settle && u.settle.dispelTriggersBurst) {
+        const _dbTeam = (_FIGHT_CTX.alliesOf && _FIGHT_CTX.alliesOf(u)) || [u];
+        fireSettleBurst(u, u.settle, _dbTeam);
+        u.settle = null;
+      }
     }
     if (TRACE) lg(`　▸ ${u.nm} 被驅散〔${what === "buffs" ? "增益" : "減益"}〕`);
   }
@@ -5405,6 +5469,13 @@
             const bestLv = tg ? ((tg.ampLayersById && tg.ampLayersById[e.perStackFrom]) || 0) : -1;
             if (lv > bestLv) tg = x;
           }
+        // 批162(禁近似戰役chunk4 B錨解除, 毒泉拒蜀): e.rateMaxCommand(選填, 0~1) —— 「80%機率
+        // 選擇統率最高的敵軍武將」, 20%落回引擎預設單體選標(pickTarget, 對稱普攻/單體戰法既有
+        // 隨機規則, 日版wiki agy查證確認20%分支語意即為此, 見scratchpad/
+        // _deapprox_anchor_wiki4_raw.txt朵思大王頁全文)。省略時維持既有100%確定性max(command)
+        // 選標(密計誅逆等其餘settle用例零回歸)。
+        } else if (e.rateMaxCommand != null && rnd() >= e.rateMaxCommand) {
+          tg = pickTarget(enemies, caster);
         } else {
           for (const x of enemies) if (x.alive && (!tg || x.eff("command") > tg.eff("command"))) tg = x;
         }
@@ -5417,6 +5488,15 @@
             // 一次斬殺傷害」), 省略時維持既有行為(打tg所在整隊, 猛毒既有慣例)。
             singleTarget: !!e.singleTarget,
             srcTag: effectSrcName(t, e) || t.nameZh,  // 批107: 供settleTick()結算時統計歸屬
+            // 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A1+A2): 兩個opt-in旗標, 見fireSettleBurst()/
+            // dispelUnit()docstring——dispelTriggersBurst: 「消失時(含淨化)」提前結算爆發;
+            // clearCasterCdOnBurst: 爆發時額外清空s.caster自身全部戰法冷卻。省略時皆為false,
+            // 密計誅逆等其餘settle用例零回歸。
+            dispelTriggersBurst: !!e.dispelTriggersBurst,
+            clearCasterCdOnBurst: !!e.clearCasterCdOnBurst,
+            // 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A3): normalOnly(選填) —— 「只有普通攻擊才
+            // 疊加猛毒層數」, 見hit()內dst.settle.layers消費端docstring。省略時零回歸。
+            normalOnly: !!e.normalOnly,
           };
           if (TRACE) lg(`　▸ 猛毒·結算傷害 → ${tg.nm}`);
         }
@@ -5824,12 +5904,20 @@
       // 命中造成傷害後), caster 即普攻的發動者本身。遞迴鏈式判定: 首次機率 e.rate(受
       // e.scale/e.scaleDiv縮放, 對應「受武力影響」), 每次成功消耗1層+造成e.coef傷害給隨機
       // 敵軍單體, 機率遞減 e.decayPer(預設0.08), 直到(a)未命中 或(b)蓄威層數耗盡 或(c)本回合
-      // 已觸發次數達 e.maxChain(預設5, 讀 caster.chargeConsumedThisRound 計數, 見 fight()
-      // 主迴圈逐回合歸零)為止。與既有反應式k的「單次判定」慣例不同, 這是本效果自己內部的
+      // 已觸發次數達 e.maxChain(預設5, 讀 caster.chargeConsumedThisAtk 計數, 見下方「本次進入
+      // 即歸零」)為止。與既有反應式k的「單次判定」慣例不同, 這是本效果自己內部的
       // while迴圈鏈式判定(因為「觸發後可繼續判定」的語意本身就是同一個事件裡的連鎖反應,
       // 非跨事件的重複觸發)。
+      // 批162(禁近似戰役chunk4 A建, 死戰不退A1): 原文「每次普攻後最多觸發5次」——計數單位是
+      // 「這一次普攻」, 非「這一回合」。舊版chargeConsumedThisRound於fight()主迴圈每回合開始
+      // 才歸零一次, 若持有者同一回合內普攻2次以上(如連擊/額外普攻造成多次dealtDamage事件),
+      // 5次額度會被同回合內所有普攻共用(較原文寬鬆的反向: 較原文嚴格, 第2次普攻能觸發的次數
+      // 被第1次普攻擠壓)。改為caster.chargeConsumedThisAtk, 於本k段每次反應式進入(即每次
+      // dealtDamage+normalOnly事件, 對應「一次普攻」)當下立即歸零, 使5次上限精確限定在單一
+      // 普攻事件內的鏈式判定, 同回合內多次普攻各自獨立擁有滿額5次。
       if (k === "chargeConsume") {
         if (!caster.charge || caster.charge.n <= 0) { continue; }
+        caster.chargeConsumedThisAtk = 0;
         let curRate = e.rate ?? 0.5;
         if (e.scale) curRate *= rateScaleOf(caster, e.scale, e.scaleDiv);
         const decayPer = e.decayPer ?? 0.08;
@@ -5840,12 +5928,12 @@
         // 第一層視為「首次判定已經命中」直接consume, 不再重擲一次(避免雙重擲骰造成機率減半);
         // 若未經檢查(如測試腳本直接呼叫), 則第一層也要自行擲骰(rnd() < curRate)。
         let firstIteration = true;
-        while (caster.charge.n > 0 && caster.chargeConsumedThisRound < maxChain) {
+        while (caster.charge.n > 0 && caster.chargeConsumedThisAtk < maxChain) {
           const hitThis = (firstIteration && opt.rateChecked) ? true : rnd() < Math.max(0, curRate);
           firstIteration = false;
           if (!hitThis) break;
           caster.charge.n -= 1;
-          caster.chargeConsumedThisRound += 1;
+          caster.chargeConsumedThisAtk += 1;
           chained += 1;
           const pool = enemies.filter(x => x.alive);
           const v = pool.length ? pool[Math.floor(rnd() * pool.length)] : null;
@@ -5854,7 +5942,7 @@
             // 第2層起是本效果內部鏈式判定自行延伸的額外觸發, 各自獨立計一次。
             if (chained >= 2) statFire(caster, effectSrcName(t, e) || t.nameZh);
             hit(caster, v, e.coef ?? 1, e.kind || t.kind || "phys", false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, true, undefined, undefined, effectSrcName(t, e) || t.nameZh, !!t.native);  // 批159: isNative透傳(功不唐捐 nativeOnly)
-            if (TRACE) lg(`　▸ ${caster.nm} 消耗蓄威第${chained}層 → ${v.nm} 兵刃傷害(${Math.round((e.coef ?? 1) * 100)}%)（剩餘蓄威${caster.charge.n}層, 本回合已觸發${caster.chargeConsumedThisRound}/${maxChain}次）`);
+            if (TRACE) lg(`　▸ ${caster.nm} 消耗蓄威第${chained}層 → ${v.nm} 兵刃傷害(${Math.round((e.coef ?? 1) * 100)}%)（剩餘蓄威${caster.charge.n}層, 本次普攻已觸發${caster.chargeConsumedThisAtk}/${maxChain}次）`);
           }
           curRate -= decayPer;
         }
@@ -7381,6 +7469,34 @@
         // 批64: 必中(surehit)為具名功能性增益, 廣播on:"buffed"(奉令平虜)。
         else if (k === "surehit") { u.surehitDur = Math.max(u.surehitDur, e.dur ?? 1); buffedFor(u, allies, enemies, "必中", by => { u.surehitDur += by; }, opt); }
         else if (k === "healblock") { if (!u.isImmuneTo("healblock")) u.healblock = Math.max(u.healblock, e.dur ?? 1); }  // 批8: 禁療 —— heal 套用處(applyEffects 開頭)已排除 healblock 中的目標; 批C: isImmuneTo("healblock")查詢方法自批16即存在但施加端從未讀取(對稱ambush的既有寫法, 見上方k==="ambush"分支), 補上判斷式使k=="immune"(types含healblock)真正生效
+        // 批162(禁近似戰役chunk4 A建, 擊其惰歸A1): armWatch —— 「自身在下回合行動前, 若受到
+        // 超過X的傷害則[if分支], 否則[else分支]」的武裝窗設定端。無e.when(非反應式), 隨母戰法
+        // (ACTIVE)本次成功發動時的非反應式effects派發一併觸發(對稱onMaxStacks等既有「本次觸發
+        // 順帶」慣例), 寫入u.pendingElseWatch(見Unit建構式該欄位docstring)供resolveArmedWatch()
+        // (fight()主迴圈own_round-before-action掛點)於u下次行動前結算else分支, 及onHitEffectTacs
+        // 效果級派發的e.requireWatch閘門(見其判斷式)供if分支(on:"damaged"反應式)在窗內優先消耗。
+        else if (k === "armWatch") {
+          u.pendingElseWatch = { consumed: false, elseCoef: e.elseCoef ?? 0, elseKind: e.elseKind || t.kind || "phys", nameZh: t.nameZh };
+          if (TRACE) lg(`　▸ ${u.nm} 取得〔${t.nameZh}〕「否則」分支的武裝窗（下回合行動前結算）`);
+        }
+        // 批162(禁近似戰役chunk4 A建, 梳妝擲戟A1): mutualStrike —— 敵方陣營內部兩個單位(敵主將
+        // +敵方武力最高的副將, 皆非施法者本人)互相發動一次定額兵刃攻擊, 與duel(caster vs指定
+        // 敵方單體, 雙方各自真普攻)語意/結構皆不同, 禁用duel頂替。無e.when.on(非反應式), 隨母
+        // 戰法(ACTIVE)本次成功發動時的非反應式effects派發一併觸發; e.when(round窗口, 如
+        // {from:2})不經generic skipWhenEffects/e.when.on閘門(那兩者只涵蓋prep流程/反應式路徑,
+        // ACTIVE主coef段effects[]派發從未有等效機制), 由本k自行呼叫roundOk()判定。
+        else if (k === "mutualStrike") {
+          if (e.when && !roundOk({ when: e.when }, caster.ownRound)) continue;
+          const leaderA = enemies[0];
+          const candidatesB = enemies.filter(x => x !== enemies[0]);
+          const b = pickByCriterion(candidatesB, e.bTargetSel || "maxForce");
+          if (!(leaderA && leaderA.alive && b && b.alive)) continue;
+          const msCoef = e.coef ?? 1, msKind = e.kind || t.kind || "phys", msTag = effectSrcName(t, e) || t.nameZh;
+          statFire(caster, msTag);
+          if (TRACE) lg(`　▸ 〔${msTag}〕觸發互攻: ${leaderA.nm} ↔ ${b.nm}`);
+          hit(leaderA, b, msCoef, msKind, false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, undefined, undefined, undefined, msTag);
+          if (leaderA.alive && b.alive) hit(b, leaderA, msCoef, msKind, false, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, undefined, undefined, undefined, msTag);
+        }
         // 批8: 倒戈 —— 實際回血在 hit() 結算傷害後(見 hit() 內 lifesteal 段), 這裡只掛加成值。
         // 狀態疊加精修批(user追加規則): 攻心/倒戈為multi(可共存)具名狀態, 改走
         // upsertNamedStatus 寫入 u.lifesteals(清單), 鍵=["攻心倒戈", e]: 同一來源(同一效果
@@ -8038,6 +8154,19 @@
             if (e.requireJiuJi) {
               if (!(dst && (dst.jiuJiUntil || 0) >= dst.ownRound)) continue;
             }
+            // 批162(禁近似戰役chunk4 A建, 擊其惰歸A1): e.requireWatch —— 對稱requireJiuJi同一
+            // 「窗口授予閘門」精神, 但方向是「本次受擊的holder自己身上是否有ACTIVE成功發動時
+            // 武裝的pendingElseWatch窗(見k==="armWatch"分支/Unit建構式該欄位docstring)」。無此
+            // 武裝窗時整段跳過(取代舊版「不論是否武裝, 受擊超過門檻即恆定治療+減傷」的誤常駐
+            // bug)。命中放行的同時標記consumed:true(供resolveArmedWatch()判斷else分支不再
+            // 觸發)——刻意不檢查!consumed(僅檢查窗是否存在): 同一擊事件內heal/mitig兩效果依序
+            // 走到這裡各自獨立判定, 若改成互斥(第一個吃consumed後第二個就被擋下)會誤傷「同一次
+            // 命中應治療+減傷同時生效」的並列子句語意; 窗內若再次受到門檻傷害仍可再次觸發(視為
+            // 條件式重新評估, 非one-shot), 直到resolveArmedWatch()於下回合行動前才真正清除窗。
+            if (e.requireWatch) {
+              if (!holder.pendingElseWatch) continue;
+              holder.pendingElseWatch.consumed = true;
+            }
             // 時序徹底一致化批: 改用holder自己ownRound, 取代全局CUR_R。
             if (!roundOk({ when: e.when }, holder.ownRound)) continue;
             // 批145(重啟檢查戰役chunk1): e.when.everyN —— 「被攻擊第N次」計數器方向(與
@@ -8561,10 +8690,10 @@
       // 時序一致化(2026-07 批次) A.1: 舊「回合迴圈頂端、全體單位stack同時+1層」(全局回合
       // cadence)已移除 —— stackPer==="round" 的逐回合遞增改到該單位自己行動後(見
       // Unit.decayDurations() 對應段落與其註解), 比照decayDurations掛點。
-      // 批A(11筆高嚴重重建): chargeConsumedThisRound 逐回合歸零(對應死戰不退「每回合最多觸發5次」
-      // 的回合窗口計數, 與蓄威層數charge.n本身跨回合累積不同, 這個計數器只管「這一回合已觸發
-      // 過幾次消耗鏈」, 每回合開始重置)。
-      for (const u of [...A, ...B]) if (u.alive) u.chargeConsumedThisRound = 0;
+      // 批162(禁近似戰役chunk4 A建, 死戰不退A1): 舊版chargeConsumedThisRound逐回合歸零(全回合
+      // 共用5次額度)已移除——原文「每次普攻後最多觸發5次」的計數單位是「單次普攻事件」, 現改
+      // 由caster.chargeConsumedThisAtk於k==="chargeConsume"每次反應式進入時自行歸零(見該處),
+      // 不再需要回合層級的批次重置。
       // 時序徹底一致化批(最終定案): 舊「回合迴圈頂端、全體單位批次檢查」四條channel(healOnly
       // 常駐治療/t.when窗口首次開啟套用/裝備delayedEq回合窗/e.when泛化非heal)已全數移除, 邏輯
       // 併入 applyOwnTurnEffects(u)(見其定義), 於回合迴圈下方逐單位處理輪到u時、u自己行動前
@@ -8616,6 +8745,15 @@
         // 晚1輪(長驅直入-7.6pp, 見交接文件), 不符合user權威規則「回合開始、行動前就會檢查」,
         // 故拆出獨立方法tickStack()移到行動前, 使u這回合行動時已吃到當回合的疊層值。
         u.tickStack();
+        // 批162(禁近似戰役chunk4 A建, 擊其惰歸A1+A2): resolveArmedWatch延遲結算 —— 必須置於
+        // applyOwnTurnEffects(u)之前(而非之後, 與resolvePendingShieldStrike的相對順序相反!):
+        // 本次要結算的是「上次(前一個own_round)成功發動ACTIVE時武裝的窗口」, 若放在
+        // applyOwnTurnEffects(u)之後, 會連本回合稍後(u自己行動時)才成功發動的ACTIVE剛設下的
+        // 全新武裝窗一併(誤)在同一輪結算掉, 窗口等於形同虛設(武裝後立即到期, 從未真正跨越到
+        // 「下回合行動前」)。置於此處(u自己這回合尚未行動、pendingElseWatch必為上一輪遺留狀態)
+        // 才能精確對應「下回合行動前」的時序語意。
+        resolveArmedWatch(u, foesOf(u));
+        if (!u.alive) continue;  // 理論上此擊不會反彈致caster死亡(hit()只傷敵方), 比照既有慣例保留覆核
         // 時序一致化(2026-07 批次) A.2+A.3: u 作為「持有者」的兩類自身進程機制, 於u自己行動
         // 前結算(比照dotSettle掛點, 與DoT/settle爆發同屬「先結算才行動」語意) ——
         // applyOwnTurnEffects(u): u 作為施放者/擁有者身分(everyRound重擲+settle/coefFromStack
@@ -9239,7 +9377,7 @@
     hpOk, targetHas, dispelUnit, pickChoice, pickByCriterion, settleTick, countEnemyCmdPassive,
     resolveDur, selfAllyRankOk, doNormalAttack,
     fireLiWeiChengdi, expireTimedBlocks, fireContestPre, pickRandomN, scaleOf, rateScaleOf,
-    rollShieldCtrlImmune, resolvePendingShieldStrike,
+    rollShieldCtrlImmune, resolvePendingShieldStrike, resolveArmedWatch, fireSettleBurst,
     rollNextCtrlImmune, rollCtrlImmuneGate, rollAutoUndispel, applyTeamSplit, dealtHealFor, setFightCtxForTest,
     resolveEnemyLeaderAction, scaleCompareOf,
     applyControlDur, collectDebuffTokens, ctrlNotUD,

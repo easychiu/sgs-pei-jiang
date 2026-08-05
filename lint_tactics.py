@@ -845,6 +845,15 @@ KNOWN_EFFECT_FIELDS = {
     # 額外於新增channel(6)(e.when泛化channel(5)之後)重新判定+套用一次(opt.onlyRecheck/
     # only_recheck閘門, 見engine.js/sgz.py applyEffects()/apply_effects()對此欄位的判斷式)。
     # 現況全庫僅圍師必闕2段everyRound amp掛用。
+    # 批162新原語(禁近似戰役chunk4 A建) ------------------------------------------------
+    "requireWatch",  # 擊其惰歸A1: 跨所有k種類通用(k派發之前的共用前置檢查段, 對稱既有
+    # requireJiuJi「窗口授予閘門」精神, 但這裡讀的是caster自己身上的pendingElseWatch, 非
+    # eventTarget的jiuJiUntil) —— 只有caster當下持有k=="armWatch"武裝的pendingElseWatch窗
+    # (見PER_KIND_FIELDS["armWatch"])才放行本效果(取代舊版「不論是否武裝, 受擊超過門檻即
+    # 恆定生效」的誤常駐bug); 命中放行同時標記該窗consumed:true, 供resolveArmedWatch()
+    # (fight()主迴圈own_round-before-action掛點)判斷「否則」分支不再觸發。見engine.js/sgz.py
+    # onHitEffectTacs/on_hit_effect_tacs效果級反應式派發對e.requireWatch的判斷式, 擊其惰歸
+    # 首次落地。
 }
 PER_KIND_FIELDS = {
     "amp": {"val", "dmgType", "normalOnly", "activeOnly", "chargeOnly",
@@ -1240,10 +1249,21 @@ PER_KIND_FIELDS = {
     # 「使隨機副將為自己分擔」), 沿用既有guard欄位本身(R9只檢查欄位名而非列舉值), 不需額外
     # 登記。
     "redirect": {"guard", "share", "normalOnly", "guardFor"},
-    "settle": {"init", "max", "base", "per", "perStackFrom", "singleTarget"},
+    "settle": {"init", "max", "base", "per", "perStackFrom", "singleTarget", "rateMaxCommand",
+               "dispelTriggersBurst", "clearCasterCdOnBurst", "normalOnly"},
     # 批K: perStackFrom(讀取指定stackId的疊層數代入coef公式)/singleTarget(結算只打單一目標
     # 而非整隊)(dynamic_coef_from_counter族), 密計誅逆首次落地, 見上方別名「settle讀取指定
     # 疊層計數器」條目。
+    # 批162(禁近似戰役chunk4 B錨解除): rateMaxCommand(選填, 0~1) —— 選標機率分流: 該機率選
+    # 統率最高, 餘下機率落回引擎預設單體選標(pickTarget/pick_target)。省略時維持既有100%
+    # 確定性max(command), 毒泉拒蜀「80%機率選擇統率最高的敵軍武將」首次使用, 日版wiki agy
+    # 查證確認20%分支語意, 見engine.js/sgz.py k=="settle"分支docstring。
+    # 批162(禁近似戰役chunk4 A建): dispelTriggersBurst(選填, truthy) —— 「消失時(含淨化)」
+    # 提前結算爆發(對稱到期/疊滿既有爆發路徑), 見engine.js/sgz.py fireSettleBurst/
+    # fire_settle_burst()共用核心+dispelUnit()/dispel_unit()新增掛點。clearCasterCdOnBurst
+    # (選填, truthy) —— 爆發時額外清空s.caster自身全部戰法冷卻。兩者皆opt-in, 省略時零回歸
+    # (密計誅逆等其餘settle用例不受影響), 毒泉拒蜀「消失時(含淨化)...並解除自身全部戰法的
+    # 冷卻狀態」首次同時使用兩旗標。
     # 批J: stealStat(偷屬性) —— stat(欲偷的屬性名)/amount(基礎欲偷量, 受scale縮放)/
     # recipientSel(targetSel準則字串, 從allies挑受益者, 省略時預設caster本身)。who/dur/scale/
     # scaleDiv/everyRound/rate皆屬KNOWN_EFFECT_FIELDS全域欄位, 不重複於此列出。見
@@ -1281,10 +1301,28 @@ PER_KIND_FIELDS = {
     # max=封頂層數(預設20); 觸發機率靠effects級通用的e.rate(見KNOWN_EFFECT_FIELDS)+
     # when.on:"damaged"反應式擲骰通道, 非chargeAdd自身欄位。見engine.js/sgz.py Unit.charge/
     # self.charge欄位, engine_limitations.md第46節。
+    "armWatch": {"elseCoef", "elseKind"},  # 批162(禁近似戰役chunk4 A建, 擊其惰歸A1+A2):
+    # 「自身在下回合行動前, 若受到超過X的傷害則[if分支], 否則[else分支]」的武裝窗設定端。無
+    # e.when(非反應式), 隨母戰法(ACTIVE)本次成功發動時的非反應式effects派發一併觸發, 寫入
+    # caster.pendingElseWatch(見Unit建構式該欄位docstring)。elseCoef/elseKind=窗口到期未消耗
+    # 時對敵軍全體造成的傷害率/類型(由resolveArmedWatch()讀取, fight()主迴圈own_round-
+    # before-action掛點, 對稱既有resolvePendingShieldStrike同一時點但觸發方向相反)。if分支
+    # (heal/mitig等)另掛e.requireWatch閘門(見KNOWN_EFFECT_FIELDS登記)消費同一份窗記錄。見
+    # engine.js/sgz.py applyEffects()/apply_effects() k=="armWatch"分支, 擊其惰歸首次落地。
+    "mutualStrike": {"coef", "kind", "bTargetSel"},  # 批162(禁近似戰役chunk4 A建, 梳妝擲戟A1):
+    # 敵方陣營內部兩個單位(敵主將=enemies[0]固定+敵方武力最高的副將, 皆非施法者本人)互相發動
+    # 一次定額兵刃攻擊, 與duel(caster vs指定敵方單體, 雙方各自真普攻)語意/結構皆不同, 禁用
+    # duel頂替。coef/kind=定額傷害率/類型; bTargetSel(選填, 預設"maxForce")=另一方(排除
+    # enemies[0]後)的選標準則, 供pickByCriterion/pick_by_criterion消費。when(選填,
+    # {from:N}等round窗)由k本身自行呼叫roundOk()/round_ok()判定(非母戰法prep/反應式流程涵蓋
+    # 範圍, 見engine.js/sgz.py k=="mutualStrike"分支docstring)。梳妝擲戟「第2回合起發動時
+    # 額外使敵軍主將與武力最高的副將互相發動1次兵刃攻擊」首次落地。
     "chargeConsume": {"coef", "kind", "decayPer", "maxChain"},  # 批A: 「可消耗資源池」消耗端,
     # coef=每次消耗造成的傷害率, kind=傷害類型, decayPer=每次觸發後機率遞減量(預設0.08),
-    # maxChain=每回合最多觸發次數(預設5, 見chargeConsumedThisRound/charge_consumed_this_round
-    # 逐回合歸零計數器)。基礎機率靠effects級通用的e.rate/e.scale(見KNOWN_EFFECT_FIELDS)。
+    # maxChain=單次普攻事件最多觸發次數(預設5, 見chargeConsumedThisAtk/charge_consumed_this_atk
+    # ——批162改為每次k==="chargeConsume"反應式進入時歸零, 對應原文「每次普攻後最多觸發5次」,
+    # 取代舊版chargeConsumedThisRound逐回合歸零的過寬計數)。基礎機率靠effects級通用的
+    # e.rate/e.scale(見KNOWN_EFFECT_FIELDS)。
     "capture": {"altCoef"},  # 批52j: 捕獲(暗箭難防獨立狀態) —— altCoef(選填, 預設5.3): 已有
     # 敵軍武將被捕獲時, 本次改對該已捕獲者造成altCoef傷害率直傷(取代再次擲rate捕獲判定), 見
     # engine.js/sgz.py k=="capture"分支對e.altCoef的讀取。n/dur/rate/scale/scaleDiv 皆屬
@@ -2757,9 +2795,9 @@ ENGINE_CAPABILITY_ALIASES = {
                 "見engine.js/sgz.py Unit.charge/self.charge欄位+applyEffects/apply_effects的"
                 "chargeAdd/chargeConsume分支, 死戰不退「蓄威層+消耗連鎖」首次落地; chargeAdd負責"
                 "受擊觸發疊層(掛on:\"damaged\"), chargeConsume負責普攻後鏈式消耗造成傷害"
-                "(掛on:\"dealtDamage\"+normalOnly, e.decayPer每次觸發後機率遞減量+e.maxChain每回合"
-                "最多觸發次數上限, 見chargeConsumedThisRound/charge_consumed_this_round逐回合"
-                "歸零計數器)",
+                "(掛on:\"dealtDamage\"+normalOnly, e.decayPer每次觸發後機率遞減量+e.maxChain單次"
+                "普攻事件最多觸發次數上限, 見chargeConsumedThisAtk/charge_consumed_this_atk"
+                "——批162改為每次進入即歸零, 對應「每次普攻」而非「每回合」)",
     "受傷觸發概率疊層": "k:\"chargeAdd\"(同上)",
     "消耗時遞減觸發率": "k:\"chargeConsume\"(同上)",
     "效果級起始回合無法單獨表達": "e.when.hpBelow/hpAbove(批A新增, 效果級, 對稱既有戰法級"
@@ -3790,6 +3828,32 @@ ENGINE_CAPABILITY_ALIASES = {
                 "(不遞減)」的不對稱寫法, 見engine.js/sgz.py Unit.amp()/addbonus()新增"
                 "decay.target讀取分支。",
     "此效果每回合降低": "decayTarget/mitigV0(同上)",
+    # 批162新原語登記(禁近似戰役chunk4 pass2, R20維護規約) --------------------------
+    "若X則否則": "armWatch(擊其惰歸, 批162新增)——ACTIVE成功發動時武裝「下回合行動前」的"
+                "watch窗(caster.pendingElseWatch/pending_else_watch, 記錄elseCoef/elseKind),"
+                "if分支效果補e.requireWatch(對稱requireJiuJi窗口授予閘門精神, 命中即標記"
+                "consumed)供resolveArmedWatch()/resolve_armed_watch()(fight()主迴圈"
+                "own_round-before-action掛點, 對稱既有resolvePendingShieldStrike同一時點但"
+                "觸發方向相反)判斷else分支是否仍需觸發。「自身在下回合行動前,若X則...否則...」"
+                "句型首次落地。",
+    "武裝窗": "armWatch/requireWatch(同上)",
+    "敵方陣營內部兩單位互攻": "mutualStrike(梳妝擲戟, 批162新增)——敵主將(enemies[0])+敵方"
+                "武力最高的副將(bTargetSel預設maxForce, 排除enemies[0]後的候選池選出)互相"
+                "發動一次定額兵刃攻擊, 與duel(caster vs指定敵方單體, 雙方各自真普攻)語意/"
+                "結構皆不同, 見applyEffects/apply_effects k===\"mutualStrike\"分支。「二者"
+                "互相發動」首次落地(禁用duel頂替)。",
+    "淨化提前結算爆發": "settle.dispelTriggersBurst(毒泉拒蜀, 批162新增)——settle(猛毒)狀態"
+                "被dispelUnit()/dispel_unit()驅散(debuffs方向)時, 若settle記錄帶"
+                "dispelTriggersBurst:true, 提前呼叫fireSettleBurst()/fire_settle_burst()"
+                "(從settleTick()抽出的共用爆發核心)結算, 對應「消失時(含淨化)」子句。取代"
+                "settle原語過去僅支援到期(dur)/滿層(max)兩種觸發的缺口。",
+    "爆發時清空自身戰法冷卻": "settle.clearCasterCdOnBurst(毒泉拒蜀, 批162新增)——settle爆發"
+                "(疊滿/到期/淨化任一路徑)時, 若記錄帶clearCasterCdOnBurst:true, 額外清空"
+                "s.caster/s[\"caster\"]自身全部戰法冷卻(tacCd/tac_cd={}), 對應「並解除自身"
+                "全部戰法的冷卻狀態」。",
+    "80%機率選擇統率最高": "settle.rateMaxCommand(毒泉拒蜀, 批162新增)——選標機率分流: 該"
+                "機率選統率最高, 餘下機率落回引擎預設單體選標(pickTarget/pick_target), 見"
+                "k===\"settle\"分支docstring。省略時維持既有100%確定性max(command)選標。",
 }
 
 # =============================================================================
