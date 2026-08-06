@@ -5445,6 +5445,14 @@ _ACPA_COEF_GATED = _ACPA_COEF_GATED | {"extraRate", "extraRateScale", "extraRate
 # 對友軍釋放)」——小機率越界改從alliesOf(u)排除caster自身的存活池選標, 取代舊版恆定
 # foesOf(u)。落雷為全庫頂層t0.friendlyFireRate首例, 補上登記避免被R32誤判孤兒。
 _ACPA_COEF_GATED = _ACPA_COEF_GATED | {"friendlyFireRate"}
+# 批169(江天長焰兩源衝突終審, user 2026-08-06裁決5層子句為真機制新原語): leaderStackRepeat
+# ({stackId, per, rate, rateScale, rateScaleDiv}) —— 讀取點與friendlyFireRate/lockTarget同一
+# 「else if (t.coef)」plain單體AoE分支尾端(見fight()主迴圈, sgz.py/engine.js同批新增), 只在
+# 該分支且isLeader為真時讀取, 故列coef-gated而非universal。「自身為主將時，敵軍全體長焰每
+# 達到5層，有35%機率（受智力影響）重複1次該謀略傷害」——加總foesOf(u)全體
+# ampLayersById[stackId]疊層, floor(total/per)為本次獨立擲骰次數, 每次獨立rate×
+# rateScaleOf(intel)。江天長焰為全庫頂層t0.leaderStackRepeat首例, 補上登記避免被R32誤判孤兒。
+_ACPA_COEF_GATED = _ACPA_COEF_GATED | {"leaderStackRepeat"}
 _ACPA_HITSREPEAT_PAIR = {"hitsRepeat", "effectsPerHit"}  # 批71: 見上方大段註解, coef==0時僅「兩者同時出現」才視為讀得到
 # 批125(R32補登記+補實作, 對稱engine.js同批新增段落): 南蠻渠魁ratePity/江天長焰
 # rateBonusPerEnemyStatus/火神英風ratePerTarget+rateStatusBonus+targetSelIfLeader—— 逐一讀

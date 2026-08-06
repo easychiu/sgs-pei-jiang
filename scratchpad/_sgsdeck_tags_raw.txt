@@ -1,0 +1,91 @@
+已完成對 **sgsdeck.com (三國志戰略版資料站)** 的資料撈取與分析，以下為整理後的完整調查報告：
+
+---
+
+### 一、 標籤體系總覽 (Tag System Overview)
+
+經由 `https://sgsdeck.com/generals` 總列表 JSON 數據與各武將詳細頁面（React Server Components DOM / `role` 屬性）交叉比對，`sgsdeck.com` 站上的標籤體系主要劃分為以下四大類別：
+
+1. **特殊種族 / 勢力 / 身份類標籤 (Special Race & Faction Badges)**：
+   * **`蠻`**：代表蠻族 / 南蠻 / 異民族系列武將。
+   * **`黃`**：代表黃巾軍 / 黃巾勢力系列武將。
+   * **`仙`**：代表仙人系列武將。
+2. **定位 / 屬性特質類標籤 (Role & Trait Badges)**：
+   * **`武`**：武力導向 / 兵刃輸出。
+   * **`謀`**：智力導向 / 謀略輸出。
+   * **`戰`**：攻守兼備 / 戰術型。
+   * **`醫`**：醫療 / 回復支援。
+   * **`輔`**：輔助 / 控制支援。
+   * **`政`**：政治 / 內政專用。
+   * **`魅`**：魅力 / 內政專用。
+3. **兵種主修適性標籤 (Unit Adaptation Badges)**：
+   * **`騎`**（騎兵）、**`盾`**（盾兵）、**`弓`**（弓兵）、**`槍`**（槍兵）、**`器`**（器械）。
+4. **武將型態與專屬緣分稱號標籤 (Special Modifiers & Bond Titles)**：
+   * 型態：`SP`（SP 武將）、`典藏版`、`動態立繪`、`無雙`（無雙連動系列）。
+   * 專屬稱號 / 緣分：如 `大賢良師`（張角）、`金丹秘術`（左慈）、`赤帝餘烈`（祝融夫人）等。
+
+---
+
+### 二、 JSON 名單 (帶特殊種族/勢力類標籤武將)
+
+```json
+{
+  "蠻": [
+    "兀突骨",
+    "孟獲",
+    "祝融夫人",
+    "木鹿大王",
+    "朵思大王"
+  ],
+  "黃": [
+    "張角",
+    "SP 張寶",
+    "SP 張梁"
+  ],
+  "仙": [
+    "左慈",
+    "于吉",
+    "華佗"
+  ]
+}
+```
+
+---
+
+### 三、 資料來源 URL 清單
+
+* **武將總圖鑑列表與索引**:
+  * [https://sgsdeck.com/generals](https://sgsdeck.com/generals)
+  * [https://sgsdeck.com/sitemap.xml](https://sgsdeck.com/sitemap.xml)
+* **「蠻」標籤武將頁面**:
+  * [https://sgsdeck.com/generals/兀突骨](https://sgsdeck.com/generals/兀突骨)
+  * [https://sgsdeck.com/generals/孟獲](https://sgsdeck.com/generals/孟獲)
+  * [https://sgsdeck.com/generals/祝融夫人](https://sgsdeck.com/generals/祝融夫人)
+  * [https://sgsdeck.com/generals/木鹿大王](https://sgsdeck.com/generals/木鹿大王)
+  * [https://sgsdeck.com/generals/朵思大王](https://sgsdeck.com/generals/朵思大王)
+* **「黃 (黃巾)」標籤武將頁面**:
+  * [https://sgsdeck.com/generals/張角](https://sgsdeck.com/generals/張角)
+  * [https://sgsdeck.com/generals/SP張寶](https://sgsdeck.com/generals/SP張寶)
+  * [https://sgsdeck.com/generals/SP張梁](https://sgsdeck.com/generals/SP張梁)
+* **「仙 (仙人)」標籤武將頁面**:
+  * [https://sgsdeck.com/generals/左慈](https://sgsdeck.com/generals/左慈)
+  * [https://sgsdeck.com/generals/于吉](https://sgsdeck.com/generals/于吉)
+  * [https://sgsdeck.com/generals/華佗](https://sgsdeck.com/generals/華佗)
+* **其他抽樣比對頁面**:
+  * [https://sgsdeck.com/generals/沙摩柯](https://sgsdeck.com/generals/沙摩柯)
+  * [https://sgsdeck.com/generals/許攸](https://sgsdeck.com/generals/許攸)
+  * [https://sgsdeck.com/generals/高順](https://sgsdeck.com/generals/高順)
+
+---
+
+### 四、 覆蓋度聲明 (Coverage Statement)
+
+1. **涵蓋範圍與資料規模**：
+   * `sgsdeck.com` 站內收錄武將總數為 **201 位**（包含 147 位 5 星武將與 54 位 4 星武將）。
+   * 站方資料庫將 `role` (標籤) 欄位掛載於各武將的詳細 JSON 節點上。
+2. **特殊標籤名單完整性**：
+   * 已完整撈取並確認所有帶有 **`蠻`**（蠻族 / 南蠻 / 異民族）、**`黃`**（黃巾軍）與 **`仙`**（仙人）特殊標籤的武將名單。
+   * 站上未發現其他如「山賊」或獨立「宗教」等分類標籤（黃巾與仙人即承載了宗教/道教背景武將標籤）。
+3. **未納入/無法取得標籤之說明**：
+   * **4 星普通武將**：如 4 星張寶、張梁、張曼成、管亥、波才、沙摩柯等，`sgsdeck.com` 站上未對其建置獨立詳情頁（直接請求傳回 HTTP 404）或 `role` 欄位為 `null`，故未帶有獨立標籤 Badge。
+   * 一般 5 星武將：其餘 130+ 位 5 星武將標籤均由 `武`、`謀`、`戰`、`輔`、`政`、`魅` 及兵種適性所組成，未帶有特殊種族/勢力類標籤。

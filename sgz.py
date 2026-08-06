@@ -10389,6 +10389,33 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                                             main_hit_tgt = vs[0]
                                         elif len(vs) > 1:
                                             main_hit_tgts = vs  # 批45 A: 群體(len(vs)>1)額外記錄完整目標陣列; 批161: hit_src(=leader若srcWho:"leader")取代u
+                                        # 批169(江天長焰兩源衝突終審, user 2026-08-06裁決5層子句為真機制,
+                                        # 對稱engine.js同批註解): t.get("leaderStackRepeat")({stackId, per,
+                                        # rate, rateScale, rateScaleDiv}, 選填) —— 「自身為主將時，敵軍全體
+                                        # 長焰每達到5層，有35%機率（受智力影響）重複1次該謀略傷害」。與
+                                        # friendlyFireRate同一個plain單體/AoE coef分支尾端消費, 只在
+                                        # _is_leader為真時求值: 讀取foes_of(u)全體當下
+                                        # x.amp_layers_by_id[stackId](effects[0]同批新增e["stackId"]寫入,
+                                        # 每回合開場per-target疊層時同步累計, 見k=="amp"+e["stackKey"]分支)
+                                        # 加總後floor(total/per)得到本次應獨立擲骰次數(每5層一次機會, 10層
+                                        # 兩次, 以此類推——本文「每達到5層」非門檻穿越事件亦非>=5層恆定1次,
+                                        # 而是總層數/5取整=本回合擲骰次數, 詳見_todo舊分析讀法A/B之爭終審,
+                                        # 見tactics_parsed.json本戰法_note)。每次獨立35%×rate_scale_of(intel),
+                                        # 命中則重新pick_targets(foes_of(u),1)選一個(可能與主段不同的)隨機
+                                        # 敵軍單體再打一次同coef同kind謀略傷害(目標重骰而非鎖定主段目標,
+                                        # 本文未明載是否鎖定同目標, 重骰隨機目標為字面直讀)。未帶
+                                        # t.get("leaderStackRepeat")的既有全部戰法零回歸(江天長焰為全庫
+                                        # 首例)。
+                                        if t.get("leaderStackRepeat") and _is_leader:
+                                            lsr = t["leaderStackRepeat"]
+                                            total_layers169 = sum((x.amp_layers_by_id or {}).get(lsr["stackId"], 0) for x in foes_of(u))
+                                            rolls169 = int(total_layers169 // (lsr.get("per") or 5))
+                                            for _i169 in range(rolls169):
+                                                rr169 = (lsr.get("rate") or 0) * (rate_scale_of(u, lsr.get("rateScale"), lsr.get("rateScaleDiv")) if lsr.get("rateScale") else 1)
+                                                if random.random() < max(0.0, min(1.0, rr169)):
+                                                    rv169_list = pick_targets(foes_of(u), 1)
+                                                    if rv169_list:
+                                                        hit(hit_src, rv169_list[0], coef_eff, hit_kind, False, on_hit, dealt_damage, is_active=is_active_dmg, force_pierce=_fp, src_tag=t.get("nameZh"), is_native=is_native_dmg)
                             if t.get("extraHits"):
                                 fire_extra_hits(u, t, main_hit_tgt, allies_of, foes_of, on_hit, dealt_damage, main_hit_tgts=main_hit_tgts)  # 批13: 多段傷害(兵刃+謀略雙段/主傷+補刀等); 批88: 補傳main_hit_tgts, 供eh["sameTargets"](帷內擅權群體補刀候選池限縮)沿用
                             if t["type"] == "active" and not t.get("effectsPerHit"):
@@ -24023,10 +24050,15 @@ def demo():
         if not isinstance(_g392, dict): continue
         _tn392 = _g392.get("tactic")
         _t392 = TACTICS.get(_tn392) if _tn392 else None
+        # 批169補檔(user裁決2026-08-06「沙摩柯算蠻族...自帶戰法是象兵的」): cat=="TROOP"兵種戰法
+        # 豁免——兵種戰法具雙重身分(既可為武將自帶如沙摩柯=象兵, 亦為獨立取得的兵種轉換戰法),
+        # 本就合法存在於配裝池, 自帶指向它不構成「自帶漏進傳承池」污染, src維持原值(INHERITANCE)。
+        if _t392 and _t392.get("cat") == "TROOP":
+            continue
         if _t392 and _t392.get("type") != "none" and _t392.get("src") not in ("INNATE",):
             _bad392.append((_g392.get("name"), _tn392, _t392.get("src")))
     assert not _bad392, f"392: 自帶戰法src非INNATE(會漏進傳承池): {_bad392}"
-    print(f"    [批108 392] 自帶戰法不入傳承池守門: {len(_gl392)}將自帶逐一核驗src==INNATE, 零違規(鷹視狼顧案已修) 驗證通過")
+    print(f"    [批108 392] 自帶戰法不入傳承池守門: {len(_gl392)}將自帶逐一核驗src==INNATE(TROOP兵種自帶豁免, 批169沙摩柯案), 零違規 驗證通過")
 
     # ===================================================================
     # 批110: 國之楨榦(SP盧植自帶)依user卡面全文重建 —— 統率flat自舉(20%)+倒戈攻心受統率
@@ -31078,6 +31110,137 @@ def demo():
           "識破核對無殘留; 牽連/鬥智清stale頂層_est:true, 數值本身滿級精確非估計; BUILDING五筆"
           "破軍/守禦/齊射/疾馳/負重維持批147既有「內建動作非重建對象」判定不動); 雙引擎"
           "(engine.js/sgz.py)/lint_tactics.py同步實作。")
+
+    # ==========================================================================
+    # 批169(江天長焰兩源衝突終審, user 2026-08-06裁決5層子句為真機制)。斷言#558起。
+    # 追加小工單: 挑釁mitig 0.1(_est)段user裁決「沒有自身減傷」移除, 哨兵斷言#561。
+    # ==========================================================================
+
+    # 558) 江天長焰批169前置: 資料結構驗證(_todo已清空+leaderStackRepeat新欄位+effects[0]
+    # stackId新掛), 並延伸批146既有#453手法驗證stackId確實同步寫入amp_layers_by_id(供
+    # leaderStackRepeat加總消費, 舊#453只驗證了amp_layers這顆per-effect計數器, 未驗證
+    # amp_layers_by_id這顆per-stackId具名計數器——本批stackId為新掛欄位, 前批尚不存在)。
+    _jtcy_tac558 = TACTICS["江天長焰"]
+    assert "_todo" not in _jtcy_tac558, "558前置a: 江天長焰_todo應已移除(批169兩源衝突終審落地)"
+    assert _jtcy_tac558.get("leaderStackRepeat") == {"stackId": "changyanLayers", "per": 5, "rate": 0.35, "rateScale": "intel"}, \
+        f"558前置b: leaderStackRepeat應為{{stackId:changyanLayers,per:5,rate:0.35,rateScale:intel}}(user終審全文「每達到5層,35%機率受智力影響」), 實得{_jtcy_tac558.get('leaderStackRepeat')}"
+    _jtcy_amp_e558 = next(e for e in _jtcy_tac558["effects"] if e["k"] == "amp")
+    assert _jtcy_amp_e558.get("stackId") == "changyanLayers", \
+        f"558前置c: effects[0]應有stackId:changyanLayers(供leaderStackRepeat跨單位加總讀取), 實得{_jtcy_amp_e558.get('stackId')}"
+    assert abs(_jtcy_amp_e558.get("perStack", 0) - 0.04) < 1e-9, \
+        f"558前置d(易傷per-layer 4%): effects[0].perStack應為0.04(每層謀略易傷+4%滿級值), 實得{_jtcy_amp_e558.get('perStack')}"
+    assert _jtcy_amp_e558.get("bonusStackIfTargetHas") == {"statuses": ["灼燒", "水攻"], "rate": 0.5}, \
+        f"558前置e(條件額外層50%, 批146既有#453已驗證行為級不重複, 此處僅覆核資料未漂移): 實得{_jtcy_amp_e558.get('bonusStackIfTargetHas')}"
+
+    _clean558 = _b60_mk_unit("_clean558")
+    random.seed(20260806558)
+    _N558a = 300
+    for _ in range(_N558a):
+        apply_effects(_caster453, None, {"effects": [_jtcy_amp_e558], "kind": "intel", "nameZh": "測試558"},
+                     [_caster453], [_clean558], broadcast_only=True)
+    assert (_clean558.amp_layers_by_id or {}).get("changyanLayers") == _N558a, \
+        (f"558f(疊層累積, stackId新掛通道): _clean558.amp_layers_by_id['changyanLayers']應與"
+         f"amp_layers(per-effect計數器)同步累積至{_N558a}(每次施放恰+1層, 無灼燒/水攻bonus), "
+         f"實得{(_clean558.amp_layers_by_id or {}).get('changyanLayers')}(對照amp_layers={_clean558.amp_layers.get(id(_jtcy_amp_e558))})")
+    print(f"    [批169 558] 江天長焰批169前置: _todo已清空+leaderStackRepeat資料結構(stackId/per/"
+          f"rate/rateScale)正確(a-c)/易傷perStack=4%(d)/條件額外層50%資料未漂移(e)/新掛stackId"
+          f"確實同步寫入amp_layers_by_id(N={_N558a}次施放後恰{_N558a}層, f) 驗證通過")
+
+    # 559) 主將每5層獨立骰重複觸發(leaderStackRepeat)——mutation test: 合成隔離戰法(對稱#502
+    # 手法)固定coef/kind/rate/n, 唯一變數是否掛leaderStackRepeat, 端到端fight()統計總傷害。
+    # 「拿掉重複段必炸」= 不掛此欄位的對照組總傷害應顯著低於掛此欄位組(等價於把批169新增的
+    # leaderStackRepeat整段消費邏輯mutation成no-op, 此斷言必定失敗, 證明本斷言確實测到新邏輯,
+    # 非vacuous通過)。
+    _test_amp559 = dict(_jtcy_amp_e558)
+    _test_amp559.pop("_note", None); _test_amp559.pop("_note2", None)
+    _base_tac559 = {"nameZh": "_test_jtcy559", "type": "command", "kind": "intel", "coef": 1.0,
+                     "rate": 1.0, "n": 1, "prep": 0, "effects": [_test_amp559]}
+    TACTICS["_test_jtcy559_with"] = dict(_base_tac559, nameZh="_test_jtcy559_with",
+                                          leaderStackRepeat={"stackId": "changyanLayers", "per": 5, "rate": 0.35, "rateScale": "intel"})
+    TACTICS["_test_jtcy559_without"] = dict(_base_tac559, nameZh="_test_jtcy559_without")
+    POOL["_test_jtcy559_c"] = General({"name": "_test_jtcy559_c", "faction": "test", "gender": "Male",
+                                        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                                        "stats": {"武力": 60, "智力": 100, "統率": 100, "速度": 60, "魅力": 60}})
+    POOL["_test_jtcy559_f"] = General({"name": "_test_jtcy559_f", "faction": "test", "gender": "Male",
+                                        "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                                        "stats": {"武力": 1, "智力": 30, "統率": 150, "速度": 30, "魅力": 30}})
+
+    def _measure559(tacname, seed):
+        random.seed(seed)
+        _exp = []
+        fight(["_test_jtcy559_c"],
+              ["_test_jtcy559_f", "_test_jtcy559_f", "_test_jtcy559_f"],
+              troopA="槍", troopB="槍", inhA=[[tacname]], expose=_exp)
+        _c = _exp[0][0]
+        return _c.stat.get(tacname, {}).get("dmg", 0.0)
+
+    _N559 = 250
+    _dmg_with559 = sum(_measure559("_test_jtcy559_with", 55900000 + i) for i in range(_N559))
+    _dmg_without559 = sum(_measure559("_test_jtcy559_without", 55910000 + i) for i in range(_N559))
+    # 理論EV(每層固定+1, 無bonus, ROUNDS=8, 3敵): 第r回合觸發時敵全體總層數=3r(廣播於回合開頭,
+    # 早於本回合main coef段), 本回合期望額外命中=floor(3r/5)*0.35; 加總r=1..8得≈6.30次額外命中,
+    # 對main coef 8次基礎命中之比≈+78.75%(見批169 scratchpad/_b169_ledger.md推導)。統計雜訊(crit/
+    # troop耗損提前終戰等)取寬鬆區間[1.35, 2.4]雙向驗證方向與量級, 不要求精確擬合。
+    _ratio559 = _dmg_with559 / max(_dmg_without559, 1e-9)
+    assert _dmg_with559 > _dmg_without559 * 1.35, \
+        (f"559(mutation test, 拿掉leaderStackRepeat必炸): 帶leaderStackRepeat({_N559}場總傷害"
+         f"{_dmg_with559:.0f})應顯著高於不帶({_dmg_without559:.0f}), 理論EV比≈1.79(main 8次+額外"
+         f"期望6.30次≈+78.75%), 實得比值{_ratio559:.3f}(門檻1.35)")
+    assert _ratio559 < 2.4, \
+        f"559b(上界防禦, 理論比≈1.79不應暴衝過高, 若失敗代表rolls次數計算可能有指數級bug): 實得{_ratio559:.3f}"
+    print(f"    [批169 559] leaderStackRepeat主將每5層獨立骰35%重複觸發mutation test: N={_N559}場"
+          f"帶欄位總傷害{_dmg_with559:.0f} vs 不帶{_dmg_without559:.0f}, 比值{_ratio559:.3f}≈理論"
+          f"1.79(main8次+額外期望6.30次) 驗證通過")
+
+    # 560) 非主將零重複: 同一leaderStackRepeat戰法, 持有者改置於非主將位置(index1, index0另
+    # 置一名無戰法佔位隊友當主將)——isLeader為false時, leaderStackRepeat即使欄位存在也不應
+    # 讀出任何額外命中, 總傷害應與「不帶欄位」基準統計相當(而非559那樣顯著偏高)。
+    POOL["_test_jtcy560_lead"] = General({"name": "_test_jtcy560_lead", "faction": "test", "gender": "Male",
+                                           "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                                           "stats": {"武力": 1, "智力": 1, "統率": 1, "速度": 200, "魅力": 1}})
+
+    def _measure560(tacname, seed):
+        random.seed(seed)
+        _exp = []
+        fight(["_test_jtcy560_lead", "_test_jtcy559_c"],
+              ["_test_jtcy559_f", "_test_jtcy559_f", "_test_jtcy559_f"],
+              troopA="槍", troopB="槍", inhA=[None, [tacname]], expose=_exp)
+        _holder = _exp[0][1]
+        return _holder.stat.get(tacname, {}).get("dmg", 0.0)
+
+    _N560 = 250
+    _dmg_with560 = sum(_measure560("_test_jtcy559_with", 56000000 + i) for i in range(_N560))
+    _dmg_without560 = sum(_measure560("_test_jtcy559_without", 56010000 + i) for i in range(_N560))
+    _ratio560 = _dmg_with560 / max(_dmg_without560, 1e-9)
+    assert 0.8 < _ratio560 < 1.2, \
+        (f"560(非主將零重複): 持有者非主將時, 帶leaderStackRepeat({_dmg_with560:.0f})與不帶"
+         f"({_dmg_without560:.0f})總傷害應相當(isLeader閘門應完全擋下額外命中, 無論欄位是否存在"
+         f"皆只有main coef 8次基礎命中), 實得比值{_ratio560:.3f}(對照559主將時比值{_ratio559:.3f})")
+    for _k169 in ("_test_jtcy559_c", "_test_jtcy559_f", "_test_jtcy560_lead"):
+        POOL.pop(_k169, None)
+    for _tk169 in ("_test_jtcy559_with", "_test_jtcy559_without"):
+        TACTICS.pop(_tk169, None)
+    print(f"    [批169 560] 非主將零重複驗證: 持有者置於非主將位置(index1), 帶/不帶leaderStackRepeat"
+          f"傷害比值{_ratio560:.3f}≈1.0(對照559主將位置時≈{_ratio559:.3f}), 證明isLeader閘門正確"
+          f"擋下非主將的額外命中 驗證通過")
+
+    # 561) 挑釁哨兵(coordinator追加小工單, user 2026-08-06裁決「挑釁沒有自身減傷」, 批168兩源
+    # 衝突終審結案): mitig(who:self,val:0.1,dur:1,_est)段應已移除, 只留taunt本體。
+    _tx_tac561 = TACTICS["挑釁"]
+    assert not any(e["k"] == "mitig" for e in _tx_tac561["effects"]), \
+        f"561: 挑釁不應再有k==mitig效果段(user裁決「沒有自身減傷」, 批75_est項移除), 實得effects={_tx_tac561['effects']}"
+    assert len(_tx_tac561["effects"]) == 1 and _tx_tac561["effects"][0]["k"] == "taunt", \
+        f"561b: 挑釁應只剩單一taunt效果段, 實得{_tx_tac561['effects']}"
+    print("    [批169 561] 挑釁哨兵: mitig(自身減傷)段已移除, 只留taunt(嘲諷)本體 驗證通過")
+
+    print("批169(江天長焰兩源衝突終審+挑釁小工單)demo自檢: 558-561全數通過——江天長焰新增頂層"
+          "leaderStackRepeat(stackId/per:5/rate:0.35/rateScale:intel)機制級落地, 消費端見"
+          "engine.js/sgz.py主coef段(else if t.coef分支)尾端: isLeader時加總敵全體ampLayersById"
+          "跨單位讀取(effects[0]同批新增stackId寫入通道, 558)/主將mutation test端到端傷害比"
+          "≈1.79(理論main8+額外6.30次, 559)/非主將零重複比≈1.0(560); 挑釁哨兵(561)確認mitig"
+          "0.1(_est)段依user裁決「沒有自身減傷」移除, 只留taunt。日版降級判準確立: 江天長焰案"
+          "實證日版wiki也會過時, 自此凡與現行繁中衝突之日版wiki全文優先信繁中(詳見scratchpad/"
+          "_b169_ledger.md); 雙引擎(engine.js/sgz.py)/lint_tactics.py同步實作。")
 
 
 def _team(s):

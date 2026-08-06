@@ -9833,6 +9833,38 @@
                   const vs = pickTargets(pool168, cnt);
                   for (const v of vs) hit(hitSrc, v, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg);
                   if (vs.length === 1) _mainHitTgt = vs[0]; else _mainHitTgts = vs;
+                  // 批169(江天長焰兩源衝突終審, user 2026-08-06裁決5層子句為真機制): t.leaderStackRepeat
+                  // ({stackId, per, rate, rateScale, rateScaleDiv}, 選填) —— 「自身為主將時，敵軍全體
+                  // 長焰每達到5層，有35%機率（受智力影響）重複1次該謀略傷害」。與friendlyFireRate同一個
+                  // plain單體/AoE coef分支尾端消費(對稱其coef-gated登記慣例), 只在isLeader為真時求值:
+                  // 讀取foesOf(u)全體當下u.ampLayersById[stackId](本效果的effects[0]同批新增e.stackId
+                  // 寫入, 每回合開場per-target疊層時同步累計, 見上方k==="amp"+e.stackKey分支), 加總後
+                  // floor(total/per)得到「本次應獨立擲骰的次數」(每5層一次機會, 10層兩次, 以此類推,
+                  // 全文明確用「每達到5層」非「達到5層後恆定」, 故隨層數線性增加擲骰次數——即_todo舊
+                  // 分析的讀法A/B之爭, 本批經user提供全文終審, 讀法A"離散門檻穿越"與讀法B"連續達標
+                  // 恆定"皆非本文字面: 本文是「每5層一次獨立骰」而非「門檻穿越事件」或「>=5層恆定
+                  // 1次機會」, 三者實為不同讀法, 本文最貼合的是「當下總層數/5取整=本回合擲骰次數」,
+                  // 每次獨立35%×rateScaleOf(intel), 命中則重新pickTargets(foesOf(u),1)選一個(可能與
+                  // 主段不同的)隨機敵軍單體再打一次同coef同kind謀略傷害)。目標重骰而非鎖定主段目標,
+                  // 因本文「重複1次該謀略傷害」語意上指「重複這個攻擊動作」而非「精確重複同一次命中」,
+                  // 且主coef段本身即為「隨機敵軍單體」選標, 語意上每次重複視為一次新的隨機單體攻擊
+                  // (_note記此讀法, 本文未明載是否鎖定同目標)。未帶t.leaderStackRepeat的既有全部戰法
+                  // 零回歸(江天長焰為全庫首例)。
+                  if (t.leaderStackRepeat && isLeader) {
+                    const lsr = t.leaderStackRepeat;
+                    const totalLayers169 = foesOf(u).reduce((s, x) => s + ((x.ampLayersById && x.ampLayersById[lsr.stackId]) || 0), 0);
+                    const rolls169 = Math.floor(totalLayers169 / (lsr.per || 5));
+                    for (let i169 = 0; i169 < rolls169; i169++) {
+                      const rr169 = (lsr.rate || 0) * (lsr.rateScale ? rateScaleOf(u, lsr.rateScale, lsr.rateScaleDiv) : 1);
+                      if (rnd() < Math.max(0, Math.min(1, rr169))) {
+                        const rv169 = pickTargets(foesOf(u), 1)[0];
+                        if (rv169) {
+                          hit(hitSrc, rv169, coefEff, hitKind, false, onHit, dealtDamage, isActiveDmg, undefined, fp, t.nameZh, isNativeDmg);
+                          if (TRACE) lg(`　▸ ${u.nm} 主將重複觸發【${t.nameZh}】謀略傷害（敵全體長焰${totalLayers169}層/5=${rolls169}次骰, 第${i169 + 1}次命中）`);
+                        }
+                      }
+                    }
+                  }
                 }
               }  // 批45 A: 群體(vs.length>1)額外記錄完整目標陣列; 批161: hitSrc(=leader若t0.srcWho:"leader", 否則=u)取代u作攻擊來源
             }
