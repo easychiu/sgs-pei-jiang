@@ -977,7 +977,11 @@ PER_KIND_FIELDS = {
               # 疊加」(無封頂字樣)時, 傳undefined/None取代src, 每次命中各自成一筆獨立
               # statAdds/stat_adds entry, 永久累加不刷新、不封頂, 見k=="stat"分支e.add!=null
               # 消費端。
-              "trueStack"},
+              "trueStack",
+              # 批171(潛龍陣沒收分支): multRevoked(選填) —— 持有者恰為leaderStatusRevoked=true
+              # 的真實主將時, 改用此替代mult取代e.mult(潛龍陣自身四維15%→5%屬性提升降級),
+              # 見engine.js/sgz.py k=="stat"分支else段消費端。
+              "multRevoked"},
     # 批163(禁近似戰役chunk5 pass2, 淑懿之德A1新原語): multPerBuffType({types,per,maxCount})
     # —— addPerBuffType的乘算版本(mult=1+per×N取代add=per×N), 對稱既有addPerBuffType登記
     # 慣例。取代批126遺留的死代碼(sgz.py舊分支從未被消費、engine.js完全無此分支), 見
@@ -2596,6 +2600,22 @@ NEGATION_KW = ("引擎無", "不支援", "無對應原語", "無此原語", "引
 # 避免用寬鬆關鍵字誤傷措辭相近但語意不同的合法揭露, 如"引擎無per-instance機率原語"
 # 這種語意精確、目前真的不支援的措辭不應命中任何別名)。
 ENGINE_CAPABILITY_ALIASES = {
+    # 批171補登(批170遺漏, R20-drift selftest抓出): 種族標籤(tags)原語族×7, 見批170台帳
+    # scratchpad/_b170_ledger.md 與 engine.js/sgz.py 各消費端。
+    "施放者標籤": "ifCasterTag(批170新增, 效果級布林gate: 施放者tags須含指定標籤(蠻/黃/仙),"
+                "太平道法白名單遷移案, 見 applyEffects e.ifCasterTag 判斷)",
+    "主將標籤": "ifLeaderTag(批170新增, 效果級布林gate: 隊伍主將tags須含指定標籤,"
+                "象兵reducePctTagBonus.ifLeaderTag 統領蠻族條件, 見 applyEffects)",
+    "目標標籤": "ifTargetTag(批170新增, dests過濾+TARGET_GATE_KEYS登記, 對黃巾/蠻族目標"
+                "生效類條件, 太平道法/聚石成金案, 見 filter-then-pick 池)",
+    "每名蠻族發動率": "rateTagBonus(批170新增, {tag,per}: 我軍每多1名帶tag武將發動率+per,"
+                "countAllyTag細分類取代countAllyFaction(faction==群過寬近似), 南蠻渠魁案)",
+    "蠻族降傷加成": "reducePctTagBonus(批170新增, preDmgHook專屬{tag,per,ifLeaderTag},"
+                "象兵: 統領蠻族時每多1名蠻族額外降傷, 見 damage() preDmgHook 消費端)",
+    "攻擊者標籤": "attackerTagBonus(批170新增, settle效果段專屬字串欄位: 事件源攻擊者tags"
+                "含指定標籤時也計入疊層, 毒泉拒蜀蠻族非普攻疊猛毒案)",
+    "目標標籤縮放": "scaleIfTargetTag(批170新增, k==stat/mitig專屬{tag,scale,scaleDiv,from},"
+                "from:\"leader\"讀隊伍主將屬性, 聚石成金黃巾條件主將縮放案)",
     "單次格擋": "block(次數型格擋, 批22新增, val/times欄位, 見 push_block/consume_block)",
     "狀態免疫": "immune(單項控制免疫, 批16新增, k:\"immune\"+types欄位, 見 push_immune/is_immune_to;"
                 "僅涵蓋 stun/silence/disarm/chaos/ambush 五種控制類型, 不含 healblock/其他非控制狀態,"
@@ -4079,6 +4099,12 @@ ENGINE_CAPABILITY_ALIASES = {
                 "(讀caster/holder自身單一屬性)但改讀隊伍主將+支援多屬性陣列。見"
                 "onHitEffectTacs/on_hit_effect_tacs評率計算消費端。「受主將武力和統率影響的"
                 "觸發機率縮放未建模」這類措辭是本原語落地前的舊近似說明。",
+    "屬性提升值降低為": "e.multRevoked(潛龍陣, 批171新增)——k==\"stat\"效果專屬替代mult欄位:"
+                "持有者恰為leaderStatusRevoked/leader_status_revoked=true的真實主將(隊伍持有"
+                "潛龍陣且該主將自身持有戰法擁有tacticHasLeaderEffect()判定集內任一「主將效果」"
+                "標記時觸發, 見isLeaderCtx()/is_leader_ctx()定義處docstring)時, 改用此值取代"
+                "e.mult(潛龍陣自身四維15%→5%屬性提升降級)。「主將的任意戰法擁有主將效果, "
+                "使其失去該效果且屬性提升值降低」這類措辭是本原語落地前的舊近似/_todo說明。",
 }
 
 # =============================================================================

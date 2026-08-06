@@ -736,7 +736,48 @@
   // e.ifSub/e.scaleIfSub(「副將」方向判斷維持嚴格看allies[0]!==caster, 潛龍陣只是新增能力
   // 而非讓副將的原有身分消失, 見同批A1註解)。
   function isLeaderCtx(u, allies) {
-    return !!(allies && (allies[0] === u || u.treatAsLeaderForEffects));
+    if (!allies) return false;
+    // 批171(潛龍陣沒收分支): 真實主將(allies[0]===u)若被leaderStatusRevoked標記, 對「身份向」
+    // 主將效果族一律視為非主將(壓制其自身持有戰法的主將分支), 不影響u.treatAsLeaderForEffects
+    // 那條OR分支(副將能力與此旗標零交集, 見leaderStatusRevoked定義處docstring)。
+    if (allies[0] === u) return !u.leaderStatusRevoked;
+    return !!u.treatAsLeaderForEffects;
+  }
+  // 批171(潛龍陣沒收分支): tacticHasLeaderEffect(t) —— 判定一戰法(t, 含頂層/effects[]/
+  // extraHits[]/choices[])是否帶有任一已知「主將效果」原語欄位, 供潛龍陣沒收分支開戰時掃描
+  // 真實主將(team[0])自身持有(native+inherit)戰法用(見fight()內潛龍陣後處理段)。完整判定集
+  // (台帳見scratchpad/_b171_ledger.md)分兩族: 「身份向」(該效果本身的觸發/取值依「持有者
+  // 是否恰為隊伍主將」切換, 消費端多半已統一經isLeaderCtx()判斷, 即使切換, 這裡仍需能
+  // 「偵測」出來供沒收判定用)——ifLeader/rateLeader/coefLeader/valLeader/scaleIfLeader/
+  // skipPrepRateLeader/targetLossScaleIfLeader/leaderMitig/rateStatusBonus.ifLeader/
+  // whenLeader/coefWhenLeader/ammoReloadLeader/leaderStackRepeat/targetSelIfLeader/
+  // leaderFirstRoundChoice/selfSpeedIfLeader; 「具名向」(該效果依「隊伍主將是否恰為特定
+  // 具名武將」切換, 語意上仍是「因為持有者=主將這件事而有特殊行為」的主將效果, 只是額外
+  // 疊加身份比對)——ifLeaderIs/ifLeaderIsScale/ifLeaderIsRateScale/scaleIfLeaderIs/
+  // nIfLeaderIs/mitigPctIfLeaderIs/leaderBonus/maxStackIfLeaderIs/coefIfLeaderIs(頂層+
+  // dotBurnPenalty巢狀)/extendDur.leaderOverride/rateIfLeaderIs(頂層+效果級)/ifLeaderAptIs。
+  // 刻意不含(不同軸, 非「持有者=主將」語意): when.casterIsLeader(反應式事件「觸發者」身份
+  // 過濾, 判的是這次事件誰打的而非本戰法持有者是誰)、eh.ifSameTargetIsLeader/
+  // e.ifProxyTargetIsLeader(判的是敵方主將, 目標側而非我方持有者側)——三者維持現行行為,
+  // 不受潛龍陣沒收分支影響。
+  function tacticHasLeaderEffect(t) {
+    if (!t) return false;
+    if (t.rateLeader != null || t.coefLeader != null || t.whenLeader || t.coefWhenLeader != null
+      || t.ammoReloadLeader || t.leaderStackRepeat || t.targetSelIfLeader || t.leaderFirstRoundChoice
+      || t.coefIfLeaderIs || t.rateIfLeaderIs) return true;
+    const scanE = (e) => !!(e && (e.ifLeader || e.rateLeader != null || e.coefLeader != null
+      || e.valLeader != null || e.scaleIfLeader || e.skipPrepRateLeader != null
+      || e.targetLossScaleIfLeader || e.leaderMitig || e.selfSpeedIfLeader
+      || e.ifLeaderIs || e.ifLeaderIsScale || e.ifLeaderIsRateScale || e.scaleIfLeaderIs
+      || e.nIfLeaderIs || e.mitigPctIfLeaderIs || e.leaderBonus || e.maxStackIfLeaderIs
+      || e.ifLeaderAptIs
+      || (e.rateStatusBonus && e.rateStatusBonus.ifLeader)
+      || (e.dotBurnPenalty && e.dotBurnPenalty.coefIfLeaderIs)
+      || (e.extendDur && e.extendDur.leaderOverride)));
+    if ((t.effects || []).some(scanE)) return true;
+    if ((t.extraHits || []).some(eh => eh && (eh.ifLeader || eh.ifLeaderIs))) return true;
+    if ((t.choices || []).some(ch => ch && (ch.ifLeader || scanE(ch) || (ch.effects || []).some(scanE)))) return true;
+    return false;
   }
   function teamGateOk(gate, factions, apts, leaderType, innateTypes) {
     if (!gate) return true;
@@ -1259,6 +1300,14 @@
       // 戰法的主將效果」旗標, 預設false(向後相容); 由fight()建構完隊伍A/B後統一掃描設定
       // (見 new Unit(...) 呼叫端下方的潛龍陣後處理段), 消費端見isLeaderCtx()定義處。
       this.treatAsLeaderForEffects = false;
+      // 批171(潛龍陣沒收分支): leaderStatusRevoked —— 「若我軍主將的任意持有戰法擁有主將
+      // 效果, 使其失去該效果且屬性提升值降低為2.5%→5%」旗標, 只可能為true於team[0](真實
+      // 主將)本人身上(供subs的treatAsLeaderForEffects毫無交集, 兩旗標各自獨立, 副將能力
+      // 不受此影響)。預設false(向後相容); 由fight()建構完隊伍A/B後統一掃描設定(見潛龍陣
+      // treatAsLeaderForEffects同款後處理段, tacticHasLeaderEffect()判定集), 消費端見
+      // isLeaderCtx()定義處(涵蓋「身份向」全族)與全庫散落「具名向」(ifLeaderIs等)raw消費點
+      // 逐一補掛(見各自"批171"註解), k=="stat"+e.multRevoked(潛龍陣自身15%→5%屬性降級)。
+      this.leaderStatusRevoked = false;
       // 批164(禁近似戰役chunk6 pass2, 箕形陣A1): subRoleSwapped —— 隊伍級(全體成員同值)開場
       // 一次性硬幣(由fight()建構隊伍A/B後統一掃描設定, 見潛龍陣treatAsLeaderForEffects同款
       // 後處理段), true時who:"sub1"/"sub2"的index1/2互換, 表達「隨機副將防兵刃, 另一名防
@@ -3038,7 +3087,7 @@
             // enemiesOfU(其本隊)、敵方=alliesOfU(u隊)。遞迴安全: 本事件由敵主將行動觸發,
             // 追加普攻本身不會再觸發enemyLeaderAction。
             doNormalAttack(holder, enemiesOfU, alliesOfU, _FIGHT_CTX.onHit, _FIGHT_CTX.onDeal, null, true, true, v);
-            if (e.selfSpeedIfLeader && enemiesOfU[0] === holder) {
+            if (e.selfSpeedIfLeader && enemiesOfU[0] === holder && !holder.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
               const spdBase = e.selfSpeedVal ?? 9;
               const spd = e.rateCompare ? spdBase * sc : spdBase;
               holder.pushStatAdd("speed", spd, e.selfSpeedDur ?? 99, undefined);
@@ -4036,7 +4085,7 @@
         // (0.36), 韓當統領時由本欄位覆寫回0.72。未帶t.coefIfLeaderIs的既有全部charge型戰法
         // 維持原行為(零回歸)。
         let coefEff134 = t.coef;
-        if (t.coefIfLeaderIs) {
+        if (t.coefIfLeaderIs && !caster.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
           const cil = t.coefIfLeaderIs;
           const cilNames = Array.isArray(cil.names) ? cil.names : [cil.names];
           const ldr134 = cAl && cAl[0];
@@ -4257,9 +4306,9 @@
       // 主段傷害更高」家族的 base(頂層coef, 無條件)+top-up(extraHits段, sameTarget+
       // ifLeaderIs)拆法——頂層coef是command型戰法固有的主傷害段, 無法像effects段那樣掛
       // ifLeaderIs, 改用extraHits補一段「命中同一目標的差額傷害」達成等價的base+topup效果。
-      if (eh.ifLeaderIs) { const names = Array.isArray(eh.ifLeaderIs) ? eh.ifLeaderIs : [eh.ifLeaderIs]; const al = alliesOf(u); if (!(al && al[0] === u && u.g && names.includes(u.g.name))) continue; }
+      if (eh.ifLeaderIs) { const names = Array.isArray(eh.ifLeaderIs) ? eh.ifLeaderIs : [eh.ifLeaderIs]; const al = alliesOf(u); if (!(al && al[0] === u && u.g && names.includes(u.g.name)) || u.leaderStatusRevoked) continue; }  // 批171: 潛龍陣沒收分支
       // 批52: eh.ifLeader / ifSub —— 僅主將/僅副將時結算此 extraHits 段
-      if (eh.ifLeader) { const al = alliesOf(u); if (!(al && al[0] === u)) continue; }
+      if (eh.ifLeader) { const al = alliesOf(u); if (!(al && al[0] === u) || u.leaderStatusRevoked) continue; }  // 批171: 潛龍陣沒收分支
       if (eh.ifSub) { const al = alliesOf(u); if (!(al && al[0] !== u)) continue; }
       // 無雙CO批2新原語: eh.ifSelfAllyRank / eh.ifSelfAllyRankNot —— extraHits段級對稱
       // applyEffects() 的 e.ifSelfAllyRank(見 selfAllyRankOk() 詳細docstring)。鬼神之女
@@ -4795,7 +4844,7 @@
   // 或條件不成立時原樣回傳e.maxStack(向後相容既有全部stealStat/rateup資料)。
   function resolveMaxStack(caster, e, allies) {
     let ms = e.maxStack;
-    if (e.maxStackIfLeaderIs) {
+    if (e.maxStackIfLeaderIs && !caster.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
       const names = Array.isArray(e.maxStackIfLeaderIs.who) ? e.maxStackIfLeaderIs.who : [e.maxStackIfLeaderIs.who];
       if (allies && allies[0] === caster && caster.g && names.includes(caster.g.name)) ms = e.maxStackIfLeaderIs.max;
     }
@@ -4821,8 +4870,8 @@
           if (!roundOk({ when: e.when }, holder.ownRound)) continue;
           if (e.ifLeaderIs) {
             const names = Array.isArray(e.ifLeaderIs) ? e.ifLeaderIs : [e.ifLeaderIs];
-            if (!(team[0] === holder && holder.g && names.includes(holder.g.name))) continue;
-          } else if (e.ifLeader && !(team[0] === holder)) continue;
+            if (!(team[0] === holder && holder.g && names.includes(holder.g.name)) || holder.leaderStatusRevoked) continue;  // 批171: 潛龍陣沒收分支
+          } else if (e.ifLeader && (!(team[0] === holder) || holder.leaderStatusRevoked)) continue;  // 批171: 潛龍陣沒收分支
           if (e.onlySlower && victim.eff("speed") >= holder.eff("speed")) continue;
           const flag = "ctrlReflect:" + (e._id || "") + ":" + (victim.nm || "");
           // use object identity via hitFlags Set with composite key object
@@ -5044,7 +5093,7 @@
     // 相同, 見下方呼叫端)。
     let baseDur = e.dur ?? 1;
     let ed = e.extendDur;
-    if (ed.leaderOverride) {
+    if (ed.leaderOverride && !(caster && caster.leaderStatusRevoked)) {  // 批171: 潛龍陣沒收分支
       const lo = ed.leaderOverride;
       const names = Array.isArray(lo.names) ? lo.names : [lo.names];
       const leader = allies && allies[0];
@@ -5295,7 +5344,7 @@
       // 陣列(如虎衛軍「若典韋或許褚統領」, OR 語意: 名字在陣列內任一即符合)。與 ifLeader 是不同
       // 的判斷(ifLeaderIs 蘊含 ifLeader, 但額外要求身份匹配), 兩者不會同時出現在同一效果上,
       // 若同時存在則兩個條件皆需滿足(允許但無實際資料使用此組合)。
-      if (e.ifLeaderIs) { const names = Array.isArray(e.ifLeaderIs) ? e.ifLeaderIs : [e.ifLeaderIs]; if (!(allies && allies[0] === caster && caster.g && names.includes(caster.g.name))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限${names.join("/")}統領〕${caster.nm}非${names.join("/")}或非主將, 未觸發`); continue; } }
+      if (e.ifLeaderIs) { const names = Array.isArray(e.ifLeaderIs) ? e.ifLeaderIs : [e.ifLeaderIs]; if (!(allies && allies[0] === caster && caster.g && names.includes(caster.g.name)) || caster.leaderStatusRevoked) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限${names.join("/")}統領〕${caster.nm}非${names.join("/")}或非主將, 未觸發`); continue; } }  // 批171: 潛龍陣沒收分支
       // 批78: e.ifLeaderAptIs —— 效果級「隊伍主將(allies[0])對其當前兵種的適性字母」絕對值
       // 條件閘門, 對稱既有 e.ifLeaderIs(比對主將"武將名"), 這裡改比對主將"兵種適性等級"(虛實
       // 奇謀「若我軍主將當前兵種適應性為A, 則使其...；若為S則使其...」——與施放者(caster)本身
@@ -5310,7 +5359,7 @@
         const aptWant = Array.isArray(e.ifLeaderAptIs) ? e.ifLeaderAptIs : [e.ifLeaderAptIs];
         const ld = allies && allies[0];
         const aptGot = (ld && ld.alive && ld.g) ? (ld.g.apt || {})[ld.ttype] : null;
-        if (!(aptGot && aptWant.includes(aptGot))) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限主將適性${aptWant.join("/")}〕主將適性為${aptGot || "?"}, 未觸發`); continue; }
+        if (!(aptGot && aptWant.includes(aptGot)) || caster.leaderStatusRevoked) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限主將適性${aptWant.join("/")}〕主將適性為${aptGot || "?"}, 未觸發`); continue; }  // 批171: 潛龍陣沒收分支
       }
       // 無雙CO批2新原語: e.ifSelfAllyRank / e.ifSelfAllyRankNot —— 見 selfAllyRankOk() 頂層
       // 定義處詳細docstring。caster自身條件(非per-target過濾), 故與ifLeaderIs同層級, 放在
@@ -5649,7 +5698,7 @@
         // 隊伍主將的具名武將match時生效, 對稱既有e.scaleIfLeaderIs(critUp覆寫式縮放)但這裡是
         // 「疊乘在原有scale之上」而非「覆寫取代」——原文用詞「額外受...影響」暗示在既有基礎上
         // 疊加一層縮放, 而非改用另一種縮放取代原本那個。
-        const ilScale = (e.ifLeaderIsScale && allies && allies[0] && allies[0].g &&
+        const ilScale = (e.ifLeaderIsScale && !caster.leaderStatusRevoked && allies && allies[0] && allies[0].g &&  // 批171: 潛龍陣沒收分支
           (Array.isArray(e.ifLeaderIsScale.names) ? e.ifLeaderIsScale.names : [e.ifLeaderIsScale.names]).includes(allies[0].g.name))
           ? scaleOf(caster, e.ifLeaderIsScale.scale, e.ifLeaderIsScale.scaleDiv) : 1;
         // 批166(禁近似戰役chunk8 pass2, 青州兵A3): e.healScaleByTeamDmgTaken({div}) ——
@@ -6664,7 +6713,7 @@
           // 批146(重啟檢查chunk2): e.nIfLeaderIs({names,n}) —— 對稱sgz.py同批段落, 無當飛軍
           // 「若王平統領,則改為對敵軍全體施加中毒」首次使用。
           let nEff = e.n;
-          if (e.nIfLeaderIs && allies && allies[0] === caster && caster.g) {
+          if (e.nIfLeaderIs && !caster.leaderStatusRevoked && allies && allies[0] === caster && caster.g) {  // 批171: 潛龍陣沒收分支
             const nilNames = Array.isArray(e.nIfLeaderIs.names) ? e.nIfLeaderIs.names : [e.nIfLeaderIs.names];
             if (nilNames.includes(caster.g.name)) nEff = e.nIfLeaderIs.n;
           }
@@ -7103,7 +7152,7 @@
           if (e.dotBurnPenalty) {
             const bp = e.dotBurnPenalty;
             let bpCoef = bp.coef;
-            if (bp.coefIfLeaderIs) {
+            if (bp.coefIfLeaderIs && !caster.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
               const names = Array.isArray(bp.coefIfLeaderIs.names) ? bp.coefIfLeaderIs.names : [bp.coefIfLeaderIs.names];
               if (allies && allies[0] && allies[0].g && names.includes(allies[0].g.name)) bpCoef = bp.coefIfLeaderIs.coef;
             }
@@ -7142,7 +7191,7 @@
           // 本身在特定條件下改用縮放版本」), 見tactics_parsed.json西涼鐵騎._todo舊揭露。
           // 用allies[0](隊伍主將, 不論是否為caster本人, 對稱ifLeaderIs既有判斷式)武將名比對。
           let cuVal165 = e.val;
-          if (e.scaleIfLeaderIs) {
+          if (e.scaleIfLeaderIs && !caster.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
             const cuNames = Array.isArray(e.scaleIfLeaderIs.names) ? e.scaleIfLeaderIs.names : [e.scaleIfLeaderIs.names];
             if (allies && allies[0] && allies[0].g && cuNames.includes(allies[0].g.name)) {
               cuVal165 = e.val * scaleOf(caster, e.scaleIfLeaderIs.scale, e.scaleIfLeaderIs.scaleDiv);
@@ -7504,7 +7553,11 @@
             else u.pushStatAdd(statField, av, resolveDur(e, caster, allies), e.trueStack ? undefined : src, udFlags, ms);
           }
           else {
-            const mv = svMult(e.mult ?? 1);
+            // 批171(潛龍陣沒收分支): e.multRevoked(選填) —— 持有者(u, who:"self"時即caster
+            // 本人)恰為leaderStatusRevoked=true的真實主將時, 改用此替代mult(潛龍陣自身四維
+            // 15%→5%屬性提升降級, 見tactics_parsed.json._note)取代e.mult。未帶此欄位的既有
+            // 全部stat.mult資料維持原行為(零回歸)。
+            const mv = svMult((e.multRevoked != null && u.leaderStatusRevoked) ? e.multRevoked : (e.mult ?? 1));
             if (who === "enemy" && mv < 1 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `${STAT_ZH[statField] || statField}降低`)); }
             else u.pushMod(statField, mv, resolveDur(e, caster, allies), src, udFlags, ms);
           }
@@ -7770,7 +7823,7 @@
           // mitigPctIfLeaderIs(選填, {names, val})——陶謙統領時上限比例改為val(對稱既有
           // e.nIfLeaderIs讀取caster.g.name/allies[0]===caster判斷慣例), 未命中時用e.mitigPct。
           let mitigPct = e.mitigPct;
-          if (e.mitigPctIfLeaderIs && allies && allies[0] === caster && caster.g) {
+          if (e.mitigPctIfLeaderIs && !caster.leaderStatusRevoked && allies && allies[0] === caster && caster.g) {  // 批171: 潛龍陣沒收分支
             const milNames = Array.isArray(e.mitigPctIfLeaderIs.names) ? e.mitigPctIfLeaderIs.names : [e.mitigPctIfLeaderIs.names];
             if (milNames.includes(caster.g.name)) mitigPct = e.mitigPctIfLeaderIs.val;
           }
@@ -8292,7 +8345,7 @@
           // 如 force=373.83 時 force^2*k≈4.47, 代表 4.47%, 需 /100 換算成 addbonus 用的小數比例),
           // 錨點見 docs/data/calibration_anchors.json → hubaoqi_caochun(user 實測: 武力373.83→額外
           // 4.46%, 145.78→0.63%, 123.78→0.53%)。src 另加尾碼避免 pushAdd 同 kind+src 去重把兩筆效果互相蓋掉。
-          if (e.leaderBonus && allies[0] === u && u.g.name === e.leaderBonus.general) {
+          if (e.leaderBonus && allies[0] === u && u.g.name === e.leaderBonus.general && !u.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
             const lb = e.leaderBonus;
             const extra = Math.pow(u.eff("force"), 2) * lb.k / 100;
             u.pushAdd("chargeup", extra, e.dur, src ? src + ":leaderBonus" : "leaderBonus");
@@ -8389,6 +8442,21 @@
     for (const team of [A, B]) {
       if (team.length > 1 && team.some(u => u.tactics.some(t => t.nameZh === "潛龍陣"))) {
         for (let i = 1; i < team.length; i++) team[i].treatAsLeaderForEffects = true;
+      }
+    }
+    // 批171(潛龍陣沒收分支): 「若我軍主將的任意持有戰法擁有主將效果, 使其失去該效果且
+    // 屬性提升值降低為2.5%→5%」——隊伍若持有潛龍陣, 掃描真實主將team[0]自身(native+
+    // inherit)全部持有戰法, 只要任一筆tacticHasLeaderEffect()判定為真(判定集見其定義處
+    // docstring/scratchpad/_b171_ledger.md), 即標記team[0].leaderStatusRevoked=true——
+    // isLeaderCtx()對該員的「身份向」全族分支自動壓制、全庫散落「具名向」raw消費點各自
+    // 讀此旗標壓制(見各自"批171"註解)、潛龍陣自身k=="stat"效果讀e.multRevoked改用5%
+    // (見tactics_parsed.json潛龍陣._note)。與treatAsLeaderForEffects互相獨立(此旗標只可能
+    // 落在team[0]身上, 副將能力不受影響, 見leaderStatusRevoked定義處docstring)。未帶潛龍陣
+    // 的隊伍此旗標維持預設false, 零回歸。
+    for (const team of [A, B]) {
+      if (team.length > 1 && team.some(u => u.tactics.some(t => t.nameZh === "潛龍陣"))) {
+        const leader171 = team[0];
+        if (leader171.tactics.some(t => tacticHasLeaderEffect(t))) leader171.leaderStatusRevoked = true;
       }
     }
     // 批164(禁近似戰役chunk6 pass2, 箕形陣A1): 「使我軍隨機副將受到兵刃傷害降低...另一名
@@ -8637,7 +8705,7 @@
     const leaderFirstRoundChoiceFor = (u) => {
       if (u.ownRound !== 1) return;
       if (u.fakeReportDur || u.captured) return;
-      if (!(alliesOf(u) && alliesOf(u)[0] === u)) return;   // 僅主將
+      if (!(alliesOf(u) && alliesOf(u)[0] === u) || u.leaderStatusRevoked) return;   // 僅主將; 批171: 潛龍陣沒收分支
       for (const t of u.tactics) {
         if (!(t.type === "passive" || t.type === "command")) continue;
         const cfg = t.leaderFirstRoundChoice;
@@ -8680,7 +8748,7 @@
           if (!roundOk({ when: e.when }, u.ownRound)) continue;
           // 批147(飛熊軍): e.ifLeader —— 「我軍主將每回合行動時」, 本函式逐u掃描(u未必是
           // 隊伍主將, 兵種戰法可能掛在任意持有者身上), 補與全庫既有ifLeader慣例一致的閘門。
-          if (e.ifLeader && !(alliesOf(u)[0] === u)) continue;
+          if (e.ifLeader && (!(alliesOf(u)[0] === u) || u.leaderStatusRevoked)) continue;  // 批171: 潛龍陣沒收分支
           // 批147: e.rate —— 離月本段(唯一既有用例)無機率(每回合必定觸發), 飛熊軍「有60%
           // 機率」需要獨立擲骰閘門; 失手時直接continue不歸零累計(「觸發後重置累計進度」隱含
           // 只有真正觸發才重置, 失手則保留累計延續到下回合)。
@@ -8772,7 +8840,7 @@
           // 見fight()主迴圈「批52续: t.rateLeader」段; 淵然難測發現此欄位雖已存在於資料但從未
           // 被本反應式onHitFor()讀取, 是「資料寫了但引擎端遺漏對應讀取」的死欄位, 本次補上)。
           let fireRate = t0.rate;
-          if (t0.rateLeader != null && alliesOf(holder) && alliesOf(holder)[0] === holder) fireRate = t0.rateLeader;
+          if (t0.rateLeader != null && alliesOf(holder) && alliesOf(holder)[0] === holder && !holder.leaderStatusRevoked) fireRate = t0.rateLeader;  // 批171: 潛龍陣沒收分支
           // 批52: rateScaleIfGender —— 女性持有者觸發率受 rateScale 屬性縮放(魅惑)
           if (t0.rateScaleIfGender && t0.rateScale) {
             const gmap = { "男": "Male", "女": "Female", Male: "Male", Female: "Female", male: "Male", female: "Female" };
@@ -8878,7 +8946,7 @@
             // scaleDiv}) —— 對稱上方k=="heal"分支新增的e.ifLeaderIsScale(magnitude版), 但這裡
             // 縮放的是觸發機率本身(陷陣營「若高順統領,則觸發率...將額外受統率影響」, 基礎40%
             // 觸發率本無scale, 只有高順統領時才條件式疊乘一層command縮放)。
-            if (e.ifLeaderIsRateScale) {
+            if (e.ifLeaderIsRateScale && !holder.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
               const ilAl = alliesOf(holder);
               const ilNames = Array.isArray(e.ifLeaderIsRateScale.names) ? e.ifLeaderIsRateScale.names : [e.ifLeaderIsRateScale.names];
               if (ilAl && ilAl[0] && ilAl[0].g && ilNames.includes(ilAl[0].g.name)) {
@@ -9014,7 +9082,7 @@
           // 同步在此登記+補dealtDamageFor()讀取」), 全庫目前無戰法使用(坐斷東南/監統震軍皆
           // 未設rateLeader/rateScale), 純粹補齊通道完整性, 對既有資料零回歸。
           let dealRate = t0.rate;
-          if (t0.rateLeader != null && alliesOf(holder) && alliesOf(holder)[0] === holder) dealRate = t0.rateLeader;
+          if (t0.rateLeader != null && alliesOf(holder) && alliesOf(holder)[0] === holder && !holder.leaderStatusRevoked) dealRate = t0.rateLeader;  // 批171: 潛龍陣沒收分支
           if (t0.rateScale) dealRate = Math.max(0, Math.min(1, dealRate * rateScaleOf(holder, t0.rateScale, t0.rateScaleDiv)));
           if (rnd() >= dealRate) continue;
           holder.hitFlags.add(t0);
@@ -9077,7 +9145,7 @@
             // 路徑也能生效, 否則「張郃統領40%」會隨EV折算路徑一起被拆除而失傳。用holder自己
             // 的隊伍(alliesOf(holder))判斷主將身份(而非src, 對稱本函式其餘holder自身身份判斷
             // 慣例, 如ifLeaderIs/ifLeader), 覆寫後仍可再被下方e.rateScale等比例縮放。
-            if (e.rateIfLeaderIs) {
+            if (e.rateIfLeaderIs && !holder.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
               const ril = e.rateIfLeaderIs;
               const rilNames = Array.isArray(ril.names) ? ril.names : [ril.names];
               const ldr160 = alliesOf(holder)[0];
@@ -9547,7 +9615,7 @@
           // 此為其中之一(大戟士「部分落地」殘留段)。放在rateLeader(泛用「任一主將」加成)之後、
           // rateScale(屬性縮放乘數)之前——rateIfLeaderIs是「特定武將」比rateLeader更窄的覆寫,
           // 覆寫後仍可再被rateScale等比例縮放(零回歸: 未帶此欄位的既有全部戰法不受影響)。
-          if (t0.rateIfLeaderIs) {
+          if (t0.rateIfLeaderIs && !u.leaderStatusRevoked) {  // 批171: 潛龍陣沒收分支
             const ril = t0.rateIfLeaderIs;
             const rilNames = Array.isArray(ril.names) ? ril.names : [ril.names];
             const ldr145 = alliesOf(u)[0];

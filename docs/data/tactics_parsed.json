@@ -6553,6 +6553,7 @@
     "who": "self",
     "stat": "force",
     "mult": 1.15,
+    "multRevoked": 1.05,
     "dur": 99
    },
    {
@@ -6560,6 +6561,7 @@
     "who": "self",
     "stat": "intel",
     "mult": 1.15,
+    "multRevoked": 1.05,
     "dur": 99
    },
    {
@@ -6567,6 +6569,7 @@
     "who": "self",
     "stat": "speed",
     "mult": 1.15,
+    "multRevoked": 1.05,
     "dur": 99
    },
    {
@@ -6574,6 +6577,7 @@
     "who": "self",
     "stat": "command",
     "mult": 1.15,
+    "multRevoked": 1.05,
     "dur": 99
    },
    {
@@ -6604,8 +6608,7 @@
   "teamGate": {
    "factions": "allDiff"
   },
-  "_todo": "批163(chunk5 pass2, A2殘留, agy日版wiki查證查無——見scratchpad/_deapprox_anchor_wiki5_raw.txt, S陣法頁「潜龍陣」效果原文欄位空白未填寫): 「若我軍主將的任意戰法擁有主將效果，使其失去該效果且屬性提升值降低為2.5%→5%」仍未建模——這是「偵測主將自帶/傳承戰法是否含有(who:leader語意的)主將專屬效果, 若有則沒收該效果並降低本戰法屬性加成」的條件邏輯, 需要引擎掃描該武將戰法列表找出「主將效果」概念(現有引擎無此分類欄位, 只有k=stat的who:leader/self等選標, 沒有「這條效果是不是遊戲定義的主將專屬效果」的旗標), 且需要動態沒收/替換另一戰法的效果。核心缺口是**定義本身**: 「主將效果」的判定清單無官方/wiki錨點(哪些戰法算——僅ifLeader?含rateLeader/coefLeader/valLeader?含「自身為主將時」純文字描述但無對應原語欄位的措辭?), 「使其失去該效果」是去掉主將全部主將分支還是只關掉潛龍陣在意的那一類, 兩者皆無法排除任一讀法, 禁近似令下不擅自選讀法動手實作。user需求單: 需要官方wiki明確條目或戰報樣本(至少1組「主將自帶含leader分支戰法+潛龍陣同隊」戰報, 觀察該分支是否被沒收/屬性是否降為5%)才能判定。維持_todo, 待user裁決或找到錨點後再建。",
-  "_note": "批24 E: (1) teamGate落地(見頂層set.teamGate)——原文「我軍三名武將陣營均不相同時」的隊伍構成前提完全未判斷未揭露, 批24新增teamGate原語(factions:allDiff)開戰時判定一次, 不滿足則整戰法不生效。(2) 修正who:ally→who:subs(見effects[5]/[6]_note)——原本主將的self段(-15%)與ally段(+15%)完全相抵淨零, 是與原文「主將造成傷害降低15%」矛盾的既有bug, 現分離為self(主將)與subs(副將)兩個獨立對象, 各自精確對應原文兩句話。「若我軍主將的任意戰法擁有主將效果，使其失去該效果且屬性提升值降低為2.5%→5%」的條件分支仍未建模, 見_todo(A2)。 || 批163(chunk5 pass2, A1落地): 原文「...受到傷害降低7.5%→15%且可以觸發戰法的主將效果」——過去「可以觸發戰法的主將效果」整句完全未建模(副將只拿到既有amp+15%/mitig+15%兩段, 缺「視同可觸發主將效果」的能力賦予)。新機制: fight()建構隊伍A/B後, 若隊伍持有潛龍陣(u.tactics含nameZh==\"潛龍陣\"), 對該隊index1/2(=真實主將allies[0]以外的兩名副將, 與潛龍陣由誰實際持有無關, 「主將」定義恆指allies[0]不變)標記u.treatAsLeaderForEffects=true(engine.js)/u.treat_as_leader_for_effects=True(sgz.py)。新增isLeaderCtx(u,allies)/is_leader_ctx(u,allies)統一判斷入口(見其定義處docstring), 取代全庫散落14處「身份向」leader檢查(e.ifLeader/e.rateLeader/e.coefLeader/e.valLeader/e.scaleIfLeader/e.skipPrepRateLeader/rateStatusBonus.ifLeader/leaderMitig(受禪)/normalLock.ifLeader/tactic級t0.rateLeader+whenLeader+coefWhenLeader共用的isLeader旗標)的原始allies[0]===caster裸比對, 改用該旗標OR放行——放行後副將自己的其他native/inherit戰法若帶這些身份向leader分支即可正常觸發, 精確對應「可以觸發戰法的主將效果」。刻意不觸及具名族(e.ifLeaderIs/e.nIfLeaderIs/e.mitigPctIfLeaderIs/e.leaderBonus, 檢查caster.g.name是否為特定武將, 與「視同主將」語意不同不可混用)及e.ifSub/e.scaleIfSub(副將方向判斷維持嚴格, 潛龍陣只新增能力不移除原有副將身分)。零回歸: 未攜帶潛龍陣的隊伍, 全員治療旗標維持預設false/False, isLeaderCtx()退回原本allies[0]===caster行為。",
+  "_note": "批24 E: (1) teamGate落地(見頂層set.teamGate)——原文「我軍三名武將陣營均不相同時」的隊伍構成前提完全未判斷未揭露, 批24新增teamGate原語(factions:allDiff)開戰時判定一次, 不滿足則整戰法不生效。(2) 修正who:ally→who:subs(見effects[5]/[6]_note)——原本主將的self段(-15%)與ally段(+15%)完全相抵淨零, 是與原文「主將造成傷害降低15%」矛盾的既有bug, 現分離為self(主將)與subs(副將)兩個獨立對象, 各自精確對應原文兩句話。 || 批163(chunk5 pass2, A1落地): 原文「...受到傷害降低7.5%→15%且可以觸發戰法的主將效果」——過去「可以觸發戰法的主將效果」整句完全未建模(副將只拿到既有amp+15%/mitig+15%兩段, 缺「視同可觸發主將效果」的能力賦予)。新機制: fight()建構隊伍A/B後, 若隊伍持有潛龍陣(u.tactics含nameZh==\"潛龍陣\"), 對該隊index1/2(=真實主將allies[0]以外的兩名副將, 與潛龍陣由誰實際持有無關, 「主將」定義恆指allies[0]不變)標記u.treatAsLeaderForEffects=true(engine.js)/u.treat_as_leader_for_effects=True(sgz.py)。新增isLeaderCtx(u,allies)/is_leader_ctx(u,allies)統一判斷入口(見其定義處docstring), 取代全庫散落14處「身份向」leader檢查(e.ifLeader/e.rateLeader/e.coefLeader/e.valLeader/e.scaleIfLeader/e.skipPrepRateLeader/rateStatusBonus.ifLeader/leaderMitig(受禪)/normalLock.ifLeader/tactic級t0.rateLeader+whenLeader+coefWhenLeader共用的isLeader旗標)的原始allies[0]===caster裸比對, 改用該旗標OR放行——放行後副將自己的其他native/inherit戰法若帶這些身份向leader分支即可正常觸發, 精確對應「可以觸發戰法的主將效果」。刻意不觸及具名族(e.ifLeaderIs/e.nIfLeaderIs/e.mitigPctIfLeaderIs/e.leaderBonus, 檢查caster.g.name是否為特定武將, 與「視同主將」語意不同不可混用)及e.ifSub/e.scaleIfSub(副將方向判斷維持嚴格, 潛龍陣只新增能力不移除原有副將身分)。零回歸: 未攜帶潛龍陣的隊伍, 全員治療旗標維持預設false/False, isLeaderCtx()退回原本allies[0]===caster行為。 || 批171(終審重建, user截圖裁決+解說「主將位自帶戰法有主將技→原15%屬性加成降為5%」): 原文「若我軍主將的任意戰法擁有主將效果，使其失去該效果且屬性提升值降低為2.5%→5%」機制級落地——(a)沒收判定集: 新增tacticHasLeaderEffect(t)/tactic_has_leader_effect(t)(engine.js isLeaderCtx定義處/sgz.py同名函式), 盤點全庫全部已知「主將效果」原語欄位(完整判定集見scratchpad/_b171_ledger.md), 分「身份向」(ifLeader/rateLeader/coefLeader/valLeader/scaleIfLeader/skipPrepRateLeader/targetLossScaleIfLeader/leaderMitig/rateStatusBonus.ifLeader/whenLeader/coefWhenLeader/ammoReloadLeader/leaderStackRepeat/targetSelIfLeader/leaderFirstRoundChoice/selfSpeedIfLeader)與「具名向」(ifLeaderIs/ifLeaderIsScale/ifLeaderIsRateScale/scaleIfLeaderIs/nIfLeaderIs/mitigPctIfLeaderIs/leaderBonus/maxStackIfLeaderIs/coefIfLeaderIs〔頂層+dotBurnPenalty巢狀〕/extendDur.leaderOverride/rateIfLeaderIs〔頂層+效果級〕/ifLeaderAptIs)兩族, 刻意不含when.casterIsLeader(事件觸發來源身份, 非持有者是否為主將)、eh.ifSameTargetIsLeader/e.ifProxyTargetIsLeader(判的是敵方主將)——三者不同軸維持現行行為。(b)沒收落地: fight()建構隊伍A/B後, 隊伍若持有潛龍陣且真實主將team[0]自身(native+inherit)任一持有戰法命中判定集, 標記team[0].leaderStatusRevoked=true(engine.js)/leader_status_revoked=True(sgz.py)——與批163的treatAsLeaderForEffects互相獨立(只落在team[0]身上, 不影響副將能力)。(c)消費端: isLeaderCtx()對leaderStatusRevoked=true的真實主將視為非主將, 一次性壓制上述「身份向」全族(約12處既有isLeaderCtx呼叫點零額外改動即自動生效); 「具名向」與少數尚未retrofit進isLeaderCtx的raw消費點(eh.ifLeader/eh.ifLeaderIs/resolveMaxStack/fireControlled/t.coefIfLeaderIs/resolveDur.leaderOverride/e.ifLeaderAptIs/e.ifLeaderIsScale/e.nIfLeaderIs/dotBurnPenalty.coefIfLeaderIs/e.scaleIfLeaderIs/e.mitigPctIfLeaderIs/e.leaderBonus/leaderFirstRoundChoiceFor/t0.rateLeader〔onHit/onDeal兩處反應式派發〕/e.ifLeaderIsRateScale/e.rateIfLeaderIs/t0.rateIfLeaderIs/overflowStrikeFor的e.ifLeader/e.selfSpeedIfLeader, 共19處)逐一補掛leaderStatusRevoked檢查, 雙引擎對稱。(d)潛龍陣自身15%→5%: effects[0..3](四維mult)新增multRevoked:1.05, k==\"stat\"消費端持有者恰為leaderStatusRevoked=true的真實主將時改用multRevoked取代mult(engine.js/sgz.py同步), 未帶此欄位的既有全部stat.mult資料零回歸。斷言#567起, 詳見scratchpad/_b171_ledger.md。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

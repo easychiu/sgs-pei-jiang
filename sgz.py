@@ -929,7 +929,58 @@ def is_leader_ctx(u, allies):
     mitigPctIfLeaderIs/leaderBonus等, 檢查caster.g.name是否為特定武將), 亦不影響ifSub/
     scaleIfSub(副將方向判斷維持嚴格allies[0] is not caster)。詳見engine.js同名函式docstring。
     """
-    return bool(allies and (allies[0] is u or getattr(u, "treat_as_leader_for_effects", False)))
+    if not allies:
+        return False
+    # 批171(潛龍陣沒收分支): 真實主將(allies[0] is u)若被leader_status_revoked標記, 對
+    # 「身份向」主將效果族一律視為非主將(壓制其自身持有戰法的主將分支), 不影響
+    # u.treat_as_leader_for_effects那條OR分支(副將能力與此旗標零交集)。
+    if allies[0] is u:
+        return not getattr(u, "leader_status_revoked", False)
+    return bool(getattr(u, "treat_as_leader_for_effects", False))
+
+
+def tactic_has_leader_effect(t):
+    """批171(潛龍陣沒收分支): 對稱engine.js tacticHasLeaderEffect()——判定一戰法(t, 含頂層/
+    effects[]/extraHits[]/choices[])是否帶有任一已知「主將效果」原語欄位, 供潛龍陣沒收分支
+    開戰時掃描真實主將(team[0])自身持有(native+inherit)戰法用。完整判定集(台帳見
+    scratchpad/_b171_ledger.md)分兩族: 「身份向」(ifLeader/rateLeader/coefLeader/valLeader/
+    scaleIfLeader/skipPrepRateLeader/targetLossScaleIfLeader/leaderMitig/
+    rateStatusBonus.ifLeader/whenLeader/coefWhenLeader/ammoReloadLeader/leaderStackRepeat/
+    targetSelIfLeader/leaderFirstRoundChoice/selfSpeedIfLeader)與「具名向」(ifLeaderIs/
+    ifLeaderIsScale/ifLeaderIsRateScale/scaleIfLeaderIs/nIfLeaderIs/mitigPctIfLeaderIs/
+    leaderBonus/maxStackIfLeaderIs/coefIfLeaderIs〔頂層+dotBurnPenalty巢狀〕/
+    extendDur.leaderOverride/rateIfLeaderIs〔頂層+效果級〕/ifLeaderAptIs)。刻意不含(不同軸,
+    非「持有者=主將」語意): when.casterIsLeader(反應式事件「觸發者」身份過濾)、
+    eh.ifSameTargetIsLeader/e.ifProxyTargetIsLeader(判的是敵方主將)。
+    """
+    if not t:
+        return False
+    if (t.get("rateLeader") is not None or t.get("coefLeader") is not None or t.get("whenLeader")
+            or t.get("coefWhenLeader") is not None or t.get("ammoReloadLeader") or t.get("leaderStackRepeat")
+            or t.get("targetSelIfLeader") or t.get("leaderFirstRoundChoice") or t.get("coefIfLeaderIs")
+            or t.get("rateIfLeaderIs")):
+        return True
+
+    def scan_e(e):
+        if not e:
+            return False
+        return bool(e.get("ifLeader") or e.get("rateLeader") is not None or e.get("coefLeader") is not None
+                    or e.get("valLeader") is not None or e.get("scaleIfLeader") or e.get("skipPrepRateLeader") is not None
+                    or e.get("targetLossScaleIfLeader") or e.get("leaderMitig") or e.get("selfSpeedIfLeader")
+                    or e.get("ifLeaderIs") or e.get("ifLeaderIsScale") or e.get("ifLeaderIsRateScale")
+                    or e.get("scaleIfLeaderIs") or e.get("nIfLeaderIs") or e.get("mitigPctIfLeaderIs")
+                    or e.get("leaderBonus") or e.get("maxStackIfLeaderIs") or e.get("ifLeaderAptIs")
+                    or (e.get("rateStatusBonus") or {}).get("ifLeader")
+                    or (e.get("dotBurnPenalty") or {}).get("coefIfLeaderIs")
+                    or (e.get("extendDur") or {}).get("leaderOverride"))
+    if any(scan_e(e) for e in (t.get("effects") or [])):
+        return True
+    if any(eh and (eh.get("ifLeader") or eh.get("ifLeaderIs")) for eh in (t.get("extraHits") or [])):
+        return True
+    if any(ch and (ch.get("ifLeader") or scan_e(ch) or any(scan_e(e) for e in (ch.get("effects") or [])))
+           for ch in (t.get("choices") or [])):
+        return True
+    return False
 
 
 def team_gate_ok(gate, factions, apts=None, leader_type=None, innate_types=None):
@@ -1585,6 +1636,13 @@ class Unit:
         # treat_as_leader_for_effects —— 「副將可以觸發戰法的主將效果」旗標, 預設False(向後
         # 相容); 由fight()建構完隊伍A/B後統一掃描設定, 消費端見is_leader_ctx()定義處。
         self.treat_as_leader_for_effects = False
+        # 批171(潛龍陣沒收分支, 對稱engine.js leaderStatusRevoked): leader_status_revoked ——
+        # 「若我軍主將的任意持有戰法擁有主將效果, 使其失去該效果且屬性提升值降低為
+        # 2.5%→5%」旗標, 只可能為True於team[0](真實主將)本人身上, 與treat_as_leader_for_
+        # effects互相獨立(副將能力不受影響)。預設False; 由fight()建構完隊伍A/B後統一掃描
+        # 設定(tactic_has_leader_effect()判定集), 消費端見is_leader_ctx()與全庫散落「具名向」
+        # raw消費點(各自"批171"註解)、k=="stat"+multRevoked。
+        self.leader_status_revoked = False
         # 批164(禁近似戰役chunk6 pass2, 箕形陣A1, 對稱engine.js subRoleSwapped): 隊伍級開場
         # 一次性硬幣, true時who=="sub1"/"sub2"的index1/2互換(見fight()箕形陣後處理段)。
         self.sub_role_swapped = False
@@ -3378,7 +3436,7 @@ def resolve_enemy_leader_action(u, allies_of_u, enemies_of_u):
                         do_normal_attack(holder, enemies_of_u, allies_of_u,
                                          _FIGHT_CTX.get("on_hit"), _FIGHT_CTX.get("on_deal"),
                                          None, True, True, v)
-                        if e.get("selfSpeedIfLeader") and enemies_of_u[0] is holder:
+                        if e.get("selfSpeedIfLeader") and enemies_of_u[0] is holder and not getattr(holder, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                             spd_base = e.get("selfSpeedVal", 9)
                             spd = spd_base * sc if e.get("rateCompare") else spd_base
                             holder.push_stat_add("speed", spd, e.get("selfSpeedDur", 99), None)
@@ -4247,12 +4305,12 @@ def fire_extra_hits(u, t, tgt, allies_of, foes_of, on_hit, on_deal=None, main_hi
         if eh.get("ifLeaderIs"):
             _eh_names = eh["ifLeaderIs"] if isinstance(eh["ifLeaderIs"], list) else [eh["ifLeaderIs"]]
             al = allies_of(u)
-            if not (al and al[0] is u and u.g and u.g.name in _eh_names):
+            if not (al and al[0] is u and u.g and u.g.name in _eh_names) or getattr(u, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                 continue
         # 批52: eh["ifLeader"] —— 僅主將時結算此 extraHits 段(一騎當千「自身為主將時更強力」)
         if eh.get("ifLeader"):
             al = allies_of(u)
-            if not (al and al[0] is u):
+            if not (al and al[0] is u) or getattr(u, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                 continue
         if eh.get("ifSub"):
             al = allies_of(u)
@@ -4899,7 +4957,7 @@ def do_normal_attack(u, allies, enemies, on_hit=None, on_deal=None, active_fired
             # 亦高估); 訂正後_t["coef"]改回基礎滿級值(0.36), 韓當統領時由本欄位覆寫回0.72。
             # 未帶_t["coefIfLeaderIs"]的既有全部charge型戰法維持原行為(零回歸)。
             _coef_eff134 = _t["coef"]
-            if _t.get("coefIfLeaderIs"):
+            if _t.get("coefIfLeaderIs") and not getattr(caster, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                 _cil = _t["coefIfLeaderIs"]
                 _cil_names = _cil["names"] if isinstance(_cil["names"], list) else [_cil["names"]]
                 _ldr134 = c_al[0] if c_al else None
@@ -5106,7 +5164,7 @@ def resolve_max_stack(caster, e, allies):
     rateup資料)。"""
     ms = e.get("maxStack")
     mli = e.get("maxStackIfLeaderIs")
-    if mli:
+    if mli and not getattr(caster, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
         names = mli["who"] if isinstance(mli["who"], list) else [mli["who"]]
         if allies and allies[0] is caster and caster.g and caster.g.name in names:
             ms = mli["max"]
@@ -5146,9 +5204,9 @@ def fire_controlled(victim, kind, dur, allies, enemies):
                     continue
                 if e.get("ifLeaderIs"):
                     _names = e["ifLeaderIs"] if isinstance(e["ifLeaderIs"], list) else [e["ifLeaderIs"]]
-                    if not (team and team[0] is holder and holder.g and holder.g.name in _names):
+                    if not (team and team[0] is holder and holder.g and holder.g.name in _names) or getattr(holder, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                         continue
-                elif e.get("ifLeader") and not (team and team[0] is holder):
+                elif e.get("ifLeader") and (not (team and team[0] is holder) or getattr(holder, "leader_status_revoked", False)):  # 批171: 潛龍陣沒收分支
                     continue
                 if e.get("onlySlower") and victim.eff("speed") >= holder.eff("speed"):
                     continue
@@ -5380,7 +5438,7 @@ def resolve_dur(e, caster, allies):
     if base_dur is None:
         base_dur = 1
     ed = e["extendDur"]
-    if ed.get("leaderOverride"):
+    if ed.get("leaderOverride") and not getattr(caster, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
         lo = ed["leaderOverride"]
         names = lo["names"] if isinstance(lo.get("names"), list) else [lo.get("names")]
         leader = allies[0] if allies else None
@@ -5670,7 +5728,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         # 虎衛軍「若典韋或許褚統領」, OR語意)。
         if e.get("ifLeaderIs"):
             _names = e["ifLeaderIs"] if isinstance(e["ifLeaderIs"], list) else [e["ifLeaderIs"]]
-            if not (allies and allies[0] is caster and caster.g and caster.g.name in _names):
+            if not (allies and allies[0] is caster and caster.g and caster.g.name in _names) or getattr(caster, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                 continue
         # 批78: e["ifLeaderAptIs"] —— 對稱 engine.js 同名分支(見其詳細註解)。效果級「隊伍主將
         # (allies[0])對其當前兵種的適性字母」絕對值條件閘門, 對稱既有 e["ifLeaderIs"](比對主將
@@ -5685,7 +5743,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             _apt_want = e["ifLeaderAptIs"] if isinstance(e["ifLeaderAptIs"], list) else [e["ifLeaderAptIs"]]
             _ld = allies[0] if allies else None
             _apt_got = (_ld.g.apt or {}).get(_ld.ttype) if (_ld and _ld.alive and _ld.g) else None
-            if not (_apt_got and _apt_got in _apt_want):
+            if not (_apt_got and _apt_got in _apt_want) or getattr(caster, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                 continue
         # 無雙CO批2新原語: e["ifSelfAllyRank"] / e["ifSelfAllyRankNot"] —— 對稱engine.js同名
         # 分支, 見 self_ally_rank_ok() 頂層定義處詳細docstring。caster自身條件(非per-target
@@ -6026,7 +6084,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 將額外受統率影響」/「若曹操統領,治療額外受統率影響」——條件式疊乘一個「額外」
             # scale係數(乘積, 非topup疊加值), 只在caster所屬隊伍主將的具名武將match時生效。
             _il_scale = 1.0
-            if e.get("ifLeaderIsScale") and allies and allies[0] and allies[0].g:
+            if e.get("ifLeaderIsScale") and not getattr(caster, "leader_status_revoked", False) and allies and allies[0] and allies[0].g:  # 批171: 潛龍陣沒收分支
                 _il_names = e["ifLeaderIsScale"]["names"]
                 _il_names = _il_names if isinstance(_il_names, list) else [_il_names]
                 if allies[0].g.name in _il_names:
@@ -6951,7 +7009,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 「若王平統領,則改為對敵軍全體施加中毒」首次使用: n改99(pick_targets對n超過
                 # 實際存活數時天然回傳全部, 見其docstring, 故99可安全表達「全體」而不需另建
                 # "all"字串特例)。對稱engine.js同名分支。
-                if e.get("nIfLeaderIs") and allies and allies[0] is caster and caster.g:
+                if e.get("nIfLeaderIs") and not getattr(caster, "leader_status_revoked", False) and allies and allies[0] is caster and caster.g:  # 批171: 潛龍陣沒收分支
                     _nil = e["nIfLeaderIs"]
                     _nil_names = _nil["names"] if isinstance(_nil["names"], list) else [_nil["names"]]
                     if caster.g.name in _nil_names:
@@ -7425,7 +7483,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 if e.get("dotBurnPenalty"):
                     bp = e["dotBurnPenalty"]
                     bp_coef = bp.get("coef", 3.0)
-                    if bp.get("coefIfLeaderIs"):
+                    if bp.get("coefIfLeaderIs") and not getattr(caster, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                         cil = bp["coefIfLeaderIs"]
                         names = cil.get("names")
                         names = names if isinstance(names, list) else [names]
@@ -7477,7 +7535,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 維持裸值不縮放。用allies[0](隊伍主將, 不論是否為caster本人)武將名比對。
                 _cu_val165 = e["val"]
                 _sil165 = e.get("scaleIfLeaderIs")
-                if _sil165:
+                if _sil165 and not getattr(caster, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                     _cu_names165 = _sil165["names"] if isinstance(_sil165["names"], list) else [_sil165["names"]]
                     _ld165 = allies[0] if allies else None
                     if _ld165 and _ld165.alive and _ld165.g and _ld165.g.name in _cu_names165:
@@ -7902,7 +7960,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                         _stack_src = None if e.get("trueStack") else src
                         u.push_stat_add(stat_field, _av, resolve_dur(e, caster, allies), _stack_src, ud_flags, max_stack=ms)
                 else:
-                    _mv2 = sv_mult(e.get("mult", 1.0))
+                    # 批171(潛龍陣沒收分支): e["multRevoked"](選填) —— 持有者(u, who=="self"時
+                    # 即caster本人)恰為leader_status_revoked=True的真實主將時, 改用此替代mult
+                    # (潛龍陣自身四維15%→5%屬性提升降級, 見tactics_parsed.json._note)取代
+                    # e["mult"]。未帶此欄位的既有全部stat.mult資料維持原行為(零回歸)。
+                    _multRevoked171 = e.get("multRevoked")
+                    _mv2 = sv_mult(_multRevoked171 if (_multRevoked171 is not None and getattr(u, "leader_status_revoked", False)) else e.get("mult", 1.0))
                     if who == "enemy" and _mv2 < 1 and gangyi_blocks(u):
                         pass
                     else:
@@ -8076,7 +8139,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # ({names,val}, 指定武將統領時上限比例改為val)。
                 _mitig_pct = e.get("mitigPct")
                 _mpil = e.get("mitigPctIfLeaderIs")
-                if _mpil and allies and allies[0] is caster and caster.g:
+                if _mpil and not getattr(caster, "leader_status_revoked", False) and allies and allies[0] is caster and caster.g:  # 批171: 潛龍陣沒收分支
                     _mil_names = _mpil["names"] if isinstance(_mpil.get("names"), list) else [_mpil.get("names")]
                     if caster.g.name in _mil_names:
                         _mitig_pct = _mpil.get("val")
@@ -8658,7 +8721,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 錨點見 docs/data/calibration_anchors.json → hubaoqi_caochun(user 實測: 武力373.83→額外
                 # 4.46%, 145.78→0.63%, 123.78→0.53%)。src 另加尾碼避免 push_add 同 kind+src 去重把兩筆效果互相蓋掉。
                 lb = e.get("leaderBonus")
-                if lb and allies and allies[0] is u and u.g.name == lb["general"]:
+                if lb and allies and allies[0] is u and u.g.name == lb["general"] and not getattr(u, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                     extra = (u.eff("force") ** 2) * lb["k"] / 100
                     lb_src = (src + ":leaderBonus") if src else "leaderBonus"
                     u.push_add("chargeup", extra, e["dur"], lb_src)
@@ -8748,6 +8811,16 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         if len(_team163) > 1 and any(any(t.get("nameZh") == "潛龍陣" for t in u.tactics) for u in _team163):
             for _u163 in _team163[1:]:
                 _u163.treat_as_leader_for_effects = True
+    # 批171(潛龍陣沒收分支, 對稱engine.js同批段落): 「若我軍主將的任意持有戰法擁有主將效果,
+    # 使其失去該效果且屬性提升值降低為2.5%→5%」——隊伍若持有潛龍陣, 掃描真實主將team[0]
+    # 自身(native+inherit)全部持有戰法, 只要任一筆tactic_has_leader_effect()判定為真, 即
+    # 標記team[0].leader_status_revoked=True。與treat_as_leader_for_effects互相獨立(此旗標
+    # 只可能落在team[0]身上)。未帶潛龍陣的隊伍此旗標維持預設False, 零回歸。
+    for _team171 in (A, B):
+        if len(_team171) > 1 and any(any(t.get("nameZh") == "潛龍陣" for t in u.tactics) for u in _team171):
+            _leader171 = _team171[0]
+            if any(tactic_has_leader_effect(t) for t in _leader171.tactics):
+                _leader171.leader_status_revoked = True
     # 批164(禁近似戰役chunk6 pass2, 箕形陣A1, 對稱engine.js同批段落): 「使我軍隨機副將受到
     # 兵刃傷害降低...另一名副將受到謀略傷害降低」——隊伍若持有箕形陣, 開場擲一次硬幣決定該隊
     # who=="sub1"/"sub2"是否互換index1/2(見sub_role_swapped消費端), 全隊成員同值。只在隊伍
@@ -9044,8 +9117,8 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
         if u.fake_report_dur or u.captured:
             return
         al = allies_of(u)
-        if not (al and al[0] is u):
-            return                                        # 僅主將
+        if not (al and al[0] is u) or getattr(u, "leader_status_revoked", False):
+            return                                        # 僅主將; 批171: 潛龍陣沒收分支
         for t in u.tactics:
             if t["type"] not in ("passive", "command"):
                 continue
@@ -9090,7 +9163,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     continue
                 # 批147(飛熊軍): e.get("ifLeader") —— 「我軍主將每回合行動時」, 對稱engine.js
                 # 同名分支, 本函式逐u掃描(u未必是隊伍主將)。
-                if e.get("ifLeader") and not (allies_of(u) and allies_of(u)[0] is u):
+                if e.get("ifLeader") and (not (allies_of(u) and allies_of(u)[0] is u) or getattr(u, "leader_status_revoked", False)):  # 批171: 潛龍陣沒收分支
                     continue
                 # 批147: e.get("rate") —— 飛熊軍「有60%機率」獨立擲骰閘門, 對稱engine.js同名
                 # 分支; 失手時直接continue不歸零累計(只有真正觸發才重置)。
@@ -9185,7 +9258,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 主將時，基礎機率提升至30%→60%」發現此欄位雖已存在於資料但from未被本反應式
                 # on_hit_for()讀取, 是「資料寫了但引擎端遺漏對應讀取」的死欄位, 本次補上)。
                 _fire_rate = t0["rate"]
-                if t0.get("rateLeader") is not None and allies_of(holder) and allies_of(holder)[0] is holder:
+                if t0.get("rateLeader") is not None and allies_of(holder) and allies_of(holder)[0] is holder and not getattr(holder, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                     _fire_rate = t0["rateLeader"]
                 # 批52: rateScaleIfGender —— 原文「若自身為女性, 觸發機率額外受智力影響」(魅惑)
                 if t0.get("rateScaleIfGender") and t0.get("rateScale"):
@@ -9308,7 +9381,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # e["ifLeaderIsScale"](magnitude版), 但這裡縮放的是觸發機率本身(陷陣營
                     # 「若高順統領,則觸發率...將額外受統率影響」, 基礎40%觸發率本無scale, 只有
                     # 高順統領時才條件式疊乘一層command縮放)。
-                    if e.get("ifLeaderIsRateScale"):
+                    if e.get("ifLeaderIsRateScale") and not getattr(holder, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                         il_al = allies_of(holder)
                         il_names = e["ifLeaderIsRateScale"]["names"]
                         il_names = il_names if isinstance(il_names, list) else [il_names]
@@ -9477,7 +9550,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                 # 使用(坐斷東南/監統震軍皆未設rateLeader/rateScale), 純粹補齊通道完整性, 對
                 # 既有資料零回歸。
                 _deal_rate = t0["rate"]
-                if t0.get("rateLeader") is not None and allies_of(holder) and allies_of(holder)[0] is holder:
+                if t0.get("rateLeader") is not None and allies_of(holder) and allies_of(holder)[0] is holder and not getattr(holder, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                     _deal_rate = t0["rateLeader"]
                 if t0.get("rateScale"):
                     _deal_rate = max(0.0, min(1.0, _deal_rate * rate_scale_of(holder, t0["rateScale"], t0.get("rateScaleDiv"))))
@@ -9572,7 +9645,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 反應式派發專屬——大戟士「進行普通攻擊時35%機率追傷;若張郃統領,則發動
                     # 機率提高為40%」拆成真普攻掛鉤後, 需要在這條反應式評率路徑也能生效。用
                     # holder自己的隊伍判斷主將身份(對稱本函式其餘holder自身身份判斷慣例)。
-                    if e.get("rateIfLeaderIs"):
+                    if e.get("rateIfLeaderIs") and not getattr(holder, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                         _ril = e["rateIfLeaderIs"]
                         _ril_names = _ril["names"] if isinstance(_ril["names"], list) else [_ril["names"]]
                         _al160 = allies_of(holder)
@@ -10104,7 +10177,7 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
                     # 機率提高為40%(較無條件版本35%)」首次落地, 對稱既有ifLeaderIs(僅效果級/
                     # extraHits段級生效, 無頂層t.rate判斷點)的殘留缺口(engine_limitations.md
                     # §42大戟士「部分落地」段)。放在rateLeader之後、rateScale之前。
-                    if t0.get("rateIfLeaderIs"):
+                    if t0.get("rateIfLeaderIs") and not getattr(u, "leader_status_revoked", False):  # 批171: 潛龍陣沒收分支
                         _ril = t0["rateIfLeaderIs"]
                         _ril_names = _ril["names"] if isinstance(_ril["names"], list) else [_ril["names"]]
                         _ldr145 = allies_of(u)[0] if allies_of(u) else None
@@ -31556,6 +31629,79 @@ def demo():
           "支援from:leader讀隊伍主將屬性)雙引擎(engine.js/sgz.py)/lint_tactics.py"
           "KNOWN_EFFECT_FIELDS同步登記; 順掃data/tactics.json全庫effectText含蠻/黃巾/仙關鍵字"
           "確認僅此5筆戰法(象兵/毒泉拒蜀/聚石成金/南蠻渠魁/太平道法), 無其餘未接子句遺漏。")
+
+    # 567) 潛龍陣沒收分支(批171終審重建, user截圖裁決2026-08-06): leaderStatusRevoked ——
+    # 「若我軍主將的任意戰法擁有主將效果, 使其失去該效果且屬性提升值降低為2.5%→5%」機制級
+    # 落地, 對稱docs/engine.js同批段落。用比值法(實驗組eff/對照組eff)消去apt%/troop等
+    # 共同縮放因子, 只留下潛龍陣自身stat mult這個唯一變數, 精確驗證15%/5%兩檔。
+    raw_ql567_leader = {"name": "_test_ql567_leader", "faction": "吳",
+                         "affinity": {"槍": "S", "盾": "S", "弓": "S", "騎": "S", "器": "S"},
+                         "stats": {"武力": 120, "智力": 80, "統率": 80, "速度": 80},
+                         "tactic": "潛龍陣"}
+    raw_ql567_leader_ctrl = {"name": "_test_ql567_leader_ctrl", "faction": "吳",
+                              "affinity": {"槍": "S", "盾": "S", "弓": "S", "騎": "S", "器": "S"},
+                              "stats": {"武力": 120, "智力": 80, "統率": 80, "速度": 80}}
+    raw_ql567_sub1 = {"name": "_test_ql567_sub1", "faction": "蜀",
+                       "affinity": {"槍": "S", "盾": "S", "弓": "S", "騎": "S", "器": "S"},
+                       "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 80}}
+    raw_ql567_sub2 = {"name": "_test_ql567_sub2", "faction": "魏",
+                       "affinity": {"槍": "S", "盾": "S", "弓": "S", "騎": "S", "器": "S"},
+                       "stats": {"武力": 80, "智力": 80, "統率": 80, "速度": 80}}
+    raw_ql567_foe = {"name": "_test_ql567_foe", "faction": "test",
+                      "affinity": {"槍": "S", "盾": "S", "弓": "S", "騎": "S", "器": "S"},
+                      "stats": {"武力": 1, "智力": 1, "統率": 1, "速度": 1}}
+    TACTICS["_test_ql567_iflead"] = {"type": "passive", "kind": "phys", "coef": 0, "rate": 1, "n": 1, "prep": 0,
+        "effects": [{"k": "stat", "who": "self", "stat": "force", "add": 999, "dur": 99, "ifLeader": True}]}
+    for _r567 in (raw_ql567_leader, raw_ql567_leader_ctrl, raw_ql567_sub1, raw_ql567_sub2, raw_ql567_foe):
+        POOL[_r567["name"]] = General(_r567)
+    try:
+        # (a)+(d) 基準: 主將僅持有潛龍陣本身(無其餘主將效果戰法) → 不應被沒收, 四維應滿額
+        # +15%且造成傷害-15%同時並存。
+        _expose567a = []
+        fight(["_test_ql567_leader", "_test_ql567_sub1", "_test_ql567_sub2"], ["_test_ql567_foe"],
+              inhA=[None, None, None], inhB=[None], expose=_expose567a)
+        _leaderA567 = _expose567a[0][0]
+        assert _leaderA567.leader_status_revoked is False, \
+            "567d前置: 主將無其餘主將效果戰法時不應被沒收, 實得leader_status_revoked=True"
+
+        _expose567ctrl = []
+        fight(["_test_ql567_leader_ctrl", "_test_ql567_sub1", "_test_ql567_sub2"], ["_test_ql567_foe"],
+              inhA=[None, None, None], inhB=[None], expose=_expose567ctrl)
+        _leaderCtrl567 = _expose567ctrl[0][0]
+        _ratio567a = _leaderA567.eff("force") / _leaderCtrl567.eff("force")
+        assert abs(_ratio567a - 1.15) < 1e-6, \
+            (f"567a/d: 主將無主將效果戰法時四維應滿額+15%, 實得比值{_ratio567a:.4f}"
+             f"(對照組eff={_leaderCtrl567.eff('force'):.2f} 實驗組eff={_leaderA567.eff('force'):.2f})")
+        assert abs(_leaderA567.amp() - (-0.15)) < 1e-6, \
+            f"567a: 主將造成傷害應同時降低15%(與四維+15%並存), 實得amp={_leaderA567.amp():.4f}"
+
+        # (b) mutation: 主將額外持有一筆帶ifLeader標記的戰法(視同「擁有主將效果」)→ 該戰法
+        # 自己的ifLeader分支應被壓制(不應吃到+999)、潛龍陣自身四維加成應降為5%。
+        # (c) 副將零回歸: 同一筆ifLeader戰法改掛副將身上, 應正常經treatAsLeaderForEffects
+        # 觸發, 與主將是否被沒收完全獨立(兩旗標互不干擾)。
+        _expose567b = []
+        fight(["_test_ql567_leader", "_test_ql567_sub1", "_test_ql567_sub2"], ["_test_ql567_foe"],
+              inhA=[["_test_ql567_iflead"], ["_test_ql567_iflead"], None], inhB=[None], expose=_expose567b)
+        _leaderB567, _sub1B567 = _expose567b[0][0], _expose567b[0][1]
+        assert _leaderB567.leader_status_revoked is True, \
+            "567b前置: 主將自身持有帶ifLeader標記的戰法時應被標記leader_status_revoked=True"
+        _ratio567b = _leaderB567.eff("force") / _leaderCtrl567.eff("force")
+        assert abs(_ratio567b - 1.05) < 1e-6, \
+            (f"567b: 沒收後潛龍陣自身四維加成應降為5%, 且主將自己那筆ifLeader戰法的+999分支"
+             f"應被壓制(不應觀察到遠大於1.05的比值, 如未壓制則約8.3), 實得比值{_ratio567b:.4f}")
+        assert _sub1B567.treat_as_leader_for_effects is True, "567c前置: 副將treat_as_leader_for_effects應為True"
+        assert _sub1B567.eff("force") > raw_ql567_sub1["stats"]["武力"] + 900, \
+            (f"567c: 副將自身持有的同一筆ifLeader戰法應正常經treatAsLeaderForEffects觸發"
+             f"(不受主將leader_status_revoked影響, 兩旗標各自獨立), 實得eff="
+             f"{_sub1B567.eff('force'):.1f} base={raw_ql567_sub1['stats']['武力']}")
+    finally:
+        for _r567 in (raw_ql567_leader, raw_ql567_leader_ctrl, raw_ql567_sub1, raw_ql567_sub2, raw_ql567_foe):
+            POOL.pop(_r567["name"], None)
+        TACTICS.pop("_test_ql567_iflead", None)
+    print("    [批171 567] 潛龍陣沒收分支終審重建: 主將無主將效果戰法時四維滿額+15%與造成傷害"
+          "-15%並存(a/d)/主將自身持有帶ifLeader戰法時leaderStatusRevoked=True, 該戰法自己的"
+          "ifLeader分支被壓制+潛龍陣四維加成降為5%(b, mutation test)/同一筆戰法改掛副將身上"
+          "仍正常經treatAsLeaderForEffects觸發, 與主將沒收狀態互不干擾(c) 驗證通過")
 
 
 def _team(s):
