@@ -773,6 +773,11 @@ class General:
         self.tactic = TACTICS.get(raw.get("tactic")) if raw.get("tactic") else None
         self.tactic_name = raw.get("tactic") or "—"
         self.bingshu_cats = raw.get("availableBingshu", [])  # 可用兵書類別
+        # 批170(種族標籤引擎接線, 對稱engine.js buildPool同批): tags(選填, 字串list, 如
+        # ["蠻"]/["黃"]/["仙"])——批169已在generals.json兩檔落地種族標籤欄位, 過去從未被
+        # 讀取(該欄位直到本批才有消費端需求)。缺欄位時raw.get保底空list, 使u.g.tags相關
+        # 讀法對全庫其餘190筆無tags的武將零回歸。
+        self.tags = raw.get("tags", [])
 
     def apt_pct(self, troop):                         # 該武將用此兵種時的屬性發揮%
         return APT_PCT.get(self.apt.get(troop), 0.85)
@@ -976,6 +981,46 @@ def count_ally_faction(allies, faction):
     if not faction:
         return 0
     return len([a for a in (allies or []) if a.alive and a.g and a.g.faction == faction])
+
+
+def count_ally_tag(allies, tag):
+    """批170(種族標籤引擎接線): 對稱engine.js countAllyTag/上方count_ally_faction —— 數出
+    隊伍(allies, 含自己)中持有指定種族標籤(tag, 如"蠻"/"黃"/"仙")的存活人數。與
+    count_ally_faction的差異: faction(陣營: 魏/吳/蜀/群)是既有粗粒度欄位, 蠻族/黃巾/仙人等
+    武將全數混在faction=="群"裡無法細分, 批169已在generals.json補上g.tags細分類欄位, 供
+    rateTagBonus(南蠻渠魁)/reducePctTagBonus(象兵)等「部隊每多1名XX族武將額外提高」語意
+    線性縮放使用。"""
+    if not tag:
+        return 0
+    return len([a for a in (allies or []) if a.alive and a.g and tag in (a.g.tags or [])])
+
+
+def has_tag(u, tag):
+    """批170: 單體版本, 供if_caster_tag/if_leader_tag/if_target_tag等布林gate共用(u可能
+    已陣亡/無g/tags缺欄, 全部安全短路回傳False)。"""
+    return bool(u and u.g and tag in (u.g.tags or []))
+
+
+def has_any_tag(u, tags):
+    _arr = tags if isinstance(tags, list) else [tags]
+    return any(has_tag(u, t) for t in _arr)
+
+
+def tag_scale_factor(u, caster, allies, spec):
+    """批170(種族標籤引擎接線, 聚石成金A2/A3): 對稱engine.js tagScaleFactor —— 「對黃巾武將
+    生效時, 受主將魅力/統帥影響」語意: spec={tag,scale,scaleDiv,from}, 只有u(本次效果的受益/
+    受影響目標)持有spec["tag"]標籤時才回傳scale_of()縮放倍率, 否則回傳1(維持原效果flat值不受
+    影響)。spec["from"]=="leader"時縮放基準讀隊伍主將(allies[0])的屬性而非u自己或caster
+    (原文明寫「受主將魅力/統帥影響」, 與既有stat_compare_ok vs=="leader"是同一種「查詢隊伍
+    主將這個位置」慣例, 對稱移植)。"""
+    if not spec:
+        return 1.0
+    if not has_tag(u, spec.get("tag")):
+        return 1.0
+    ref = allies[0] if (spec.get("from") == "leader" and allies) else caster
+    if not ref or not ref.alive:
+        return 1.0
+    return scale_of(ref, spec.get("scale"), spec.get("scaleDiv"))
 
 
 def count_enemy_cmd_passive(enemies):
@@ -2992,9 +3037,15 @@ def hit(src, dst, coef, kind, is_normal=False, on_event=None, on_deal=None, is_a
             stat_heal(_hc, "連環計", _hc.troop - _before_hc)
     # 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A3): settle["normalOnly"](選填, 對稱engine.js同名
     # 欄位) —— 限定「只有普通攻擊才疊加猛毒層數」, 省略時維持既有零回歸(密計誅逆等其餘settle
-    # 用例不受影響)。「異民族武將非普攻」子句維持_todo(generals.json無異民族欄位, 純資料缺口,
-    # 見tactics_parsed.json毒泉拒蜀_todo/engine.js同段落docstring)。
-    if dst.settle and (not dst.settle.get("normalOnly") or is_normal):
+    # 用例不受影響)。
+    # 批170(種族標籤引擎接線, 毒泉拒蜀B建): settle["attackerTagBonus"](選填, 種族標籤字串)——
+    # 「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」, 解除批162遺留_todo(批169已補
+    # g.tags)。normalOnly(普攻疊層)與attackerTagBonus(我軍蠻族非普攻疊層)為OR關係。dst(=持有
+    # 猛毒的敵方單位)受到的所有傷害, 攻擊者(src)必然是dst的敵對方即「我軍」視角(dst本身是被
+    # 朵思大王一方施加猛毒的敵人, 任何打到dst的攻擊天然來自我軍這一側), 只需查src是否持有
+    # 此標籤。
+    if dst.settle and (not dst.settle.get("normalOnly") or is_normal
+                        or (dst.settle.get("attackerTagBonus") and has_tag(src, dst.settle["attackerTagBonus"]))):
         dst.settle["layers"] = min(dst.settle["max"], dst.settle["layers"] + 1)
     # 批8: 倒戈 —— 造成傷害時按比例回復自身兵力(以本次造成的傷害量 dmg 為基準), 上限
     # START_TROOP。狀態疊加精修批(user追加規則, coordinator訊息): 攻心/倒戈為 NAMED_STATUS
@@ -3941,7 +3992,7 @@ def pick_by_criterion(units, sel, ally_pool=False):
 # 「抽到大獎的機率」, pre-filter會把機率語意錯改成必中), 不適用本原語, 維持現狀事後判斷。
 _TARGET_GATE_KEYS = ("ifTargetHas", "ifTargetHasNot", "ifStatCompare", "ifTargetHpAbove",
                      "ifTargetHpBelow", "ifSelfStatCompare", "ifTargetIsRank", "ifTargetIsRankNot",
-                     "whoNames")
+                     "whoNames", "ifTargetTag")  # 批170: ifTargetTag(種族標籤版whoNames)
 
 
 def _has_target_gate(e):
@@ -3992,6 +4043,11 @@ def _target_gate_ok(u, e, ref, allies, enemies):
         _wn = set(e["whoNames"] if isinstance(e["whoNames"], list) else [e["whoNames"]])
         if not (u.g and u.g.name in _wn):
             return False
+    # 批170(種族標籤引擎接線): ifTargetTag —— 對稱上方whoNames(具名白名單), 改比對候選目標u
+    # 是否持有指定種族標籤(g.tags, 批169新落地)。太平道法「黃巾軍副將」首次使用(取代批52g
+    # whoNames白名單, 見scratchpad/_b170_ledger.md遷移記錄)。
+    if e.get("ifTargetTag") and not has_any_tag(u, e["ifTargetTag"]):
+        return False
     return True
 
 
@@ -5511,6 +5567,13 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             _fb = e["rateFactionBonus"]
             _cnt = count_ally_faction(allies, _fb.get("faction"))
             _e_rate = max(0.0, min(1.0, _e_rate + (_fb.get("per") or 0) * max(0, _cnt - 1)))
+        # 批170(種族標籤引擎接線, 南蠻渠魁A建): rateTagBonus —— 對稱上方rateFactionBonus, 用
+        # count_ally_tag(細分類標籤)取代count_ally_faction(粗粒度陣營"群")。「部隊每多1名
+        # 蠻族武將額外提高15%」= per×max(0, 蠻族人數-1)。
+        if e.get("rateTagBonus") and _e_rate is not None:
+            _tb = e["rateTagBonus"]
+            _cnt = count_ally_tag(allies, _tb.get("tag"))
+            _e_rate = max(0.0, min(1.0, _e_rate + (_tb.get("per") or 0) * max(0, _cnt - 1)))
         # 禁近似令-批K: rateBonusPerBuffType(rate_self_dynamic族) —— 對稱 engine.js 同名分支
         # (臥薪嘗膽「依自身連擊/洞察/先攻/必中/破陣的狀態數,每多一種提高5%→10%機率」)。
         if e.get("rateBonusPerBuffType") and _e_rate is not None:
@@ -5569,6 +5632,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             _cn = set(e["ifCasterNames"] if isinstance(e["ifCasterNames"], list) else [e["ifCasterNames"]])
             if not (caster.g and caster.g.name in _cn):
                 continue
+        # 批170(種族標籤引擎接線): e["ifCasterTag"] —— 對稱上方ifCasterNames(具名白名單),
+        # 改比對批169新落地的g.tags細分類。太平道法「自身為黃巾軍主將時」首次使用(取代批52g
+        # ifCasterNames白名單)。
+        if e.get("ifCasterTag") and not has_any_tag(caster, e["ifCasterTag"]):
+            continue
+        # 批170: e["ifLeaderTag"] —— 對稱既有e["ifLeaderIs"](比對主將"武將名"), 這裡改比對
+        # 主將(allies[0])"種族標籤"。象兵「若統領為蠻族」首次使用。
+        if e.get("ifLeaderTag") and not has_any_tag(allies[0] if allies else None, e["ifLeaderTag"]):
+            continue
         # 批26: e["ifLeader"] —— 效果級「施放者須為隊伍主將(index 0)」條件閘門。原文常見
         # 「自身為主將時，額外XX」這種措辭(南蠻渠魁/江東小霸王/酒池肉林等), 過去無對應原語,
         # 該效果段只能被迫「無條件對所有施放者套用」(高估非主將情形)或完全不建模(遺漏主將
@@ -6160,7 +6232,12 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                              # 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A3): normalOnly(選填) ——
                              # 「只有普通攻擊才疊加猛毒層數」, 見hit()內dst.settle["layers"]
                              # 消費端docstring。省略時零回歸。
-                             "normalOnly": bool(e.get("normalOnly"))}
+                             "normalOnly": bool(e.get("normalOnly")),
+                             # 批170(種族標籤引擎接線, 毒泉拒蜀B建): attackerTagBonus(選填,
+                             # 字串種族標籤)——「我軍異民族武將造成的非普通攻擊傷害同樣會疊加
+                             # 猛毒層數」, 解除批162遺留_todo(當時generals.json缺種族細分類
+                             # 欄位, 批169已補g.tags)。見hit()內dst.settle["layers"]消費端。
+                             "attackerTagBonus": e.get("attackerTagBonus")}
             continue
         if k == "redirect":                           # 傷害轉移: 代承者替其餘友軍吃 share
             # 批J(禁近似令-transfer轉移族): e["guardFor"]=="leader" —— 「單次全額代承」模式
@@ -6975,6 +7052,9 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
         if e.get("whoNames"):
             _wn = set(e["whoNames"] if isinstance(e["whoNames"], list) else [e["whoNames"]])
             dests = [u for u in dests if u.g and u.g.name in _wn]
+        # 批170: e.ifTargetTag —— 對稱上方whoNames, dests最終過濾
+        if e.get("ifTargetTag"):
+            dests = [u for u in dests if has_any_tag(u, e["ifTargetTag"])]
         # 批52g: 逐目標 rate(含 rateStatusBonus 依水攻/沙暴種類加機率)
         if _per_tgt_rate and dests:
             def _tgt_rate(dst):
@@ -7323,7 +7403,10 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 宣告處詳細註解, 對稱engine.js同名分支) —— 國之楨榦「敵軍每有一個指揮或被動
                 # 戰法, 我軍降低3%(受統率影響)」: 原始值=係數×N, 再經sv_val()套用e["scale"]
                 # (command)縮放。未帶此欄位的既有全部mitig資料維持原行為(零回歸)。
-                _mv = sv_val(e["valPerEnemyCmdPassive"] * enemy_cmd_passive_n if e.get("valPerEnemyCmdPassive") is not None else e["val"])
+                # 批170(聚石成金A3, 對稱engine.js同批): e["scaleIfTargetTag"](見tag_scale_factor
+                # docstring)——「(對黃巾武將生效時,受統帥影響)」, 對非黃巾標籤的u乘1(flat值
+                # 不受影響), 未帶此欄位時同樣乘1(既有全部mitig資料零回歸)。
+                _mv = sv_val(e["valPerEnemyCmdPassive"] * enemy_cmd_passive_n if e.get("valPerEnemyCmdPassive") is not None else e["val"]) * tag_scale_factor(u, caster, allies, e.get("scaleIfTargetTag"))
                 # 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二(對稱engine.js同名
                 # 分支註解)。k=="mitig"本身who=="enemy" and val<0時是直接負mitig(不經上方
                 # k=="amp"分支轉譯, 見掣刀斫敵等真實資料precedent), 與上方amp分支是同一組
@@ -7804,7 +7887,11 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 最高武將統率」); addOfCasterStat/addPerBuffType兩支(轉移/事件計數族)全庫既有
                 # 全部使用場景皆who=="ally"贈與機制, 刻意不查核(對稱engine.js同分支範圍界定)。
                 elif e.get("add") is not None:
-                    _av = sv_add(e["add"])
+                    # 批170(聚石成金A2, 對稱engine.js同批): e["scaleIfTargetTag"](見
+                    # tag_scale_factor docstring)——「(對黃巾武將生效時,受主將魅力影響)」,
+                    # 非黃巾標籤目標乘1(維持既有flat +68點不變); 未帶此欄位的既有全部
+                    # stat.add資料同樣乘1(零回歸)。
+                    _av = sv_add(e["add"]) * tag_scale_factor(u, caster, allies, e.get("scaleIfTargetTag"))
                     if who == "enemy" and _av < 0 and gangyi_blocks(u):
                         pass
                     else:
@@ -7993,11 +8080,24 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     _mil_names = _mpil["names"] if isinstance(_mpil.get("names"), list) else [_mpil.get("names")]
                     if caster.g.name in _mil_names:
                         _mitig_pct = _mpil.get("val")
+                # 批170(種族標籤引擎接線, 象兵A建, 對稱engine.js同批): e["reducePctTagBonus"]
+                # ({tag, per, ifLeaderTag})——「若統領為蠻族，部隊每多1名蠻族武將結算的傷害
+                # 額外降低5%→10%」。ifLeaderTag(選填)先閘門「隊伍主將(allies[0])須持有該
+                # 標籤」, 通過才用count_ally_tag()疊加reduce_pct(每多1名=per×max(0,人數-1))。
+                # 未帶此欄位或閘門未過時reduce_pct維持e["reducePct"]原值(既有preDmgHook用例
+                # 零回歸)。
+                _reduce_pct = e.get("reducePct")
+                _rtb = e.get("reducePctTagBonus")
+                if _rtb:
+                    _leader_ok = not _rtb.get("ifLeaderTag") or has_any_tag(allies[0] if allies else None, _rtb["ifLeaderTag"])
+                    if _leader_ok:
+                        _cnt = count_ally_tag(allies, _rtb.get("tag"))
+                        _reduce_pct = min(1.0, (_reduce_pct or 0) + (_rtb.get("per") or 0) * max(0, _cnt - 1))
                 u.pre_dmg_hooks.append({
                     "hook_kind": e.get("hookKind"), "val": e.get("val"), "step": e.get("step"),
                     "max": e.get("max"), "hits": 0, "rate": e.get("rate"),
                     "dmg_type": e.get("dmgType"), "pct": e.get("pct"),
-                    "delay_rounds": e.get("delayRounds"), "reduce_pct": e.get("reducePct"),
+                    "delay_rounds": e.get("delayRounds"), "reduce_pct": _reduce_pct,
                     "dur": e.get("dur", 99) or 99, "self_amp": e.get("selfAmp"),
                     # 批156(重啟檢查戰役收尾, 捨身救主doubleTrigger接線, 對稱engine.js同批新增):
                     # after_steps/scale/scale_div/base —— 目前唯一消費者是hookKind:"doubleTrigger"
@@ -10982,10 +11082,12 @@ def demo():
                for e in tp_self), "太平道法自身2條rateup皆應為val=0.06, scale=intel, nativeOnly=True"
     tp_prep_only = [e for e in tp_self if e.get("prepOnly")]
     assert len(tp_prep_only) == 1, "太平道法應恰有1條自身rateup帶prepOnly=True(準備戰法額外加成)"
-    # 批52g: 黃巾副將含 SP
+    # 批52g: 黃巾副將含 SP。批170(種族標籤引擎接線): 由具名白名單ifCasterNames/whoNames遷移
+    # 為ifCasterTag/ifTargetTag(標籤"黃"), 本斷言同步改查新欄位(見scratchpad/_b170_ledger.md
+    # 遷移記錄)。
     tp_subs = [e for e in tp_rateups if e.get("who") == "subs"]
-    assert len(tp_subs) == 2 and any("SP 張寶" in (e.get("whoNames") or []) for e in tp_subs), \
-        "太平道法應有2條黃巾副將rateup且whoNames含SP"
+    assert len(tp_subs) == 2 and all(e.get("ifCasterTag") == "黃" and e.get("ifTargetTag") == "黃" for e in tp_subs), \
+        "太平道法應有2條黃巾副將rateup且ifCasterTag/ifTargetTag皆為\"黃\""
 
     # 30a) 智力426.57時, 太平道法「準備戰法」目標(native+prep皆真)拿到的加成總額 ≈ 0.2218
     #     (12%基礎 × RATE_SCALE(426.57) = 12%×1.849 ≈ 22.19%, 容差1%; 見 calibration_anchors.json
@@ -31241,6 +31343,219 @@ def demo():
           "0.1(_est)段依user裁決「沒有自身減傷」移除, 只留taunt。日版降級判準確立: 江天長焰案"
           "實證日版wiki也會過時, 自此凡與現行繁中衝突之日版wiki全文優先信繁中(詳見scratchpad/"
           "_b169_ledger.md); 雙引擎(engine.js/sgz.py)/lint_tactics.py同步實作。")
+
+    # -------------------------------------------------------------------
+    # 批170(種族標籤引擎接線): 斷言#562起 —— 批169已在generals.json落地g.tags種族標籤欄位
+    # (蠻族6筆/黃巾3筆/仙人3筆), 本批接通四筆先前因「資料模型缺乏細分類標籤」擱置的_todo
+    # (象兵/毒泉拒蜀/南蠻渠魁)+一筆白名單遷移(太平道法), 新原語族ifCasterTag/ifLeaderTag/
+    # ifTargetTag(布林gate)+rateTagBonus/reducePctTagBonus(count_ally_tag線性縮放)+
+    # attackerTagBonus(settle事件源攻擊者tag判定)+scaleIfTargetTag(tag_scale_factor條件式
+    # 縮放)。每筆各自一條mutation test, 直接呼叫apply_effects()/hit()做隔離單元驗證(不經
+    # fight()隨機戰報, 避免額外變異來源), 對稱既有批163#510-515等單元測試慣例。
+    # -------------------------------------------------------------------
+
+    # 562) 象兵A建: reducePctTagBonus——「若統領為蠻族，部隊每多1名蠻族武將結算的傷害額外
+    # 降低5%→10%」。ifLeaderTag先閘門「隊伍主將須持有蠻標籤」, 通過才用count_ally_tag()
+    # 疊加reduce_pct(每多1名=per×max(0,人數-1))。
+    xb_tac562 = TACTICS["象兵"]
+    xb_hook562 = xb_tac562["effects"][0]
+    assert xb_hook562.get("reducePctTagBonus") == {"tag": "蠻", "per": 0.10, "ifLeaderTag": "蠻"}, \
+        f"562前置: 象兵effects[0].reducePctTagBonus應為{{tag:蠻,per:0.10,ifLeaderTag:蠻}}, 實得{xb_hook562.get('reducePctTagBonus')}"
+    POOL["_test_xb562_man"] = General({"name": "_test_xb562_man", "faction": "群", "gender": "Male",
+                                        "affinity": {"騎": "S"}, "tags": ["蠻"],
+                                        "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    POOL["_test_xb562_han"] = General({"name": "_test_xb562_han", "faction": "魏", "gender": "Male",
+                                        "affinity": {"騎": "S"},
+                                        "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+
+    def _measure562(leader_name, ally_names):
+        _ld = Unit(POOL[leader_name], "騎")
+        _others = [Unit(POOL[n], "騎") for n in ally_names]
+        _allies = [_ld] + _others
+        apply_effects(_ld, None, {"nameZh": "_test_xb562", "effects": [xb_hook562]}, _allies, [], no_heal=True)
+        return _ld.pre_dmg_hooks[-1]["reduce_pct"]
+
+    _rp562a = _measure562("_test_xb562_man", ["_test_xb562_man", "_test_xb562_man"])
+    assert abs(_rp562a - 0.4) < 1e-9, f"562a: 主將蠻族+隊伍共3名蠻族武將, reduce_pct應=0.2+0.10*2=0.4, 實得{_rp562a}"
+    _rp562b = _measure562("_test_xb562_man", ["_test_xb562_han", "_test_xb562_han"])
+    assert abs(_rp562b - 0.2) < 1e-9, f"562b: 主將蠻族但隊上無其他蠻族武將(cnt=1), reduce_pct應維持基礎0.2, 實得{_rp562b}"
+    _rp562c = _measure562("_test_xb562_han", ["_test_xb562_man", "_test_xb562_man"])
+    assert abs(_rp562c - 0.2) < 1e-9, f"562c: 主將非蠻族(ifLeaderTag閘門擋下), 即使隊友皆蠻族仍應維持基礎0.2, 實得{_rp562c}"
+    for _k562 in ("_test_xb562_man", "_test_xb562_han"):
+        POOL.pop(_k562, None)
+    print(f"    [批170 562] 象兵reducePctTagBonus mutation test: 主將蠻族+隊伍3名蠻族→reduce_pct="
+          f"{_rp562a:.3f}(a, 理論0.400)/主將蠻族但隊上僅自己→維持基礎{_rp562b:.3f}(b)/主將非蠻族"
+          f"(ifLeaderTag閘門擋下)→維持基礎{_rp562c:.3f}(c) 驗證通過")
+
+    # 563) 毒泉拒蜀B建: attackerTagBonus——「我軍異民族武將造成的非普通攻擊傷害同樣會疊加
+    # 猛毒層數」, normalOnly(普攻疊層)與attackerTagBonus(我軍蠻族非普攻疊層)為OR關係。
+    dqjs_tac563 = TACTICS["毒泉拒蜀"]
+    dqjs_settle563 = dqjs_tac563["effects"][0]
+    assert dqjs_settle563.get("attackerTagBonus") == "蠻", f"563前置: 毒泉拒蜀effects[0].attackerTagBonus應為\"蠻\", 實得{dqjs_settle563.get('attackerTagBonus')}"
+    POOL["_test_dqjs563_man"] = General({"name": "_test_dqjs563_man", "faction": "群", "gender": "Male",
+                                          "affinity": {"槍": "S"}, "tags": ["蠻"],
+                                          "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    POOL["_test_dqjs563_han"] = General({"name": "_test_dqjs563_han", "faction": "魏", "gender": "Male",
+                                          "affinity": {"槍": "S"},
+                                          "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    caster563 = Unit(POOL["諸葛亮"], "弓")
+    tgt563 = Unit(POOL["呂布"], "槍")
+    tgt563.settle = {"layers": 0, "max": 3, "left": 2, "caster": caster563, "snap": caster563.troop,
+                      "base": 1.5, "per": 0.4, "kind": "intel", "perStackFrom": None,
+                      "singleTarget": False, "srcTag": "猛毒",
+                      "dispelTriggersBurst": True, "clearCasterCdOnBurst": True,
+                      "normalOnly": True, "attackerTagBonus": "蠻"}
+    src563_han = Unit(POOL["_test_dqjs563_han"], "槍")
+    hit(src563_han, tgt563, 0.5, "phys", False, src_tag="test563")  # 非普攻+非蠻族攻擊者: 不應疊層
+    assert tgt563.settle["layers"] == 0, f"563a: 非普攻+非蠻族攻擊者不應疊加猛毒層數, 實得{tgt563.settle['layers']}"
+    src563_man = Unit(POOL["_test_dqjs563_man"], "槍")
+    hit(src563_man, tgt563, 0.5, "phys", False, src_tag="test563")  # 非普攻+我軍蠻族攻擊者: 應疊層
+    assert tgt563.settle["layers"] == 1, f"563b: 非普攻+我軍蠻族攻擊者應疊加猛毒層數, 實得{tgt563.settle['layers']}"
+    hit(src563_han, tgt563, 0.5, "phys", True, src_tag="test563")  # 普攻(即使非蠻族)仍應疊層: normalOnly本體零回歸
+    assert tgt563.settle["layers"] == 2, f"563c: 普攻(即使非蠻族攻擊者)仍應疊層(normalOnly本體零回歸), 實得{tgt563.settle['layers']}"
+    for _k563 in ("_test_dqjs563_man", "_test_dqjs563_han"):
+        POOL.pop(_k563, None)
+    print("    [批170 563] 毒泉拒蜀attackerTagBonus mutation test: 非普攻+非蠻族攻擊者不疊層(a, "
+          "零回歸)/非普攻+我軍蠻族攻擊者疊層(b, 新解除_todo子句)/普攻(即使非蠻族)仍疊層(c, "
+          "normalOnly本體零回歸) 驗證通過")
+
+    # 564) 聚石成金A2+A3: scaleIfTargetTag——「(對黃巾武將生效時受主將魅力/統帥影響)」,
+    # 非黃巾標籤目標維持flat值; 黃巾標籤目標改按【隊伍主將】(非caster自身)屬性縮放。
+    jsc_tac564 = TACTICS["聚石成金"]
+    jsc_stat564 = jsc_tac564["effects"][0]
+    jsc_mitig564 = jsc_tac564["effects"][1]
+    assert jsc_stat564.get("scaleIfTargetTag") == {"tag": "黃", "scale": "charm", "from": "leader"}, \
+        f"564前置a: 聚石成金effects[0].scaleIfTargetTag應為tag黃/scale charm/from leader, 實得{jsc_stat564.get('scaleIfTargetTag')}"
+    assert jsc_mitig564.get("scaleIfTargetTag") == {"tag": "黃", "scale": "command", "from": "leader"}, \
+        f"564前置b: 聚石成金effects[1].scaleIfTargetTag應為tag黃/scale command/from leader, 實得{jsc_mitig564.get('scaleIfTargetTag')}"
+    POOL["_test_jsc564_leader"] = General({"name": "_test_jsc564_leader", "faction": "群", "gender": "Male",
+                                            "affinity": {"槍": "S"},
+                                            "stats": {"武力": 60, "智力": 60, "統率": 400, "速度": 60, "魅力": 400}})
+    POOL["_test_jsc564_huang"] = General({"name": "_test_jsc564_huang", "faction": "群", "gender": "Male",
+                                           "affinity": {"槍": "S"}, "tags": ["黃"],
+                                           "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    POOL["_test_jsc564_other"] = General({"name": "_test_jsc564_other", "faction": "魏", "gender": "Male",
+                                           "affinity": {"槍": "S"},
+                                           "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    leader564 = Unit(POOL["_test_jsc564_leader"], "槍")
+    huang564 = Unit(POOL["_test_jsc564_huang"], "槍")
+    other564 = Unit(POOL["_test_jsc564_other"], "槍")
+    allies564 = [leader564, huang564, other564]
+    _stat564_e = dict(jsc_stat564, when=None)
+    apply_effects(leader564, None, {"nameZh": "_test_jsc564_stat", "effects": [_stat564_e]}, allies564, [], no_heal=True)
+    _add_other564 = next(a[1] for a in other564.stat_adds if a[0] == "command")
+    _add_huang564 = next(a[1] for a in huang564.stat_adds if a[0] == "command")
+    assert abs(_add_other564 - 68) < 1e-6, f"564a: 非黃巾目標應維持flat+68(不受主將魅力縮放), 實得{_add_other564}"
+    assert abs(_add_huang564 - 68) > 1e-6, f"564b: 黃巾目標應受隊伍主將魅力縮放, 不應恰為flat 68, 實得{_add_huang564}"
+    _mitig564_e = dict(jsc_mitig564, when=None)
+    apply_effects(leader564, None, {"nameZh": "_test_jsc564_mitig", "effects": [_mitig564_e]}, allies564, [], no_heal=True)
+    # jsc_mitig564帶activeOnly:true旗標, addbonus()預設is_active=None時會過濾掉這類條目
+    # (見addbonus() docstring「安全側: 未特別傳入時視為不適用」), 傳is_active=True取回真值。
+    _mitig_other564 = other564.addbonus("mitig", is_active=True)
+    _mitig_huang564 = huang564.addbonus("mitig", is_active=True)
+    assert abs(_mitig_other564 - 0.24) < 1e-6, f"564c: 非黃巾目標mitig應維持flat 24%, 實得{_mitig_other564}"
+    assert abs(_mitig_huang564 - 0.24) > 1e-6, f"564d: 黃巾目標mitig應受隊伍主將統帥縮放, 不應恰為flat 24%, 實得{_mitig_huang564}"
+    for _k564 in ("_test_jsc564_leader", "_test_jsc564_huang", "_test_jsc564_other"):
+        POOL.pop(_k564, None)
+    print(f"    [批170 564] 聚石成金scaleIfTargetTag mutation test: stat段非黃巾flat+{_add_other564:.1f}"
+          f"(a)/黃巾受主將魅力縮放為{_add_huang564:.1f}≠68(b); mitig段非黃巾flat{_mitig_other564*100:.1f}%"
+          f"(c)/黃巾受主將統帥縮放為{_mitig_huang564*100:.1f}%≠24%(d) 驗證通過")
+
+    # 565) 南蠻渠魁A建: rateTagBonus——「部隊每多1名蠻族武將額外提高15%機率」, 對稱既有
+    # rateFactionBonus但用count_ally_tag(細分類標籤)取代count_ally_faction(faction=="群"
+    # 過寬近似)。統計驗證: cnt=1(僅主將自己蠻族)理論rate≈0.15; cnt=3(主將+2名蠻族隊友)
+    # 理論rate≈0.15+0.15*2=0.45。
+    nmqk_tac565 = TACTICS["南蠻渠魁"]
+    nmqk_amp565 = nmqk_tac565["effects"][0]
+    assert nmqk_amp565.get("rateTagBonus") == {"tag": "蠻", "per": 0.15}, \
+        f"565前置: 南蠻渠魁effects[0].rateTagBonus應為{{tag:蠻,per:0.15}}, 實得{nmqk_amp565.get('rateTagBonus')}"
+    POOL["_test_nmqk565_man"] = General({"name": "_test_nmqk565_man", "faction": "群", "gender": "Male",
+                                          "affinity": {"槍": "S"}, "tags": ["蠻"],
+                                          "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    POOL["_test_nmqk565_han"] = General({"name": "_test_nmqk565_han", "faction": "魏", "gender": "Male",
+                                          "affinity": {"槍": "S"},
+                                          "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    _amp565_e = dict(nmqk_amp565, everyRound=False, broadcast=None)
+
+    def _measure565(ally_names, seed):
+        random.seed(seed)
+        _ld = Unit(POOL["_test_nmqk565_man"], "槍")
+        _others = [Unit(POOL[n], "槍") for n in ally_names]
+        _allies = [_ld] + _others
+        _hit, _n = 0, 800
+        for _ in range(_n):
+            _ld.adds = []
+            apply_effects(_ld, None, {"nameZh": "_test_nmqk565", "effects": [_amp565_e]}, _allies, [], no_heal=True)
+            if _ld.addbonus("amp") != 0:
+                _hit += 1
+        return _hit / _n
+
+    _r565_solo = _measure565(["_test_nmqk565_han", "_test_nmqk565_han"], 56500001)
+    _r565_full = _measure565(["_test_nmqk565_man", "_test_nmqk565_man"], 56500002)
+    assert 0.10 < _r565_solo < 0.20, f"565a: 隊上僅主將自己蠻族(cnt=1,無加成), 觸發率理論≈0.15, 實得{_r565_solo:.3f}"
+    assert 0.35 < _r565_full < 0.55, f"565b: 隊上共3名蠻族武將(cnt=3,+0.15*2), 觸發率理論≈0.45, 實得{_r565_full:.3f}"
+    for _k565 in ("_test_nmqk565_man", "_test_nmqk565_han"):
+        POOL.pop(_k565, None)
+    print(f"    [批170 565] 南蠻渠魁rateTagBonus統計驗證: 隊上僅主將蠻族(cnt=1)觸發率{_r565_solo:.3f}"
+          f"≈理論0.15(a)/隊上共3名蠻族(cnt=3)觸發率{_r565_full:.3f}≈理論0.45(b) 驗證通過")
+
+    # 566) 太平道法A建: ifCasterTag+ifTargetTag——由批52g具名白名單ifCasterNames/whoNames
+    # 遷移為g.tags-based(該白名單7個名稱變體中"張寶"/"張梁"兩個純文字查無此名, 現行3名黃巾
+    # 武將張角/SP張寶/SP張梁與舊白名單有效交集完全等價)。caster須為主將且持有黃標籤, 才對
+    # 隊上持有黃標籤的副將授予rateup。
+    tpd_tac566 = TACTICS["太平道法"]
+    tpd_subs566 = [e for e in tpd_tac566["effects"] if e.get("who") == "subs" and not e.get("prepOnly")]
+    assert len(tpd_subs566) == 1, f"566前置a: 太平道法應恰有1條非prepOnly的subs rateup, 實得{len(tpd_subs566)}"
+    tpd_sub566 = tpd_subs566[0]
+    assert tpd_sub566.get("ifCasterTag") == "黃" and tpd_sub566.get("ifTargetTag") == "黃", \
+        f"566前置b: ifCasterTag/ifTargetTag應皆為\"黃\", 實得{tpd_sub566.get('ifCasterTag')}/{tpd_sub566.get('ifTargetTag')}"
+    assert "ifCasterNames" not in tpd_sub566 and "whoNames" not in tpd_sub566, \
+        "566前置c: 舊批52g白名單ifCasterNames/whoNames應已移除(遷移至tag)"
+    POOL["_test_tpd566_huang_ld"] = General({"name": "_test_tpd566_huang_ld", "faction": "群", "gender": "Male",
+                                              "affinity": {"槍": "S"}, "tags": ["黃"],
+                                              "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    POOL["_test_tpd566_han_ld"] = General({"name": "_test_tpd566_han_ld", "faction": "魏", "gender": "Male",
+                                            "affinity": {"槍": "S"},
+                                            "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    POOL["_test_tpd566_huang_sub"] = General({"name": "_test_tpd566_huang_sub", "faction": "群", "gender": "Male",
+                                               "affinity": {"槍": "S"}, "tags": ["黃"],
+                                               "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    POOL["_test_tpd566_other_sub"] = General({"name": "_test_tpd566_other_sub", "faction": "吳", "gender": "Male",
+                                               "affinity": {"槍": "S"},
+                                               "stats": {"武力": 60, "智力": 60, "統率": 60, "速度": 60, "魅力": 60}})
+    huang_ld566 = Unit(POOL["_test_tpd566_huang_ld"], "槍")
+    huang_sub566 = Unit(POOL["_test_tpd566_huang_sub"], "槍")
+    other_sub566 = Unit(POOL["_test_tpd566_other_sub"], "槍")
+    allies566a = [huang_ld566, huang_sub566, other_sub566]
+    apply_effects(huang_ld566, None, {"nameZh": "_test_tpd566a", "effects": [tpd_sub566]}, allies566a, [], no_heal=True)
+    # tpd_sub566帶nativeOnly:true旗標, addbonus()預設is_native=None時會過濾掉這類條目
+    # (安全側慣例, 同564的is_active), 傳is_native=True取回真值。
+    assert huang_sub566.addbonus("rateup", is_native=True) > 0, "566a: 黃巾主將施放時, 黃巾副將應獲得rateup加成"
+    assert other_sub566.addbonus("rateup", is_native=True) == 0, "566b: 非黃巾副將不應獲得rateup加成(ifTargetTag閘門擋下)"
+    han_ld566 = Unit(POOL["_test_tpd566_han_ld"], "槍")
+    huang_sub566b = Unit(POOL["_test_tpd566_huang_sub"], "槍")
+    allies566b = [han_ld566, huang_sub566b]
+    apply_effects(han_ld566, None, {"nameZh": "_test_tpd566b", "effects": [tpd_sub566]}, allies566b, [], no_heal=True)
+    assert huang_sub566b.addbonus("rateup", is_native=True) == 0, "566c: 非黃巾主將施放時, 即使副將是黃巾也不應獲得rateup加成(ifCasterTag閘門擋下caster自己)"
+    for _k566 in ("_test_tpd566_huang_ld", "_test_tpd566_han_ld", "_test_tpd566_huang_sub", "_test_tpd566_other_sub"):
+        POOL.pop(_k566, None)
+    print("    [批170 566] 太平道法ifCasterTag/ifTargetTag mutation test: 黃巾主將施放→黃巾副將"
+          "獲rateup(a)/非黃巾副將不獲得(b, ifTargetTag閘門)/非黃巾主將施放→黃巾副將亦不獲得"
+          "(c, ifCasterTag閘門擋下caster自己) 驗證通過(取代批52g具名白名單ifCasterNames/whoNames)")
+
+    print("批170(種族標籤引擎接線)demo自檢: 562-566全數通過——批169落地的g.tags種族標籤(蠻族6筆/"
+          "黃巾3筆/仙人3筆)本批正式接通引擎消費端: 象兵reducePctTagBonus(ifLeaderTag+"
+          "count_ally_tag線性疊加reduce_pct, 562)/毒泉拒蜀attackerTagBonus(settle事件源攻擊者"
+          "tag判定, 解除批162遺留_todo, 563)/聚石成金scaleIfTargetTag(tag_scale_factor條件式"
+          "縮放, 讀隊伍主將而非caster自身屬性, 解除批90/批164複核維持的_todo, 564)/南蠻渠魁"
+          "rateTagBonus(對稱既有rateFactionBonus但用細分類標籤取代faction=='群'過寬近似, 565)/"
+          "太平道法ifCasterTag+ifTargetTag(取代批52g具名白名單ifCasterNames/whoNames, 集合"
+          "完全等價的資料表示法簡化, 566); 新原語族ifCasterTag/ifLeaderTag/ifTargetTag(布林"
+          "gate, 跨k通用)+rateTagBonus/reducePctTagBonus(count_ally_tag線性縮放)+"
+          "attackerTagBonus(settle專屬事件源)+scaleIfTargetTag(tag_scale_factor條件式縮放,"
+          "支援from:leader讀隊伍主將屬性)雙引擎(engine.js/sgz.py)/lint_tactics.py"
+          "KNOWN_EFFECT_FIELDS同步登記; 順掃data/tactics.json全庫effectText含蠻/黃巾/仙關鍵字"
+          "確認僅此5筆戰法(象兵/毒泉拒蜀/聚石成金/南蠻渠魁/太平道法), 無其餘未接子句遺漏。")
 
 
 def _team(s):

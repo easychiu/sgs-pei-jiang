@@ -639,6 +639,30 @@ KNOWN_EFFECT_FIELDS = {
     # 判斷式, 位於 k 分派之前的共用前置檢查段), 目前全庫僅太平道法(k=="rateup")使用, 但欄位
     # 語意不限定k。ifCasterNames: 施放者武將名須在名單內; whoNames: 只對武將名在名單內的目標
     # (dests過濾)生效, 兩者常搭配使用(施放者身份判定+目標身份判定)。
+    "ifCasterTag", "ifLeaderTag", "ifTargetTag",  # 批170(種族標籤引擎接線): 對稱上方
+    # ifCasterNames(施放者)/whoNames(目標)具名白名單族, 改比對批169新落地的g.tags細分類
+    # 種族標籤(如"蠻"/"黃"/"仙")而非具名武將。ifCasterTag: 施放者須持有指定標籤(跨k通用,
+    # 見apply_effects k分派前共用前置檢查段); ifLeaderTag: 隊伍主將(allies[0])須持有指定
+    # 標籤(對稱ifLeaderIs比對武將名, 這裡比對標籤, 象兵「若統領為蠻族」使用, 注意: 象兵實際
+    # 是內嵌在reducePctTagBonus子物件內部消費, 非此處頂層閘門用法, 但欄位語意/gate_ok判斷式
+    # 兩者共用同一份hasAnyTag/has_any_tag邏輯); ifTargetTag: dests過濾(對稱whoNames, 太平道法
+    # 黃巾副將rateup段取代批52g whoNames白名單使用), 亦登記進_TARGET_GATE_KEYS供filter-then-
+    # pick隨機選標池使用。單一字串或陣列皆可(OR語意, 對稱既有ifCasterNames/whoNames)。
+    "rateTagBonus",  # 批170: 對稱既有rateFactionBonus(見下方faction_count_scale族登記), 但用
+    # countAllyTag(種族標籤細分類)取代countAllyFaction(faction=="群"過寬近似)。{tag,per},
+    # 南蠻渠魁「部隊每多1名蠻族武將額外提高15%機率」使用, 見apply_effects eRate計算段。
+    "attackerTagBonus",  # 批170: k=="settle"效果段專屬(選填, 字串種族標籤)——settle記錄寫入
+    # dst.settle.attacker_tag_bonus, 供hit()結算「攻擊者(src)持有指定標籤時, 非普攻傷害也
+    # 疊加settle層數」(毒泉拒蜀「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」),
+    # 與既有normalOnly(同段, 純普攻限定)是OR關係(二擇一滿足即疊層)。
+    "reducePctTagBonus",  # 批170: k=="preDmgHook"效果段專屬(選填, {tag,per,ifLeaderTag})——
+    # 象兵「若統領為蠻族，部隊每多1名蠻族武將結算的傷害額外降低5%→10%」, ifLeaderTag先閘門
+    # 隊伍主將是否持有該標籤, 通過才用countAllyTag線性疊加reducePct, 見preDmgHook註冊端。
+    "scaleIfTargetTag",  # 批170: k=="stat"/k=="mitig"專屬(選填, {tag,scale,scaleDiv,from})——
+    # 「對XX武將生效時, 受YY屬性影響」條件式縮放(僅目標持有指定標籤才套用scale, 其餘目標維持
+    # flat值不受影響), 取代既有全域e.scale(對全部目標一視同仁)的缺口。聚石成金「對黃巾武將
+    # 生效時受主將魅力/統帥影響」首次使用, from:"leader"時縮放基準讀隊伍主將(allies[0])屬性
+    # 而非caster自身, 見tagScaleFactor/tag_scale_factor()。
     "onlySlower",  # 批52h: fire_controlled()/fireControlled() 專用的「僅速度慢於持有者的友軍
     # 才觸發反彈」條件(機鑑先識「速度比持有者慢的友軍」), 綁定 when.on:"controlled" 反應式事件
     # (非 apply_effects 的一般 k 分派路徑), 掛在哪個 k 值上純屬資料撰寫慣例(現用k=="amp"當

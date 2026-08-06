@@ -690,6 +690,12 @@
         cost: raw.cost ?? 0,                        // 無雙CO批2: cost值——source JSON(generals.json/
         // co_wushuang.json)既有欄位, 過去buildPool()從未取用(戰鬥引擎無讀取需求), 純潔之花
         // (CO小喬)「我軍cost值最高的武將」targetSel:maxCost 首次需要此欄位, 現補上透傳。
+        // 批170(種族標籤引擎接線): tags(選填, 字串陣列, 如["蠻"]/["黃"]/["仙"])——批169已在
+        // generals.json兩檔落地種族標籤欄位(蠻族6筆/黃巾3筆/仙人3筆, 見scratchpad/
+        // _recheck_user_rulings.md 2026-08-06裁決), 過去buildPool()從未取用(該欄位直到本批
+        // 才有消費端需求)。缺欄位時 raw.tags undefined, ?? [] 保底空陣列, 使u.g.tags.includes()
+        // 系列讀法對全庫其餘190筆無tags的武將零回歸(恆回傳false, 等同「無此標籤」)。
+        tags: raw.tags || [],
         tacticName: raw.tactic || "—", tactic: raw.tactic ? (TAC[raw.tactic] || null) : null,
       };
     }
@@ -762,6 +768,43 @@
   function countAllyFaction(allies, faction) {
     if (!faction) return 0;
     return (allies || []).filter(a => a.alive && a.g && a.g.faction === faction).length;
+  }
+  // 批170(種族標籤引擎接線): countAllyTag(faction_count_scale族, 對稱countAllyFaction) ——
+  // 數出隊伍(allies, 含自己)中持有指定種族標籤(tag, 如"蠻"/"黃"/"仙")的存活人數。與
+  // countAllyFaction的差異: faction(陣營: 魏/吳/蜀/群)是既有粗粒度欄位, 蠻族/黃巾/仙人等
+  // 武將全數混在faction:"群"裡無法細分(見象兵/南蠻渠魁/聚石成金/毒泉拒蜀舊_todo「資料模型
+  // 缺乏細分類標籤」重複揭露四次的同根因限制), 批169已在generals.json補上g.tags細分類欄位
+  // (見buildPool tags透傳), 本函式供rateTagBonus(南蠻渠魁)/reducePctTagBonus(象兵)等
+  // 「部隊每多1名XX族武將額外提高」語意線性縮放使用, 對稱既有rateFactionBonus消費模式。
+  function countAllyTag(allies, tag) {
+    if (!tag) return 0;
+    return (allies || []).filter(a => a.alive && a.g && Array.isArray(a.g.tags) && a.g.tags.includes(tag)).length;
+  }
+  // 批170: hasTag(u, tag) —— 單體版本, 供ifCasterTag/ifLeaderTag/ifTargetTag等布林gate共用
+  // (u可能已陣亡/無g/tags缺欄, 全部安全短路回傳false)。
+  function hasTag(u, tag) {
+    return !!(u && u.g && Array.isArray(u.g.tags) && u.g.tags.includes(tag));
+  }
+  function hasAnyTag(u, tags) {
+    const arr = Array.isArray(tags) ? tags : [tags];
+    return arr.some(t => hasTag(u, t));
+  }
+  // 批170(種族標籤引擎接線, 聚石成金A2/A3): tagScaleFactor(u, caster, allies, spec) —— 「對
+  // 黃巾武將生效時, 受主將魅力/統帥影響」語意: spec={tag, scale, scaleDiv, from}, 只有當u
+  // (本次效果的受益/受影響目標)持有spec.tag標籤時才回傳scaleOf()縮放倍率, 否則回傳1(維持
+  // 原效果flat值不受影響, 對稱既有e.scale全域縮放, 但這裡是「僅特定標籤子集才縮放, 其餘
+  // 固定值」的條件式版本——舊_todo(批90/批164複核)明確指出「現行scale欄位無法表達條件式
+  // 縮放(僅特定陣營才scale, 其餘不scale)」, 本函式即為該缺口的解方)。spec.from==="leader"
+  // 時縮放基準讀隊伍主將(allies[0])的屬性而非u自己或caster(原文明寫「受主將魅力/統帥影響」,
+  // 非「受目標/施放者自身屬性影響」, 與既有ifStatCompare vs:"leader"是同一種「查詢隊伍主將
+  // 這個位置」的既有慣例, 對稱移植)。scaleOf()本身可接受任意unit作第一參數(全庫既有呼叫點
+  // scaleOf(u,...)/scaleOf(caster,...)混用precedent, 非caster專屬), 故直接複用不需新函式。
+  function tagScaleFactor(u, caster, allies, spec) {
+    if (!spec) return 1;
+    if (!hasTag(u, spec.tag)) return 1;
+    const ref = spec.from === "leader" ? (allies && allies[0]) : caster;
+    if (!ref || !ref.alive) return 1;
+    return scaleOf(ref, spec.scale, spec.scaleDiv);
   }
   // 批110新原語: countEnemyCmdPassive(enemy_tactic_count_scale族) —— 數出敵軍全隊(enemies,
   // 3人, 不論生死——本統計是「敵方隊伍組成」的靜態盤點, 非「當下存活」判定)身上 this.tactics
@@ -2638,11 +2681,13 @@
     // settle記錄時寫入, 對應e.normalOnly) —— 限定「只有普通攻擊才疊加猛毒層數」(原文「每次
     // 該武將受到普通攻擊時疊加1層猛毒」), 取代過去「任意來源傷害皆疊層」的過寬近似(戰法傷害
     // 也會誤疊層, 較原文寬鬆, 使猛毒提前爆發)。省略時維持既有零回歸(密計誅逆等其餘settle
-    // 用例不受影響)。「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」子句維持_todo
-    // (見資料層說明): generals.json/data/generals.json皆無異民族/種族欄位可供判定, 且兩檔
-    // 列入本戰役鐵律禁碰清單, 純資料缺口非engine可單方面解, 日版wiki已確認機制存在但未提供
-    // 可用資料源(見scratchpad/_deapprox_anchor_wiki4_raw.txt)。
-    if (dst.settle && (!dst.settle.normalOnly || isNormal)) dst.settle.layers = Math.min(dst.settle.max, dst.settle.layers + 1);
+    // 用例不受影響)。
+    // 批170(種族標籤引擎接線, 毒泉拒蜀B建): s.attackerTagBonus(選填, 種族標籤字串, 見k=="settle"
+    // 效果段設定settle記錄時寫入, 對應e.attackerTagBonus)——「我軍異民族武將造成的非普通攻擊
+    // 傷害同樣會疊加猛毒層數」, 解除批162遺留_todo(generals.json當時缺種族細分類欄位,
+    // 批169已補上g.tags)。normalOnly與attackerTagBonus是OR關係(疊層條件符合任一即觸發):
+    // 普攻(isNormal)無條件疊層, 非普攻僅當攻擊者(src)持有attackerTagBonus指定標籤時才疊層。
+    if (dst.settle && (!dst.settle.normalOnly || isNormal || (dst.settle.attackerTagBonus && hasTag(src, dst.settle.attackerTagBonus)))) dst.settle.layers = Math.min(dst.settle.max, dst.settle.layers + 1);
     // 禁近似令-批K: dmgShare(engine_wiring_gaps_misc族) —— 「使其任一目標受到傷害時會回饋X%
     // 傷害給其他敵軍」的傷害轉嫁給隊友機制(連環計), 與既有redirect(轉移給我方指定守護者,
     // 承受方向)/absorbGuards/counter(還擊來源自己)方向都不同——這裡是「dst自己已經吃了這下
@@ -3539,7 +3584,8 @@
   // 「事後檢查這次隨機結果是否恰好是某個特定對象」, 本質上就是要在挑選動作發生後才能判斷
   // (等同於「抽到大獎的機率」, pre-filter會把機率語意錯改成必中), 不適用本原語。
   const TARGET_GATE_KEYS = ["ifTargetHas", "ifTargetHasNot", "ifStatCompare", "ifTargetHpAbove",
-    "ifTargetHpBelow", "ifSelfStatCompare", "ifTargetIsRank", "ifTargetIsRankNot", "whoNames"];
+    "ifTargetHpBelow", "ifSelfStatCompare", "ifTargetIsRank", "ifTargetIsRankNot", "whoNames",
+    "ifTargetTag"];  // 批170: ifTargetTag(種族標籤版whoNames, 見targetGateOk消費端)
   function hasTargetGate(e) {
     return TARGET_GATE_KEYS.some(k => e[k] != null);
   }
@@ -3573,6 +3619,13 @@
       const wn = Array.isArray(e.whoNames) ? e.whoNames : [e.whoNames];
       if (!(u.g && wn.includes(u.g.name))) return false;
     }
+    // 批170(種族標籤引擎接線): e.ifTargetTag —— 對稱上方whoNames(具名白名單), 改比對候選
+    // 目標u是否持有指定種族標籤(g.tags, 批169新落地)。太平道法「黃巾軍副將」首次使用(取代
+    // 批52g whoNames白名單: 該白名單含"張寶"/"張梁"兩個generals.json/docs/data/generals.json
+    // 皆查無此名的死條目——本遊戲僅有SP版張寶/張梁作為可選武將, 純白名單寫入時的過度保守
+    // 冗餘, 遷移至tags後與現行3名真實黃巾武將(張角/SP張寶/SP張梁)集合完全等價, 見
+    // scratchpad/_b170_ledger.md遷移記錄)。
+    if (e.ifTargetTag && !hasAnyTag(u, e.ifTargetTag)) return false;
     return true;
   }
   // filter-then-pick: 若e帶任何目標資格gate, 回傳過濾後的合格候選池(供pickTargets隨機挑選
@@ -5142,6 +5195,14 @@
         const cnt = countAllyFaction(allies, e.rateFactionBonus.faction);
         eRate = Math.max(0, Math.min(1, eRate + (e.rateFactionBonus.per || 0) * Math.max(0, cnt - 1)));
       }
+      // 批170(種族標籤引擎接線, 南蠻渠魁A建): rateTagBonus —— 對稱上方rateFactionBonus, 用
+      // countAllyTag(細分類標籤)取代countAllyFaction(粗粒度陣營"群", 過去無法排除同陣營非
+      // 蠻族武將的過寬近似, 見effects[0]._note舊揭露「(1)」項)。「部隊每多1名蠻族武將額外
+      // 提高15%」= per×max(0, 蠻族人數-1)。
+      if (e.rateTagBonus && eRate != null) {
+        const cnt = countAllyTag(allies, e.rateTagBonus.tag);
+        eRate = Math.max(0, Math.min(1, eRate + (e.rateTagBonus.per || 0) * Math.max(0, cnt - 1)));
+      }
       // 禁近似令-批K: rateBonusPerBuffType(rate_self_dynamic族) —— 依自身當下持有的功能性
       // 增益「種類數」動態加成觸發率(臥薪嘗膽「依自身連擊/洞察/先攻/必中/破陣的狀態數,每多
       // 一種提高5%→10%機率」), 取代e.rate只能是靜態擲骰值的既有限制, 見countActiveBuffTypes()。
@@ -5201,6 +5262,16 @@
         const cn = Array.isArray(e.ifCasterNames) ? e.ifCasterNames : [e.ifCasterNames];
         if (!(caster.g && cn.includes(caster.g.name))) continue;
       }
+      // 批170(種族標籤引擎接線): e.ifCasterTag —— 效果級「施放者須持有指定種族標籤(tags,
+      // 如"蠻"/"黃"/"仙")」條件閘門, 對稱既有e.ifCasterNames(具名白名單), 但改比對批169新
+      // 落地的g.tags細分類(取代generals.json faction=="群"這種混雜蠻族/黃巾/其餘無歸屬武將
+      // 的過寬近似, 見countAllyTag docstring同根因說明)。接受單一字串或陣列(OR語意, 對稱
+      // ifCasterNames)。太平道法「自身為黃巾軍主將時」首次使用(取代批52g ifCasterNames白名單)。
+      if (e.ifCasterTag && !hasAnyTag(caster, e.ifCasterTag)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限${Array.isArray(e.ifCasterTag) ? e.ifCasterTag.join("/") : e.ifCasterTag}族〕${caster.nm}非該標籤, 未觸發`); continue; }
+      // 批170: e.ifLeaderTag —— 效果級「隊伍主將(allies[0])須持有指定種族標籤」條件閘門,
+      // 對稱既有e.ifLeaderIs(比對主將"武將名"), 這裡改比對主將"種族標籤"。象兵「若統領為
+      // 蠻族」首次使用(統領=allies[0], 與caster是否為主將本身無關——象兵持有者未必是主將)。
+      if (e.ifLeaderTag && !hasAnyTag(allies && allies[0], e.ifLeaderTag)) { if (TRACE) lg(`　▸ ${effDesc(k, e, caster, enemies)}〔限主將持${Array.isArray(e.ifLeaderTag) ? e.ifLeaderTag.join("/") : e.ifLeaderTag}標籤〕未觸發`); continue; }
       // 批26: e.ifLeader —— 效果級「施放者須為隊伍主將(index 0)」條件閘門。原文常見「自身為
       // 主將時，額外XX」措辭(南蠻渠魁/江東小霸王/酒池肉林等), 過去無對應原語, 該效果段只能
       // 被迫「無條件對所有施放者套用」(高估非主將情形)或完全不建模。allies[0] 是隊伍主將慣例
@@ -5782,6 +5853,15 @@
             // 批162(禁近似戰役chunk4 A建, 毒泉拒蜀A3): normalOnly(選填) —— 「只有普通攻擊才
             // 疊加猛毒層數」, 見hit()內dst.settle.layers消費端docstring。省略時零回歸。
             normalOnly: !!e.normalOnly,
+            // 批170(種族標籤引擎接線, 毒泉拒蜀B建): attackerTagBonus(選填, 字串種族標籤)——
+            // 「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」, 取代批162遺留_todo
+            // (該筆_todo唯一阻塞點正是「generals.json缺種族細分類欄位」, 批169已補上g.tags,
+            // 本批接線消費)。dst(=tg, 持有猛毒的敵方單位)受到的所有傷害, 攻擊者(hit()內的
+            // src)必然是tg的敵對方即「我軍」視角(dst本身是被朵思大王一方施加猛毒的敵人, 任何
+            // 打到dst的攻擊天然來自我軍這一側, 無需額外比對「是否同隊」), 故只需查src是否持有
+            // 此標籤, 見hit()內dst.settle.layers消費端docstring。省略時維持normalOnly單一
+            // 閘門零回歸(密計誅逆等其餘settle用例不受影響, 該欄位恆為undefined)。
+            attackerTagBonus: e.attackerTagBonus || null,
           };
           if (TRACE) lg(`　▸ 猛毒·結算傷害 → ${tg.nm}`);
         }
@@ -6682,6 +6762,8 @@
         const wn = Array.isArray(e.whoNames) ? e.whoNames : [e.whoNames];
         dests = dests.filter(u => u.g && wn.includes(u.g.name));
       }
+      // 批170: e.ifTargetTag —— 對稱上方whoNames, dests最終過濾(見targetGateOk同名分支docstring)
+      if (e.ifTargetTag) dests = dests.filter(u => hasAnyTag(u, e.ifTargetTag));
       // 批52g: 逐目標 rate + rateStatusBonus(水攻/沙暴各+20%)
       if (perTgtRate && dests.length) {
         dests = dests.filter(d => {
@@ -6993,7 +7075,10 @@
           // 原始值=係數×N, 再經svVal()套用e.scale(command)縮放, 兩段縮放各自獨立(N由戰場現況
           // 決定「基準量」, scale再依施放者統率縮放「每一份的幅度」, 與原文「受統率屬性影響」
           // 修飾整體語意一致)。未帶此欄位的既有全部mitig資料維持原行為(mv=svVal(e.val), 零回歸)。
-          const mv = svVal(e.valPerEnemyCmdPassive != null ? e.valPerEnemyCmdPassive * enemyCmdPassiveN : e.val);
+          // 批170(聚石成金A3): e.scaleIfTargetTag(見tagScaleFactor docstring)——「(對黃巾武將
+          // 生效時,受統帥影響)」, 對非黃巾標籤的u乘1(flat值不受影響), 未帶此欄位時同樣乘1
+          // (既有全部mitig資料零回歸)。
+          const mv = svVal(e.valPerEnemyCmdPassive != null ? e.valPerEnemyCmdPassive * enemyCmdPassiveN : e.val) * tagScaleFactor(u, caster, allies, e.scaleIfTargetTag);
           // 批105: 剛毅(gangyi)查核 —— 「受到傷害提高」施加通道之二。k==="mitig"本身
           // who==="enemy"&&val<0時是直接負mitig(不經上方k==="amp"分支轉譯, 見掣刀斫敵等真實
           // 資料precedent「使敵軍單體受到的兵刃傷害提高X%」直接用k:"mitig"+who:"enemy"+
@@ -7406,7 +7491,10 @@
           // who:"ally"贈與機制, 刻意不查核(見tactics_parsed.json虛實奇謀effects[2]._note
           // 範圍界定說明)。
           else if (e.add != null) {
-            const av = svAdd(e.add);
+            // 批170(聚石成金A2): e.scaleIfTargetTag(見tagScaleFactor docstring)——「(對黃巾
+            // 武將生效時,受主將魅力影響)」, 非黃巾標籤目標乘1(維持既有flat +68點不變); 未帶
+            // 此欄位的既有全部stat.add資料同樣乘1(零回歸)。
+            const av = svAdd(e.add) * tagScaleFactor(u, caster, allies, e.scaleIfTargetTag);
             if (who === "enemy" && av < 0 && gangyiBlocks(u)) { if (TRACE) lg(gangyiBlockMsg(u, `${STAT_ZH[statField] || statField}降低`)); }
             // 批167(禁近似戰役chunk9, 鴆毒A1): e.trueStack —— 本文明寫「可無限疊加」(無封頂
             // 字樣)時, 取代舊版同src(t.nameZh)刷新覆蓋(每次重施只刷新為單次值, 無法表達
@@ -7686,10 +7774,25 @@
             const milNames = Array.isArray(e.mitigPctIfLeaderIs.names) ? e.mitigPctIfLeaderIs.names : [e.mitigPctIfLeaderIs.names];
             if (milNames.includes(caster.g.name)) mitigPct = e.mitigPctIfLeaderIs.val;
           }
+          // 批170(種族標籤引擎接線, 象兵A建): e.reducePctTagBonus({tag, per, ifLeaderTag})——
+          // 「若統領為蠻族，部隊每多1名蠻族武將結算的傷害額外降低5%→10%」。ifLeaderTag(選填)
+          // 先閘門「隊伍主將(allies[0])須持有該標籤」(統領為蠻族), 通過才用countAllyTag()
+          // 疊加reducePct(對稱rateFactionBonus/rateTagBonus的「每多1名」= per×max(0,人數-1)
+          // 公式, 蠻族人數含自己)。未帶此欄位或閘門未過時reducePct維持e.reducePct原值(既有
+          // 全部preDmgHook用例零回歸, 只有本批新標欄位的象兵受影響)。
+          let reducePct = e.reducePct;
+          if (e.reducePctTagBonus) {
+            const rtb = e.reducePctTagBonus;
+            const leaderOk = !rtb.ifLeaderTag || hasAnyTag(allies && allies[0], rtb.ifLeaderTag);
+            if (leaderOk) {
+              const cnt = countAllyTag(allies, rtb.tag);
+              reducePct = Math.min(1, (reducePct || 0) + (rtb.per || 0) * Math.max(0, cnt - 1));
+            }
+          }
           u.preDmgHooks.push({
             hookKind: e.hookKind, val: e.val, step: e.step, max: e.max, hits: 0,
             rate: e.rate, dmgType: e.dmgType, pct: e.pct, delayRounds: e.delayRounds,
-            reducePct: e.reducePct, dur: e.dur ?? 99, selfAmp: e.selfAmp,
+            reducePct, dur: e.dur ?? 99, selfAmp: e.selfAmp,
             // 批156(重啟檢查戰役收尾, 捨身救主doubleTrigger接線): afterSteps/scale/scaleDiv/base
             // —— 過去只有hookKind:"doubleTrigger"這一個消費者需要這四個欄位(見hit()尾端消費端),
             // 其餘既有hookKind(probVoid/probMitig/stepMitig/deferSettle)完全不讀取, 新增這幾個

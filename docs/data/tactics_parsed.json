@@ -1840,7 +1840,11 @@
     "ifLeader": true,
     "everyRound": true,
     "broadcast": true,
-    "_note": "批30 A: 原文「自身為主將時，每回合有15%(部隊每多一名蠻族武將額外提高15%)機率使全體蠻族造成傷害提高15%…持續1回合」改用e.everyRound(新原語)精確表達「每回合重新判定」, 取代批26遺留的「開局擲一次骰決定整場有無buff」近似(見批26_approx歷史說明)。時序徹底一致化批: 本文「每回合...使全體蠻族造成傷害提高」——who=ally群體(全體蠻族)增傷 + 每回合 + 持有者(主將)廣播 = 相一(回合開頭統一施加, 使受buff的蠻族在其攻擊前就吃到增傷, 不隨持有者出手順序), 補broadcast:true。ifLeader與broadcast可並存(broadcast_only通道亦會逐效果檢查ifLeader)。dur改為1(對應『持續1回合』, 逐回合重擲=每次判定各自1回合效期)。ifLeader與everyRound可並存(ifLeader先判斷施放者是否為主將, 通過後才進入everyRound的rate擲骰, 兩個閘門各自獨立、皆逐回合重新檢查)。仍未解決: (1)「部隊每多一名蠻族武將額外提高15%」發動機率隨隊伍構成疊加未建模——批87核實: rateFactionBonus原語已存在(engine.js L584-591/L3635-3641, 批K新增, 程式碼註解二度點名「南蠻渠魁/象兵」為立法動機案例), 但generals.json的faction欄位僅魏/吳/蜀/群四值, 孟獲等蠻族武將全歸類「群」, 若套用rateFactionBonus:{faction:\"群\"}會把「群」陣營裡所有非蠻族武將也錯誤計入, 真正阻塞點是資料模型缺乏蠻族細分類, 非engine缺口, 取基礎15%近似不變; (2)「受自身損失兵力影響，最多80%」的val動態縮放未建模(scale機制只支援施放者固定屬性, 不支援施放者損失兵力比例縮放, 同12節「依目標當下狀態縮放」缺口的鏡像案例); 取升滿值15%(非最多80%)近似。who=ally(全體蠻族的簡化, 引擎無按陣營篩選我方單位的who選項, 見已知限制)。"
+    "_note": "批30 A: 原文「自身為主將時，每回合有15%(部隊每多一名蠻族武將額外提高15%)機率使全體蠻族造成傷害提高15%…持續1回合」改用e.everyRound(新原語)精確表達「每回合重新判定」, 取代批26遺留的「開局擲一次骰決定整場有無buff」近似(見批26_approx歷史說明)。時序徹底一致化批: 本文「每回合...使全體蠻族造成傷害提高」——who=ally群體(全體蠻族)增傷 + 每回合 + 持有者(主將)廣播 = 相一(回合開頭統一施加, 使受buff的蠻族在其攻擊前就吃到增傷, 不隨持有者出手順序), 補broadcast:true。ifLeader與broadcast可並存(broadcast_only通道亦會逐效果檢查ifLeader)。dur改為1(對應『持續1回合』, 逐回合重擲=每次判定各自1回合效期)。ifLeader與everyRound可並存(ifLeader先判斷施放者是否為主將, 通過後才進入everyRound的rate擲骰, 兩個閘門各自獨立、皆逐回合重新檢查)。仍未解決: (1)「部隊每多一名蠻族武將額外提高15%」發動機率隨隊伍構成疊加未建模——批87核實: rateFactionBonus原語已存在(engine.js L584-591/L3635-3641, 批K新增, 程式碼註解二度點名「南蠻渠魁/象兵」為立法動機案例), 但generals.json的faction欄位僅魏/吳/蜀/群四值, 孟獲等蠻族武將全歸類「群」, 若套用rateFactionBonus:{faction:\"群\"}會把「群」陣營裡所有非蠻族武將也錯誤計入, 真正阻塞點是資料模型缺乏蠻族細分類, 非engine缺口, 取基礎15%近似不變; (2)「受自身損失兵力影響，最多80%」的val動態縮放未建模(scale機制只支援施放者固定屬性, 不支援施放者損失兵力比例縮放, 同12節「依目標當下狀態縮放」缺口的鏡像案例); 取升滿值15%(非最多80%)近似。who=ally(全體蠻族的簡化, 引擎無按陣營篩選我方單位的who選項, 見已知限制)。 || 批170(種族標籤引擎接線): 新增rateTagBonus(tag:\"蠻\",per:0.15)——「部隊每多一名蠻族武將額外提高15%機率」正式接線(取代批87核實「rateFactionBonus已存在但faction=='群'會誤把非蠻族武將也算入」的舊近似), 用countAllyTag(allies,\"蠻\")取代countAllyFaction(allies,\"群\"), 每多1名蠻族武將(含自己, 「每多」=超過持有者自己以外的蠻族人數)額外+15%發動機率(封頂1.0), 見engine.js/sgz.py eRate計算段rateTagBonus消費docstring。「受自身損失兵力影響，最多80%」子句仍維持_todo(scale機制不支援施放者損失兵力比例縮放, 與本批tag無關, 另案)。",
+    "rateTagBonus": {
+     "tag": "蠻",
+     "per": 0.15
+    }
    },
    {
     "k": "stun",
@@ -1865,7 +1869,8 @@
    "SPEAR",
    "SIEGE"
   ],
-  "ratePity": 0.07
+  "ratePity": 0.07,
+  "_todo": "批170: 「部隊每多一名蠻族武將額外提高15%機率」已用rateTagBonus接線落地(見effects[0]._note)。仍維持_todo: 「受自身損失兵力影響，最多80%」的val動態縮放未建模(scale機制只支援施放者固定屬性, 不支援施放者損失兵力比例縮放, 與蠻族標籤無關的獨立缺口, 取升滿值15%近似不變)。"
  },
  {
   "nameZh": "古之惡來",
@@ -2807,24 +2812,8 @@
     "scale": "intel",
     "nativeOnly": true,
     "ifLeader": true,
-    "ifCasterNames": [
-     "張角",
-     "張寶",
-     "張梁",
-     "SP 張寶",
-     "SP 張梁",
-     "SP張寶",
-     "SP張梁"
-    ],
-    "whoNames": [
-     "張角",
-     "張寶",
-     "張梁",
-     "SP 張寶",
-     "SP 張梁",
-     "SP張寶",
-     "SP張梁"
-    ]
+    "ifCasterTag": "黃",
+    "ifTargetTag": "黃"
    },
    {
     "k": "rateup",
@@ -2835,30 +2824,14 @@
     "nativeOnly": true,
     "prepOnly": true,
     "ifLeader": true,
-    "ifCasterNames": [
-     "張角",
-     "張寶",
-     "張梁",
-     "SP 張寶",
-     "SP 張梁",
-     "SP張寶",
-     "SP張梁"
-    ],
-    "whoNames": [
-     "張角",
-     "張寶",
-     "張梁",
-     "SP 張寶",
-     "SP 張梁",
-     "SP張寶",
-     "SP張梁"
-    ]
+    "ifCasterTag": "黃",
+    "ifTargetTag": "黃"
    }
   ],
   "quality": "S",
   "cat": "PASSIVE",
   "src": "EVENT",
-  "_note": "批52g user確認: 黃巾名單含SP。批H: 會心真擲骰化, 見effects[0]._note。",
+  "_note": "批52g user確認: 黃巾名單含SP。批H: 會心真擲骰化, 見effects[0]._note。 || 批170(種族標籤引擎接線): effects[3]/[4](副將rateup段)由批52g具名白名單ifCasterNames/whoNames(含7個名稱變體, 其中\"張寶\"/\"張梁\"兩個純文字在generals.json/docs/data/generals.json皆查無此名——本遊戲僅有SP版張寶/張梁作為可選武將, 為白名單當年的保守冗餘寫法)遷移為ifCasterTag:\"黃\"+ifTargetTag:\"黃\"(批169新落地g.tags, 現行3名黃巾武將張角/SP張寶/SP張梁與舊白名單有效交集完全等價, 集合不變, 純資料表示法簡化, 見scratchpad/_b170_ledger.md遷移記錄)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",
@@ -5823,7 +5796,8 @@
     "dispelTriggersBurst": true,
     "clearCasterCdOnBurst": true,
     "normalOnly": true,
-    "_note": " 批81-auto: 原文單體→n:1。批146(重啟檢查chunk2): 移除randomTarget:true——settle效果的target解析是k==\"settle\"分支自己的專屬硬編碼邏輯(sgz.py/engine.js皆為`max(enemies,key=command)`, 完全不經過一般dests/n-based選標通道), 對settle而言此欄位從未被讀取過, 是死欄位。 || 批162(禁近似戰役chunk4 A建+B錨解除): 日版wiki(朵思大王頁, agy 2026-08-05查證, scratchpad/_deapprox_anchor_wiki4_raw.txt)確認全部四點: (1)rateMaxCommand:0.8精確對應「80%機率選擇統率最高的敵軍武將」, 20%落回引擎預設單體選標(pickTarget/pick_target, 見k==\"settle\"分支docstring); (2)dispelTriggersBurst:true對應「消失時(含淨化)」——淨化猛毒debuff時提前結算爆發(新掛點dispelUnit()/dispel_unit(), 見fireSettleBurst()/fire_settle_burst()共用核心); (3)clearCasterCdOnBurst:true對應「並解除自身全部戰法的冷卻狀態」——中文本文(data/tactics.json權威)將此句與爆發傷害同列一個「...時，...，並...」子句, 故不論爆發觸發路徑是疊滿/到期/淨化, 皆一併清空施放者(朵思大王)全部戰法冷卻(日版wiki拆成兩句獨立敘述僅疊滿觸發CD重置, 但中文權威本文為單一組合子句, 依本戰役『本文一律以data/tactics.json effectText為準』鐵律採中文本文讀法, 三觸發路徑皆清CD); (4)normalOnly:true對應「每次該武將受到普通攻擊時疊加1層猛毒」——取代過去hit()內`if(dst.settle)`任意傷害皆疊層的過寬近似。「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」子句wiki雖確認機制存在(蛮族武将), 但generals.json/data/generals.json兩檔皆無異民族/種族欄位(僅faction:吳/群/蜀/魏四類, 與異民族分類是不同維度)且兩檔列入本戰役鐵律禁碰清單, 純資料缺口非engine可單方面解, 維持_todo(禁近似令: 不擅自新增generals.json欄位或於engine硬編具名武將白名單頂替缺失的資料維度)。"
+    "_note": " 批81-auto: 原文單體→n:1。批146(重啟檢查chunk2): 移除randomTarget:true——settle效果的target解析是k==\"settle\"分支自己的專屬硬編碼邏輯(sgz.py/engine.js皆為`max(enemies,key=command)`, 完全不經過一般dests/n-based選標通道), 對settle而言此欄位從未被讀取過, 是死欄位。 || 批162(禁近似戰役chunk4 A建+B錨解除): 日版wiki(朵思大王頁, agy 2026-08-05查證, scratchpad/_deapprox_anchor_wiki4_raw.txt)確認全部四點: (1)rateMaxCommand:0.8精確對應「80%機率選擇統率最高的敵軍武將」, 20%落回引擎預設單體選標(pickTarget/pick_target, 見k==\"settle\"分支docstring); (2)dispelTriggersBurst:true對應「消失時(含淨化)」——淨化猛毒debuff時提前結算爆發(新掛點dispelUnit()/dispel_unit(), 見fireSettleBurst()/fire_settle_burst()共用核心); (3)clearCasterCdOnBurst:true對應「並解除自身全部戰法的冷卻狀態」——中文本文(data/tactics.json權威)將此句與爆發傷害同列一個「...時，...，並...」子句, 故不論爆發觸發路徑是疊滿/到期/淨化, 皆一併清空施放者(朵思大王)全部戰法冷卻(日版wiki拆成兩句獨立敘述僅疊滿觸發CD重置, 但中文權威本文為單一組合子句, 依本戰役『本文一律以data/tactics.json effectText為準』鐵律採中文本文讀法, 三觸發路徑皆清CD); (4)normalOnly:true對應「每次該武將受到普通攻擊時疊加1層猛毒」——取代過去hit()內`if(dst.settle)`任意傷害皆疊層的過寬近似。「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」子句wiki雖確認機制存在(蛮族武将), 但generals.json/data/generals.json兩檔皆無異民族/種族欄位(僅faction:吳/群/蜀/魏四類, 與異民族分類是不同維度)且兩檔列入本戰役鐵律禁碰清單, 純資料缺口非engine可單方面解, 維持_todo(禁近似令: 不擅自新增generals.json欄位或於engine硬編具名武將白名單頂替缺失的資料維度)。 || 批170(種族標籤引擎接線): 新增attackerTagBonus:\"蠻\"——「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」, 取代批162遺留_todo(當時generals.json/docs/data/generals.json皆無異民族/種族欄位, 純資料缺口非engine可單方面解; 批169已補上g.tags, 本批正式接線消費, 見hit()內dst.settle.layers消費端docstring)。normalOnly(普攻疊層)與attackerTagBonus(我軍蠻族非普攻疊層)為OR關係, 二擇一滿足即疊層。",
+    "attackerTagBonus": "蠻"
    }
   ],
   "_src": "user 提供 2026-06-29",
@@ -5832,7 +5806,7 @@
   "quality": "S",
   "cat": "ACTIVE",
   "src": "INNATE",
-  "_note": "settle原語(base1.5+per0.4×層數, 到期/滿層對全體結算)已完整承擔爆發傷害; 頂層coef2.7為settle原語引入前的舊近似殘留, 保留會使每次發動先造成一輪270%×n3直傷再掛settle(雙重計算, 總傷高估~2倍且違反『中毒期間不造傷』); n併同歸零(engine.js `if(t.coef)`門檻已使coef:0時pickTargets整段跳過, n實際上是no-op, 但保留與coef同步歸零利於閱讀自證) | 批81-auto 目標人數。 || 批162(禁近似戰役chunk4 A建+B錨解除): 80%選標/淨化提前結算/CD重置/普攻限定疊層四項全部落地(見effects[0]._note詳細出處), _todo窄化為只剩「異民族非普攻疊層」一項純資料缺口(generals.json無此維度)。",
+  "_note": "settle原語(base1.5+per0.4×層數, 到期/滿層對全體結算)已完整承擔爆發傷害; 頂層coef2.7為settle原語引入前的舊近似殘留, 保留會使每次發動先造成一輪270%×n3直傷再掛settle(雙重計算, 總傷高估~2倍且違反『中毒期間不造傷』); n併同歸零(engine.js `if(t.coef)`門檻已使coef:0時pickTargets整段跳過, n實際上是no-op, 但保留與coef同步歸零利於閱讀自證) | 批81-auto 目標人數。 || 批162(禁近似戰役chunk4 A建+B錨解除): 80%選標/淨化提前結算/CD重置/普攻限定疊層四項全部落地(見effects[0]._note詳細出處), _todo窄化為只剩「異民族非普攻疊層」一項純資料缺口(generals.json無此維度)。 || 批170: _todo「異民族非普攻疊層」子句正式解除, 見effects[0]._note attackerTagBonus。",
   "cd": 1,
   "troopLimit": [
    "CAVALRY",
@@ -5841,7 +5815,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_todo": "「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」子句未建模——日版wiki(agy 2026-08-05查證, 朵思大王頁, scratchpad/_deapprox_anchor_wiki4_raw.txt)已確認此機制真實存在(『味方の蛮族武将によるダメージを受ける時』), 非資料杜撰; 但generals.json/data/generals.json兩檔案皆無「異民族/種族」欄位(只有faction一項: 吳/群/蜀/魏四類, 與異民族分類是不同維度), 且兩檔皆列入本戰役鐵律禁碰清單, 即使engine新增「依傷害來源施放者身份有條件疊層」的閘門原語(可行, 見hit()內settle.normalOnly既有閘門precedent, 技術上不難擴充)也無資料可供判定「誰是異民族武將」——純屬真缺口(資料維度缺失), 非engine單方面可解。禁近似令: 不擅自新增generals.json欄位(需user授權變更鐵律禁碰邊界)或於engine.js/sgz.py硬編具名武將白名單頂替缺失的資料維度(此非『若與XX同時出戰』單一戰法自身文字明指的具名情境, 而是跨戰法/跨武將的分類學屬性, 不適用preferAllyName/ifLeaderIs等既有『單一具名』precedent)。待user提供官方異民族名單或授權新增generals.json欄位後再建。"
+  "_todo": "批170: 「我軍異民族武將造成的非普通攻擊傷害同樣會疊加猛毒層數」已用attackerTagBonus:\"蠻\"接線落地(見effects[0]._note), 批162遺留_todo解除。本戰法全文條款現已無殘留_todo。"
  },
  {
   "nameZh": "氣凌三軍",
@@ -8836,7 +8810,12 @@
      "parity": "odd"
     },
     "_note": "奇數回合觸發(when.parity:odd, 批16原語, 見sgz.py round_ok)",
-    "_note2": "批90工程B#7(揭露對稱補建): raw effectText「奇數回合發動時,我軍全體統率提升34→68點,(對黃巾武將生效時受主將魅力影響)」——「受主將魅力影響」附帶條件「對黃巾武將生效時」(僅目標/持有者屬黃巾陣營才適用此縮放), 與同戰法effects[1]._note2(偶數回合mitig段)完全同構的既有揭露對照: 查docs/data/generals.json確認武將資料確有「魅力」數值欄位(stats.魅力), 但faction欄位僅吳/群/蜀/魏四值, 黃巾(及南蠻等)武將全數併入「群」陣營, 資料模型缺乏黃巾細分類標籤(與南蠻渠魁finding同根因限制)——即使補上scale:\"charm\"(engine既有scale枚舉值, 已用於本戰法healblock段的ifStatCompare), 仍無法用faction=='群'精確篩出「黃巾武將」子集(群陣營同時包含黃巾/南蠻/其餘無明確歸屬武將), 條件式縮放的「僅黃巾才scale」半句因此仍不可安全建模, 非引擎限制而是資料模型限制。保守維持val:68固定不做黃巾陣營額外魅力加成, 記錄待未來擴充陣營細分類(黃巾/南蠻等子標籤)後再一併處理, 使本段揭露狀態與effects[1]._note2一致(不對稱已修平)。"
+    "_note2": "批90工程B#7(揭露對稱補建): raw effectText「奇數回合發動時,我軍全體統率提升34→68點,(對黃巾武將生效時受主將魅力影響)」——「受主將魅力影響」附帶條件「對黃巾武將生效時」(僅目標/持有者屬黃巾陣營才適用此縮放), 與同戰法effects[1]._note2(偶數回合mitig段)完全同構的既有揭露對照: 查docs/data/generals.json確認武將資料確有「魅力」數值欄位(stats.魅力), 但faction欄位僅吳/群/蜀/魏四值, 黃巾(及南蠻等)武將全數併入「群」陣營, 資料模型缺乏黃巾細分類標籤(與南蠻渠魁finding同根因限制)——即使補上scale:\"charm\"(engine既有scale枚舉值, 已用於本戰法healblock段的ifStatCompare), 仍無法用faction=='群'精確篩出「黃巾武將」子集(群陣營同時包含黃巾/南蠻/其餘無明確歸屬武將), 條件式縮放的「僅黃巾才scale」半句因此仍不可安全建模, 非引擎限制而是資料模型限制。保守維持val:68固定不做黃巾陣營額外魅力加成, 記錄待未來擴充陣營細分類(黃巾/南蠻等子標籤)後再一併處理, 使本段揭露狀態與effects[1]._note2一致(不對稱已修平)。 || 批170(種族標籤引擎接線): 新增scaleIfTargetTag(tag:\"黃\",scale:\"charm\",from:\"leader\")——「對黃巾武將生效時受主將魅力影響」正式接線(取代批90 B工程「資料模型缺乏黃巾細分類標籤」的保守val:68固定值近似)。非黃巾標籤目標維持flat +68點不變, 黃巾標籤目標改乘scaleOf(我軍主將,\"charm\")縮放(受【主將】魅力影響, 非caster自身或目標自身, 對應原文明寫「主將」二字), 見engine.js/sgz.py tagScaleFactor()docstring。",
+    "scaleIfTargetTag": {
+     "tag": "黃",
+     "scale": "charm",
+     "from": "leader"
+    }
    },
    {
     "k": "mitig",
@@ -8847,8 +8826,13 @@
      "parity": "even"
     },
     "_note": "偶數回合觸發(when.parity:even), 與奇數回合統率增益改為條件互斥(不再暫時並存高估) || 批164(禁近似戰役chunk6 pass2, A1落地): 拆分為activeOnly段(見同批chargeOnly段)——原「主動以及突擊戰法傷害降低」不可用單一效果同時掛activeOnly+chargeOnly(兩旗標各自要求isActive===true/isCharge===true, 而單次傷害的isActive/isCharge互斥, 同掛會使該效果永遠不觸發), 改兩段並存(各自0.24,分別限定主動/突擊來源), 取代舊版裸mitig全來源(含普攻)都減傷的過寬近似。",
-    "_note2": "批35 C: 兄弟掃描 —— raw effectText「偶數回合發動,我軍受到的主動以及突擊戰法傷害降低12→24%。(對黃巾武將生效時,受統帥影響)」, 「受統帥影響」附帶條件「對黃巾武將生效時」(僅施放者為黃巾陣營成員才適用此縮放, 其餘陣營維持固定值), 現行scale欄位無法表達條件式縮放(僅特定陣營才scale, 其餘不scale)。保守維持val:0.24固定不縮放(對所有陣營一視同仁, 略低估黃巾陣營的實際效果), 記錄待未來擴充陣營條件式scale語意。",
-    "activeOnly": true
+    "_note2": "批35 C: 兄弟掃描 —— raw effectText「偶數回合發動,我軍受到的主動以及突擊戰法傷害降低12→24%。(對黃巾武將生效時,受統帥影響)」, 「受統帥影響」附帶條件「對黃巾武將生效時」(僅施放者為黃巾陣營成員才適用此縮放, 其餘陣營維持固定值), 現行scale欄位無法表達條件式縮放(僅特定陣營才scale, 其餘不scale)。保守維持val:0.24固定不縮放(對所有陣營一視同仁, 略低估黃巾陣營的實際效果), 記錄待未來擴充陣營條件式scale語意。 || 批170: 新增scaleIfTargetTag(tag:\"黃\",scale:\"command\",from:\"leader\")——「對黃巾武將生效時，受統帥影響」正式接線(取代批35 C/批164複核「資料模型缺乏黃巾細分類」的保守val:0.24固定值近似)。非黃巾標籤目標維持flat 24%減傷不變, 黃巾標籤目標改乘scaleOf(我軍主將,\"command\")縮放。",
+    "activeOnly": true,
+    "scaleIfTargetTag": {
+     "tag": "黃",
+     "scale": "command",
+     "from": "leader"
+    }
    },
    {
     "k": "mitig",
@@ -8859,7 +8843,13 @@
      "parity": "even"
     },
     "_note": "批164(chunk6 pass2 A1落地): 對稱上方activeOnly段, 限定僅突擊戰法傷害生效(mitig擴充至可用chargeOnly, 見engine.js/sgz.py同批addbonus()/damage()消費端)。",
-    "chargeOnly": true
+    "chargeOnly": true,
+    "scaleIfTargetTag": {
+     "tag": "黃",
+     "scale": "command",
+     "from": "leader"
+    },
+    "_note2": "批170: 新增scaleIfTargetTag(tag:\"黃\",scale:\"command\",from:\"leader\")——「對黃巾武將生效時，受統帥影響」正式接線(取代批35 C/批164複核「資料模型缺乏黃巾細分類」的保守val:0.24固定值近似)。非黃巾標籤目標維持flat 24%減傷不變, 黃巾標籤目標改乘scaleOf(我軍主將,\"command\")縮放。"
    },
    {
     "k": "healblock",
@@ -8885,7 +8875,7 @@
    "SPEAR",
    "SIEGE"
   ],
-  "_todo": "批164(chunk6 pass2): A1(mitig限主動|突擊)已用新原語activeOnly+chargeOnly雙段精確落地(見effects[1]/effects[2]._note), 舊「裸mitig全來源(含普攻)都減傷」缺口已解決。A2(黃巾條件式scale)第二棒複核後**維持_todo, 不予落地**——查證docs/data/generals.json確認faction欄位僅吳/群/蜀/魏四值, 黃巾(及南蠻等)武將全數併入「群」陣營, 資料模型缺乏黃巾細分類標籤(與南蠻渠魁同根因限制), 即使補條件式scale原語仍無法安全篩出「黃巾武將」子集(群陣營同時含黃巾/南蠻/其餘無明確歸屬武將)——屬資料模型缺口而非引擎缺口, 禁近似令下不可用「群=黃巾」的錯誤子集頂替。維持val固定不做黃巾陣營額外加成(略低估黃巾陣營, 對所有陣營一視同仁), 待未來擴充陣營細分類標籤後再處理。"
+  "_todo": "批164(chunk6 pass2): A1(mitig限主動|突擊)已用新原語activeOnly+chargeOnly雙段精確落地。A2(黃巾條件式scale)批170用scaleIfTargetTag(tag:\"黃\",scale:\"charm\"/\"command\",from:\"leader\")接線落地(見effects[0]._note2/effects[1,2]._note2)——generals.json批169已補g.tags細分類標籤, 舊「群陣營無法篩出黃巾子集」阻塞解除。本戰法全文條款現已無殘留_todo。"
  },
  {
   "nameZh": "肉身鐵壁",
@@ -10610,7 +10600,13 @@
     "pct": 0.5,
     "delayRounds": 3,
     "reducePct": 0.2,
-    "dur": 99
+    "dur": 99,
+    "reducePctTagBonus": {
+     "tag": "蠻",
+     "per": 0.1,
+     "ifLeaderTag": "蠻"
+    },
+    "_note": "批170(種族標籤引擎接線): 新增reducePctTagBonus(tag:\"蠻\",per:0.10,ifLeaderTag:\"蠻\")——「若統領為蠻族，部隊每多1名蠻族武將結算的傷害額外降低5%→10%」(per=滿級值10%)。ifLeaderTag先閘門「隊伍主將(allies[0])須持有蠻標籤」(對應「若統領為蠻族」), 通過才用countAllyTag(allies,\"蠻\")疊加reducePct(每多1名=per×max(0,人數-1), 對稱rateFactionBonus/rateTagBonus公式), 見engine.js/sgz.py preDmgHook註冊端消費docstring。取代批39 A/批87遺留_todo「資料模型缺乏蠻族細分類, 非engine缺口」——批169已在generals.json補上g.tags, 本批正式接線消費。"
    },
    {
     "k": "splash",
@@ -10633,7 +10629,7 @@
   "quality": "S",
   "cat": "TROOP",
   "src": "INHERITANCE",
-  "_todo": "批39 A: 「若統領為蠻族，部隊每多1名蠻族武將結算的傷害額外降低5%→10%」完全未建模——engine teamGate(批24新增, engine.js teamGateOk)僅支援「allDiff/allSame」兩種布林判定(隊伍陣營是否兩兩不同/皆相同), 無「數出隊伍中特定陣營(蠻族)人數, 依人數N線性縮放某效果數值(mitig+5%~10%/多1人)」的計數型條件原語, 且「統領為蠻族」本身也是「主將所屬陣營=特定陣營」的條件(比對現有ifLeader只判斷「施放者是否為主將」, 不判斷主將的陣營), 兩者疊加需要新原語(teamGate需擴充為回傳陣營人數統計, 或新增類似ifLeaderFaction+countTeammatesOfFaction的組合)才能精確表達, 現有corrections(mitig效果)維持基礎settle-ev近似, 不含此條件加成(略低估)。「自身有灼燒狀態時獲得50%群攻及混亂」已用ifTargetHas:\"dot\"(自查, 批16原語既有能力, 非新擴充)+extra(群攻近似)+chaos(混亂本體)建模落地, 見effects[1]/[2]。 「若統領為蠻族,部隊每多1名蠻族武將結算的傷害額外降低5%→10%」: deferSettle的reducePct目前是靜態值, 需擴充支援「reducePct依countAllyFaction(allies,'蠻族')動態疊加」, 本批未做, 維持不含此加成(略低估蠻族多將隊)。",
+  "_todo": "批170: 「若統領為蠻族，部隊每多1名蠻族武將結算的傷害額外降低5%→10%」已用reducePctTagBonus接線落地(見effects[0]._note), 舊_todo(批39 A/批87複核「資料模型缺乏蠻族細分類」)解除。「自身有灼燒狀態時，獲得50%群攻及混亂狀態」早於批39 A用splash+chaos建模完畢, 本戰法全文條款現已無殘留_todo。",
   "troopLimit": [
    "CAVALRY"
   ],
