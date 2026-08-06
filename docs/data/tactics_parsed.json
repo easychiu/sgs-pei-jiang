@@ -15589,5 +15589,60 @@
   "_est": true,
   "_note": "批34新增: 器械營建築Lv10附贈「戰法」，agy查證確認名稱「負重」但效果是純大地圖器械部隊移動速度+25(基礎速度50→75)，不含任何戰鬥回合內效果(器械兵種本身被其餘四兵種剋制, 定位為同盟攻城/拆城, 不參與常規對戰模擬)——與槍兵營/盾兵營/弓兵營/騎兵營四者均在戰鬥中有實際效果不同, type強制設為none(比照root data既有『內政類戰法』慣例, 見docs/data/tactics_overrides.json明察秋毫/爭分奪秒條目, 排除戰鬥與選單), 本條目純粹是為了資料完整性記錄(五營Lv10掃尾), 不參與模擬引擎任何路徑。",
   "_resolved_batch36": "批36: 兵種營Lv10附贈戰法attach邏輯已上線(見「破軍」條目說明, CAMP_TROOP_TACTIC對照表), 但器械(器)在該表中對應值為null(刻意留空), 器械營campLv=10隊伍只吃屬性%加成(三合一其中一支), 不會attach本條目——與「不參與模擬引擎任何路徑」的原設計一致, 非本批遺漏(本條目type:none本就會被buildPool/TACTICS載入時的t.type!==\"none\"過濾排除, 從未進入TACTICS表, attach邏輯查表查不到自然跳過)。"
+ },
+ {
+  "nameZh": "麾軍結陣",
+  "type": "command",
+  "kind": "phys",
+  "coef": 0,
+  "rate": 1,
+  "n": 1,
+  "prep": 0,
+  "effects": [
+   {
+    "k": "rateup",
+    "who": "self",
+    "val": 0.06,
+    "valIfNativePrep": 0.12,
+    "nativeOnly": true,
+    "dur": 4,
+    "scale": "forcePlusCommand",
+    "scaleBase": 200,
+    "scaleAtPrep": true,
+    "_est": true,
+    "_note": "批172(台版新戰法全新收錄, user截圖2026-08-06): 「戰鬥前4回合, 自身主動戰法發動率提升3.3%→6%(滿級6%), 若為準備戰法則提升6.6%→12%(滿級12%), 受武力統率之和影響」——who:self+nativeOnly:true(對稱太平道法/藏器待時既有慣例, 只加成持有者自己native的那個主動戰法, 見nativeGate同批同前提), val:0.06(滿級基準, 自帶非準備時), valIfNativePrep:0.12(新原語, 自帶為準備戰法時的替代值, 對稱既有valLeader「依主將身份二擇一」命名/消費慣例但判斷軸改為native tactic是否prep, 見engine.js/sgz.py k==rateup分支nativeIsPrep()/native_is_prep()消費端), dur:4(對應「前4回合」持續窗, 比照三勢陣rateup單次prep套用+dur持續窗語意, 不另補everyRound)。scale:forcePlusCommand(新原語, 對稱intelPlusCharm「雙屬性相加」複合縮放但改force+command, 見engine.js/sgz.py rateScaleOf同批新增分支)+scaleBase:200(force/command各自100基準之和, 對稱intelPlusCharm呼叫慣例「呼叫端須傳base=200, 否則系統性偏移」)+scaleAtPrep:true(依批114 user定則「指揮戰法增減益幾乎都是準備階段」, 對稱白馬義從/虛實奇謀既有command型rateup+scale+scaleAtPrep precedent)。曲線斜率(scaleDiv)未提供, 沿用預設RATE_SCALE_DEFAULT_DIV(≈384.6, 太平道法曲線)——本戰法未經實測樣本佐證此除數適用, _est標記, 待user戰報樣本校準專屬scaleDiv。"
+   }
+  ],
+  "quality": "S",
+  "cat": "COMMAND",
+  "src": "EVENT",
+  "troopLimit": [
+   "CAVALRY",
+   "SHIELD",
+   "BOW",
+   "SPEAR",
+   "SIEGE"
+  ],
+  "nativeGate": {
+   "types": [
+    "active"
+   ]
+  },
+  "burstAction": {
+   "round": 5,
+   "nBase": 3,
+   "nMax": 6,
+   "nScaleBase": 600,
+   "dmgCoef": 1.08,
+   "dmgKind": "phys",
+   "dmgAccumDiv": 10000,
+   "healCoef": 1.08,
+   "healAccumDiv": 10000,
+   "branchRate": 0.5,
+   "_est": true,
+   "_note": "批172新原語burstAction(頂層欄位, 對稱既有leaderFirstRoundChoice「own_round固定時點+繞過effects/choices一般派發通道」設計思路): 「戰鬥第5回合行動前, 執行3-6次(執行次數受我軍全體武力與統帥之和影響), 隨機對敵方單體造成兵刃傷害(傷害率108%滿級, 受我方全體已造成兵刃傷害影響)或治療我軍兵力最低的友軍(治療率108%滿級, 受我方已造成治療量影響)」。round:5(第5回合)。N執行次數: nBase:3~nMax:6(對應本文「3-6次」), nScaleBase:600(3人×200基準, 兩屬性各100×3人, 對稱teamIntelSum「N人×100」既有慣例), 由新原語scale:teamForceCommandSum(對稱teamIntelSum但改雙屬性和, sumStatOf(allies,force)+sumStatOf(allies,command))算出mult後, 在[nBase,nMax]區間內線性內插(mult=1.0→nBase, 隨mult提升往nMax逼近, 夾在區間內)——本文僅文字敘述「3-6次, 受...之和影響」, 未給精確映射公式, 線性內插為誠實揭露的工程假設而非本文明示數字, 待user戰報樣本(若能反解出「某隊武統和為X時恰好執行Y次」的錨點)才能校準精確映射式, _est標記。dmgCoef/healCoef:1.08(滿級值, 對應「傷害率/治療率108%滿級」)。dmgAccumDiv/healAccumDiv:10000(沿用overflowStrikeFor既有「1+累計量/除數」曲線公式預設除數, 批115/147precedent, 本戰法未獨立驗證此除數是否適用, _est標記)。dmgDoneAccum(新原語, 全戰鬥累計「自身造成的兵刃傷害量」, 對稱既有healDoneAccum但方向為傷害/攻擊側, 見engine.js/sgz.py damage()尾端累計點)/healDoneAccum(既有, 批147飛熊軍首次落地): 兩者team-wide逐盟友加總後代入縮放, 且刻意不歸零(本文「受...影響」為讀取型縮放修飾語, 未見「消耗/重置」字樣, 與飛熊軍healDoneAccum(accumScope:teamHeal)「觸發後明文重置累計進度」的原文明確不同, 保守不清零)。branchRate:0.5(50/50, 每次執行獨立擲骰二擇一傷害/治療分支)——本文原文「...造成傷害...或治療...」僅表達兩種可能結果, 未給機率分配, 50/50為統籌建模假設, 非本文明示數字, _est標記, 待user樣本校準。傷害分支: 隨機單體敵軍(pickTarget), kind=phys(兵刃傷害, 對應本文明文)。治療分支: 借道k:heal(who:ally, 無e.n/targetSel=既有「我方最殘一人」預設選標)精確對應「治療我軍兵力最低的友軍」。"
+  },
+  "_note": "批172(台版新戰法全新收錄, user截圖2026-08-06, 兌換條件補充2026-08-06): 麾軍結陣為台版事件戰法首次收錄(data/tactics.json同批新增, 本批例外授權僅此一筆新增條目)。gate建法: nativeGate:{types:[\"active\"]}(新頂層欄位, 對稱既有teamGate但judgment軸是「持有者自己的native tactic type」而非隊伍構成, 見Unit建構式this.tactics過濾新增段落docstring)——精確對應本文「自帶戰法為主動戰法時生效」整戰法前提(若持有者自己的native/自帶戰法type不是active, 麾軍結陣整條在Unit建構當下就被過濾掉, 不進入後續任何派發通道), 「準備戰法」屬type:active的prep子類(prep:1), 故nativeGate只需檢查type==active即涵蓋prep與非prep兩種自帶主動戰法, 加成分流另見effects[0].valIfNativePrep。兩段落地: 段1(前4回合rateup, 受force+command和縮放)見effects[0]._note; 段2(第5回合N次執行, 兩分支各自累計量縮放)見burstAction._note。新原語總覽: nativeGate(自身native類型前提)/valIfNativePrep(rateup依native是否prep二擇一)/scale:forcePlusCommand+scale:teamForceCommandSum(雙屬性和縮放, 個體/team兩版本)/burstAction+burstActionFor()(N次迴圈+分支選標的頂層機制)/dmgDoneAccum(全戰鬥累計造成兵刃傷害, 對稱healDoneAccum)。",
+  "_todo": "待實測/待user樣本校準清單(禁近似令誠實揭露, 皆為_est標記的工程假設, 非本文明示數字): (1)effects[0].scaleDiv未設(沿用預設384.6太平道法曲線), 本戰法force+command和縮放曲線斜率未經實測; (2)burstAction.nScaleDiv未設(同上預設曲線)+N執行次數在[3,6]區間的線性內插映射式本身(本文只給「3-6次, 受...之和影響」文字, 無精確公式); (3)burstAction.dmgAccumDiv/healAccumDiv沿用overflowStrikeFor既有預設10000, 本戰法專屬曲線未獨立驗證; (4)burstAction.branchRate:0.5(50/50傷害/治療分支)為統籌建模假設, 本文只寫「...或...」未給機率分配。以上四項若user未來提供戰報樣本(如「某隊力統和為X, 恰好執行Y次」或「多場統計傷害/治療分支比例並非5:5」等), 皆可反推校準, 現況為誠實揭露的合理估計。"
  }
 ]

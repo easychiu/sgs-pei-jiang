@@ -10097,5 +10097,35 @@
   "inheritedFrom": null,
   "exchangeCondition": null,
   "sources": null
+ },
+ {
+  "id": "cufuxkaayhbbvyo7nnb8kdj29",
+  "slug": "麾軍結陣",
+  "nameZh": "麾軍結陣",
+  "source": "EVENT",
+  "kind": "COMMAND",
+  "quality": "S",
+  "effectText": "自帶戰法為主動戰法時生效: 戰鬥前4回合, 自身主動戰法發動率提升3.3%→6%(滿級6%), 若為準備戰法則提升6.6%→12%(滿級12%), 受武力統率之和影響; 戰鬥第5回合行動前, 執行3-6次(執行次數受我軍全體武力與統帥之和影響), 隨機對敵方單體造成兵刃傷害(傷害率108%滿級, 受我方全體已造成兵刃傷害影響)或治療我軍兵力最低的友軍(治療率108%滿級, 受我方已造成治療量影響)",
+  "troopLimit": [
+   "CAVALRY",
+   "SHIELD",
+   "BOW",
+   "SPEAR",
+   "SIEGE"
+  ],
+  "activationRate": 1,
+  "cooldown": null,
+  "maxUsers": 1,
+  "pointCost": null,
+  "releaseSeason": null,
+  "effectType": "增益",
+  "effectTarget": "自己",
+  "conflictsWith": "無",
+  "inheritedFrom": null,
+  "exchangeCondition": "群陣營五星武將×3",
+  "sources": [
+   "事件戰法"
+  ],
+  "_note": "批172(台版新戰法全新收錄, user截圖2026-08-06+補充2026-08-06): 事件戰法, 兌換條件=群陣營五星武將×3(user評註「門檻很低」, 影響配裝可得性評估——三名群陣營五星武將門檻相對容易滿足, 非稀缺兌換品)。傳承出處(哪些武將可攜帶/兌換到手後掛哪位武將)未在user截圖中提及, 資料庫暫無generals.json對應掛載, 純作為inheritedFrom池中的可選戰法收錄。"
  }
 ]

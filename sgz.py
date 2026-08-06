@@ -609,6 +609,20 @@ def rate_scale_of(caster, scale, scale_div=None, scale_base=None, team_sum=None)
         # 靜態面板值, 不經eff())。呼叫端應另傳scale_base=200(intel/charm各自100基準之和,
         # 對稱team_sum「N人×100」precedent), 見engine.js同批rateScaleOf新增分支註解。
         v = caster.eff("intel") + caster.eff("charm")  # 批165: charm併入eff()通用讀法
+    elif scale == "forcePlusCommand":
+        # 批172: 麾軍結陣「戰鬥前4回合, 自身主動戰法發動率提升...受武力統率之和影響」, 對稱
+        # intelPlusCharm(批115)同款「兩項固定屬性相加」複合縮放, 只是改成force+command兩維。
+        # 呼叫端(k=="rateup"分支)須傳scale_base=200(force/command各自100基準之和), 未傳時
+        # 退回預設100會系統性偏移。曲線斜率沿用預設RATE_SCALE_DEFAULT_DIV(未獨立測得本戰法
+        # 專屬曲線, _est標記, 見tactics_parsed.json麾軍結陣_note)。對稱engine.js同批新增分支。
+        v = caster.eff("force") + caster.eff("command")
+    elif scale == "teamForceCommandSum":
+        # 批172: 麾軍結陣「執行次數受我軍全體武力與統帥之和影響」, 對稱teamIntelSum(批77)但
+        # 改為雙屬性(force+command)之和。呼叫端(burst_action_for())算好sum_stat_of(allies,
+        # "force")+sum_stat_of(allies,"command")後以team_sum傳入。base建議600(3人×200基準),
+        # 未傳team_sum時fallback caster自己的force+command和(單人近似, 純防禦)。對稱engine.js
+        # 同批新增分支。
+        v = team_sum if team_sum is not None else (caster.eff("force") + caster.eff("command"))
     else:
         v = caster.eff(scale)  # 批165: charm併入eff()通用讀法, 移除特例分支
     return 1 + (v - base) / div
@@ -638,7 +652,15 @@ def locked_rate_scale_of(caster, e, scale_field=None, div_field=None):
         caster.rate_scale_lock = {}
     key = id(e)
     if key not in caster.rate_scale_lock:
-        base = e.get("rateScaleBase") if sf == "rateScale" else None
+        # 批172: base欄位選取泛化(對稱engine.js同批lockedRateScaleOf修改) —— 過去寫死
+        # 「sf=="rateScale"才讀e["rateScaleBase"], 否則一律None(視同100)」, 麾軍結陣rateup段
+        # 用scale:"forcePlusCommand"+e["scaleBase"]:200(雙屬性和基準點), scaleAtPrep:true
+        # 路徑只走這裡, 若不補上會使prep鎖定值系統性偏移。sf=="rateScale"讀e["rateScaleBase"]
+        # (既有行為零回歸), 其餘(現況即sf=="scale", k=="rateup"/"chargeup"消費端)讀
+        # e["scaleBase"](新增, 未設定時None→rate_scale_of內部視同100, 既有未設scaleBase的
+        # rateup/chargeup資料零回歸)。
+        base_field = "rateScaleBase" if sf == "rateScale" else "scaleBase"
+        base = e.get(base_field)
         caster.rate_scale_lock[key] = rate_scale_of(caster, scale, e.get(df), base)
     return caster.rate_scale_lock[key]
 
@@ -981,6 +1003,23 @@ def tactic_has_leader_effect(t):
            for ch in (t.get("choices") or [])):
         return True
     return False
+
+
+def native_type_of(tactics):
+    """批172(麾軍結陣): 找出tactics陣列中native==True那一條, 回傳其type(找不到則None)。
+    對稱teamGate家族「隊伍構成前提」但這裡是「持有者自己」層級(自帶戰法為主動戰法時整戰法
+    才生效, 若自帶為準備戰法則加成加倍), 供下方nativeGate過濾(Unit.__init__)與k=="rateup"
+    分支e["valIfNativePrep"]共用同一份「找出這個單位的native tactic」邏輯。對稱engine.js
+    nativeTypeOf。"""
+    nt = next((t for t in (tactics or []) if t.get("native")), None)
+    return nt.get("type") if nt else None
+
+
+def native_is_prep(tactics):
+    """批172: 對稱native_type_of, 但回傳native tactic的prep是否為真值。對稱engine.js
+    nativeIsPrep。"""
+    nt = next((t for t in (tactics or []) if t.get("native")), None)
+    return bool(nt and nt.get("prep"))
 
 
 def team_gate_ok(gate, factions, apts=None, leader_type=None, innate_types=None):
@@ -1332,12 +1371,24 @@ class Unit:
         # 不滿足前提的戰法整條從 self.tactics 過濾掉(不進入後續 cmd_passive_srcs/on_hit_tacs/
         # on_hit_effect_tacs 等衍生快取, 亦不會被 apply_passives/回合迴圈讀到, 等同整戰法不生效)。
         # sgz.py 無 TRACE/日誌機制(僅 docs/engine.js 供瀏覽器UI推演明細用), 此處純過濾不列印。
-        def _gate_ok(t):
-            return team_gate_ok(t.get("teamGate"), team_factions or [], team_apts or [], leader_type, team_innate_types or [])
-        self.tactics = [t for t in (
+        _raw_tactics172 = (
             ([dict(g.tactic, native=True)] if g.tactic else []) +
             [TACTICS[nm] for nm in (inherit or []) if nm in TACTICS]  # 自帶 + 傳承戰法
-        ) if _gate_ok(t)]
+        )
+        # 批172(麾軍結陣): nativeGate —— 「自帶戰法為主動戰法時生效」是持有者自身層級的前提
+        # (與teamGate隊伍構成層級不同軸, 亦與leaderTypes「隊伍主將」單一角色不同, 這裡是
+        # 「持有者自己的native tactic type」), 開戰建構Unit當下(過濾前的完整清單)算好一次即可。
+        # 對稱engine.js同批段落。
+        _native_type172 = native_type_of(_raw_tactics172)
+
+        def _gate_ok(t):
+            if not team_gate_ok(t.get("teamGate"), team_factions or [], team_apts or [], leader_type, team_innate_types or []):
+                return False
+            ng = t.get("nativeGate")
+            if ng and _native_type172 not in (ng.get("types") or []):
+                return False
+            return True
+        self.tactics = [t for t in _raw_tactics172 if _gate_ok(t)]
         # 批36: 兵種營Lv10附贈戰法 attach —— 原文是「我軍隨機單體/群體」觸發(一整隊只發生
         # 一次), 而非「隊上每個單位各自獨立擁有這個被動」。故只有 fight() 指定的單一「持有者」
         # (is_camp_holder=True, 每隊隨機挑1人, 見 fight() 呼叫端)才實際 append 進 self.tactics;
@@ -2037,6 +2088,15 @@ class Unit:
         # 總治療量, 非離月式的self-only溢出量): 觸發時對alliesOf(u)逐一加總heal_done_accum,
         # 成功觸發後歸零全隊(非僅caster自己)。全域欄位(非飛熊軍專屬, 未來可供其他戰法共用)。
         self.heal_done_accum = 0.0
+        # 批172(麾軍結陣): dmg_done_accum —— 自身累計「實際造成的兵刃傷害量」(kind=="phys"
+        # 專屬, 對稱heal_done_accum但方向為傷害/攻擊側而非治療側), 全戰鬥期間累計、不隨回合
+        # 重置(對比_phys_dmg_this_round是丹陽兵專屬的「本回合」累計, 每回合讀取後歸零, 語意/
+        # 生命週期皆不同, 兩者各自獨立)。供burst_action_for()「隨機對敵方單體造成兵刃傷害
+        # (受我方全體已造成兵刃傷害影響)」消費: team-wide逐盟友加總後代入縮放公式, 見damage()
+        # 尾端累計點/burst_action_for()定義處docstring。刻意不歸零(本文為讀取型縮放修飾語,
+        # 未見消耗/重置字樣, 與飛熊軍heal_done_accum(teamHeal)「觸發後明文重置」不同)。全域
+        # 欄位(非麾軍結陣專屬), 對稱engine.js同名欄位。
+        self.dmg_done_accum = 0.0
 
     @property
     def alive(self):
@@ -2874,6 +2934,10 @@ def damage(src, dst, coef, kind, src_troop=None, is_normal=None, is_active=None,
     # 同批段落。
     if kind == "phys" and src is not None:
         src._phys_dmg_this_round = getattr(src, "_phys_dmg_this_round", 0) + final_dmg
+        # 批172(麾軍結陣資源池前置): dmg_done_accum累計(對稱上方_phys_dmg_this_round「本回合」
+        # 計數但這個是「全戰鬥累計不歸零」版, 供burst_action_for() team-wide讀取消費, 見
+        # Unit.__init__ self.dmg_done_accum宣告處docstring), 對稱engine.js同批段落。
+        src.dmg_done_accum = (getattr(src, "dmg_done_accum", 0.0) or 0.0) + final_dmg
     return final_dmg
 
 
@@ -8660,14 +8724,22 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 觸發只會產生一個確定結果, 對稱既有rateLeader/coefLeader的「單一觸發, 值依
                 # 身份切換」語意。鬼神之女(CO呂玲綺)「自帶主動戰法發動率提升8%(自身為主將時
                 # 提升至15%)」首次使用。
-                _rv_base = e["valLeader"] if (e.get("valLeader") is not None and is_leader_ctx(caster, allies)) else e["val"]  # 批163: 潛龍陣treat_as_leader_for_effects放行
+                # 批172: e["valIfNativePrep"] —— 麾軍結陣「若(自帶)為準備戰法則提升...為12%」,
+                # 對稱既有e["valLeader"](依「施放者是否為隊伍主將」二擇一)命名/消費慣例, 但
+                # 判斷軸改為「持有者自己的native tactic是否為準備戰法(prep==1)」, 見
+                # native_is_prep()定義。優先序: valLeader(若同時存在且caster為主將)>
+                # valIfNativePrep>val(預設), 對稱engine.js同批段落。
+                _rv_base = e["valLeader"] if (e.get("valLeader") is not None and is_leader_ctx(caster, allies)) \
+                    else e["valIfNativePrep"] if (e.get("valIfNativePrep") is not None and native_is_prep(caster.tactics)) \
+                    else e["val"]  # 批163: 潛龍陣treat_as_leader_for_effects放行
                 # scale: 施放當下(caster 戰鬥內即時素質)用 RATE_SCALE_C(獨立於全域 SCALE) 縮放實際
                 # 加成(批7: 太平道法「受智力影響」, 見 docs/data/calibration_anchors.json → rate_scale)。
                 # prepOnly/nativeOnly/inheritedOnly(批8, nativeOnly反向) 修飾旗標存進 adds[4], 由
-                # addbonus_for() 在主動擲骰處依戰法屬性篩選加總。
+                # addbonus_for() 在主動擲骰處依戰法屬性篩選加總。批172: e["scaleBase"](選填) ——
+                # 覆蓋預設基準點100, 供forcePlusCommand等雙屬性和族群標記, 對稱engine.js同批段落。
                 # 批114: e["scaleAtPrep"]時改用locked_rate_scale_of(caster,e,"scale","scaleDiv")
                 # (prep鎖定, 見warm_prep_scale_locks同款), 取代即時rate_scale_of。未標時零回歸。
-                rv = _rv_base * (locked_rate_scale_of(caster, e, "scale", "scaleDiv") if e.get("scaleAtPrep") else rate_scale_of(caster, e["scale"], e.get("scaleDiv"))) if e.get("scale") else _rv_base
+                rv = _rv_base * (locked_rate_scale_of(caster, e, "scale", "scaleDiv") if e.get("scaleAtPrep") else rate_scale_of(caster, e["scale"], e.get("scaleDiv"), e.get("scaleBase"))) if e.get("scale") else _rv_base
                 _r_base = {"prepOnly": bool(e.get("prepOnly")), "nativeOnly": bool(e.get("nativeOnly")),
                            "inheritedOnly": bool(e.get("inheritedOnly"))} \
                     if (e.get("prepOnly") or e.get("nativeOnly") or e.get("inheritedOnly")) else None
@@ -9150,6 +9222,66 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
     # apply_effects()整個k分派管線、直接呼叫hit()結算單體傷害, 對稱mitig/heal兩效果借用
     # e["when"]["on"]=="healed"達到「只被自己專屬反應式函式讀取」同一設計原則)。fake_report_dur
     # /silence比照fight()主迴圈「計窮時跳過主動/指揮/被動」既有慣例。
+    # 批172新原語: burst_action_for —— 麾軍結陣「戰鬥第5回合行動前, 執行3-6次(執行次數受
+    # 我軍全體武力與統帥之和影響), 隨機對敵方單體造成兵刃傷害(傷害率受我方全體已造成兵刃
+    # 傷害影響)或治療我軍兵力最低的友軍(治療率受我方已造成治療量影響)」首次落地。對稱
+    # leader_first_round_choice_for(own_round固定時點+頂層旗標繞過t["effects"]/t["choices"]
+    # 一般派發通道)設計思路, 但本效果是「N次迴圈, 每次獨立分支, 兩分支各自不同targeting/
+    # 縮放依據」, 無法用單一choices/effects陣列表達, 故獨立頂層欄位t["burstAction"](掛在
+    # command/passive戰法上)+專職函式。掛點: fight()主迴圈leader_first_round_choice_for(u)
+    # 呼叫點之後、stun/captured判定之前(對應原文「行動前」)。閘門: fake_report_dur(偽報)/
+    # silence(計窮)/captured三者皆擋(比leader_first_round_choice_for更嚴格, 因本效果實質是
+    # 造成傷害/治療的主動行動, 比照overflow_strike_for的fake_report_dur/silence雙閘門慣例)。
+    # 對稱engine.js burstActionFor。詳細docstring(N執行次數線性內插假設/50-50分支假設/
+    # 累計量不歸零取捨)見engine.js同名函式定義處, 兩邊邏輯逐行對稱不重複贅述。
+    def burst_action_for(u):
+        if u.fake_report_dur or u.silence or getattr(u, "captured", 0):
+            return
+        allies = allies_of(u)
+        foes = foes_of(u)
+        for t in u.tactics:
+            if t["type"] not in ("command", "passive"):
+                continue
+            cfg = t.get("burstAction")
+            if not cfg:
+                continue
+            if u.own_round != cfg.get("round", 5):
+                continue
+            if not hasattr(u, "_burst_action_fired") or u._burst_action_fired is None:
+                u._burst_action_fired = set()
+            if id(t) in u._burst_action_fired:
+                continue
+            u._burst_action_fired.add(id(t))
+            team_sum = sum_stat_of(allies, "force") + sum_stat_of(allies, "command")
+            n_mult = rate_scale_of(u, "teamForceCommandSum", cfg.get("nScaleDiv"),
+                                    cfg["nScaleBase"] if cfg.get("nScaleBase") is not None else 600, team_sum)
+            n_base = cfg["nBase"] if cfg.get("nBase") is not None else 3
+            n_max = cfg["nMax"] if cfg.get("nMax") is not None else 6
+            # 雙引擎取整parity: 用math.floor(x+0.5)取代裸round() —— Python內建round()對
+            # 「.5」採banker's rounding(round-half-to-even, 如round(2.5)==2/round(4.5)==4),
+            # 與engine.js的Math.round(恆「.5」進位, Math.round(2.5)==3/Math.round(4.5)==5)
+            # 在整數+0.5的邊界值上會不一致。n必為正數(nBase下限>=3), floor(x+0.5)在此範圍精確
+            # 對稱Math.round語意, 避免雙引擎N執行次數在特定屬性和組合下算出不同結果。
+            n = math.floor(n_base + (n_max - n_base) * max(0.0, n_mult - 1) + 0.5)
+            n = max(n_base, min(n_max, n))
+            branch_rate = cfg["branchRate"] if cfg.get("branchRate") is not None else 0.5
+            for _i in range(n):
+                if random.random() < branch_rate:
+                    dmg_accum = sum(max(0.0, a.dmg_done_accum or 0.0) for a in allies)
+                    dmg_mult = 1 + dmg_accum / (cfg.get("dmgAccumDiv") or 10000)
+                    tgt = pick_target(foes, u)
+                    if tgt:
+                        stat_fire(u, t.get("nameZh"))
+                        hit(u, tgt, (cfg.get("dmgCoef") or 0) * dmg_mult, cfg.get("dmgKind") or t.get("kind") or "phys",
+                            False, on_hit, dealt_damage, src_tag=t.get("nameZh"))
+                else:
+                    heal_accum = sum(max(0.0, a.heal_done_accum or 0.0) for a in allies)
+                    heal_mult = 1 + heal_accum / (cfg.get("healAccumDiv") or 10000)
+                    stat_fire(u, t.get("nameZh"))
+                    apply_effects(u, None, {"effects": [{"k": "heal", "who": "ally", "coef": (cfg.get("healCoef") or 0) * heal_mult}],
+                                            "kind": "phys", "nameZh": t.get("nameZh")},
+                                 allies, foes, reactive=True)
+
     def overflow_strike_for(u):
         if u.fake_report_dur or u.silence:
             return
@@ -10132,6 +10264,10 @@ def fight(teamA, teamB, troopA=None, troopB=None, bsA=None, bsB=None, eqA=None, 
             # stun/captured判定之前(是否能真正行動與此buff授予無關, 授予本身不受控制狀態
             # 影響, 對稱本區塊其餘「行動前」掛點)。
             leader_first_round_choice_for(u)
+            # 批172: 麾軍結陣「戰鬥第5回合行動前, 執行3-6次...」——置於
+            # leader_first_round_choice_for之後、stun/captured判定之前, 精確對應「行動前」
+            # 時點(對稱本區塊其餘「行動前」掛點慣例), 詳見burst_action_for()定義docstring。
+            burst_action_for(u)
             if u.stun or getattr(u, "captured", 0):
                 u.decay_durations()  # 批52j: 捕獲同震懾無法行動, 但持續仍需遞減(否則永不解除)
                 continue
@@ -31702,6 +31838,121 @@ def demo():
           "-15%並存(a/d)/主將自身持有帶ifLeader戰法時leaderStatusRevoked=True, 該戰法自己的"
           "ifLeader分支被壓制+潛龍陣四維加成降為5%(b, mutation test)/同一筆戰法改掛副將身上"
           "仍正常經treatAsLeaderForEffects觸發, 與主將沒收狀態互不干擾(c) 驗證通過")
+
+    # 568) 麾軍結陣(批172, 台版新戰法全新收錄, user截圖2026-08-06): nativeGate(自帶戰法類型
+    # 前提)+valIfNativePrep(rateup依native是否為準備戰法分流)+burstAction(第5回合行動前N次
+    # 執行, 隨機傷害/治療, N與傷害/治療係數皆受累計量縮放)三件新原語端到端驗證, 對稱engine.js
+    # 同批段落。(A)段直接apply_effects()驗證rateup數值(不經完整fight(), 避免dur:4在8回合戰鬥
+    # 結束前就已衰減出u.adds列表, 見push_add/decay_durations既有機制); (B)段透過fight()+
+    # expose鉤子端到端驗證burstAction的N執行次數公式(自我一致性: 用實際跑出的eff()值代入
+    # 與production code相同的公式反推期望N, 而非硬編寫死數字, 避免apt%等中間換算誤差污染
+    # 判定)+nativeGate阻擋時整戰法不進u.tactics(邏輯上即保證burst_action_for()絕不會掃到)。
+    TACTICS["_test_hjjz_active568"] = {"type": "active", "kind": "phys", "coef": 0, "rate": 1,
+                                        "n": 1, "prep": 0, "effects": []}
+    TACTICS["_test_hjjz_prep568"] = {"type": "active", "kind": "phys", "coef": 0, "rate": 1,
+                                      "n": 1, "prep": 1, "effects": []}
+    TACTICS["_test_hjjz_passive568"] = {"type": "passive", "kind": "phys", "coef": 0, "rate": 1,
+                                         "n": 1, "prep": 0, "effects": []}
+
+    def _hjjz568_gen(name, tactic, force, command):
+        return {"name": name, "faction": "test",
+                "affinity": {"槍": "S", "盾": "S", "弓": "S", "騎": "S", "器": "S"},
+                "stats": {"武力": force, "智力": 80, "統率": command, "速度": 80},
+                "tactic": tactic}
+
+    _hjjz568_raws = []
+
+    def _hjjz568_reg(raw):
+        _hjjz568_raws.append(raw)
+        POOL[raw["name"]] = General(raw)
+        return raw
+
+    try:
+        # (A) nativeGate 放行/擋下 + valIfNativePrep 數值驗證
+        _hjjz568_reg(_hjjz568_gen("_test_hjjz_L_active568", "_test_hjjz_active568", 150, 150))
+        _hjjz568_reg(_hjjz568_gen("_test_hjjz_L_prep568", "_test_hjjz_prep568", 150, 150))
+        _hjjz568_reg(_hjjz568_gen("_test_hjjz_L_passive568", "_test_hjjz_passive568", 150, 150))
+
+        u_active568 = Unit(POOL["_test_hjjz_L_active568"], "槍", inherit=["麾軍結陣"])
+        u_prep568 = Unit(POOL["_test_hjjz_L_prep568"], "槍", inherit=["麾軍結陣"])
+        u_passive568 = Unit(POOL["_test_hjjz_L_passive568"], "槍", inherit=["麾軍結陣"])
+
+        assert any(t.get("nameZh") == "麾軍結陣" for t in u_active568.tactics), \
+            "568a: 自帶(native)戰法type=active(非準備)時, nativeGate應放行麾軍結陣"
+        assert any(t.get("nameZh") == "麾軍結陣" for t in u_prep568.tactics), \
+            "568a: 自帶(native)戰法type=active(準備戰法)時, nativeGate應放行麾軍結陣"
+        assert not any(t.get("nameZh") == "麾軍結陣" for t in u_passive568.tactics), \
+            ("568b: 自帶(native)戰法type=passive時, nativeGate應擋下麾軍結陣(整戰法不生效, 亦"
+             "保證burst_action_for()絕不會掃到——其u.tactics迴圈只掃當下持有的戰法)")
+
+        hjjz_t_active = next(t for t in u_active568.tactics if t.get("nameZh") == "麾軍結陣")
+        hjjz_t_prep = next(t for t in u_prep568.tactics if t.get("nameZh") == "麾軍結陣")
+        apply_effects(u_active568, None, hjjz_t_active, [u_active568], [], no_heal=True)
+        apply_effects(u_prep568, None, hjjz_t_prep, [u_prep568], [], no_heal=True)
+
+        _rateup_active568 = next(a for a in u_active568.adds if a[0] == "rateup")
+        _rateup_prep568 = next(a for a in u_prep568.adds if a[0] == "rateup")
+        _mult568 = 1 + ((u_active568.eff("force") + u_active568.eff("command")) - 200) / RATE_SCALE_DEFAULT_DIV
+        assert abs(_rateup_active568[1] - 0.06 * _mult568) < 1e-6, \
+            (f"568c: 自帶非準備戰法時rateup加成應為0.06×forcePlusCommand縮放"
+             f"({0.06 * _mult568:.4f}), 實得{_rateup_active568[1]:.4f}")
+        assert abs(_rateup_prep568[1] - 0.12 * _mult568) < 1e-6, \
+            (f"568d: 自帶準備戰法時rateup加成應為0.12×forcePlusCommand縮放"
+             f"({0.12 * _mult568:.4f}), 實得{_rateup_prep568[1]:.4f}")
+        assert abs(_rateup_prep568[1] / _rateup_active568[1] - 2.0) < 1e-9, \
+            (f"568e: valIfNativePrep應恰為val的2倍(0.12/0.06), 實得比值"
+             f"{_rateup_prep568[1] / _rateup_active568[1]:.4f}")
+
+        # (B) burstAction端到端: 低/中/高三檔武統和, 驗證N執行次數符合公式(自我一致性反推,
+        # 非硬編數字)+nativeGate放行下fires恰等於N(每次執行皆有stat_fire, 對稱overflowStrike
+        # 既有統計慣例)。foe用3名弱屬性武將(與我方隊伍同規模, 兵力池對稱START_TROOP×3), 確保
+        # round 5前不被殲滅, 亦確保傷害分支恆有活目標(fires不因目標死亡而漏計)。
+        _hjjz568_foes = ["_test_hjjz_foe1_568", "_test_hjjz_foe2_568", "_test_hjjz_foe3_568"]
+        for _fname568 in _hjjz568_foes:
+            _hjjz568_reg(_hjjz568_gen(_fname568, None, 1, 1))
+
+        def _hjjz568_team(tag, force, command):
+            leader = _hjjz568_gen(f"_test_hjjz_{tag}_leader568", "_test_hjjz_active568", force, command)
+            sub1 = _hjjz568_gen(f"_test_hjjz_{tag}_sub1_568", None, force, command)
+            sub2 = _hjjz568_gen(f"_test_hjjz_{tag}_sub2_568", None, force, command)
+            for r in (leader, sub1, sub2):
+                _hjjz568_reg(r)
+            return [leader["name"], sub1["name"], sub2["name"]]
+
+        def _hjjz568_expected_n(allies):
+            team_sum = sum_stat_of(allies, "force") + sum_stat_of(allies, "command")
+            mult = 1 + (team_sum - 600) / RATE_SCALE_DEFAULT_DIV
+            n = math.floor(3 + 3 * max(0.0, mult - 1) + 0.5)
+            return max(3, min(6, n))
+
+        for _tag568, _force568, _command568 in (("low", 10, 10), ("mid", 120, 120), ("high", 400, 400)):
+            _team568 = _hjjz568_team(_tag568, _force568, _command568)
+            _expose568 = []
+            fight(_team568, _hjjz568_foes,
+                  inhA=[["麾軍結陣"], None, None], inhB=[None, None, None], expose=_expose568)
+            _allies568 = _expose568[0]
+            _leader568 = _allies568[0]
+            _n_expected568 = _hjjz568_expected_n(_allies568)
+            _bucket568 = _leader568.stat.get("麾軍結陣", {})
+            _fires568 = _bucket568.get("fires", 0)
+            assert _fires568 == _n_expected568, \
+                (f"568f({_tag568}): burstAction執行次數應等於公式反推值{_n_expected568}"
+                 f"(force+command和={sum_stat_of(_allies568, 'force') + sum_stat_of(_allies568, 'command'):.1f}), "
+                 f"實得fires={_fires568}")
+            assert 3 <= _fires568 <= 6, f"568g({_tag568}): 執行次數應恆落在[3,6]區間, 實得{_fires568}"
+            assert _bucket568.get("dmg", 0) + _bucket568.get("heal", 0) > 0, \
+                f"568h({_tag568}): burstAction執行N次後應至少產生部分傷害或治療量, 實得dmg+heal=0"
+    finally:
+        for _r568 in _hjjz568_raws:
+            POOL.pop(_r568["name"], None)
+        TACTICS.pop("_test_hjjz_active568", None)
+        TACTICS.pop("_test_hjjz_prep568", None)
+        TACTICS.pop("_test_hjjz_passive568", None)
+    print("    [批172 568] 麾軍結陣新戰法端到端: nativeGate依自帶戰法type放行(active)/擋下"
+          "(passive)(a/b)/valIfNativePrep使準備戰法自帶時rateup加成恰為2倍(c/d/e, forcePlus"
+          "Command雙屬性和縮放公式亦驗證)/burstAction第5回合行動前N執行次數符合teamForce"
+          "CommandSum線性內插公式(低/中/高三檔武統和, f/g自我一致性反推)+N次執行皆有實際傷害"
+          "或治療產出(h) 驗證通過")
 
 
 def _team(s):

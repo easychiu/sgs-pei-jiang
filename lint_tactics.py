@@ -1229,7 +1229,12 @@ PER_KIND_FIELDS = {
     # 「小喬將不會被選定為普通攻擊目標」首次落地。
     "healblock": set(), "lifesteal": {"val", "valLeader", "maxStack", "maxStacks", "dmgType"},
     "rateup": {"val", "prepOnly", "nativeOnly", "inheritedOnly", "valLeader",
-               "skipPrep", "skipPrepDur", "skipPrepRate", "skipPrepRateLeader"},
+               "skipPrep", "skipPrepDur", "skipPrepRate", "skipPrepRateLeader",
+               # 批172(麾軍結陣): valIfNativePrep(依「持有者自己native tactic是否為準備戰法」
+               # 二擇一, 對稱既有valLeader但判斷軸不同, 見engine.js/sgz.py nativeIsPrep()/
+               # native_is_prep()消費端) + scaleBase(覆蓋rateScaleOf預設基準點100, 供
+               # forcePlusCommand等雙屬性和族群標記, 見rateScaleOf同批新增分支)。
+               "valIfNativePrep", "scaleBase"},
     "skipPrepChance": {"val"},  # 兵書批E0(疾戰突圍首例): 授予u.skipPrepChance機率值, 消費端
     # 見engine.js/sgz.py needsPrep判定當下rnd()<u.skipPrepChance(語意=發動時才擲骰, 對稱
     # k=="skipPrep"資源池但這裡是「每次判定各自機率」而非「預先存好的可消耗次數」)。批160
@@ -2600,6 +2605,32 @@ NEGATION_KW = ("引擎無", "不支援", "無對應原語", "無此原語", "引
 # 避免用寬鬆關鍵字誤傷措辭相近但語意不同的合法揭露, 如"引擎無per-instance機率原語"
 # 這種語意精確、目前真的不支援的措辭不應命中任何別名)。
 ENGINE_CAPABILITY_ALIASES = {
+    # 批172(麾軍結陣, 台版新戰法全新收錄): 新原語族×7, 見scratchpad/_b172_ledger.md與
+    # engine.js/sgz.py各消費端(避免重演批170遺漏, R20-drift selftest已抓到scaleBase/
+    # valIfNativePrep兩項, 這裡連同其餘未被自動掃描到的一併補登)。
+    "自帶戰法為主動戰法時生效": "nativeGate(批172新增, 頂層欄位, Unit建構時期一次性過濾:"
+                "持有者自己的native/自帶戰法type須在types清單內, 否則整戰法不生效, 見"
+                "engine.js/sgz.py this.tactics過濾段落nativeTypeOf()/native_type_of())",
+    "若為準備戰法則提升": "valIfNativePrep(批172新增, k==\"rateup\"效果專屬欄位: 持有者自己"
+                "native tactic為準備戰法(prep===1)時改用此替代值, 對稱既有valLeader但判斷軸"
+                "為native tactic是否prep, 見nativeIsPrep()/native_is_prep()消費端)",
+    "受武力統率之和影響": "scale:\"forcePlusCommand\"(批172新增, rateScaleOf同批分支, 對稱"
+                "既有intelPlusCharm「雙屬性相加」複合縮放但改force+command, 需搭配e.scaleBase"
+                "(覆蓋預設基準點100, 雙屬性和應為200)一併使用, 見k==\"rateup\"消費端)",
+    "受我軍全體武力與統帥之和影響": "scale:\"teamForceCommandSum\"(批172新增, rateScaleOf同批"
+                "分支, 對稱既有teamIntelSum但改雙屬性(force+command)之和, sumStatOf(allies,"
+                "\"force\")+sumStatOf(allies,\"command\")team-wide加總後傳入, 見"
+                "burstActionFor()消費端)",
+    "受我方全體已造成兵刃傷害影響": "dmgDoneAccum(批172新增, 全戰鬥累計「造成的兵刃傷害量」,"
+                "對稱既有healDoneAccum但方向為攻擊側, damage()尾端累計(kind===\"phys\"時),"
+                "team-wide逐盟友加總後供burstActionFor()縮放消費, 見Unit建構式this.dmgDoneAccum"
+                "宣告處)",
+    "受我方已造成治療量影響": "healDoneAccum(批147既有原語, 麾軍結陣burstAction治療分支"
+                "team-wide沿用同一累計欄位, 見burstActionFor()消費端)",
+    "執行3-6次": "burstAction(批172新增頂層欄位, 對稱既有leaderFirstRoundChoice設計: "
+                "own_round固定時點(預設第5回合行動前)+burstActionFor()/burst_action_for()"
+                "無條件全體command/passive掃描, N次迴圈每次獨立50/50擲骰二擇一(隨機敵單體"
+                "兵刃傷害/治療我軍最殘友軍), 詳見該函式定義處docstring)",
     # 批171補登(批170遺漏, R20-drift selftest抓出): 種族標籤(tags)原語族×7, 見批170台帳
     # scratchpad/_b170_ledger.md 與 engine.js/sgz.py 各消費端。
     "施放者標籤": "ifCasterTag(批170新增, 效果級布林gate: 施放者tags須含指定標籤(蠻/黃/仙),"
@@ -5368,6 +5399,16 @@ R32_UNIVERSAL_TOP_FIELDS = {
     # u.tactics全體掃描的函式掃到)。坐斷東南「自身為主將時,首回合行動前...」首次使用此
     # 欄位, 全域安全。
     "leaderFirstRoundChoice",
+    # 批172(麾軍結陣): nativeGate —— 對稱teamGate同一理由(Unit.__init__建構時期一次性過濾,
+    # native_type_of()/nativeTypeOf()+team_gate_ok()/teamGateOk()同一個_gate_ok()過濾函式
+    # 內判斷, 早於任何dispatch shape判斷發生), 全域安全。
+    "nativeGate",
+    # 批172: burstAction —— burst_action_for()/burstActionFor() 對 u.tactics 做「無條件
+    # 全體command/passive掃描」(對稱上方leaderFirstRoundChoice/everyN的設計慣例, 見fight()
+    # 主迴圈leaderFirstRoundChoiceFor(u)之後、stun/captured判定之前的呼叫點), 與該戰法本身
+    # 的type/when.on dispatch shape完全無關。麾軍結陣「戰鬥第5回合行動前, 執行3-6次...」
+    # 首次使用此欄位, 全域安全。
+    "burstAction",
 }
 
 # 依 dispatch shape 分類的白名單(對稱 R9 的 PER_KIND_FIELDS, 但 key 換成 shape 字串而非 k)。

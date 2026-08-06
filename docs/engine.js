@@ -226,6 +226,22 @@
     // 時仍用預設100(單屬性基準, 對雙屬性複合而言會系統性偏移, 呼叫端不應省略)。曲線斜率沿用
     // 預設RATE_SCALE_DEFAULT_DIV(未獨立測得複合曲線是否同斜率, 見離月mitig效果_note _est標記)。
     if (scale === "intelPlusCharm") return 1 + ((caster.eff("intel") + caster.eff("charm")) - b) / div;
+    // 批172: scale==="forcePlusCommand" —— 麾軍結陣「戰鬥前4回合, 自身主動戰法發動率提升
+    // ...受武力統率之和影響」, 對稱intelPlusCharm(批115)同款「兩項固定屬性相加」複合縮放
+    // (非maxXxx族取較高一項), 只是改成force+command兩維。呼叫端(k==="rateup"分支)須傳
+    // e.scaleBase:200(force/command各自100基準之和, 對稱intelPlusCharm「呼叫端須另傳
+    // base:200」既有慣例), 未傳時退回預設100會系統性偏移(雙屬性和在基準點應為200而非100)。
+    // 曲線斜率沿用預設RATE_SCALE_DEFAULT_DIV(未獨立測得本戰法專屬曲線, _est標記, 見
+    // tactics_parsed.json麾軍結陣_note)。
+    if (scale === "forcePlusCommand") return 1 + ((caster.eff("force") + caster.eff("command")) - b) / div;
+    // 批172: scale==="teamForceCommandSum"(第5參數teamSum選填) —— 麾軍結陣「執行次數受我軍
+    // 全體武力與統帥之和影響」, 對稱teamIntelSum(批77)但改為雙屬性(force+command)之和而非
+    // 單一屬性, 呼叫端(burstActionFor())算好sumStatOf(allies,"force")+sumStatOf(allies,
+    // "command")後以第5參數teamSum傳入。base建議600(3人×200基準, 兩屬性各100×3人, 對稱
+    // teamIntelSum「3人×100=300」precedent), 未傳teamSum時fallback caster自己的force+
+    // command和(單人近似, 理論上不會被實際觸發, 純防禦, 對稱teamIntelSum同款fallback)。
+    // 曲線斜率同上未經實測, 見burstActionFor()呼叫端docstring N執行次數映射式的誠實揭露。
+    if (scale === "teamForceCommandSum") return 1 + ((teamSum != null ? teamSum : (caster.eff("force") + caster.eff("command"))) - b) / div;
     // 批165: charm併入通用eff(scale)讀法(見scaleOf同批註解), 移除特例分支。
     return scale ? 1 + (caster.eff(scale) - b) / div : 1;
   };
@@ -249,7 +265,15 @@
     if (!e[sf]) return 1;
     if (!caster.rateScaleLock) caster.rateScaleLock = new Map();
     let v = caster.rateScaleLock.get(e);
-    if (v === undefined) { v = rateScaleOf(caster, e[sf], e[df], sf === "rateScale" ? e.rateScaleBase : undefined); caster.rateScaleLock.set(e, v); }
+    // 批172: base欄位選取泛化 —— 過去寫死「sf==="rateScale"才讀e.rateScaleBase, 否則一律
+    // undefined(視同100)」, 麾軍結陣rateup段用scale:"forcePlusCommand"+e.scaleBase:200(雙
+    // 屬性和基準點), 若沿用舊寫死邏輯prep鎖定路徑會讀不到e.scaleBase(非scaleAtPrep的即時
+    // 路徑, 呼叫端另傳e.scaleBase, 不受此函式影響; 但scaleAtPrep:true時只走這裡, 若不補上
+    // 會使prep鎖定值系統性偏移)。改為依sf動態選欄位名: sf==="rateScale"讀e.rateScaleBase
+    // (既有行為零回歸), 其餘(現況即sf==="scale", k==="rateup"/"chargeup"消費端)讀e.scaleBase
+    // (新增, 未設定時undefined→rateScaleOf內部視同100, 既有未設scaleBase的rateup/chargeup
+    // 資料零回歸)。
+    if (v === undefined) { const baseField = sf === "rateScale" ? "rateScaleBase" : "scaleBase"; v = rateScaleOf(caster, e[sf], e[df], e[baseField]); caster.rateScaleLock.set(e, v); }
     return v;
   }
   // 批113: warmPrepScaleLocks —— e.scaleAtPrep(通用旗標, 本批新增)的實際「鎖定時機」實作:
@@ -779,6 +803,22 @@
     if ((t.choices || []).some(ch => ch && (ch.ifLeader || scanE(ch) || (ch.effects || []).some(scanE)))) return true;
     return false;
   }
+  // 批172(麾軍結陣): nativeTypeOf/nativeIsPrep —— 「自帶(native)戰法」自身的type/prep讀取
+  // 小工具, 對稱既有teamGate家族「隊伍構成前提」但這裡是「持有者自己」層級(自帶戰法為主動
+  // 戰法時整戰法才生效, 若自帶為準備戰法則加成加倍), 供下方nativeGate過濾(Unit建構式)與
+  // k==="rateup"分支e.valIfNativePrep共用同一份「找出這個單位的native tactic」邏輯, 避免
+  // 兩處各自重複掃描寫法。tactics陣列可以是尚未套用teamGate過濾的原始concat結果(建構式呼叫
+  // 時機), 也可以是caster.tactics(已過濾, 但native項本身不會被teamGate/nativeGate自己過濾
+  // 掉, 因native項通常無teamGate/nativeGate, 見下方nativeGate過濾迴圈保證), 兩種呼叫時機
+  // 皆可安全使用。
+  function nativeTypeOf(tactics) {
+    const nt = (tactics || []).find(t => t.native);
+    return nt ? nt.type : undefined;
+  }
+  function nativeIsPrep(tactics) {
+    const nt = (tactics || []).find(t => t.native);
+    return !!(nt && nt.prep);
+  }
   function teamGateOk(gate, factions, apts, leaderType, innateTypes) {
     if (!gate) return true;
     if (gate.factions) {
@@ -1004,11 +1044,23 @@
       // 批24 D1: teamGate —— 開戰時(建構Unit當下, teamFactions已由fight()備妥)判定一次,
       // 不滿足前提的戰法整條從 this.tactics 過濾掉(不進入後續 cmdPassiveSrcs/onHitTacs/
       // onHitEffectTacs 等衍生快取, 亦不會被 applyPassives/回合迴圈讀到, 等同整戰法不生效)。
-      this.tactics = (g.tactic ? [Object.assign({ effects: [] }, g.tactic, { native: true })] : []).concat((inherit || []).map(nm => TACTICS[nm]).filter(Boolean))
+      const _rawTactics172 = (g.tactic ? [Object.assign({ effects: [] }, g.tactic, { native: true })] : []).concat((inherit || []).map(nm => TACTICS[nm]).filter(Boolean));
+      // 批172(麾軍結陣): nativeGate —— 「自帶戰法為主動戰法時生效」是持有者自身層級的前提
+      // (與teamGate的隊伍構成層級不同軸, 亦與leaderTypes的「隊伍主將」單一角色不同, 這裡是
+      // 「持有者自己的native tactic type」), 開戰建構Unit當下(this.tactics尚未過濾前的完整
+      // 清單)算好一次即可, 不受teamGate過濾順序影響(native項本身通常不帶nativeGate/
+      // teamGate, 見nativeTypeOf()docstring)。
+      const _nativeType172 = nativeTypeOf(_rawTactics172);
+      this.tactics = _rawTactics172
         .filter(t => {
           const ok = teamGateOk(t.teamGate, teamFactions || [], teamApts || [], leaderType, teamInnateTypes || []);
-          if (!ok && TRACE) lg(`【${g.name}】戰法【${t.nameZh}】不滿足隊伍構成前提(teamGate), 整戰法不生效`);
-          return ok;
+          if (!ok) { if (TRACE) lg(`【${g.name}】戰法【${t.nameZh}】不滿足隊伍構成前提(teamGate), 整戰法不生效`); return false; }
+          if (t.nativeGate) {
+            const gok = (t.nativeGate.types || []).includes(_nativeType172);
+            if (!gok && TRACE) lg(`【${g.name}】戰法【${t.nameZh}】自帶戰法類型(${_nativeType172})不滿足nativeGate(需${(t.nativeGate.types || []).join("/")}), 整戰法不生效`);
+            return gok;
+          }
+          return true;
         });
       // 英雄命世: 僅 extraHits/when 的戰法可能缺 effects，統一補空陣列避免 applyEffects 崩潰
       for (const _t of this.tactics) if (!_t.effects) _t.effects = [];
@@ -1725,6 +1777,16 @@
       // 離月式self-only溢出量): 觸發時對alliesOf(u)逐一加總healDoneAccum, 成功觸發後歸零
       // 全隊。全域欄位(非飛熊軍專屬)。
       this.healDoneAccum = 0;
+      // 批172(麾軍結陣): dmgDoneAccum —— 自身累計「實際造成的兵刃傷害量」(kind==="phys"專屬,
+      // 對稱healDoneAccum但方向為傷害/攻擊側而非治療側), 全戰鬥期間累計、不隨回合重置(對比
+      // _physDmgThisRound是丹陽兵專屬的「本回合」累計, 每回合讀取後歸零, 語意/生命週期皆不同,
+      // 兩者各自獨立, 互不干擾)。供burstActionFor()「隨機對敵方單體造成兵刃傷害(受我方全體
+      // 已造成兵刃傷害影響)」消費: team-wide逐盟友加總後代入縮放公式, 見damage()尾端累計點/
+      // burstActionFor()定義處docstring。刻意不歸零(本文「受...影響」為讀取型縮放修飾語,
+      // 未見「消耗/重置」字樣, 與飛熊軍healDoneAccum(teamHeal)「觸發後明文重置」不同, 見
+      // burstActionFor()詳細取捨說明)。全域欄位(非麾軍結陣專屬, 供未來其餘「累計造成兵刃
+      // 傷害」戰法共用)。
+      this.dmgDoneAccum = 0;
 
     }
     // 狀態疊加語意對齊批: counter 向後相容捷徑 —— 反擊已改為 this.counters(清單, 支援多實例
@@ -2537,6 +2599,11 @@
     // ——只在kind==="phys"(兵刃, 非謀略)且src為有效Unit時累計, 對戰鬥結果零副作用(純統計
     // 累加, 不影響傷害本身)。
     if (kind === "phys" && src) src._physDmgThisRound = (src._physDmgThisRound || 0) + finalDmg;
+    // 批172(麾軍結陣資源池前置): dmgDoneAccum累計(對稱上方_physDmgThisRound「本回合」計數
+    // 但這個是「全戰鬥累計不歸零」版, 供burstActionFor() accumScope式team-wide讀取消費,
+    // 見Unit建構式this.dmgDoneAccum宣告處docstring)。同一finalDmg同時累計進兩個獨立欄位
+    // (各自不同消費者/不同生命週期), 互不影響。
+    if (kind === "phys" && src) src.dmgDoneAccum = (src.dmgDoneAccum || 0) + finalDmg;
     return finalDmg;
   }
   // 批61新原語: applyTeamSplit —— 義心昭烈「當自身兵力首次低於30%→40%時，使我軍全體受到
@@ -8274,16 +8341,26 @@
           // 依caster是否為主將二擇一決定用哪個值, 保證同一次觸發只會產生一個確定結果(8%或
           // 15%擇一, 不會兩者部分疊加或都不生效), 對稱既有rateLeader/coefLeader的「單一觸發,
           // 值依身份切換」語意, 非「多觸發, 值疊加」語意。
-          const rvBase = (e.valLeader != null && isLeaderCtx(caster, allies)) ? e.valLeader : e.val;  // 批163: 潛龍陣treatAsLeaderForEffects放行
+          // 批172: e.valIfNativePrep —— 麾軍結陣「若(自帶)為準備戰法則提升...為12%」, 對稱
+          // 既有e.valLeader(依「施放者是否為隊伍主將」二擇一)命名/消費慣例, 但判斷軸改為
+          // 「持有者自己的native tactic是否為準備戰法(prep===1)」, 見nativeIsPrep()定義。
+          // 優先序: valLeader(若同時存在且caster為主將)>valIfNativePrep>val(預設), 與既有
+          // valLeader分支彼此獨立不衝突(全庫目前無戰法同時需要兩者, 但保守維持valLeader優先
+          // 以防未來疊加案例, 對稱本函式一貫「先特化條件、後退回預設」的既有寫法順序)。
+          const rvBase = (e.valLeader != null && isLeaderCtx(caster, allies)) ? e.valLeader
+            : (e.valIfNativePrep != null && nativeIsPrep(caster.tactics)) ? e.valIfNativePrep : e.val;  // 批163: 潛龍陣treatAsLeaderForEffects放行
           // scale: 施放當下(caster 戰鬥內即時素質)用 rateScaleOf(獨立於全域 SCALE) 縮放實際加成
           // (批7: 太平道法「受智力影響」, 見 docs/data/calibration_anchors.json → rate_scale)。
           // prepOnly/nativeOnly/inheritedOnly(批8, nativeOnly反向) 修飾旗標存進 adds[4], 由
           // addbonusFor() 在主動擲骰處依戰法屬性篩選加總。批46 A: e.scaleDiv(選填) —— 覆蓋預設
           // 除數384.6, 供不同曲線族的rateup戰法各自標記(見十二奇策 scaleDiv:335, calibration_
-          // anchors.json → shierqice_20260707)。
+          // anchors.json → shierqice_20260707)。批172: e.scaleBase(選填) —— 覆蓋預設基準點100,
+          // 供forcePlusCommand等雙屬性和族群(基準點應為200而非100)標記, 見rateScaleOf同批
+          // 新增分支docstring；未標時rateScaleOf內部base!=null判斷式沿用預設100, 既有全部
+          // 單屬性rateup資料零回歸。
           // 批114: e.scaleAtPrep時改用lockedRateScaleOf(caster,e,"scale","scaleDiv")(prep鎖定,
           // 見warmPrepScaleLocks/effDesc同款), 取代即時rateScaleOf。未標時零回歸。
-          const rv = e.scale ? rvBase * (e.scaleAtPrep ? lockedRateScaleOf(caster, e, "scale", "scaleDiv") : rateScaleOf(caster, e.scale, e.scaleDiv)) : rvBase;
+          const rv = e.scale ? rvBase * (e.scaleAtPrep ? lockedRateScaleOf(caster, e, "scale", "scaleDiv") : rateScaleOf(caster, e.scale, e.scaleDiv, e.scaleBase)) : rvBase;
           const rBase = (e.prepOnly || e.nativeOnly || e.inheritedOnly) ? { prepOnly: !!e.prepOnly, nativeOnly: !!e.nativeOnly, inheritedOnly: !!e.inheritedOnly } : null;
           // 批103: 施放者歸因併入rateup自己的flags(user點名adds「rateup」在範圍內)。
           const flags = (rBase || attrFlags) ? Object.assign({}, rBase, attrFlags) : undefined;
@@ -8739,6 +8816,81 @@
     // 原語的第二筆資料)。fr102/silence比照fight()主迴圈「計窮時跳過主動/指揮/被動」與
     // applyOwnTurnEffects()「fakeReportDur期間指揮/被動戰法失效」既有慣例(本效果屬於command
     // 型戰法的一部分, 邏輯上應與同戰法其餘部分共享同一組「戰法本身是否可發動」閘門)。
+    // 批172新原語: burstActionFor —— 麾軍結陣「戰鬥第5回合行動前, 執行3-6次(執行次數受我軍
+    // 全體武力與統帥之和影響), 隨機對敵方單體造成兵刃傷害(傷害率受我方全體已造成兵刃傷害
+    // 影響)或治療我軍兵力最低的友軍(治療率受我方已造成治療量影響)」首次落地。對稱
+    // leaderFirstRoundChoiceFor(own_round固定時點+頂層旗標繞過t.effects/t.choices一般派發
+    // 通道)設計思路, 但本效果是「N次迴圈, 每次獨立分支, 兩分支各自不同targeting/縮放依據」,
+    // 無法用單一choices/effects陣列表達, 故獨立頂層欄位t.burstAction(掛在command/passive
+    // 戰法上)+專職函式。掛點: fight()主迴圈leaderFirstRoundChoiceFor(u)呼叫點之後、stun/
+    // captured判定之前(對應原文「行動前」)。閘門: fakeReportDur(偽報)/silence(計窮:跳過
+    // 主動/指揮/被動既有慣例)/captured三者皆檔——比leaderFirstRoundChoiceFor(僅擋
+    // fakeReportDur/captured, 理由「單純buff授予不受控制狀態影響」)更嚴格, 因本效果實質是
+    // 造成傷害/治療的主動行動, 語意上更貼近「指揮戰法本體的一部分」(比照overflowStrikeFor
+    // 的fakeReportDur/silence雙閘門慣例)。
+    //
+    // 頂層t.burstAction:{round(預設5), nBase(預設3), nMax(預設6), nScaleDiv, nScaleBase
+    // (預設600), dmgCoef, dmgKind, dmgAccumDiv(預設10000), healCoef, healAccumDiv(預設
+    // 10000), branchRate(預設0.5)}。
+    //
+    // N執行次數: 以teamForceCommandSum(見rateScaleOf同批新增分支)算出mult, 在[nBase,nMax]
+    // 區間內線性內插(mult=1.0時=nBase, 之後每+1單位mult按比例往nMax逼近, 夾在[nBase,nMax]
+    // 之間)——本文僅給「3-6次, 受我軍全體武力與統帥之和影響」文字描述, 未給精確映射公式,
+    // 線性內插是誠實揭露的保守假設而非本文明示數字(見tactics_parsed.json麾軍結陣_note待
+    // 實測標記)。
+    //
+    // 分支選擇: 每次執行獨立擲一次branchRate(預設0.5)二擇一——本文原文「...造成傷害...或
+    // 治療...」僅表達兩種可能結果, 未給機率分配, 50/50為統籌建模假設(同上, _note揭露待
+    // user樣本校準)。
+    //
+    // 傷害/治療係數縮放: dmgCoef×(1+Σally.dmgDoneAccum/dmgAccumDiv), healCoef×(1+
+    // Σally.healDoneAccum/healAccumDiv) —— 沿用overflowStrikeFor既有「1+累計量/除數(預設
+    // 10000)」曲線公式(批115/147precedent), 但刻意不歸零累計: 本戰法原文「受我方(全體)已
+    // 造成傷害/治療量影響」是純粹讀取型縮放依據修飾語(措辭同「受智力影響」等既有曲線族),
+    // 未見「消耗/重置」字樣, 與飛熊軍healDoneAccum(accumScope:teamHeal)「觸發後明文重置累計
+    // 進度」的原文明確不同, 故本效果讀取後不清零(dmgDoneAccum/healDoneAccum持續累加, 供
+    // 本效果與未來其他消費者共同讀取, 對稱既有多消費者共存設計精神)。
+    //
+    // 傷害分支直接呼叫hit()(繞過applyEffects, 對稱overflowStrikeFor同款單體傷害呼叫);
+    // 治療分支借道applyEffects合成單一k:"heal"效果(who:"ally"+無e.n/targetSel=既有「我方
+    // 最殘一人」預設選標, 精確對應原文「治療我軍兵力最低的友軍」, 見heal k分支選標docstring),
+    // 取代手刻heal內部邏輯, 對稱既有elseHeal(酒池肉林等)/急救(3801行)呼叫慣例。
+    const burstActionFor = (u) => {
+      if (u.fakeReportDur || u.silence || u.captured) return;
+      const allies = alliesOf(u), foes = foesOf(u);
+      for (const t of u.tactics) {
+        if (!(t.type === "command" || t.type === "passive")) continue;
+        const cfg = t.burstAction;
+        if (!cfg) continue;
+        if (u.ownRound !== (cfg.round || 5)) continue;
+        if (!u._burstActionFired) u._burstActionFired = new Set();
+        if (u._burstActionFired.has(t)) continue;   // 全戰鬥僅第5回合出現一次, 此去重純防禦(避免未來resolvePendingXxx等重入路徑意外重複呼叫)
+        u._burstActionFired.add(t);
+        const teamSum = sumStatOf(allies, "force") + sumStatOf(allies, "command");
+        const nMult = rateScaleOf(u, "teamForceCommandSum", cfg.nScaleDiv, cfg.nScaleBase != null ? cfg.nScaleBase : 600, teamSum);
+        const nBase = cfg.nBase != null ? cfg.nBase : 3;
+        const nMax = cfg.nMax != null ? cfg.nMax : 6;
+        let n = Math.round(nBase + (nMax - nBase) * Math.max(0, nMult - 1));
+        n = Math.max(nBase, Math.min(nMax, n));
+        if (TRACE) lg(`【${u.side}】${u.nm} 戰法【${t.nameZh}】（第${u.ownRound}回合行動前）執行${n}次`);
+        for (let i = 0; i < n; i++) {
+          if (rnd() < (cfg.branchRate != null ? cfg.branchRate : 0.5)) {
+            const dmgAccum = allies.reduce((s, a) => s + Math.max(0, a.dmgDoneAccum || 0), 0);
+            const dmgMult = 1 + dmgAccum / (cfg.dmgAccumDiv || 10000);
+            const tgt = pickTarget(foes, u);
+            if (tgt) {
+              statFire(u, t.nameZh);
+              hit(u, tgt, (cfg.dmgCoef || 0) * dmgMult, cfg.dmgKind || t.kind || "phys", false, onHit, dealtDamage, undefined, undefined, undefined, t.nameZh);
+            }
+          } else {
+            const healAccum = allies.reduce((s, a) => s + Math.max(0, a.healDoneAccum || 0), 0);
+            const healMult = 1 + healAccum / (cfg.healAccumDiv || 10000);
+            statFire(u, t.nameZh);
+            applyEffects(u, null, { effects: [{ k: "heal", who: "ally", coef: (cfg.healCoef || 0) * healMult }], kind: "phys", nameZh: t.nameZh }, allies, foes, { reactive: true });
+          }
+        }
+      }
+    };
     const overflowStrikeFor = (u) => {
       if (u.fakeReportDur || u.silence) return;
       for (const t of u.tactics) {
@@ -9573,6 +9725,10 @@
         // 定義docstring), 精確對應「行動前」時點——置於stun/captured判定之前(是否能真正行動
         // 與此buff授予無關, 授予本身不受控制狀態影響, 對稱本區塊其餘「行動前」掛點)。
         leaderFirstRoundChoiceFor(u);
+        // 批172: 麾軍結陣「戰鬥第5回合行動前, 執行3-6次...」——置於leaderFirstRoundChoiceFor
+        // 之後、stun/captured判定之前, 精確對應「行動前」時點(對稱本區塊其餘「行動前」掛點慣例),
+        // 詳見burstActionFor()定義docstring。
+        burstActionFor(u);
         if (u.stun || u.captured) {
           if (TRACE) lg(`【${u.side}】${u.nm} 被控制(${u.captured ? "捕獲" : "震懾"})，無法行動`);
           u.decayDurations();  // 雖跳過行動, 持續仍需遞減(否則震懾永不解除)
