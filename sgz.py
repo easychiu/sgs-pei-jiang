@@ -13100,7 +13100,10 @@ def demo():
     # 104) 端到端 fight(): 鏡像對局, A方主將傳承奮突 vs 雙方皆無傳承基準 —— 奮突(普攻疊層增傷
     # +35%機率繳械)應讓A方勝率高於基準(驗證 stackPer:'attack' 遞增與 dealtDamage(normalOnly)
     # 繳械兩條新通道在真實fight()中確實生效; 若通道全然未觸發, 差值應~0)。
-    ft_team = ["張飛", "SP 呂蒙", "SP 樂進"]
+    # 批175前置: 第三位原為SP樂進, 批174其自帶(同戰身先, 主動)補檔後fixed-seed(37)RNG序列
+    # 位移使邊際比較翻面(測試脆弱性非邏輯錯, 見_b174_ledger.md §6)——換為馬謖(批174後仍
+    # tactic=null的12將之一), 恢復「第三位無自帶干擾」的原測試精神。
+    ft_team = ["張飛", "SP 呂蒙", "馬謖"]
     random.seed(37)
     r104_baseline = simulate(ft_team, ft_team, n=4000, troopA="槍", troopB="槍")
     random.seed(37)
@@ -24356,6 +24359,20 @@ def demo():
     #      該自帶漏進全聯賽傳承池。
     import json as _json392
     _gl392 = _json392.load(open(os.path.join(DATA, "generals.json"), encoding="utf-8"))
+    # 批174補檔(77將自帶戰法系統性連結): 自帶+可傳承雙身分豁免——data/tactics.json(權威
+    # 「sources」欄, tactics_parsed.json無此欄不可查)若某戰法sources恰好==[該自帶武將本人],
+    # 代表這件戰法設計上就是「該武將自帶, 且本人亦是全聯賽唯一可傳承來源」的忠勇義烈型雙身分
+    # (比照批169 TROOP兵種戰法豁免同一精神), src維持INHERITANCE屬正確標記, 不構成傳承池污染。
+    # 兩組已知跨檔/異體字姓名飄移(user截圖+agy sgsdeck核對發現, 台帳見scratchpad/_b174_ledger.md):
+    #   TACTIC_NAME_ALIAS_392: tactics_parsed.json現行名 -> data/tactics.json舊名(同一戰法)
+    #   HOLDER_NAME_ALIAS_392: generals.json武將名 -> data/tactics.json sources所用異體字姓名
+    _src392path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tactics.json")
+    _tsrc392 = {}
+    if os.path.exists(_src392path):
+        for _row392 in _json392.load(open(_src392path, encoding="utf-8")):
+            _tsrc392[_row392.get("nameZh")] = _row392.get("sources") or []
+    _TACTIC_NAME_ALIAS_392 = {"短兵相接": "短兵相見"}  # 丁奉: tactics_parsed名 vs tactics.json舊名
+    _HOLDER_NAME_ALIAS_392 = {"朱恆": "朱桓"}          # generals.json名 vs tactics.json sources異體字
     _bad392 = []
     for _g392 in _gl392:
         if not isinstance(_g392, dict): continue
@@ -24367,9 +24384,15 @@ def demo():
         if _t392 and _t392.get("cat") == "TROOP":
             continue
         if _t392 and _t392.get("type") != "none" and _t392.get("src") not in ("INNATE",):
+            _holder392 = _HOLDER_NAME_ALIAS_392.get(_g392.get("name"), _g392.get("name"))
+            _srcname392 = _TACTIC_NAME_ALIAS_392.get(_tn392, _tn392)
+            if _tsrc392.get(_srcname392) == [_holder392]:
+                continue
             _bad392.append((_g392.get("name"), _tn392, _t392.get("src")))
     assert not _bad392, f"392: 自帶戰法src非INNATE(會漏進傳承池): {_bad392}"
-    print(f"    [批108 392] 自帶戰法不入傳承池守門: {len(_gl392)}將自帶逐一核驗src==INNATE(TROOP兵種自帶豁免, 批169沙摩柯案), 零違規 驗證通過")
+    print(f"    [批108/169/174 392] 自帶戰法不入傳承池守門: {len(_gl392)}將自帶逐一核驗src==INNATE"
+          f"(TROOP兵種自帶豁免批169沙摩柯案 / sources==[本人]自帶傳承雙身分豁免批174), "
+          f"零違規 驗證通過")
 
     # ===================================================================
     # 批110: 國之楨榦(SP盧植自帶)依user卡面全文重建 —— 統率flat自舉(20%)+倒戈攻心受統率
@@ -29023,8 +29046,12 @@ def demo():
     def _measure_djs498(leader_name, n, seed):
         random.seed(seed)
         _expose = []
+        # 批175前置: 張郃批174補檔自帶=大戟士後, 再傳承同名會得到兩份同戰法(真實配將
+        # matchmaker.js x.nm!==nativeName本就禁止此組合, 測試工件非玩法可達)——張郃改走
+        # 自帶路徑(inhA=[None]), 非張郃載體維持傳承路徑, 兩通道各測其一。
+        _inh498 = [None] if leader_name == "張郃" else [["大戟士"]]
         fight([leader_name], ["_test_djs_tank498"], troopA="槍", troopB="槍",
-              inhA=[["大戟士"]], inhB=[None], expose=_expose)
+              inhA=_inh498, inhB=[None], expose=_expose)
         _holder = _expose[0][0]
         _dst = _expose[1][0]
         _on_deal = _FIGHT_CTX["on_deal"]
