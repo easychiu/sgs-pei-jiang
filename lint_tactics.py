@@ -608,6 +608,10 @@ KNOWN_EFFECT_FIELDS = {
     # 預設除數384.6, 十二奇策 scaleDiv:335, 見 rateScaleOf/rate_scale_of 定義處), 兩者共用
     # 同一個欄位名稱與「覆蓋預設除數」語意, 但各自的預設值/曲線函式彼此獨立(scaleDiv的具體
     # 數值意義依 k 決定用哪條 rateScaleOf 或 scaleOf 曲線, 非全域單一常數)。
+    "scaleBase",  # 批175: 與scaleDiv同層級的跨k通用欄位——SCALE_G/scale_of新增第3/4參數base
+    # (對稱rateScaleOf既有base參數precedent), 覆蓋SCALE_G曲線基準點(預設100)。計定謀決
+    # 「偷取量=24×(1+智力/520)」首次使用(scaleBase:0, 使v=0時倍率恰為1.0, 標準基準點100
+    # 式無法精確重現此user實測公式), 語意不限定k=="stealStat", 任何帶scale的效果皆可選配。
     "scaleAtPrep",  # 批113: 通用旗標(truthy) —— 「指揮戰法, 加多少/多容易觸發在準備階段就
     # 定好」(user裁決2026-07-24, 權僭九鼎疊層錨點案), 對稱既有scaleDiv/capVal同層級的跨k
     # 通用欄位, 但語意是「鎖定時機」而非「曲線形狀」: 標此旗標的效果, 其e.scale(數值縮放)與
@@ -1393,7 +1397,12 @@ PER_KIND_FIELDS = {
     # engine.js/sgz.py k==="stealStat"分支, 雁行陣「使我軍統率最低單體偷取敵軍全體10點統率」
     # 首次落地, engine_limitations.md本批新節。
     "stealStat": {"stat", "amount", "recipientSel", "statOptions", "victimIsTgt",
-                  "stats", "victimGender", "victimN"},
+                  "stats", "victimGender", "victimN", "victimSel"},
+    # 批175(SP劉曄計定謀決改版): victimSel(targetSel準則字串, 如"maxIntel"/"maxForce") ——
+    # 對稱既有recipientSel走pickByCriterion, 但作用於victim側(從victimPool中精確鎖定準則
+    # 最高/低者單體), 取代既有「全體都各自貢獻」(victimPool無victimSel/victimN時)或「隨機
+    # N名」(victimN)語意。「偷取敵軍智力最高武將...」首次落地, 見engine.js/sgz.py
+    # k==="stealStat"消費端新增區塊。
     # 批K: statOptions(陣列) —— 每次觸發隨機從陣列選一個屬性欄位偷取(至柔動剛「任一屬性」),
     # 見上方別名「任一屬性隨機三選一」條目。
     # 禁近似令-批L: victimIsTgt(bool) —— 受害者精確鎖定「本次反應式事件的另一方」(apply_effects

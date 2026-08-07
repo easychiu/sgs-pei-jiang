@@ -10458,24 +10458,28 @@
   "prep": 0,
   "effects": [
    {
-    "k": "stat",
-    "who": "enemy",
+    "k": "stealStat",
     "stat": "intel",
+    "victimSel": "maxIntel",
+    "recipientSel": "maxIntel",
+    "amount": 24,
+    "scale": "intel",
+    "scaleDiv": 520,
+    "scaleBase": 0,
     "dur": 99,
-    "add": -24,
-    "targetSel": "maxIntel",
-    "n": 1,
-    "_note": " 批81: 偷敵智力最高；targetSel:maxIntel+n:1。 || 批90工程A(全庫靜默回退掃描): 補回scale:\"intel\"(批76修正: 本文「受智力影響」偷取量應隨施放者智力縮放)。",
-    "scale": "intel"
+    "_note": "批175(SP劉曄改版, user YouTube視頻轉錄逐字重建, 見scratchpad/_recheck_user_rulings.md「2026-08-06 SP劉曄改版+屬性計算公式」節): 舊版「偷敵智力最高給自身」(批81/90, k:\"stat\"雙效果無零和連動, 見git history)改版為「偷取敵軍智力最高武將24點智力(受智力影響)給我軍智力最高武將」——受益者不再固定是caster自己, 改用recipientSel:\"maxIntel\"精確選我軍智力最高者(常態下多為SP劉曄本人, 但非恆定, 遇隊內更高智力武將時應偷給那位)。改走stealStat族(既有原語, 對稱雁行陣/先登死士/顧盼生姿precedent)使其成為真零和轉移(victim現有量不足時只能偷到那麼多, 不無中生有), 取代舊版兩個獨立k:\"stat\"各自add±24無連動的近似。victimSel:\"maxIntel\"(批175新原語, 對稱既有recipientSel走pickByCriterion, 見engine.js/sgz.py applyEffects k===\"stealStat\"消費端新增區塊)精確鎖定敵軍智力最高單體(取代舊targetSel在k:\"stat\"路徑的用法, stealStat自己另有一套targeting早退路徑不共用該欄位名, 故另立victimSel)。amount:24×scale:\"intel\"×scaleDiv:520×scaleBase:0——user首個視頻實測錨點公式「偷取量=24×(1+智力/520)」, 基準點0(非既有SCALE_G族標準基準點100), 批175新增scaleOf/SCALE_G第4參數base(對稱rateScaleOf既有base參數, 見engine.js/sgz.py同批docstring)精確表達此曲線, 取代標準1+(v-100)/div式(該式在div=520時v=0得0.8077, 差100/520, 無法重現user錨點)。scale讀值=caster.eff(\"intel\")(戰內有效智力, 已含兵種係數/陣營協力, 但因本戰法cat:\"PASSIVE\"在applyPassives()的CAT_ORDER迴圈中比兵書(蠻勇非勇等)applyEffects呼叫更早執行, 若caster持有蠻勇非勇一類「智力+=武力×16%」兵書, 該加成尚未套用, 此steal量會略低於「完全套用兵書後」的理論值——此為引擎既有全域dispatch順序特性(PASSIVE類戰法恆早於兵書, 非本戰法專屬缺陷), 硬改全域順序影響全庫風險過高, 不在本批範圍內, 誠實記錄於scratchpad/_b175_ledger.md待user後續裁決是否需要調整dispatch順序。dur:99(常駐, 對稱舊版)。"
    },
    {
-    "k": "stat",
-    "who": "self",
-    "stat": "intel",
-    "dur": 99,
-    "add": 24,
+    "k": "stealStat",
+    "stat": "force",
+    "victimSel": "maxForce",
+    "recipientSel": "maxForce",
+    "amount": 24,
     "scale": "intel",
-    "_note": " || 批90工程A(全庫靜默回退掃描): 補回scale:\"intel\"(批76修正: 偷取到的增益同樣應隨施放者智力縮放, 與enemy_stat對稱)。"
+    "scaleDiv": 520,
+    "scaleBase": 0,
+    "dur": 99,
+    "_note": "批175: 新增段(舊版完全沒有偷武力這一半, 純屬新機制擴充非修復)——「偷取敵軍武力最高武將24點武力(受智力影響)給我軍武力最高武將」, 與上方intel段對稱(victimSel/recipientSel改maxForce/stat改force), scale仍讀caster自身intel(user本文兩句皆寫「受智力影響」, 非各自受該屬性本身影響——武力段的24點量也是隨caster智力縮放, 非隨caster武力縮放, 已依字面精確區分不誤植)。同一20260806視頻公式24×(1+智力/520), scaleDiv:520+scaleBase:0同上。"
    },
    {
     "k": "heal",
@@ -10484,7 +10488,7 @@
     "dur": 1,
     "scale": "intel",
     "n": 1,
-    "_note": "批F: 本文「恢復我軍單體」(反應式, 自身試圖發動主動戰法前, 未指定特定準則) → n:1(隨機挑1人, 取代隱含min-troop預設)。 || 批90工程A(全庫靜默回退掃描): 補回when:{on:\"activeFired\"}(批76修正: 本文「每當自身試圖發動主動戰法前」應限縮為持有者本回合確實發動主動戰法時才觸發, 而非passive無條件常駐treal)。",
+    "_note": "批F: 本文「恢復我軍單體」(反應式, 自身試圖發動主動戰法前, 未指定特定準則) → n:1(隨機挑1人, 取代隱含min-troop預設)。 || 批90工程A(全庫靜默回退掃描): 補回when:{on:\"activeFired\"}(批76修正: 本文「每當自身試圖發動主動戰法前」應限縮為持有者本回合確實發動主動戰法時才觸發, 而非passive無條件常駐treal)。 || 批175(user 2026-08-06裁決, 改版盤點): 治療段本文「每當自身試圖發動主動戰法時(不論成功與否)恢復我軍單體(治療率64%, 受智力影響)」照舊不動, 未隨計定謀決其餘機制改版變化, 零改動保留。",
     "when": {
      "on": "activeFired"
     }
@@ -10494,7 +10498,7 @@
   "quality": "S",
   "cat": "PASSIVE",
   "src": "INNATE",
-  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。",
+  "_note": "批12 ModeA: 原文為\"點\"(flat)非\"%\", stat.mult→stat.add修正 | 批81: who:ally/enemy 缺 e.n 系統性修復（單體/N 人不再誤套全體）。 || 批175(SP劉曄計定謀決改版重建, user YouTube視頻轉錄, 2026-08-06): 雙偷雙送重建(智力段改走stealStat零和轉移+新增武力段, 兩者皆scale:\"intel\"×scaleDiv:520×scaleBase:0精確重現user實測公式24×(1+智力/520)), 治療段零回歸不動。被動結算順序: 本戰法cat:\"PASSIVE\", 已是applyPassives() CAT_ORDER([\"PASSIVE\",\"FORMATION\",\"TROOP\",\"COMMAND\"])最優先一類, 無需額外調整(user所述「被動戰法結算順序較高」已由既有cat分類滿足); 但PASSIVE類仍早於兵書applyEffects呼叫(見applyPassives()兩個for迴圈的先後順序), 若caster持有智力相關兵書(如蠻勇非勇)則本戰法steal量讀不到該兵書加成, 誠實記錄待user裁決是否需要更動全域dispatch順序(見effects[0]._note)。",
   "troopLimit": [
    "CAVALRY",
    "SHIELD",

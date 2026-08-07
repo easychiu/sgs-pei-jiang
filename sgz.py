@@ -281,6 +281,9 @@ NAMED_STATUS = {
 
 APT_PCT = {"S": 1.20, "A": 1.00, "B": 0.85, "C": 0.70, "D": 0.55, None: 0.85}
 APT_RANK = {"S": 4, "A": 3, "B": 2, "C": 1, "D": 0, None: -1}
+# 批175(屬性計算公式對帳, user YouTube視頻轉錄, 對稱docs/engine.js APT_PCT_XIAN): 仙人tag
+# 特例——適性B/C係數高於一般武將(B=115%/C=100%, 取代通用85%/70%; S/A/D未提及維持APT_PCT不變)。
+APT_PCT_XIAN = {"B": 1.15, "C": 1.00}
 SCALE_CLAMP = 1.5                                    # amp/mitig 縮放後上限保護: |val| <= 1.5
 
 # 批36: 兵種營建築(Lv0~10) —— 錨點 docs/data/calibration_anchors.json → troop_camp「三合一」:
@@ -366,13 +369,18 @@ def wounded_rate(r):
 HEAL_TROOP_C = 0.06
 
 
-def SCALE_G(v, div=350):
+def SCALE_G(v, div=350, base=None):
     """批35: 曲線族原語泛化。除數預設350(向後相容, 傷害/治療/多數增減益類走這條), 但
     docs/data/calibration_anchors.json → status_scale_375_20260704(user 機鑑先識警戒六點實測,
     荀彧智力478.84~389.72, 六點小數點後兩位精確吻合)證實「狀態效果」(block/部分%值狀態類)
     這一族走除數375的獨立曲線(375點翻倍, 而非350)。呼叫端傳 div 覆蓋預設(逐效果 e.scaleDiv
-    透傳), 不擅自把全域 SCALE 從350改成375。"""
-    return max(0.0, 1 + (v - 100) / (div or 350))
+    透傳), 不擅自把全域 SCALE 從350改成375。
+    批175(對稱engine.js同批SCALE_G第3參數base): base(選填, 預設100)——user視頻實測公式
+    「偷取量=24×(1+智力/520)」基準點是0(v=0時倍率恰為1.0), 標準式基準點100無法精確重現,
+    新增此選填參數(未傳時=100, 對全部既有呼叫端零回歸)供scale_of(見e["scaleBase"]透傳)
+    表達「基準點非100」的曲線族。"""
+    b = base if base is not None else 100
+    return max(0.0, 1 + (v - b) / (div or 350))
 
 
 def SCALE(v):
@@ -383,36 +391,38 @@ def SCALE(v):
     return SCALE_G(v, 350)
 
 
-def scale_of(caster, scale, scale_div=None):
+def scale_of(caster, scale, scale_div=None, base=None):
     """批35: scale_div(可選) —— 效果級 e["scaleDiv"] 透傳, 預設350(SCALE 向後相容)。
     批I(禁近似令-scale/比較族): scale=="maxStat" —— 動態取施放者當下四維(force/intel/
     command/speed, 不含魅力)中最高一項代入SCALE_G, 取代「受自身最高屬性影響」的固定取值
     近似(扶危定傾/剛柔並濟/整軍經武等, 見engine_limitations.md第12/6.6節鏡像缺口)。零新增
     呼叫點: 全庫既有sv_val/sv_mult/sv_add/locked_scale_of一律透過此函式讀取scale倍率,
     scale欄位本身早已是KNOWN_EFFECT_FIELDS全域已知欄位, 這裡只是多一個合法字串值,
-    prep鎖定沿用locked_scale_of既有委派(批35 lockedScaleOf慣例, 無需另外修改)。"""
+    prep鎖定沿用locked_scale_of既有委派(批35 lockedScaleOf慣例, 無需另外修改)。
+    批175: base(選填, 對稱engine.js同批scaleOf第4參數) —— e["scaleBase"]透傳, 未傳時
+    全部分支沿用SCALE_G預設base=100, 既有全部呼叫端零回歸。"""
     if not scale:
         return 1.0
     if scale == "maxStat":
-        return SCALE_G(max(caster.eff(s) for s in ("force", "intel", "command", "speed")), scale_div)
+        return SCALE_G(max(caster.eff(s) for s in ("force", "intel", "command", "speed")), scale_div, base)
     # 批74: scale=="maxForceIntel" —— 「受武力和智力較高一項影響」(一力拒守本文批H0更新版:
     # 「自身為副將時, 統率提升和兵力恢復受武力和智力較高一項影響」), 對稱既有maxStat分支
     # (四維取最高)但只比較武/智兩維, 命名對稱既有kindByStat=="maxForceIntel"慣例(英雄命世
     # 「武智較高一項決定傷害類型」, 同一個「武智擇高」判斷的縮放消費形態)。零回歸: 既有
     # 資料無此字串值。對稱engine.js scaleOf同名新增分支。
     if scale == "maxForceIntel":
-        return SCALE_G(max(caster.eff("force"), caster.eff("intel")), scale_div)
+        return SCALE_G(max(caster.eff("force"), caster.eff("intel")), scale_div, base)
     # 批76: scale=="maxCommandIntel"/"maxSpeedCommand" —— 對稱maxForceIntel既有分支(批74),
     # 純粹是「取兩維最高者」家族再新增兩組具體維度組合(合軍聚眾「受統率和智力較高一項影響」/
     # 因利制權「受速度和統率較高一項影響」), 對稱engine.js scaleOf同名新增分支。
     if scale == "maxCommandIntel":
-        return SCALE_G(max(caster.eff("command"), caster.eff("intel")), scale_div)
+        return SCALE_G(max(caster.eff("command"), caster.eff("intel")), scale_div, base)
     if scale == "maxSpeedCommand":
-        return SCALE_G(max(caster.eff("speed"), caster.eff("command")), scale_div)
+        return SCALE_G(max(caster.eff("speed"), caster.eff("command")), scale_div, base)
     # 批165(禁近似戰役chunk7 pass2, 臻於至善A1, 對稱engine.js同批scaleOf): charm不再特例讀
     # caster.charm裸值——eff(stat)本身早已泛化支援任意stat鍵(含mods/stat_adds/stack), 使
     # k=="stat"+stat:"charm"效果(臻於至善「魅力提升」)pushMod/push_stat_add後才能真正被讀到。
-    return SCALE_G(caster.eff(scale), scale_div)
+    return SCALE_G(caster.eff(scale), scale_div, base)
 
 
 def resolve_stat_field(u, stat):
@@ -552,7 +562,7 @@ def locked_scale_of(caster, e):
         caster.scale_lock = {}
     key = id(e)
     if key not in caster.scale_lock:
-        caster.scale_lock[key] = scale_of(caster, scale, e.get("scaleDiv"))
+        caster.scale_lock[key] = scale_of(caster, scale, e.get("scaleDiv"), e.get("scaleBase"))
     return caster.scale_lock[key]
 
 
@@ -802,7 +812,10 @@ class General:
         self.tags = raw.get("tags", [])
 
     def apt_pct(self, troop):                         # 該武將用此兵種時的屬性發揮%
-        return APT_PCT.get(self.apt.get(troop), 0.85)
+        letter = self.apt.get(troop)
+        if self.tags and "仙" in self.tags and letter in APT_PCT_XIAN:
+            return APT_PCT_XIAN[letter]
+        return APT_PCT.get(letter, 0.85)
 
     def best_troop(self):                             # 最佳適性兵種(預設選擇參考)
         return max((t for t in ("騎", "盾", "弓", "槍", "器")),
@@ -6464,7 +6477,7 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
             # 批114: e["scaleAtPrep"]時改用locked_scale_of(prep鎖定, 見sv_val同款註解), 取代
             # 即時scale_of——先登死士/雁行陣/至柔動剛(stealStat族)若標此旗標, 偷取量本身
             # 「受X屬性影響」的幅度不隨戰鬥中caster屬性浮動重算。未標時零回歸(即時scale_of)。
-            _ss_sc = (locked_scale_of(caster, e) if e.get("scaleAtPrep") else scale_of(caster, e["scale"], e.get("scaleDiv"))) if e.get("scale") else 1.0
+            _ss_sc = (locked_scale_of(caster, e) if e.get("scaleAtPrep") else scale_of(caster, e["scale"], e.get("scaleDiv"), e.get("scaleBase"))) if e.get("scale") else 1.0
             want_each = e.get("amount", 0) * _ss_sc
             # 批97: e["recipientSel"] == "selfAndAlly" —— 受益者=施放者本人(必定)+隨機一名
             # 其他存活友軍(擇一), 對稱全庫既有「自身及友軍單體」近似慣例(who=="ally"+e["n"]=2,
@@ -6505,6 +6518,15 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                     want_g = gmap.get(e["victimGender"], e["victimGender"])
                     victim_pool = [v for v in victim_pool
                                    if gmap.get((v.g.gender if v.g else "") or "", v.g.gender if v.g else "") == want_g]
+                # 批175(SP劉曄計定謀決改版, 對稱engine.js同批e.victimSel): e["victimSel"]
+                # (targetSel準則字串, 對稱既有e["recipientSel"]走pick_by_criterion) ——
+                # 「偷取敵軍智力最高武將」/「偷取敵軍武力最高武將」需要victim側精確鎖定
+                # (可能已被stat_compare/victimGender篩過的)victim_pool中準則最高/低者單體,
+                # 而非既有「全體都各自貢獻」或「隨機N名」語意。找不到候選時victim_pool塌縮
+                # 為空list, 本次偷取total=0不觸發, 不無中生有。
+                if e.get("victimSel"):
+                    one = pick_by_criterion(victim_pool, e["victimSel"])
+                    victim_pool = [one] if (one and one.alive) else []
                 # 批97: e["victimN"] —— 「敵軍[一名]武將」單體語意: 從(可能已被victimGender
                 # 篩過的)victim_pool隨機挑e["victimN"]名, 取代既有「victim_pool內全員都各自
                 # 貢獻」的全體語意(雁行陣「敵軍全體」)。未帶e["victimN"]的既有資料維持原行為
@@ -25819,13 +25841,21 @@ def demo():
 
     _jdmj413 = TACTICS["計定謀決"]
     assert _jdmj413.get("rate") == 1, f"413: 計定謀決發動率應為100%, 現={_jdmj413.get('rate')}"
-    _steal413 = next((e for e in _jdmj413["effects"] if e.get("k") == "stat" and e.get("who") == "enemy"), None)
-    assert _steal413 is not None and _steal413.get("targetSel") == "maxIntel" and _steal413.get("add") == -24, \
-        f"413: 計定謀決應偷取敵軍智力最高單體24點智力(targetSel=maxIntel/add=-24), 現效果={_jdmj413['effects']}"
+    # 批175(SP劉曄計定謀決改版): 本斷言結構隨戰法本身改版更新(舊k=="stat"+targetSel/add的
+    # 無連動近似 → stealStat零和轉移雙偷雙送), 見下方斷言#569系列補上真實行為級mutation
+    # 驗證(選標/公式精確值/治療零回歸)。此處僅覆核靜態結構未走樣。
+    _steal413i = next((e for e in _jdmj413["effects"] if e.get("k") == "stealStat" and e.get("stat") == "intel"), None)
+    assert _steal413i is not None and _steal413i.get("victimSel") == "maxIntel" and _steal413i.get("recipientSel") == "maxIntel" \
+        and _steal413i.get("amount") == 24 and _steal413i.get("scale") == "intel" and _steal413i.get("scaleDiv") == 520 and _steal413i.get("scaleBase") == 0, \
+        f"413: 計定謀決應偷取敵軍智力最高武將24點智力(受智力影響, 24×(1+智力/520))給我軍智力最高武將, 現效果={_jdmj413['effects']}"
+    _steal413f = next((e for e in _jdmj413["effects"] if e.get("k") == "stealStat" and e.get("stat") == "force"), None)
+    assert _steal413f is not None and _steal413f.get("victimSel") == "maxForce" and _steal413f.get("recipientSel") == "maxForce" \
+        and _steal413f.get("amount") == 24 and _steal413f.get("scale") == "intel" and _steal413f.get("scaleDiv") == 520 and _steal413f.get("scaleBase") == 0, \
+        f"413: 計定謀決應偷取敵軍武力最高武將24點武力(受智力影響, 24×(1+智力/520))給我軍武力最高武將, 現效果={_jdmj413['effects']}"
     _heal413 = next((e for e in _jdmj413["effects"] if e.get("k") == "heal"), None)
-    assert _heal413 is not None and (_heal413.get("when") or {}).get("on") == "activeFired", \
-        f"413: 計定謀決應在自身嘗試發動主動戰法時(when.on=activeFired)恢復兵力, 現效果={_jdmj413['effects']}"
-    print("    [批133 413] 計定謀決(SP劉曄) 偷智力+主動戰法嘗試觸發治療 驗證通過")
+    assert _heal413 is not None and (_heal413.get("when") or {}).get("on") == "activeFired" and abs(_heal413.get("coef") - 0.64) < 1e-9, \
+        f"413: 計定謀決應在自身嘗試發動主動戰法時(when.on=activeFired)恢復兵力(治療率64%, 批175零回歸不動), 現效果={_jdmj413['effects']}"
+    print("    [批133/175 413] 計定謀決(SP劉曄) 雙偷雙送(智力+武力, 24×(1+智力/520))+主動戰法嘗試觸發治療 驗證通過")
 
     # =========================================================================
     # 批134(414-417): 批129/132本文回寫後暴露的實作缺口清理驗收 —— 9筆lint違規逐筆修復後
@@ -31980,6 +32010,146 @@ def demo():
           "Command雙屬性和縮放公式亦驗證)/burstAction第5回合行動前N執行次數符合teamForce"
           "CommandSum線性內插公式(低/中/高三檔武統和, f/g自我一致性反推)+N次執行皆有實際傷害"
           "或治療產出(h) 驗證通過")
+
+    # ==========================================================================
+    # 批175 斷言#569-573: SP劉曄計定謀決改版重建(雙偷雙送, 24×(1+智力/520)公式) + 屬性計算
+    # 公式對帳(仙人tag適性特例/兵種係數對帳) —— user自YouTube深度解析視頻轉錄, 2026-08-06,
+    # 見scratchpad/_recheck_user_rulings.md「2026-08-06 SP劉曄改版+屬性計算公式」節/
+    # docs/data/calibration_anchors.json→sp_liuye_jidingmoujue_20260806/scratchpad/
+    # _b175_ledger.md。
+    # ==========================================================================
+    def _mk_gen175(name, force=80.0, intel=80.0, command=80.0, speed=80.0, tags=None):
+        raw175 = {"name": name, "faction": "test",
+                  "affinity": {"騎": "S", "盾": "S", "弓": "S", "槍": "S", "器": "S"},
+                  "stats": {"武力": force, "智力": intel, "統率": command, "速度": speed, "魅力": 80},
+                  "tags": tags or []}
+        POOL[name] = General(raw175)
+        return POOL[name]
+
+    _jdmj175 = TACTICS["計定謀決"]
+    _steal_only175 = dict(_jdmj175)
+    _steal_only175["effects"] = [e for e in _jdmj175["effects"] if e.get("k") == "stealStat"]
+
+    # 569) 雙偷選標: victim(敵軍)/recipient(我軍)各自獨立maxIntel/maxForce選標, 受益者不恆等於
+    # caster本人(user新版明文「給我軍智力/武力最高武將」, 非「給自身」——與舊版k=="stat"+
+    # who=="self"核心差異)。全員affinity皆"S"(apt=1.20)+CITY(+20)+facMult(1.0, 未帶team_
+    # factions)消去雜訊, eff(stat)=base×1.2+20可手算預測。
+    _mk_gen175("_test_jdmj_caster569", force=50.0, intel=200.0)         # eff: force=80, intel=260
+    _mk_gen175("_test_jdmj_a1_569", force=50.0, intel=400.0)            # 我軍智力最高(eff intel=500)→應收intel steal
+    _mk_gen175("_test_jdmj_a2_569", force=400.0, intel=50.0)            # 我軍武力最高(eff force=500)→應收force steal
+    _mk_gen175("_test_jdmj_e1_569", force=50.0, intel=500.0)            # 敵軍智力最高(eff intel=620)→應被偷intel
+    _mk_gen175("_test_jdmj_e2_569", force=500.0, intel=50.0)            # 敵軍武力最高(eff force=620)→應被偷force
+    _c569 = Unit(POOL["_test_jdmj_caster569"], "騎")
+    _a1_569 = Unit(POOL["_test_jdmj_a1_569"], "騎")
+    _a2_569 = Unit(POOL["_test_jdmj_a2_569"], "騎")
+    _e1_569 = Unit(POOL["_test_jdmj_e1_569"], "騎")
+    _e2_569 = Unit(POOL["_test_jdmj_e2_569"], "騎")
+    random.seed(175569)
+    apply_effects(_c569, None, _steal_only175, [_c569, _a1_569, _a2_569], [_e1_569, _e2_569])
+    _got_intel_add569 = next((a[1] for a in _a1_569.stat_adds if a[0] == "intel" and a[3] == "計定謀決"), None)
+    assert _got_intel_add569 is not None and _got_intel_add569 > 0, \
+        f"569a: 我軍智力最高武將(a1)應收到計定謀決intel steal, 實得{[a for a in _a1_569.stat_adds if a[3] == '計定謀決']}"
+    assert not any(a[0] == "intel" and a[3] == "計定謀決" for a in _c569.stat_adds), \
+        "569b: caster自身智力並非我軍最高, 不應收到intel steal(受益者非恆等於自身, user新版核心差異)"
+    assert not any(a[0] == "intel" and a[3] == "計定謀決" for a in _a2_569.stat_adds), \
+        "569c: a2智力更低, 不應收到intel steal"
+    _got_force_add569 = next((a[1] for a in _a2_569.stat_adds if a[0] == "force" and a[3] == "計定謀決"), None)
+    assert _got_force_add569 is not None and _got_force_add569 > 0, \
+        f"569d: 我軍武力最高武將(a2)應收到計定謀決force steal, 實得{[a for a in _a2_569.stat_adds if a[3] == '計定謀決']}"
+    assert not any(a[0] == "force" and a[3] == "計定謀決" for a in _c569.stat_adds), \
+        "569e: caster自身武力並非我軍最高, 不應收到force steal"
+    assert any(a[0] == "intel" and a[1] < 0 and a[3] == "計定謀決" for a in _e1_569.stat_adds), \
+        "569f: 敵軍智力最高(e1)應被扣除intel(victimSel:maxIntel精確鎖定)"
+    assert not any(a[0] == "intel" and a[3] == "計定謀決" for a in _e2_569.stat_adds), \
+        "569g: 敵軍智力較低者(e2)不應被扣除intel"
+    assert any(a[0] == "force" and a[1] < 0 and a[3] == "計定謀決" for a in _e2_569.stat_adds), \
+        "569h: 敵軍武力最高(e2)應被扣除force(victimSel:maxForce精確鎖定)"
+    assert not any(a[0] == "force" and a[3] == "計定謀決" for a in _e1_569.stat_adds), \
+        "569i: 敵軍武力較低者(e1)不應被扣除force"
+    print("    [批175 569] 計定謀決雙偷選標(victimSel/recipientSel各自maxIntel/maxForce, 受益者"
+          "非恆等於caster自身)驗證通過")
+
+    # 570) 520公式精確值: 偷取量應恰為24×(1+caster.eff('intel')/520)(scaleBase:0曲線, 基準點0
+    # 而非既有SCALE_G族標準基準點100), 且智力/武力兩段皆讀caster自身intel(user本文兩句皆
+    # 「受智力影響」, 非各自受該屬性本身影響)。
+    _c570_intel_eff = _c569.eff("intel")
+    _expect570 = 24 * (1 + _c570_intel_eff / 520.0)
+    assert abs(_got_intel_add569 - _expect570) < 1e-6, \
+        f"570a: intel steal量應精確等於24×(1+{_c570_intel_eff:.2f}/520)={_expect570:.4f}, 實得{_got_intel_add569:.4f}"
+    assert abs(_got_force_add569 - _expect570) < 1e-6, \
+        f"570b: force steal量亦應精確等於同一24×(1+caster智力/520)公式(受智力非武力影響)={_expect570:.4f}, 實得{_got_force_add569:.4f}"
+    assert abs(scale_of(_c569, "intel", 520, 0) - (1 + _c570_intel_eff / 520.0)) < 1e-9, \
+        "570c: scale_of(scaleDiv=520, base=0)應精確等於1+智力/520(基準點0曲線), 非標準1+(智力-100)/520"
+    print(f"    [批175 570] 計定謀決520公式精確值: caster智力{_c570_intel_eff:.2f}→偷取量"
+          f"{_expect570:.4f}(intel/force兩段皆精確吻合, scale_of基準點0曲線正確) 驗證通過")
+
+    # 571) 治療段零回歸: 端到端fight()確認計定謀決heal段(when.on=activeFired, coef:0.64,
+    # scale:intel, 批175明文照舊不動)在自身嘗試發動主動戰法時仍正常觸發, 未隨雙偷雙送改版
+    # 連帶劣化(統計式, 對稱既有麾軍結陣568端到端fight()+stat bucket慣例)。
+    # activeFired反應式要求持有者「自身嘗試發動主動戰法」——測試用leader本身無自帶active戰法
+    # (raw175未設tactic欄), 額外注入一個rate:1.0保證必發的極簡active戰法, 確保leader每回合
+    # 確實嘗試發動主動戰法, 隔離出heal段本身是否正常反應式觸發(非受制於某真實戰法的低發動率)。
+    TACTICS["_test_jdmj_active571"] = {"nameZh": "_test_jdmj_active571", "type": "active",
+                                        "kind": "phys", "coef": 0.1, "rate": 1, "n": 1, "prep": 0, "effects": []}
+    try:
+        _mk_gen175("_test_jdmj_leader571", force=50.0, intel=300.0)
+        _mk_gen175("_test_jdmj_sub1_571", force=50.0, intel=100.0)
+        _mk_gen175("_test_jdmj_sub2_571", force=50.0, intel=100.0)
+        _mk_gen175("_test_jdmj_foe1_571", force=80.0, intel=80.0)
+        _mk_gen175("_test_jdmj_foe2_571", force=80.0, intel=80.0)
+        _mk_gen175("_test_jdmj_foe3_571", force=80.0, intel=80.0)
+        _team_a571 = ["_test_jdmj_leader571", "_test_jdmj_sub1_571", "_test_jdmj_sub2_571"]
+        _team_b571 = ["_test_jdmj_foe1_571", "_test_jdmj_foe2_571", "_test_jdmj_foe3_571"]
+        _heal_fired571 = 0
+        random.seed(175571)
+        for _i571 in range(20):
+            _expose571 = []
+            fight(_team_a571, _team_b571,
+                  inhA=[["計定謀決", "_test_jdmj_active571"], None, None], inhB=[None, None, None],
+                  expose=_expose571)
+            _leader571 = _expose571[0][0]
+            _bucket571 = _leader571.stat.get("計定謀決", {})
+            if _bucket571.get("heal", 0) > 0:
+                _heal_fired571 += 1
+        assert _heal_fired571 > 0, \
+            "571: 20場戰鬥中計定謀決heal段應至少觸發過一次(自身試圖發動主動戰法時, when.on=activeFired), 實得0次"
+        print(f"    [批175 571] 計定謀決治療段零回歸驗證: 20場中{_heal_fired571}場觀察到heal段觸發"
+              "(when.on=activeFired反應式, coef:0.64, 未隨雙偷雙送改版劣化) 驗證通過")
+    finally:
+        TACTICS.pop("_test_jdmj_active571", None)
+
+    # 572) 仙人適性係數特例(user視頻公式對帳工項B-2): B=115%/C=100%(取代通用85%/70%), S/A/D
+    # 不受影響。左慈/于吉/華佗(g.tags==["仙"])三將受益, 見generals.json批169已入庫。
+    _mk_gen175("_test_xian_b572", tags=["仙"])
+    POOL["_test_xian_b572"].apt = {"騎": "B", "盾": "S", "弓": "A", "槍": "C", "器": "D"}
+    _mk_gen175("_test_nonxian_b572")
+    POOL["_test_nonxian_b572"].apt = {"騎": "B", "盾": "S", "弓": "A", "槍": "C", "器": "D"}
+    assert abs(POOL["_test_xian_b572"].apt_pct("騎") - 1.15) < 1e-9, \
+        f"572a: 仙人tag武將適性B應為115%(取代通用85%), 實得{POOL['_test_xian_b572'].apt_pct('騎')}"
+    assert abs(POOL["_test_xian_b572"].apt_pct("槍") - 1.00) < 1e-9, \
+        f"572b: 仙人tag武將適性C應為100%(取代通用70%), 實得{POOL['_test_xian_b572'].apt_pct('槍')}"
+    assert abs(POOL["_test_xian_b572"].apt_pct("盾") - 1.20) < 1e-9 and abs(POOL["_test_xian_b572"].apt_pct("弓") - 1.00) < 1e-9, \
+        "572c: 仙人tag武將適性S/A不受特例影響, 仍為通用120%/100%"
+    assert abs(POOL["_test_nonxian_b572"].apt_pct("騎") - 0.85) < 1e-9 and abs(POOL["_test_nonxian_b572"].apt_pct("槍") - 0.70) < 1e-9, \
+        "572d: 無仙人tag武將B/C適性應維持通用85%/70%, 不受特例影響(零回歸對照組)"
+    print("    [批175 572] 仙人tag適性係數特例(B=115%/C=100%, S/A/D不變)+無tag對照組零回歸 驗證通過")
+
+    # 573) 兵種係數對帳(user視頻公式工項B-1): S/A/B/C = 120%/100%/85%/70%, 與引擎全域
+    # APT_PCT常數逐位元比對(全局性數值, 本批查證後確認吻合, 未修改, 見scratchpad/_b175_ledger.md)。
+    assert APT_PCT["S"] == 1.20 and APT_PCT["A"] == 1.00 and APT_PCT["B"] == 0.85 and APT_PCT["C"] == 0.70, \
+        f"573: 引擎全域APT_PCT應為S=120%/A=100%/B=85%/C=70%(user視頻公式吻合, 免修), 實得{APT_PCT}"
+    print("    [批175 573] 兵種係數對帳: 引擎全域APT_PCT(S/A/B/C=120/100/85/70%)與user視頻公式"
+          "逐位元吻合, 免修 驗證通過")
+
+    print("批175(SP劉曄計定謀決改版重建+屬性計算公式對帳)demo自檢: 569-573全數通過——計定謀決"
+          "雙偷雙送重建(舊版k==\"stat\"無連動近似→stealStat零和轉移, 新增victimSel原語對稱既有"
+          "recipientSel, 569)+24×(1+智力/520)公式精確值(新scaleOf/SCALE_G第4參數base對稱"
+          "rateScaleOf既有base, scaleDiv:520+scaleBase:0取代標準基準點100式, 570)+治療段端到端"
+          "零回歸(571); 屬性計算公式對帳: 仙人tag適性特例B=115%/C=100%新增(APT_PCT_XIAN覆寫表,"
+          "572)/兵種係數S/A/B/C=120/100/85/70%查證吻合免修(573); 全項目對帳詳見scratchpad/"
+          "_b175_ledger.md(蠻勇非勇×16%公式/城建CITY=20 vs 弓兵營campStat=10差異/PASSIVE類"
+          "戰法早於兵書dispatch順序caveat)。雙引擎(engine.js/sgz.py)/lint_tactics.py"
+          "KNOWN_EFFECT_FIELDS(scaleBase/victimSel)同步實作。")
 
 
 def _team(s):

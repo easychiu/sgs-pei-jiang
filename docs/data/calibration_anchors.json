@@ -695,5 +695,15 @@
     "why_not_changed": "此既有k:\"pierce\"→mitig的對應是CO批4(2026-07-13)user明確審核通過的既有慣例(見co_wushuang.json堅強之花_note「確認此為engine既有、已審核通過的破陣→pierce慣例對應」), 與今天(2026-07-29)討論的forcePierce(百分之百的def=0情境, 不同機制)是否為user刻意區分的兩種不同語意(100%全免→動def; 部分%穿透→動mit), 或今天的原則其實應該回頭覆蓋07-13的決定, 本批未獲得user針對此點的明確裁決, 不擅自變動, 列為待裁決項"
    }
   }
+ },
+ "sp_liuye_jidingmoujue_20260806": {
+  "_src": "user自YouTube深度解析視頻轉錄, 2026-08-06(見scratchpad/_recheck_user_rulings.md「2026-08-06 SP劉曄改版+屬性計算公式」節)",
+  "official_desc_new": "偷取敵軍智力最高武將24點智力(受智力影響)給我軍智力最高武將; 偷取敵軍武力最高武將24點武力(受智力影響)給我軍武力最高武將(雙偷雙送, 各自選標)",
+  "formula": "偷取量 = 24 × (1 + 智力/520)",
+  "formula_basis": "智力=兵種加成+陣營協力+兵書後的戰內智力(非面板), 即caster.eff(\"intel\")",
+  "curve_shape_note": "此曲線基準點是0(智力=0時倍率恰為1.0), 與引擎既有SCALE_G族(1+(v-100)/div, 基準點100)不同形狀——除數520本身亦是本次首個實測值(非既有350/375/384.6/335等既有曲線族任一值), 批175新增scaleOf/SCALE_G第4參數base(對稱rateScaleOf既有base參數precedent)表達, 呼叫端寫scaleDiv:520+scaleBase:0",
+  "implementation": "docs/data/tactics_parsed.json「計定謀決」(SP劉曄自帶戰法, src:INNATE) effects[0]/[1]兩個k:\"stealStat\"段, amount:24, scale:\"intel\", scaleDiv:520, scaleBase:0",
+  "passive_order_note": "user同時提及「被動戰法結算順序較高(先於一般)」——引擎既有applyPassives() CAT_ORDER=[\"PASSIVE\",\"FORMATION\",\"TROOP\",\"COMMAND\"]已使PASSIVE類戰法(本戰法cat:\"PASSIVE\")優先於其餘三類結算, 語意已滿足, 未新增額外排序機制。但PASSIVE類仍早於兵書(applyPassives()內部兩個for迴圈, 戰法迴圈在前、兵書迴圈在後), 若caster持有蠻勇非勇一類智力加成兵書, 本戰法steal量讀不到兵書加成——誠實記錄, 未在本批調整全域dispatch順序(影響全庫風險過高, 待user專批裁決)。",
+  "status": "IMPLEMENTED_2026-08-06_batch175(單一實測錨點, 未有第二筆獨立樣本交叉驗證除數520本身, 但user明確標注為「首個視頻實測縮放錨點」, 依現行user裁決標準採用)"
  }
 }

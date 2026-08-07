@@ -36,7 +36,13 @@
   // 部分%值狀態類)這一族走除數375的獨立曲線(375點翻倍, 而非350)。e.scaleDiv(效果級可選欄位)
   // 覆蓋預設除數, 供逐效果標記走哪條曲線 —— 不擅自把全域 SCALE 從350改成375, 只有明確有實測
   // 錨點佐證的效果才標 scaleDiv:375(見 tactics_parsed.json「機鑑先識」)。
-  const SCALE_G = (v, div) => Math.max(0, 1 + (v - 100) / (div || 350));
+  // 批175(SP劉曄計定謀決改版, 屬性計算公式對帳): SCALE_G 第3參數 base(選填, 預設100,
+  // 對稱rateScaleOf既有第4參數base同款設計, 見批59該函式docstring) —— user視頻實測公式
+  // 「偷取量=24×(1+智力/520)」的基準點是0(v=0時倍率恰為1.0), 標準 1+(v-100)/div 式無法
+  // 精確重現(該式div=520時v=0得0.8077, 差100/520)。新增此選填第3參數(未傳時=100, 對全部
+  // 既有呼叫端零回歸)供scaleOf(見下方第4參數base透傳)以e.scaleBase:0表達「基準點非100」
+  // 的曲線族, 不另立平行公式/常數。
+  const SCALE_G = (v, div, base) => Math.max(0, 1 + (v - (base != null ? base : 100)) / (div || 350));
   const SCALE = v => SCALE_G(v, 350);
   const SCALE_CLAMP = 1.5;                            // amp/mitig 縮放後上限保護: |val| <= 1.5
   // 批35: scaleOf 第三參數 scaleDiv(可選) —— 效果級 e.scaleDiv 透傳, 預設350(SCALE 向後相容)。
@@ -45,24 +51,27 @@
   // 近似(扶危定傾/剛柔並濟/整軍經武等, 見engine_limitations.md第12/6.6節鏡像缺口)。零新增
   // 呼叫點: 全庫既有svVal/svMult/svAdd/lockedScaleOf一律透過此函式讀取scale倍率, scale
   // 欄位本身早已是全域已知欄位, 只是多一個合法字串值, prep鎖定沿用lockedScaleOf既有委派。
-  const scaleOf = (caster, scale, scaleDiv) => {
+  // 批175: 第4參數 base(選填) —— 效果級e.scaleBase透傳(對稱rateScaleOf既有base參數), 供
+  // 「基準點非100」的曲線族(計定謀決24×(1+智力/520), e.scaleBase:0)表達, 未傳時所有分支
+  // 沿用SCALE_G預設base=100, 對既有全部呼叫端零回歸。
+  const scaleOf = (caster, scale, scaleDiv, base) => {
     if (!scale) return 1;
-    if (scale === "maxStat") return SCALE_G(Math.max(caster.eff("force"), caster.eff("intel"), caster.eff("command"), caster.eff("speed")), scaleDiv);
+    if (scale === "maxStat") return SCALE_G(Math.max(caster.eff("force"), caster.eff("intel"), caster.eff("command"), caster.eff("speed")), scaleDiv, base);
     // 批74: scale==="maxForceIntel" —— 「受武力和智力較高一項影響」(一力拒守本文批H0更新版),
     // 對稱maxStat分支但只比較武/智兩維, 命名對稱既有kindByStat==="maxForceIntel"慣例(英雄
     // 命世), 見sgz.py scale_of同批詳細註解。零回歸: 既有資料無此字串值。
-    if (scale === "maxForceIntel") return SCALE_G(Math.max(caster.eff("force"), caster.eff("intel")), scaleDiv);
+    if (scale === "maxForceIntel") return SCALE_G(Math.max(caster.eff("force"), caster.eff("intel")), scaleDiv, base);
     // 批76: scale==="maxCommandIntel"/"maxSpeedCommand" —— 對稱maxForceIntel既有分支(批74),
     // 純粹是「取兩維最高者」家族再新增兩組具體維度組合(合軍聚眾「受統率和智力較高一項影響」/
     // 因利制權「受速度和統率較高一項影響」), 命名與消費模式完全比照既有先例, 零新增呼叫點,
     // 既有資料無此字串值不受影響。
-    if (scale === "maxCommandIntel") return SCALE_G(Math.max(caster.eff("command"), caster.eff("intel")), scaleDiv);
-    if (scale === "maxSpeedCommand") return SCALE_G(Math.max(caster.eff("speed"), caster.eff("command")), scaleDiv);
+    if (scale === "maxCommandIntel") return SCALE_G(Math.max(caster.eff("command"), caster.eff("intel")), scaleDiv, base);
+    if (scale === "maxSpeedCommand") return SCALE_G(Math.max(caster.eff("speed"), caster.eff("command")), scaleDiv, base);
     // 批165(禁近似戰役chunk7 pass2, 臻於至善A1): charm不再特例讀caster.charm裸值——
     // eff(stat)本身早已泛化支援任意stat鍵(含mods/statAdds/stack, 見Unit.eff()定義處),
     // charm=="charm"時eff()回傳this.charm(無mods時)逐位元等同舊讀法, 但現在k:"stat"+
     // stat:"charm"效果(臻於至善「魅力提升」)pushMod後才能真正被讀到, 移除孤兒欄位問題。
-    return SCALE_G(caster.eff(scale), scaleDiv);
+    return SCALE_G(caster.eff(scale), scaleDiv, base);
   };
   // 批I: e.stat==="maxStat" —— 動態解析為 u 當下四維最高的一項欄位名, 供 k==="stat" 效果
   // 動態選定要加成哪個屬性(形一陣「自身最高屬性+30→60點」)。與 scale==="maxStat"(見上)
@@ -175,7 +184,7 @@
     if (!e.scale) return 1;
     if (!caster.scaleLock) caster.scaleLock = new Map();
     let v = caster.scaleLock.get(e);
-    if (v === undefined) { v = scaleOf(caster, e.scale, e.scaleDiv); caster.scaleLock.set(e, v); }
+    if (v === undefined) { v = scaleOf(caster, e.scale, e.scaleDiv, e.scaleBase); caster.scaleLock.set(e, v); }
     return v;
   }
   // 批7: 發動率類「受X影響」縮放 —— 獨立常數, 與上面 SCALE(每+350翻倍) 不是同一條曲線。
@@ -527,6 +536,9 @@
   };
 
   const APT_PCT = { S: 1.20, A: 1.00, B: 0.85, C: 0.70, D: 0.55 };
+  // 批175(屬性計算公式對帳, user YouTube視頻轉錄): 仙人tag特例——適性B/C係數高於一般武將
+  // (B=115%/C=100%, 取代一般85%/70%; S/A/D未提及維持通用APT_PCT不變)。左慈/于吉/華佗
+  // (g.tags包含"仙", 批169已入庫)三將受益。
   const APT_RANK = { S: 4, A: 3, B: 2, C: 1, D: 0 };
   const TROOPS = ["騎", "盾", "弓", "槍", "器"];
   // 批36: 兵種營建築(Lv0~10) —— 錨點 docs/data/calibration_anchors.json → troop_camp「三合一」:
@@ -645,7 +657,12 @@
     if (COUNTER[b] === a) return 0.85;
     return 1.0;
   }
-  const aptPct = (g, troop) => APT_PCT[g.apt[troop]] ?? 0.85;
+  const APT_PCT_XIAN = { B: 1.15, C: 1.00 };            // 批175: 仙人tag特例覆寫表(僅B/C, 見上方APT_PCT批注)
+  const aptPct = (g, troop) => {
+    const letter = g.apt[troop];
+    if (g.tags && g.tags.includes("仙") && APT_PCT_XIAN[letter] != null) return APT_PCT_XIAN[letter];
+    return APT_PCT[letter] ?? 0.85;
+  };
   function bestTroop(apt) {
     let best = "騎", r = -1;
     for (const t of TROOPS) { const rr = APT_RANK[apt[t]] ?? -1; if (rr > r) { r = rr; best = t; } }
@@ -6085,7 +6102,7 @@
         // 批114: e.scaleAtPrep時改用lockedScaleOf(prep鎖定, 見svVal同款註解), 取代即時scaleOf
         // ——先登死士/雁行陣/至柔動剛(stealStat族, 見批113附錄清單)若標此旗標, 偷取量本身
         // 「受X屬性影響」的幅度不隨戰鬥中caster屬性浮動重算。未標時零回歸(即時scaleOf)。
-        const wantEach = (e.amount ?? 0) * (e.scale ? (e.scaleAtPrep ? lockedScaleOf(caster, e) : scaleOf(caster, e.scale, e.scaleDiv)) : 1);
+        const wantEach = (e.amount ?? 0) * (e.scale ? (e.scaleAtPrep ? lockedScaleOf(caster, e) : scaleOf(caster, e.scale, e.scaleDiv, e.scaleBase)) : 1);
         // 批97: e.recipientSel === "selfAndAlly" —— 受益者=施放者本人(必定)+隨機一名其他
         // 存活友軍(擇一), 對稱全庫既有「自身及友軍單體」近似慣例(who:"ally"+e.n=2, 批23 R13)
         // 但那條路徑是「N人皆隨機從整個ally池挑」(自身未必入選, 3人隊約1/3機率漏掉自身)。
@@ -6123,6 +6140,14 @@
             const want = gmap[e.victimGender] || e.victimGender;
             victimPool = victimPool.filter(v => (gmap[(v.g && v.g.gender) || ""] || ((v.g && v.g.gender) || "")) === want);
           }
+          // 批175(SP劉曄計定謀決改版): e.victimSel(targetSel準則字串, 對稱既有e.recipientSel
+          // 走pickByCriterion) —— 「偷取敵軍智力最高武將」/「偷取敵軍武力最高武將」需要victim
+          // 側精確鎖定「(可能已被ifStatCompare/victimGender篩過的)victimPool中準則最高/低者
+          // 單體」, 而非既有「全體都各自貢獻」(雁行陣)或「隨機N名」(victimN, 顧盼生姿)語意。
+          // pickByCriterion支援maxIntel/maxForce等既有準則字串(見TARGETSEL表), 找不到候選
+          // (victimPool篩選後為空)時victimPool塌縮為空陣列, 本次偷取total=0不觸發, 與既有
+          // victimGender「無目標不觸發」語意一致, 不無中生有。
+          if (e.victimSel) { const one = pickByCriterion(victimPool, e.victimSel); victimPool = (one && one.alive) ? [one] : []; }
           // 批97: e.victimN —— 「敵軍[一名]武將」單體語意: 從(可能已被victimGender篩過的)
           // victimPool隨機挑e.victimN名, 取代既有「victimPool內全員都各自貢獻」的全體語意
           // (雁行陣「敵軍全體」)。未帶e.victimN的既有資料維持原行為(零回歸)。
