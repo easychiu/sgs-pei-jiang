@@ -9926,7 +9926,7 @@
   "quality": "S",
   "cat": "TROOP",
   "src": "INHERITANCE",
-  "_note": "嚴重誤植修正: 「傷害率300%」是自軍處於灼燒狀態時的額外自損懲罰(條件觸發, 且承受方為我軍), 原coef 3+n 3+rate 1會讓藤甲兵每回合對敵全體造成300%兵刃傷害——完全反向且巨量。懲罰面(僅敵方施放灼燒時生效)無條件分支原語, 保守不建模; 核心價值mitig 0.24常駐保留。 批25 R19: mitig補dmgType:phys(見效果_note)。 批119工單A: 灼燒懲罰面已補建(見effects[0].dotBurnPenalty與其_note), 此節「保守不建模」歷史結論不再成立, 保留原文供沿革記錄。 || 批147(重啟檢查chunk3)複核: 舊_todo內容本身已是批119工單A/批141的自我宣告已解決文字(結尾『缺口清償』), 直接grep消費端(engine.js/sgz.py dotBurnPenalty/dot_burn_penalty全鏈路施加+dotSettle()結算+coefIfLeaderIs兀突骨判定)+既有斷言#437(a-e)證實為真解決, 非stale虛驚陷阱。清空_todo欄位, 內容併入本note。",
+  "_note": "嚴重誤植修正: 「傷害率300%」是自軍處於灼燒狀態時的額外自損懲罰(條件觸發, 且承受方為我軍), 原coef 3+n 3+rate 1會讓藤甲兵每回合對敵全體造成300%兵刃傷害——完全反向且巨量。懲罰面(僅敵方施放灼燒時生效)無條件分支原語, 保守不建模; 核心價值mitig 0.24常駐保留。 批25 R19: mitig補dmgType:phys(見效果_note)。 批119工單A: 灼燒懲罰面已補建(見effects[0].dotBurnPenalty與其_note), 此節「保守不建模」歷史結論不再成立, 保留原文供沿革記錄。 || 批147(重啟檢查chunk3)複核: 舊_todo內容本身已是批119工單A/批141的自我宣告已解決文字(結尾『缺口清償』), 直接grep消費端(engine.js/sgz.py dotBurnPenalty/dot_burn_penalty全鏈路施加+dotSettle()結算+coefIfLeaderIs兀突骨判定)+既有斷言#437(a-e)證實為真解決, 非stale虛驚陷阱。清空_todo欄位, 內容併入本note。 || 批176(user實戰戰報856自傷校準, calibration_anchors.json dita_wodun_burn_penalty_20260808): 批141「dotDmg×bp.coef」消費端公式經user 2026-08-08戰報實測(160灼燒本體/856藤甲懲罰)證偽(舊公式預測480, 相差78%)——改為「dotDmg×(bp.coef/該筆dot自身coef)」比例公式(160×3/0.56≈857.14, 誤差<0.2%), 消費端見engine.js/sgz.py dotSettle()「批176」註解, 本資料層dotBurnPenalty.coef(3.0/2.5)欄位值本身不變, 純消費端公式訂正。斷言#574新增, #437(a/d/e)同步改用新公式重算期望值。",
   "troopLimit": [
    "SHIELD"
   ]

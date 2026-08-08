@@ -3204,6 +3204,16 @@ ENGINE_CAPABILITY_ALIASES = {
     "偷取對象限定人數": "e.victimN(批97新增, k:\"stealStat\"擴充)——從victimPool隨機挑指定"
                 "人數(顧盼生姿「敵軍一名」男性武將單體語意), 取代既有victimPool內全員都各自"
                 "貢獻的全體語意(雁行陣「敵軍全體」), 見k===\"stealStat\"分支。",
+    # 批176補登(批175遺漏, R20-drift selftest抓出): victimSel未被本表任何別名描述提及,
+    # 雖KNOWN_EFFECT_FIELDS["stealStat"](見上方約行1399)已登記此欄位名本身, 但R20-drift
+    # 掃描的是ENGINE_CAPABILITY_ALIASES的別名"描述文字"是否提及token字面, 兩張表各自獨立
+    # 維護, 此次補上避免與批170遺漏scaleBase/valIfNativePrep同款疏漏。
+    "偷取對象victim側鎖定準則": "e.victimSel(批175新增, k:\"stealStat\"擴充)——targetSel準則"
+                "字串(如\"maxIntel\"/\"maxForce\"), 對稱既有recipientSel走pickByCriterion但"
+                "作用於victim側(從victimPool中精確鎖定準則最高/低者單體), 取代victimPool"
+                "無victimSel/victimN時「全體都各自貢獻」或victimN「隨機N名」語意——SP劉曄"
+                "計定謀決「偷取敵軍智力最高武將/武力最高武將」首次落地, 見engine.js/sgz.py"
+                "k===\"stealStat\"消費端新增區塊。",
     "subs池targetSel": "who===\"subs\"+e.targetSel組合(批K新增)——targetSel的pool限縮到"
                 "副將二人(三勢陣損失兵力較多的副將/另一名副將只在兩名副將間比較), 見"
                 "applyEffects/apply_effects的targetSel pool判斷。",

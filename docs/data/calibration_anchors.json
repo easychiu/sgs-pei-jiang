@@ -705,5 +705,47 @@
   "implementation": "docs/data/tactics_parsed.json「計定謀決」(SP劉曄自帶戰法, src:INNATE) effects[0]/[1]兩個k:\"stealStat\"段, amount:24, scale:\"intel\", scaleDiv:520, scaleBase:0",
   "passive_order_note": "user同時提及「被動戰法結算順序較高(先於一般)」——引擎既有applyPassives() CAT_ORDER=[\"PASSIVE\",\"FORMATION\",\"TROOP\",\"COMMAND\"]已使PASSIVE類戰法(本戰法cat:\"PASSIVE\")優先於其餘三類結算, 語意已滿足, 未新增額外排序機制。但PASSIVE類仍早於兵書(applyPassives()內部兩個for迴圈, 戰法迴圈在前、兵書迴圈在後), 若caster持有蠻勇非勇一類智力加成兵書, 本戰法steal量讀不到兵書加成——誠實記錄, 未在本批調整全域dispatch順序(影響全庫風險過高, 待user專批裁決)。",
   "status": "IMPLEMENTED_2026-08-06_batch175(單一實測錨點, 未有第二筆獨立樣本交叉驗證除數520本身, 但user明確標注為「首個視頻實測縮放錨點」, 依現行user裁決標準採用)"
+ },
+ "dita_wodun_burn_penalty_20260808": {
+  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「劉備行動回合」節; 統籌台帳scratchpad/_b176_ledger.md)",
+  "battle_context": "劉備(藤甲兵持有者)於[姜維][火熾原燎]灼燒狀態下, 同一回合連續兩行結算: 「藤甲兵」效果損兵856(9800→8944), 緊接[姜維][火熾原燎]的「灼燒」效果損兵160(8944→8784)——即該筆灼燒本體tick=160(dotCoef=0.56), 藤甲兵灼燒懲罰=856。",
+  "old_formula_batch141": "bpDmg = dotTickDmg × bp.coef = 160 × 3.0 = 480 —— 與實測856相差78%(376), 不成立。",
+  "new_formula_batch176": "bpDmg = dotTickDmg × (bp.coef / 該筆dot自己的coef) = 160 × (3.0/0.56) ≈ 857.14 —— 與實測856僅差1.14(<0.2%)。",
+  "derivation": "damage()公式 base=max(DMG_A×sqrt(troop)+DMG_B×(atk-def), DMG_FLOOR×sqrt(troop))×coef, max(...)本身不含coef, 故base對coef線性成正比。設X=push當下共用的「每單位coef基準額」(即max(...)×counterMult×moraleMult×(1-mit)等除coef外的全部乘數乘積), 則0.56X應圓整(Math.round)到160且3.0X應圓整到856——解出X需落在[285.17,285.5)這一狹窄區間內才能同時滿足兩條圓整式, 該區間存在且非空, 證實「懲罰段與本體段共用同一push時刻快照, 僅coef參數不同」的假說自洽。",
+  "implementation": "engine.js k===\"dot\"施加端dotEntry新增第9欄(index 8)=dotCoef(該次push實際採用的coef); dotSettle()改用dmg×(bp.coef/dotCoefUsed)取代批141的dmg×bp.coef(entry缺d[8]時零回歸退回舊公式, 供randomStatusDot等尚未補建d[8]的其餘push點/既有測試手動合成entry不受影響); sgz.py對稱同步(_dot_entry追加_dot_coef, dot_settle()同款比例公式+d[8]存在性判斷)。斷言#574(sgz.py)+node parity腳本雙引擎交叉驗證, 詳見scratchpad/_b176_parity_dot_burn.js。",
+  "rng_determinism_note": "刻意不透過『再呼叫一次damage()』實作(會多消耗rnd(), 若caster.fearDur>0或掛preDmgHooks會使既有全部seeded測試的RNG流位移, 波及全庫既有斷言)——改用『比例縮放既有d[0]』的代數等價寫法, 在damage()本身無fear/preDmgHooks分支被觸發的常見情境下與『獨立呼叫damage()』結果逐位元相同, 且zero額外randomness消費。",
+  "regression_updates": "斷言#437(a/d/e, 批141原設計端到端測試)沿用真實apply_effects→k==\"dot\"push路徑(現含d[8]), 三處expect_total公式由dotDmg×(1+bp.coef)改為dotDmg×(1+bp.coef/該筆dot自身coef)——437的『歸屬到縱火者/對帳鐵則/覆蓋刷新/coefIfLeaderIs』等機制驗證目標本身不變, 僅數值公式同步訂正。",
+  "status": "IMPLEMENTED_2026-08-08_batch176(單一戰報樣本, 精確度<0.2%, 誤差量級落在雙獨立Math.round可解釋範圍內, 依現行user裁決標準「戰報=最高價值錨點源」採用)"
+ },
+ "weizhenhuaxia_rate_chain_20260808": {
+  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「關羽行動回合」節)",
+  "battle_context": "關羽威震華夏發動率鏈: 基礎35.00% →(武聖+5.00%)40.00% →(虛實奇謀+12.83%)52.83%。",
+  "base_35pct": "docs/data/tactics_parsed.json「威震華夏」rate:0.35逐位元吻合, 免修。",
+  "wusheng_5pct_flat": "docs/data/equips_parsed.json「武聖」(關羽專屬武器) effects[0]=k:\"rateup\",val:0.05,nativeOnly:true, 無scale(恆定flat 5%)——40.00%=35.00%+5.00%精確吻合, 免修。",
+  "xushiqimou_12_83pct": "docs/data/tactics_parsed.json「虛實奇謀」effects[1]=k:\"rateup\",val:0.08(A/S適性中S支「自帶主動戰法發動率+8%」滿級值),scale:\"intel\",nativeOnly:true,ifLeaderAptIs:\"S\"——引擎rateup消費端 rv=val×rateScaleOf(caster,\"intel\") (RATE_SCALE_DEFAULT_DIV≈384.6154,base=100, 見engine.js L8388/223-227)。反推: 12.83%/8%=1.60375 ⇒ (intel-100)/384.6154=0.60375 ⇒ intel≈332.2——落在engine.js docstring所述『戰內即時素質典型值250~400』範圍內, 屬合理可信值(非唯一可驗證關羽當下真實intel, 但既有公式無需修改即可自洽重現觀測值)。",
+  "conclusion": "整條發動率鏈三段(35%基礎/40%武聖flat/52.83%虛實奇謀scaled)與現行雙引擎實作逐段吻合, 免修——ifLeaderAptIs:\"S\"前提隱含關羽當下騎/盾/弓/槍/器其一兵種適性為S(未獨立驗證, 但與觀測值無矛盾)。",
+  "status": "CONFIRMED_NO_CHANGE_2026-08-08_batch176(三段皆吻合既有實作, 純驗證未修改任何程式碼/資料)"
+ },
+ "yuanqibigong_two_tier_20260808": {
+  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「劉備行動回合」節)",
+  "battle_context": "劉備執行[仁德載世]治療(關羽/法正/劉備)後緊接[援其必攻]發動, 「受到傷害降低」施加7行: 劉備(謀略-12.00%/兵刃-12.00%)+關羽(謀略-6.19%/兵刃-6.19%)+法正(謀略-6.19%/兵刃-6.19%)+劉備再一次(謀略-6.19%/兵刃-6.19%)——劉備同時吃到12.00%與6.19%兩段獨立減傷(非互斥, 疊加)。",
+  "wiki_raw_text": "data/bingshu.json「援其必攻」effectText=「為損失兵力最多的友軍恢復兵力時，使其受到傷害降低，持續1回合。」——原文完全無百分比數字, 現行docs/data/bingshu_parsed.json val:0.12為早年_est占位值(_note:「兵書softfix: dealtHeal無bs管線→每回合對最殘友軍機率減傷」), 非本文精確來源。",
+  "current_implementation_gap": "現行僅單一效果k:\"mitig\",who:\"ally\",val:0.12,rate:0.4,everyRound:true,targetSel:\"mostDamaged\"(每回合40%機率對最殘1名友軍-12%, 近似『觸發於治療時』的原文語意, 因兵書無dealtHeal反應式管線)——與本戰報揭露的真實結構有三點落差: (1)本文明確是『恢復兵力時』觸發(event-driven), 非每回合機率骰, 本戰報劉備施放仁德載世治療後緊接援其必攻發動, 時序完全吻合event-driven假說; (2)現行只有單一12%效果且僅命中1人(mostDamaged), 戰報顯示实际是雙層——施放者自身12.00%(獨立一段)+我方全體(含施放者自己再疊一次)6.19%(獨立第二段), 共4人份(3名隊友+劉備重複)的減傷行, 非單一目標; (3)6.19%量級無法用『12%的整除/常見縮放公式』(scaleOf/rateScaleOf既有曲線族350/375/384.6/335/520)乾淨反推——12.00/6.19=1.939, 非任何已知除數在合理屬性值下的整數解, 反推不出封閉公式(嘗試scale:command/intel於187~400合理範圍皆無法同時擬合12.00與6.19兩個數字), 故不擅自杜撰新曲線常數。",
+  "action_taken": "現行實作(val:0.12,rate:0.4,who:ally,targetSel:mostDamaged)維持不動——12%基礎值與戰報施放者自身分段(12.00%)吻合, 但『觸發條件』與『雙層結構』兩項差異已誠實揭露, 待user提供援其必攻官方本文百分比截圖或第二筆戰報樣本後才可校準6.19%分段與event-driven重建(bingshu目前無dealtHeal反應式管線, 需要engine擴充工作量, 非本批範圍)。",
+  "status": "GAP_DISCLOSED_2026-08-08_batch176(NOT FIXED——12%基礎值吻合免修, 但雙層結構+event-driven觸發機制+6.19%量級三項待user補樣本後專批處理)"
+ },
+ "renrang_flat_command_20260808": {
+  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「姜維行動回合」節)",
+  "battle_context": "姜維執行[忍讓]的「忍讓[預備]」效果: 統率提高了3(296.20)。",
+  "data_search_result": "全庫掃描(data/*.json, docs/data/*.json)僅docs/data/tech_options.json一處把「忍讓」列為科技選項名稱字串(與利爪/祝福/躲閃/冰魄/集智同列, 無任何數值/效果欄位), data/tactics.json與data/bingshu.json皆查無「忍讓」——與武聖(equips)/占卜·援其必攻·疾戰突圍·後發先至(bingshu)不同, 忍讓目前是完全未建模的機制(非既有實作數值偏差, 是全新缺口)。",
+  "action_taken": "無現行實作可供校準/修正(巧婦難為無米之炊, 同批176藤甲兵兀突骨案precedent)——記錄戰報揭露的觀測值(統率flat+3)供未來若要建置「科技」系統時的首個實測錨點, 本批不新增科技系統骨架(超出批176對帳範圍, 且僅一筆樣本不足以判斷是否為flat或scale)。",
+  "status": "TODO_UNIMPLEMENTED_2026-08-08_batch176(全新缺口揭露, 非修正候選——需user提供忍讓完整科技說明文字/截圖)"
+ },
+ "dingjunqixi_unknown_tactic_20260808": {
+  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「姜維行動回合」「龐統行動回合」節)",
+  "battle_context": "姜維與龐統皆執行[定軍奇襲]的「齊射[預備]」效果(龐統施放後: 關羽規避失敗, 損失兵力221)。",
+  "data_search_result": "全庫掃描(data/tactics.json/tactics_parsed.json/bingshu.json/generals.json/scenarios.json等)完全查無「定軍奇襲」條目——「齊射」本身確實存在, 但現行是弓兵營Lv10城建贈送的BUILDING類戰法(coef:0.3_est, cat:\"BUILDING\", src:\"BUILDING\"), 與『姜維/龐統的[定軍奇襲]內含名為齊射的子效果』語意不同(城建贈送戰法無法解釋為何顯示成『[定軍奇襲]的「齊射[預備]」效果』這種『母戰法+具名子效果』的巢狀顯示格式, 全庫其餘僅火熾原燎/仁德載世等少數戰法有這種『主名+具名子效果』的prep顯示慣例)。「定軍斬將」(蜀系某武將自帶戰法)名稱形似但效果完全不同(control+immune, 非傷害段)。",
+  "action_taken": "無法定性(既非現有『齊射』的別名/異體字, 也非任何已知戰法的錯字), 記為全新缺口——姜維/龐統極可能持有一個本庫完全未收錄的兵書或戰法「定軍奇襲」(母層), 內含具名「齊射」傷害子效果, 與弓兵營BUILDING「齊射」純屬同名巧合。221的傷害量無法歸因(不知道是哪個戰法的coef/施放者是誰的intel或force)。",
+  "status": "TODO_UNKNOWN_TACTIC_2026-08-08_batch176(需user提供「定軍奇襲」完整戰法/兵書說明文字或截圖方能建模, 現行『齊射』BUILDING戰法維持不動不受影響)"
  }
 }

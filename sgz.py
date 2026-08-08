@@ -2545,19 +2545,25 @@ class Unit:
             # (施放當下main coef段已計過一次「發動」, tick本身是延續結算非重新觸發)。
             if len(d) > 5 and d[5] is not None:
                 stat_dmg(d[5], d[6] if len(d) > 6 and d[6] else (d[3] if len(d) > 3 and d[3] else "持續傷害"), dmg)
-            # 批141(user兩度裁決2026-07-29, 對稱engine.js同名段落, 徹底取代批119工單A原設計
-            # 「damage(self,self,bp["coef"],bp["kind"])自傷公式」——user原話「本來就是施放的人
-            # 灼燒DOT的倍數傷害 怎麼會用藤甲持有者」): 灼燒懲罰不是另一條獨立傷害公式, 而是
-            # 「這筆灼燒DoT本次tick已結算的傷害額(上方dmg, 已內建屬性差/克制/減傷/kind, 不
-            # 重新判定) × bp["coef"]」——300%即多損3倍。移進本迴圈逐筆判定(取代舊版any()
-            # 動態掃描+迴圈外另呼叫damage()一次): user確認同名具名狀態(灼燒/水攻/叛逃/潰逃等)
-            # 同一人只有一筆不會多筆(見k=="dot"施加端dot_key去重refresh覆蓋邏輯, for-else
-            # break/append), 迴圈中至多命中一次, 不需額外去重規則; 新灼燒覆蓋舊灼燒後
-            # d[0]/d[5]/d[6]隨entry整筆替換, 下次dot_settle()自然讀到新entry的tick額與新
-            # caster, 懲罰基準天然跟著「當下唯一那筆灼燒」走。
+            # 批176(user實戰戰報856自傷校準, calibration_anchors.json
+            # dita_wodun_burn_penalty_20260808, 對稱engine.js同名段落, 徹底取代批141
+            # 「dmg×bp["coef"]」設計): user 2026-08-08戰報逐字轉錄——劉備(藤甲兵持有者)於
+            # [姜維][火熾原燎]灼燒下, 同一回合「藤甲兵」懲罰損兵856、灼燒本體損兵160
+            # (dotCoef=0.56)。批141公式dmg×bp.coef=160×3=480, 與實測856相差78%, 不成立。
+            # 反推: 856/160=5.35≈3/0.56=5.357(bp.coef/dotCoef之比)——精確解區間(令X=push時
+            # 共用的atk/def/troop/mit「每單位coef」基準額, 0.56X圓整到160且3.0X圓整到856的X
+            # 僅存在於[285.17,285.5)這一狹窄範圍, 兩個獨立圓整同時吻合並非巧合)。真實game
+            # 行為 = 灼燒懲罰與灼燒本體共用push當下同一份atk/def/troop/mit快照, 唯一差異是
+            # main dot段用戰法自己的dotCoef(如0.56)而懲罰段改用bp.coef(3.0/兀突骨2.5)——
+            # damage()公式base=max(...)×coef(max()本身不含coef), 故對coef線性成正比,
+            # bp_dmg=dmg×(bp.coef/本筆dot的dotCoef)精確等價於「獨立重新呼叫一次damage()但
+            # 改用bp.coef」, 且不需要真的再呼叫damage()(避免消耗額外random(), 保持既有seeded
+            # 測試的RNG流不變)。d[8]=push時的dotCoef(見k=="dot"施加端本批新增欄位), 缺席時
+            # 回退舊版dmg×bp.coef(向後相容, 保守不放大也不縮小既有行為)。
             if self.dot_burn_penalty and len(d) > 3 and d[3] == self.dot_burn_penalty["statusName"]:
                 bp = self.dot_burn_penalty
-                bp_dmg = dmg * bp["coef"]
+                _dot_coef_used = d[8] if len(d) > 8 else None
+                bp_dmg = dmg * (bp["coef"] / _dot_coef_used) if (_dot_coef_used is not None and _dot_coef_used > 0) else dmg * bp["coef"]
                 self.troop -= bp_dmg
                 self.wounded += bp_dmg * wounded_rate(CUR_ROUND)
                 fire_self_reactive(self, "dmgThreshold", bump_dmg_accum(self, bp_dmg))
@@ -8147,13 +8153,17 @@ def apply_effects(caster, tgt, t, allies, enemies, heal_only=False, no_heal=Fals
                 # 批107: _dot_entry[5]=caster/[6]=srcTag(施放者+統計來源名, 對稱engine.js
                 # dotEntry[5]/[6]), 供dot_settle()逐回合掉血歸因回caster, 不影響既有只讀
                 # 前5欄的消費端。
+                # 批176(user實戰戰報856自傷校準, 對稱engine.js同名分支): d[8]=本次push實際
+                # 採用的_dot_coef, 供dot_settle()的dot_burn_penalty改用「與d[0]同一push快照
+                # 按比例縮放」(bp_dmg = d0 × (bp.coef/d[8])), 取代批141的「d0×bp.coef」設計
+                # (詳見dot_settle()"批176"註解推導)。
                 _dot_entry = [damage(caster, u, _dot_coef,
                                      _dot_kind,
                                      force_pierce=bool(e.get("pierce")),
                                      dot_status=_dot_status_name), e["dur"],
                               _dot_ud, _dot_status_name, _dot_key,
                               caster, effect_src_name(t, e) or t.get("nameZh"),
-                              resolve_dot_alias_names(e)]  # 批167(機略縱橫A1): d[7]=別名陣列, 對稱engine.js dotEntry
+                              resolve_dot_alias_names(e), _dot_coef]  # 批167(機略縱橫A1): d[7]=別名陣列, 對稱engine.js dotEntry; 批176: d[8]=dotCoef
                 for _di, _dd in enumerate(u.dots):
                     if len(_dd) > 4 and _dd[4] == _dot_key:
                         u.dots[_di] = _dot_entry
@@ -26587,6 +26597,12 @@ def demo():
     # 周瑜陸遜技能上吧...還會再額外300%傷害」(2)「本來就是施放的人灼燒DOT的倍數傷害 怎麼會用
     # 藤甲持有者」(3)「灼燒水攻叛逃潰逃等等這些狀態同一人只有一筆 不會多筆」。端到端驗證
     # (真實apply_effects管線串接mitig companion + k=="dot"施加, 非手動dots.append合成)。
+    # 批176覆寫(user 2026-08-08實戰戰報856自傷校準, 詳見斷言#574): 批141「dotDmg×(1+bp.coef)」
+    # 總損兵公式僅在該筆dot自身coef恰為1.0時才與新公式(比例式dotDmg×(1+bp.coef/dotCoefUsed))
+    # 等價——本測試用的合成戰法coef=0.5/1.2(非1.0), 端到端跑真實k=="dot"push路徑(現含d[8]=
+    # dotCoefUsed), 以下(a)(d)(e)三處expect_total改用比例公式, 歸屬/去重/coefIfLeaderIs等
+    # 「哪個機制對不對」的驗證目標本身不變, 僅數值公式跟著批176訂正(437b/437c/437e的「歸屬到
+    # 縱火者/對帳鐵則/覆蓋刷新」語意驗證維持不動, 只是引用的_expect_total跟著新公式重算)。
     # =========================================================================
     print("\n--- 批141 斷言#437: 藤甲兵灼燒懲罰歸屬與計算基準修正驗證(端到端) ---")
 
@@ -26615,14 +26631,16 @@ def demo():
     _troop_before_437 = tjb437_holder.troop
     tjb437_holder.dot_settle()
     _actual_total_437 = _troop_before_437 - tjb437_holder.troop
-    _expect_total_437 = _dot_dmg_437 * (1 + 3.0)
+    # 批176: 該筆dot自己的coef=0.5(tjb437_burn_tac), bp.coef=3.0 → 比例=3.0/0.5=6.0
+    _bp_ratio_437 = 3.0 / 0.5
+    _expect_total_437 = _dot_dmg_437 * (1 + _bp_ratio_437)
     assert abs(_actual_total_437 - _expect_total_437) < 1e-6, \
-        (f"437a: 單回合灼燒總損兵應精確等於dotDmg×(1+coef)={_expect_total_437:.2f}"
-         f"(本體{_dot_dmg_437:.2f}+懲罰{_dot_dmg_437 * 3.0:.2f}), 實得{_actual_total_437:.2f}")
+        (f"437a(批176比例公式): 單回合灼燒總損兵應精確等於dotDmg×(1+bp.coef/dotCoef)={_expect_total_437:.2f}"
+         f"(本體{_dot_dmg_437:.2f}+懲罰{_dot_dmg_437 * _bp_ratio_437:.2f}), 實得{_actual_total_437:.2f}")
     assert "測試437火燒連營" in tjb437_firestarter.stat, \
         "437b: 灼燒懲罰應歸屬到縱火者(該dot的caster)名下, 而非藤甲持有者自己"
     assert abs(tjb437_firestarter.stat["測試437火燒連營"]["dmg"] - _expect_total_437) < 1e-6, \
-        (f"437b: 縱火者名下tag累積傷害應=本體+懲罰(300%)={_expect_total_437:.2f}(user裁決"
+        (f"437b: 縱火者名下tag累積傷害應=本體+懲罰(批176比例公式)={_expect_total_437:.2f}(user裁決"
          f"「該筆傷害應歸屬於造成該灼燒的戰法/施放者」), 實得"
          f"{tjb437_firestarter.stat['測試437火燒連營']['dmg']:.2f}")
 
@@ -26646,9 +26664,11 @@ def demo():
     _troop_before_437d = tjb437_holder2.troop
     tjb437_holder2.dot_settle()
     _actual_total_437d = _troop_before_437d - tjb437_holder2.troop
-    _expect_total_437d = _dot_dmg_437d * (1 + 2.5)
+    # 批176: 該筆dot自己的coef=0.5(同tjb437_burn_tac), 兀突骨bp.coef=2.5 → 比例=2.5/0.5=5.0
+    _bp_ratio_437d = 2.5 / 0.5
+    _expect_total_437d = _dot_dmg_437d * (1 + _bp_ratio_437d)
     assert abs(_actual_total_437d - _expect_total_437d) < 1e-6, \
-        (f"437d: 兀突骨統領時單回合總損兵應=dotDmg×(1+2.5)={_expect_total_437d:.2f}, "
+        (f"437d(批176比例公式): 兀突骨統領時單回合總損兵應=dotDmg×(1+2.5/0.5)={_expect_total_437d:.2f}, "
          f"實得{_actual_total_437d:.2f}(取代300%基礎值, 非疊加)")
 
     # (e) 新灼燒覆蓋舊灼燒後, 懲罰基準跟著改用新那筆的tick額(user補充裁決「灼燒...同一人只有
@@ -26666,9 +26686,11 @@ def demo():
     _troop_before_437e = tjb437_holder.troop
     tjb437_holder.dot_settle()
     _actual_total_437e = _troop_before_437e - tjb437_holder.troop
-    _expect_total_437e = _dot_dmg_437e * (1 + 3.0)
+    # 批176: 新縱火戰法(tjb437_burn_tac2)自己的coef=1.2, bp.coef=3.0 → 比例=3.0/1.2=2.5
+    _bp_ratio_437e = 3.0 / 1.2
+    _expect_total_437e = _dot_dmg_437e * (1 + _bp_ratio_437e)
     assert abs(_actual_total_437e - _expect_total_437e) < 1e-6, \
-        (f"437e: 灼燒被新縱火者覆蓋後, 懲罰基準應改用新entry的tick額{_dot_dmg_437e:.2f}, "
+        (f"437e(批176比例公式): 灼燒被新縱火者覆蓋後, 懲罰基準應改用新entry的tick額{_dot_dmg_437e:.2f}, "
          f"精確等於{_expect_total_437e:.2f}, 實得{_actual_total_437e:.2f}")
     assert "測試437新縱火戰法" in tjb437_firestarter3.stat and \
         "測試437火燒連營" not in tjb437_firestarter3.stat, \
@@ -32140,6 +32162,75 @@ def demo():
         f"573: 引擎全域APT_PCT應為S=120%/A=100%/B=85%/C=70%(user視頻公式吻合, 免修), 實得{APT_PCT}"
     print("    [批175 573] 兵種係數對帳: 引擎全域APT_PCT(S/A/B/C=120/100/85/70%)與user視頻公式"
           "逐位元吻合, 免修 驗證通過")
+
+    # =====================================================================
+    # 批176 斷言#574: 藤甲兵灼燒懲罰公式重建(user 2026-08-08實戰戰報逐字轉錄校準) ——
+    # 劉備(藤甲兵持有者)於[姜維][火熾原燎]灼燒下同一回合: 「藤甲兵」懲罰損兵856/灼燒本體
+    # 損兵160(該筆dot的coef=0.56)。批141舊公式dmg×bp.coef=160×3=480, 與實測856相差78%,
+    # 不成立; 新公式dmg×(bp.coef/該筆dotCoef)=160×(3/0.56)≈857.14, 與實測856僅差1.14
+    # (<0.2%, 落在Math.round雙獨立圓整的正常誤差內, 見docs/data/calibration_anchors.json
+    # dita_wodun_burn_penalty_20260808完整反推)。本測試: (a)新格式entry(帶d[8]=dotCoef)應
+    # 走比例公式, 非批141舊公式; (b)舊格式entry(無d[8], 對稱既有400c/400c2既有測試沿用7欄
+    # 結構)應回退舊公式, 零回歸; (c)兀突骨coef=2.5同樣走比例公式。
+    # =====================================================================
+    print("\n--- 批176 斷言#574: 藤甲兵灼燒懲罰公式重建驗證 ---")
+
+    b574_tac = TACTICS["藤甲兵"]
+    b574_e = b574_tac["effects"][0]
+
+    # (a) 新格式(帶d[8]=dotCoef)應走「dmg×(bp.coef/dotCoefUsed)」比例公式, 而非舊版
+    # 「dmg×bp.coef」——用user戰報實際數字(dmg=160/dotCoef=0.56/bp.coef=3.0)驗證與觀測值
+    # 856僅差<2(而非舊公式的480, 相差376)。
+    b574_ally = _b59_mk_unit("_b574_ally", 統率=150)
+    apply_effects(b574_ally, None, {"effects": [b574_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [b574_ally], [])
+    assert abs(b574_ally.dot_burn_penalty["coef"] - 3.0) < 1e-9, \
+        f"574前置: 非兀突骨統領時dot_burn_penalty.coef應為3.0, 實得{b574_ally.dot_burn_penalty}"
+    b574_firestarter = _b59_mk_unit("_b574_firestarter")
+    _dmg574 = 160.0
+    _dotcoef574 = 0.56
+    b574_ally.dots.append([_dmg574, 2, False, "灼燒", "灼燒", b574_firestarter, "火熾原燎", None, _dotcoef574])
+    _troop_before574a = b574_ally.troop
+    b574_ally.dot_settle()
+    _actual_bp574a = _troop_before574a - b574_ally.troop - _dmg574   # 扣掉本體dmg剩下的即懲罰額
+    _expect_bp574a = _dmg574 * (3.0 / _dotcoef574)
+    assert abs(_actual_bp574a - _expect_bp574a) < 1e-6, \
+        f"574a: 新格式entry應走比例公式dmg×(bp.coef/dotCoef)={_expect_bp574a:.2f}, 實得{_actual_bp574a:.2f}"
+    assert abs(_actual_bp574a - 856) < 2, \
+        (f"574a: 比例公式結果應與user戰報實測856僅差<2(校準吻合度), 實得{_actual_bp574a:.2f}"
+         f"(舊版批141公式480與實測相差376, 明顯不成立)")
+
+    # (b) 舊格式entry(無d[8], 對稱既有斷言#400c/#400c2沿用的7欄結構)應回退舊版
+    # dmg×bp.coef公式, 零回歸——不應誤套新比例公式(該情境下無法得知push時的dotCoef)。
+    b574_ally2 = _b59_mk_unit("_b574_ally2", 統率=150)
+    apply_effects(b574_ally2, None, {"effects": [b574_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [b574_ally2], [])
+    b574_ally2.dots.append([_dmg574, 2, False, "灼燒", "灼燒", b574_firestarter, "火熾原燎"])  # 僅7欄, 無d[8]
+    _troop_before574b = b574_ally2.troop
+    b574_ally2.dot_settle()
+    _actual_bp574b = _troop_before574b - b574_ally2.troop - _dmg574
+    assert abs(_actual_bp574b - _dmg574 * 3.0) < 1e-6, \
+        f"574b: 舊格式(無d[8])entry應回退批141舊公式dmg×bp.coef={_dmg574 * 3.0:.2f}(零回歸), 實得{_actual_bp574b:.2f}"
+
+    # (c) 兀突骨統領(coef=2.5)新格式entry同樣走比例公式, 非疊加/非固定倍數。
+    b574_leader = _b59_mk_unit("兀突骨", 統率=180)
+    b574_third = _b59_mk_unit("_b574_third", 統率=150)
+    apply_effects(b574_third, None, {"effects": [b574_e], "kind": "phys", "nameZh": "藤甲兵"},
+                  [b574_leader, b574_third], [])
+    assert abs(b574_third.dot_burn_penalty["coef"] - 2.5) < 1e-9, \
+        f"574c前置: 兀突骨統領時dot_burn_penalty.coef應為2.5, 實得{b574_third.dot_burn_penalty}"
+    b574_third.dots.append([_dmg574, 2, False, "灼燒", "灼燒", b574_firestarter, "火熾原燎", None, _dotcoef574])
+    _troop_before574c = b574_third.troop
+    b574_third.dot_settle()
+    _actual_bp574c = _troop_before574c - b574_third.troop - _dmg574
+    _expect_bp574c = _dmg574 * (2.5 / _dotcoef574)
+    assert abs(_actual_bp574c - _expect_bp574c) < 1e-6, \
+        f"574c: 兀突骨統領時新格式entry應走比例公式dmg×(2.5/dotCoef)={_expect_bp574c:.2f}, 實得{_actual_bp574c:.2f}"
+
+    print(f"    [批176 574] 藤甲兵灼燒懲罰公式重建: 新格式entry改走「dmg×(bp.coef/dotCoefUsed)」比例"
+          f"公式, 與user戰報實測856校準吻合(160×3/0.56≈{_expect_bp574a:.1f}, 差{_expect_bp574a - 856:.1f},"
+          "<0.2%)(a)/舊格式(7欄, 無d[8])entry零回歸維持批141舊公式(b)/兀突骨250%同樣走比例公式(c)"
+          " 驗證通過")
 
     print("批175(SP劉曄計定謀決改版重建+屬性計算公式對帳)demo自檢: 569-573全數通過——計定謀決"
           "雙偷雙送重建(舊版k==\"stat\"無連動近似→stealStat零和轉移, 新增victimSel原語對稱既有"
