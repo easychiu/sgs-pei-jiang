@@ -613,7 +613,12 @@
    "曲線錨: scaleDiv改518.1(rateScale同曲線同錨_est, 未獨立驗證機率縮放曲線)",
    "準備階段鎖定: 因為是指揮戰法, 所以加多少/多容易觸發在準備階段就定好, 不隨疊層/戰中buff重算"
   ],
-  "sample": {"cmd_at_prep": 563.12, "per_layer_increment_each_stat": 9.47, "n_points": 1, "note": "單點錨(非多點迴歸), 統率/智力兩維觀察值相同(9.47/9.47), 支持「兩維同漲同scale」的裁決"},
+  "sample": {
+   "cmd_at_prep": 563.12,
+   "per_layer_increment_each_stat": 9.47,
+   "n_points": 1,
+   "note": "單點錨(非多點迴歸), 統率/智力兩維觀察值相同(9.47/9.47), 支持「兩維同漲同scale」的裁決"
+  },
   "derivation": "單次擲骰過骰時單維增量 = perStack(5) × scale(cmd_at_prep) = 5 × scale(563.12) = 9.47 → scale(563.12) = 1.894 → 代入標準曲線1+(v-100)/D: 1.894 = 1+(563.12-100)/D → D = 463.12/0.894 = 518.1",
   "comparison_to_old_default": "全域SCALE預設除數350: scale(563.12,350) = 1+463.12/350 = 2.3232 → 單維增量 = 5×2.3232 = 11.62, 較實測9.47偏高約22.7%(≈23%)——確認舊預設除數350對本效果不適用, 需效果級scaleDiv:518.1覆蓋。",
   "prep_lock_bug_before_fix": "批113修復前, 統率/智力段各自是獨立effect物件、各自獨立lockedScaleOf鎖定(見engine.js/sgz.py舊版locked_scale_of「首次實際觸發時鎖定」語意)——on:\"healed\"是隨機時點才首次觸發的反應式事件, 兩個獨立效果物件的『首次觸發』時間點可能不同步, 若一方先觸發(其自身+5點統率的buff已生效), 另一方稍後才首次觸發並鎖定, 就會讀到已被前者墊高的統率, 兩維鎖定值不一致——此為裁決3所指「不隨疊層/戰中buff重算」要求解決的實際bug根源(而非簡單的『每次都重算導致線性遞增疊乘』, 增量本身用locked_scale_of鎖定後在單一效果內部確實不會複利遞增, 真正的偏差來源是『兩個獨立效果物件各自鎖定時機不同步』, 見tactics_parsed.json權僭九鼎effects[1]._note技術細節全文)。",
@@ -628,7 +633,10 @@
   "baijiduomou_anchors": {
    "desc": "陳宮百計多謀(coef 1.4, kind=intel, forcePierce), 三筆同session不同目標實測, 用於驗證修法方向(mit是否該保留)。攻其不備(+10%易傷, 綠色兵書)經monotonicity檢驗(法正troop 4001>馬岱troop 3921但若套用攻其不備會導致法正反推base<馬岱, 隱含DMG_A<0, 不可能)+user依戰報行序裁決確認: 不適用於百計多謀這種戰法觸發傷害(僅適用普通攻擊)。",
    "anchor_fazheng": {
-    "target": "法正", "chen_gong_intel": 353.63, "chen_gong_troop": 4001, "actual_dmg": 1052,
+    "target": "法正",
+    "chen_gong_intel": 353.63,
+    "chen_gong_troop": 4001,
+    "actual_dmg": 1052,
     "known_mitig": "盾兵營10級 -2.5%傷害(唯一已知來源, user確認)",
     "our_formula_base_before_coef": 810.32,
     "predicted_with_known_mitig": 1106.08,
@@ -636,16 +644,22 @@
     "note": "已知減傷成分最乾淨的一筆(僅2.5%, 無其他未知項)——修後仍殘留+5.14%高估, 單一樣本不足以判定是否為DMG_A/DMG_B常數偏差或其他未知因素, 見open_questions.residual_5pct_gap"
    },
    "anchor_madai": {
-    "target": "馬岱", "chen_gong_intel": 353.63, "chen_gong_troop": 3921, "actual_dmg": 1010,
+    "target": "馬岱",
+    "chen_gong_intel": 353.63,
+    "chen_gong_troop": 3921,
+    "actual_dmg": 1010,
     "known_mitig": null,
     "our_formula_base_before_coef": 807.29,
     "implied_total_mitig_if_backsolved_pct": 10.64,
     "note": "減傷組成未知(不是SP關羽分而疾戰7.16%, 那是SP關羽自身的兵書, 與馬岱無關)——user僅表示「剛好有馬岱減傷」, 無法拆解精確來源, 僅供旁證(方向與法正一致: 實測<純mit=0預測, 支持mit不應被forcePierce清零), 不當精確錨點使用"
    },
    "anchor_ganning": {
-    "target": "甘寧", "chen_gong_intel": 311.67, "chen_gong_troop": 2697, "actual_dmg": 486,
+    "target": "甘寧",
+    "chen_gong_intel": 311.67,
+    "chen_gong_troop": 2697,
+    "actual_dmg": 486,
     "known_mitig": null,
-    "our_formula_base_before_coef": 696.0,
+    "our_formula_base_before_coef": 696,
     "implied_total_mitig_if_backsolved_pct": 50.12,
     "note": "減傷組成完全未知, 隱含減傷幅度遠高於前兩筆——待user補圍師必闕同session資料佐證, 目前僅供方向性旁證(同樣支持mit應保留), 不用於任何定量反解"
    },
@@ -662,9 +676,21 @@
   "weishibiquejue_dot_pierce_anchor": {
    "desc": "圍師必闕叛逃DoT(effect-level e.pierce=true, 即批137修法後mit應保留的DoT路徑)同session三筆, 施放者朱儁, 原欲交叉驗證mit在DoT-pierce路徑下是否仍生效。",
    "samples": [
-    { "target": "關羽", "dmg": 414, "noted_debuff": "密計誅逆「猶豫」-42.95%(user描述)" },
-    { "target": "馬岱", "dmg": 448, "noted_debuff": "密計誅逆「猶豫」-42.95%(user描述, 與關羽同回合/同幅度)" },
-    { "target": "關羽", "dmg": 643, "noted_debuff": "密計誅逆「猶豫」-21.48%(另一筆, 不同回合, 幅度已衰減)" }
+    {
+     "target": "關羽",
+     "dmg": 414,
+     "noted_debuff": "密計誅逆「猶豫」-42.95%(user描述)"
+    },
+    {
+     "target": "馬岱",
+     "dmg": 448,
+     "noted_debuff": "密計誅逆「猶豫」-42.95%(user描述, 與關羽同回合/同幅度)"
+    },
+    {
+     "target": "關羽",
+     "dmg": 643,
+     "noted_debuff": "密計誅逆「猶豫」-21.48%(另一筆, 不同回合, 幅度已衰減)"
+    }
    ],
    "mechanism_flag_UNRESOLVED": "查證我方密計誅逆實作(docs/data/tactics_parsed.json): 本文「使該敵軍單體最終傷害降低7.5%→15%」現行實作為k:\"amp\",who:\"enemy\",val:-0.15(負值)——經engine.js/sgz.py applyEffects的who==enemy分流規則(val>0才轉存mitig, val<0直接存為該敵軍單位自己的amp), 這是在削弱『猶豫狀態持有者自己之後的輸出傷害』(該單位攻擊別人時變弱), 而非『猶豫狀態持有者受到傷害時被打折』。若此解讀正確, 則414/448/643三筆與「猶豫」debuff之間可能只是同畫面共同出現、非因果關聯(關羽當下受到的DoT傷害不會因為關羽自己的『猶豫』而改變), 本筆無法直接當作mit在DoT-pierce路徑下生效的決定性證據。三個數字本身仍記錄保留(未來若能取得同回合有/無猶豫的對照組, 或user確認猶豫實際是受到傷害折扣, 可回頭校準), 但『猶豫證實mit在DoT-pierce下生效』此一結論本批暫不採信, 待user釐清猶豫的真實方向(受到傷害折扣 vs 造成傷害折扣)。",
    "raw_value_note": "三筆若依user描述的百分比反推「未打折」原始傷害分別為725.7/785.3/818.9(各不相同, 可能來自朱儁troop在不同回合的自然衰減, 非異常)"
@@ -678,8 +704,16 @@
   "open_questions_NOT_resolved_this_batch": {
    "residual_5pct_gap": {
     "desc": "法正錨點(唯一減傷成分乾淨已知的一筆)修後仍殘留+5.14%高估。單一樣本不足以判定成因, 本批不改DMG_A/DMG_B常數, 僅列出參考反解供user日後裁決(絕不擅自採用):",
-    "if_attribute_all_to_DMG_B_only": { "current": 1.44, "implied": 1.328, "DMG_A_unchanged": 4.76 },
-    "if_attribute_all_to_DMG_A_only": { "current": 4.76, "implied": 4.134, "DMG_B_unchanged": 1.44 },
+    "if_attribute_all_to_DMG_B_only": {
+     "current": 1.44,
+     "implied": 1.328,
+     "DMG_A_unchanged": 4.76
+    },
+    "if_attribute_all_to_DMG_A_only": {
+     "current": 4.76,
+     "implied": 4.134,
+     "DMG_B_unchanged": 1.44
+    },
     "if_attribute_to_both_jointly": "2元1次方程需至少2筆「不同智力值」的乾淨錨點——現有法正+馬岱兩筆陳宮智力皆為353.63(僅troop不同), 聯立求解病態(intel項完全相同, 方程組近奇異), 解出DMG_A≈49/DMG_B≈-6.58等明顯不合理數值, 不具參考價值, 需等待intel值不同的乾淨樣本",
     "recommendation": "維持DMG_A=4.76/DMG_B=1.44不變, 待更多「減傷成分已知」的乾淨錨點(尤其不同智力值)累積後再議"
    },
@@ -715,7 +749,8 @@
   "implementation": "engine.js k===\"dot\"施加端dotEntry新增第9欄(index 8)=dotCoef(該次push實際採用的coef); dotSettle()改用dmg×(bp.coef/dotCoefUsed)取代批141的dmg×bp.coef(entry缺d[8]時零回歸退回舊公式, 供randomStatusDot等尚未補建d[8]的其餘push點/既有測試手動合成entry不受影響); sgz.py對稱同步(_dot_entry追加_dot_coef, dot_settle()同款比例公式+d[8]存在性判斷)。斷言#574(sgz.py)+node parity腳本雙引擎交叉驗證, 詳見scratchpad/_b176_parity_dot_burn.js。",
   "rng_determinism_note": "刻意不透過『再呼叫一次damage()』實作(會多消耗rnd(), 若caster.fearDur>0或掛preDmgHooks會使既有全部seeded測試的RNG流位移, 波及全庫既有斷言)——改用『比例縮放既有d[0]』的代數等價寫法, 在damage()本身無fear/preDmgHooks分支被觸發的常見情境下與『獨立呼叫damage()』結果逐位元相同, 且zero額外randomness消費。",
   "regression_updates": "斷言#437(a/d/e, 批141原設計端到端測試)沿用真實apply_effects→k==\"dot\"push路徑(現含d[8]), 三處expect_total公式由dotDmg×(1+bp.coef)改為dotDmg×(1+bp.coef/該筆dot自身coef)——437的『歸屬到縱火者/對帳鐵則/覆蓋刷新/coefIfLeaderIs』等機制驗證目標本身不變, 僅數值公式同步訂正。",
-  "status": "IMPLEMENTED_2026-08-08_batch176(單一戰報樣本, 精確度<0.2%, 誤差量級落在雙獨立Math.round可解釋範圍內, 依現行user裁決標準「戰報=最高價值錨點源」採用)"
+  "status": "confirmed",
+  "confirmedBy": "user語意裁決2026-08-08: 856即藤甲灼燒300%懲罰, 乘基底非折後tick"
  },
  "weizhenhuaxia_rate_chain_20260808": {
   "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「關羽行動回合」節)",
