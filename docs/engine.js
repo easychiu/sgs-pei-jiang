@@ -1117,8 +1117,12 @@
       // 批22: 兵書效果級 e.when.on(急救類反應式治療, 如三軍之眾「戰鬥第2-4回合自身獲得急救」)
       // —— 與裝備 onHitEq 同慣例, 兵書效果本無獨立回合窗機制(applyPassives 只在 prep/healOnly
       // 套用整包 this.bs), 帶 e.when.on 的效果分離到此陣列, 於 onHit() 反應式事件點結算。
-      // 兵書批E0: 排除 activeFired / prepStart / dealtDamage（各有專用管線）
-      this.onHitBs = _bsAll.filter(e => e.when && e.when.on && e.when.on !== "activeFired" && e.when.on !== "prepStart" && e.when.on !== "dealtDamage");
+      // 兵書批E0: 排除 activeFired / prepStart / dealtDamage（各有專用管線）; 批177新增排除
+      // dealtHeal（見下方 onDealHealBs, 對稱 onDealBs(dealtDamage方向) 補上heal方向, 援其必攻
+      // 首次消費者）——若不排除, e.when.on==="dealtHeal" 的效果會被本陣列靜默誤收(onHit() 只認
+      // attacked/damaged, 從未真正檢查 dealtHeal, 過去這類資料只是靜默無效, 同批K activeFired
+      // 排除理由)。
+      this.onHitBs = _bsAll.filter(e => e.when && e.when.on && e.when.on !== "activeFired" && e.when.on !== "prepStart" && e.when.on !== "dealtDamage" && e.when.on !== "dealtHeal");
       // 禁近似令-批K: activeFiredBs(once_consumable/engine_wiring_gaps_misc族) —— 兵書效果
       // 走 self.bs 獨立管線, 過去只有 onHitBs(on:damaged/attacked方向)接線, 沒有對稱
       // activeFired(自身/我軍/敵軍成功發動主動戰法時)方向的消費端, 導致「每次成功發動主動
@@ -1130,6 +1134,10 @@
       this.prepStartBs = _bsAll.filter(e => e.when && e.when.on === "prepStart");
       // 兵書批E0: onDealBs —— 造成傷害後（勝而益強「普攻成功後機率回血」）
       this.onDealBs = _bsAll.filter(e => e.when && e.when.on === "dealtDamage");
+      // 兵書批177: onDealHealBs —— 造成治療後（援其必攻「為損失兵力最多的友軍恢復兵力時，使其
+      // 受到傷害降低」, 對稱 onDealBs(dealtDamage方向) 既有兵書級消費端, 首次補上heal(dealtHeal)
+      // 方向, 取代舊版「dealtHeal無bs管線→每回合機率softfix」的近似）。消費端見 dealtHealFor()。
+      this.onDealHealBs = _bsAll.filter(e => e.when && e.when.on === "dealtHeal");
       const _eq = Array.isArray(eqName) ? eqName : (eqName ? [eqName] : []);
       const _eqSeen = new Set();                      // 同名特技(跨type, 如四欄皆有的"無畏")遊戲規則只生效一件: 依基底名稱去重, 先出現者為準
       const _eqObjs = _eq.map(nm => EQUIPS[nm]).filter(Boolean).filter(e => !_eqSeen.has(e.name) && (_eqSeen.add(e.name), true));
@@ -4757,7 +4765,10 @@
     ];
     for (const { holders, wantWho, al, en } of groups) {
       for (const holder of holders) {
-        if (!holder.alive || !holder.onDealHealEffectTacs.length) continue;
+        // 批177: 早退條件補上 onDealHealBs(對稱onDealBs早退guard補線), 否則只帶兵書層級
+        // dealtHeal反應式(無戰法層級onDealHealEffectTacs)的持有者(援其必攻)會被提前擋掉,
+        // 永遠進不到下方 onDealHealBs 迴圈。
+        if (!holder.alive || (!holder.onDealHealEffectTacs.length && !(holder.onDealHealBs && holder.onDealHealBs.length))) continue;
         if (holder.fakeReportDur) continue;         // 批16: 偽報 —— 抑制反應式觸發, 同 onHit/dealtDamage/activeFired 慣例
         for (const t of holder.onDealHealEffectTacs) {
           for (const e of t.effects) {
@@ -4778,6 +4789,28 @@
             if (TRACE) lg(`【${holder.side}】${holder.nm} 戰法【${t.nameZh}】效果（自身造成治療觸發）發動`);
             statFire(holder, t.nameZh);  // 批107
             applyEffects(holder, hurt, { effects: [e], kind: t.kind || "phys", nameZh: t.nameZh }, al, en, { rateChecked: true, reactive: true, healAmt: actual });
+          }
+        }
+        // 兵書批177: onDealHealBs —— 造成治療後（援其必攻等), 對稱onDealBs(dealtDamage方向,
+        // 見dealtDamageFor()同名段落)既有兵書級消費端, 首次補上heal(dealtHeal)方向。e.targetSel
+        // (若有, 如援其必攻mostDamaged)交由下方applyEffects內建的pickByCriterion解析, 與本次
+        // 觸發事件的hurt(哪個受療者觸發本次廣播)無關(每次觸發都獨立重新evaluate ally pool)——
+        // tgt仍傳hurt(對稱onDealHealEffectTacs既有慣例, 供未來who:"eventTarget"精確選標使用),
+        // 但無targetSel的效果若用了who:"eventTarget"才會真正讀到tgt, 有targetSel的效果(本批
+        // 援其必攻)由pickByCriterion決定實際目標, 不受tgt影響。
+        if (holder.onDealHealBs && holder.onDealHealBs.length) {
+          for (const e of holder.onDealHealBs) {
+            const ew = e.when || {};
+            const eWho = ew.who === "self" ? undefined : ew.who;
+            if ((eWho || undefined) !== wantWho) continue;
+            if (!roundOk({ when: ew }, holder.ownRound)) continue;
+            if (holder.hitFlags.has(e)) continue;
+            let evRate = e.rate ?? 1;
+            if (e.rateScale) evRate = Math.max(0, Math.min(1, evRate * (e.scaleAtPrep ? lockedRateScaleOf(holder, e) : rateScaleOf(holder, e.rateScale, e.rateScaleDiv))));
+            if (rnd() >= evRate) continue;
+            holder.hitFlags.add(e);
+            if (TRACE) lg(`【${holder.side}】${holder.nm}〔兵書·${e._bsNm || "兵書"}〕（自身造成治療觸發）`);
+            applyEffects(holder, hurt, { effects: [e], kind: "phys" }, al, en, { rateChecked: true, reactive: true, healAmt: actual });
           }
         }
       }

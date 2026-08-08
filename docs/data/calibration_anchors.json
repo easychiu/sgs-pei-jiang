@@ -762,12 +762,24 @@
   "status": "CONFIRMED_NO_CHANGE_2026-08-08_batch176(三段皆吻合既有實作, 純驗證未修改任何程式碼/資料)"
  },
  "yuanqibigong_two_tier_20260808": {
-  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「劉備行動回合」節)",
-  "battle_context": "劉備執行[仁德載世]治療(關羽/法正/劉備)後緊接[援其必攻]發動, 「受到傷害降低」施加7行: 劉備(謀略-12.00%/兵刃-12.00%)+關羽(謀略-6.19%/兵刃-6.19%)+法正(謀略-6.19%/兵刃-6.19%)+劉備再一次(謀略-6.19%/兵刃-6.19%)——劉備同時吃到12.00%與6.19%兩段獨立減傷(非互斥, 疊加)。",
-  "wiki_raw_text": "data/bingshu.json「援其必攻」effectText=「為損失兵力最多的友軍恢復兵力時，使其受到傷害降低，持續1回合。」——原文完全無百分比數字, 現行docs/data/bingshu_parsed.json val:0.12為早年_est占位值(_note:「兵書softfix: dealtHeal無bs管線→每回合對最殘友軍機率減傷」), 非本文精確來源。",
-  "current_implementation_gap": "現行僅單一效果k:\"mitig\",who:\"ally\",val:0.12,rate:0.4,everyRound:true,targetSel:\"mostDamaged\"(每回合40%機率對最殘1名友軍-12%, 近似『觸發於治療時』的原文語意, 因兵書無dealtHeal反應式管線)——與本戰報揭露的真實結構有三點落差: (1)本文明確是『恢復兵力時』觸發(event-driven), 非每回合機率骰, 本戰報劉備施放仁德載世治療後緊接援其必攻發動, 時序完全吻合event-driven假說; (2)現行只有單一12%效果且僅命中1人(mostDamaged), 戰報顯示实际是雙層——施放者自身12.00%(獨立一段)+我方全體(含施放者自己再疊一次)6.19%(獨立第二段), 共4人份(3名隊友+劉備重複)的減傷行, 非單一目標; (3)6.19%量級無法用『12%的整除/常見縮放公式』(scaleOf/rateScaleOf既有曲線族350/375/384.6/335/520)乾淨反推——12.00/6.19=1.939, 非任何已知除數在合理屬性值下的整數解, 反推不出封閉公式(嘗試scale:command/intel於187~400合理範圍皆無法同時擬合12.00與6.19兩個數字), 故不擅自杜撰新曲線常數。",
-  "action_taken": "現行實作(val:0.12,rate:0.4,who:ally,targetSel:mostDamaged)維持不動——12%基礎值與戰報施放者自身分段(12.00%)吻合, 但『觸發條件』與『雙層結構』兩項差異已誠實揭露, 待user提供援其必攻官方本文百分比截圖或第二筆戰報樣本後才可校準6.19%分段與event-driven重建(bingshu目前無dealtHeal反應式管線, 需要engine擴充工作量, 非本批範圍)。",
-  "status": "GAP_DISCLOSED_2026-08-08_batch176(NOT FIXED——12%基礎值吻合免修, 但雙層結構+event-driven觸發機制+6.19%量級三項待user補樣本後專批處理)"
+  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「劉備行動回合」節); user語意裁決2026-08-08「那個6.19是仁德載世的減傷」+追加細則「援其必攻單一受益者, 非全體受療者, 選擇規則=被標記者/首位」, 批177訂正批176本條誤讀。",
+  "status": "SUPERSEDED_2026-08-08_batch177——本條原記錄(批176)誤把戰報8行減傷全數歸給援其必攻, 解讀出不存在的『雙層結構』; user批177裁決後訂正: 8行減傷實為兩個獨立來源疊加, 非同一兵書的兩層。訂正內容見下方 corrected_attribution。",
+  "corrected_attribution": {
+   "battle_context": "劉備執行[仁德載世]治療(關羽0/法正219/劉備488)後緊接8行「受到傷害降低」: 劉備12.00%×2(謀略/兵刃)+關羽6.19%×2+法正6.19%×2+劉備6.19%×2——分兩組: 劉備12.00%獨立2行屬【援其必攻】(兵書); 其餘6行(關羽/法正/劉備各6.19%×2)屬【仁德載世】自身mitig段(tactics_parsed.json effects[1], 對每個受療目標同步施加, 3人吻合heal段n:2/nMax:3)。",
+   "yuanqibigong_12pct": "單層, 單一受益者(非全體受療者)——本文「為損失兵力最多的友軍恢復兵力時，使其受到傷害降低」明文『損失兵力最多的友軍』=targetSel:mostDamaged, 天然只選1人。劉備即本場mostDamaged(剛承受856藤甲自傷+160灼燒DoT, troop全隊最低), 12.00%為flat值(無scale), 逐位元吻合戰報, 免修。user追加措辭『被標記者/首位受療者』在本樣本下與mostDamaged=劉備重合, 精確選標規則(是否恆等於mostDamaged, 或另有與mostDamaged不一致的優先序)待更多樣本才能完全排除歧義。詳見docs/data/bingshu_parsed.json援其必攻_note。",
+   "rendezaishi_6_19pct": "6.19%×6行屬仁德載世本身(非援其必攻), 詳見calibration_anchors rendezaishi_mitig_scale_20260808。",
+   "engine_change": "batch177新增兵書層級dealtHeal反應式管線(onDealHealBs, 對稱既有onDealBs/dealtDamage方向), 援其必攻改who:ally+targetSel:mostDamaged+when:{on:dealtHeal}真事件觸發, 取代批176沿用的rate:0.4everyRound機率softfix。docs/engine.js dealtHealFor()/sgz.py dealt_heal_for()同批新增消費端, docs/data/bingshu_parsed.json同批修正。"
+  }
+ },
+ "rendezaishi_mitig_scale_20260808": {
+  "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「劉備行動回合」節); user語意裁決2026-08-08「那個6.19是仁德載世的減傷」(批177, 訂正批176 yuanqibigong_two_tier_20260808誤把此6行算進援其必攻)。",
+  "battle_context": "劉備施放[仁德載世]治療關羽0/法正219/劉備488(3人, 吻合heal段n:2/nMax:3)後, 緊接6行「受到傷害降低」6.19%: 關羽×2(謀略/兵刃)+法正×2+劉備×2——3位受療者皆同一數值6.19%。",
+  "tactic_raw_text": "data/tactics.json仁德載世effectText: 「每回合治療我軍群體（2-3人，治療率34%→68%，受智力影響），並使其受到傷害降低4%（受智力影響），持續1回合，且有5%→10%機率對敵軍單體施加虛弱...」——本文明文基礎值4%(非批177任務單初始猜測的6%), 且明文scale:受智力影響。",
+  "existing_implementation": "docs/data/tactics_parsed.json仁德載世effects[1]: {k:mitig,who:ally,val:0.04,dur:1,scale:intel,scaleAtPrep:true,everyRound:true,n:2,nMax:3}——此段自批28/82/114起已存在(非本批新建), 目標n/nMax與heal段(effects[0])完全對稱, 3人份、val基於caster(劉備)自身intel縮放(與各別受療者無關, 故3人同值), 結構與本戰報觀測完全吻合。",
+  "scale_derivation": "6.19%/4%=1.5475。現行scaleOf/SCALE_G(v,div,base)=max(0,1+(v-base)/div), 未帶e.scaleDiv/e.scaleBase時div=350(全域SCALE預設)/base=100(標準基準點)。解1+(intel-100)/350=1.5475 → intel≈291.6, 落在批176(weizhenhuaxia_rate_chain_20260808)同款反推方法論確立的『戰內即時素質典型值250~400』合理值域內——與現行div:350公式自洽, 免修/CONFIRMED。",
+  "caveat_350_vs_375": "本效果_note2(批35 C)早已揭露曲線族(350/375)未經實測樣本裁決, 現行沿用全域SCALE(350)預設。本次6.19%樣本若改代入div:375, 解得intel≈305.3, 同樣落在合理值域——兩曲線族皆可用本樣本自洽解釋, 非排他性證據, 不足以在350/375之間仲裁(僅機鑑先識/警戒已有六點實測錨點佐證375, 見status_scale_375_20260704, 本效果不套用)。",
+  "action_taken": "仁德載世effects[1]維持不動(val:0.04, scale:intel, div沿用全域預設350)——結構與數值皆與戰報吻合, 免修。docs/data/tactics_parsed.json同批effects[1]._note3新增本次驗算記錄。",
+  "status": "CONFIRMED_NO_CHANGE_2026-08-08_batch177(結構+基礎值4%+intel縮放皆與戰報吻合, 免修; 350 vs 375曲線族仍未定, 待未來樣本排他性驗證)"
  },
  "renrang_flat_command_20260808": {
   "_src": "user實戰詳細戰報逐字轉錄, 2026-08-08(見scratchpad/_b176_battle_report.md「姜維行動回合」節)",

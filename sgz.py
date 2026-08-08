@@ -1436,8 +1436,11 @@ class Unit:
         # —— 與裝備 on_hit_eq 同慣例, 兵書效果本無獨立回合窗機制(apply_passives 只在 prep/
         # heal_only 套用整包 self.bs), 帶 e.when.on 的效果分離到此陣列, 於 on_hit() 反應式
         # 事件點結算。
-        # 兵書批E0: 排除 activeFired / prepStart / dealtDamage（各有專用管線）
-        self.on_hit_bs = [e for e in _bs_all if (e.get("when") or {}).get("on") and (e.get("when") or {}).get("on") not in ("activeFired", "prepStart", "dealtDamage")]
+        # 兵書批E0: 排除 activeFired / prepStart / dealtDamage（各有專用管線）; 批177新增排除
+        # dealtHeal（見下方 on_deal_heal_bs, 對稱 on_deal_bs(dealtDamage方向) 補上heal方向,
+        # 援其必攻首次消費者）——若不排除, e["when"]["on"]=="dealtHeal" 的效果會被本陣列靜默
+        # 誤收(on_hit() 只認attacked/damaged, 從未真正檢查dealtHeal, 同批K activeFired排除理由)。
+        self.on_hit_bs = [e for e in _bs_all if (e.get("when") or {}).get("on") and (e.get("when") or {}).get("on") not in ("activeFired", "prepStart", "dealtDamage", "dealtHeal")]
         # 禁近似令-批K: active_fired_bs(once_consumable/engine_wiring_gaps_misc族) —— 對稱
         # engine.js activeFiredBs註解, 兵書效果級e.when.on=="activeFired"過去被on_hit_bs
         # 誤收(該迴圈只認attacked/damaged, 從未真正檢查activeFired, 靜默無效), 另建此陣列
@@ -1446,6 +1449,11 @@ class Unit:
         # 兵書批E0: prep_start_bs / on_deal_bs
         self.prep_start_bs = [e for e in _bs_all if (e.get("when") or {}).get("on") == "prepStart"]
         self.on_deal_bs = [e for e in _bs_all if (e.get("when") or {}).get("on") == "dealtDamage"]
+        # 兵書批177: on_deal_heal_bs —— 造成治療後（援其必攻「為損失兵力最多的友軍恢復兵力時，
+        # 使其受到傷害降低」, 對稱 on_deal_bs(dealtDamage方向) 既有兵書級消費端, 首次補上
+        # heal(dealtHeal)方向, 取代舊版「dealtHeal無bs管線→每回合機率softfix」的近似）。
+        # 消費端見 dealt_heal_for()。
+        self.on_deal_heal_bs = [e for e in _bs_all if (e.get("when") or {}).get("on") == "dealtHeal"]
         _eq = equip if isinstance(equip, (list, tuple)) else ([equip] if equip else [])
         # 同名特技(跨type, 如四欄皆有的"無畏")遊戲規則只生效一件: 依基底名稱去重, 先出現者為準
         _eq_seen = set()
@@ -4649,7 +4657,10 @@ def dealt_heal_for(hurt, caster, actual, allies, enemies):
     ]
     for holders, want_who, al, en in groups:
         for holder in holders:
-            if not holder.alive or not holder.on_deal_heal_effect_tacs:
+            # 批177: 早退條件補上 on_deal_heal_bs(對稱on_deal_bs早退guard補線), 否則只帶兵書
+            # 層級dealtHeal反應式(無戰法層級on_deal_heal_effect_tacs)的持有者(援其必攻)會被
+            # 提前擋掉, 永遠進不到下方 on_deal_heal_bs 迴圈。
+            if not holder.alive or (not holder.on_deal_heal_effect_tacs and not getattr(holder, "on_deal_heal_bs", None)):
                 continue
             if holder.fake_report_dur:                  # 批16: 偽報 —— 抑制反應式觸發, 同 on_hit/dealt_damage/active_fired 慣例
                 continue
@@ -4680,6 +4691,30 @@ def dealt_heal_for(hurt, caster, actual, allies, enemies):
                     stat_fire(holder, t.get("nameZh"))  # 批107
                     apply_effects(holder, hurt, {"effects": [e], "kind": t.get("kind", "phys"), "nameZh": t.get("nameZh")},
                                   al, en, rate_checked=True, reactive=True, heal_amt=actual)
+            # 兵書批177: on_deal_heal_bs —— 造成治療後（援其必攻等), 對稱on_deal_bs(dealtDamage
+            # 方向)既有兵書級消費端, 首次補上heal(dealtHeal)方向。e["targetSel"](若有, 如援其
+            # 必攻mostDamaged)交由下方apply_effects內建的pick_by_criterion解析, 與本次觸發事件
+            # 的hurt(哪個受療者觸發本次廣播)無關(每次觸發都獨立重新evaluate ally pool)——tgt
+            # 仍傳hurt(對稱on_deal_heal_effect_tacs既有慣例), 但無targetSel的效果若用了
+            # who:"eventTarget"才會真正讀到tgt, 有targetSel的效果(本批援其必攻)由
+            # pick_by_criterion決定實際目標, 不受tgt影響。
+            for e in (getattr(holder, "on_deal_heal_bs", None) or []):
+                ew = e.get("when") or {}
+                e_who = None if ew.get("who") == "self" else ew.get("who")
+                if e_who != want_who:
+                    continue
+                if not round_ok({"when": ew}, holder.own_round):
+                    continue
+                if id(e) in holder.hit_flags:
+                    continue
+                ev_rate = e.get("rate", 1)
+                if e.get("rateScale"):
+                    ev_rate = max(0.0, min(1.0, ev_rate * (locked_rate_scale_of(holder, e) if e.get("scaleAtPrep") else rate_scale_of(holder, e["rateScale"], e.get("rateScaleDiv")))))
+                if random.random() >= ev_rate:
+                    continue
+                holder.hit_flags.add(id(e))
+                apply_effects(holder, hurt, {"effects": [e], "kind": "phys"},
+                              al, en, rate_checked=True, reactive=True, heal_amt=actual)
 
 
 def buffed_for(gained, allies, enemies, buff_kind, extend_fn, no_buffed_event=False):
@@ -32241,6 +32276,178 @@ def demo():
           "_b175_ledger.md(蠻勇非勇×16%公式/城建CITY=20 vs 弓兵營campStat=10差異/PASSIVE類"
           "戰法早於兵書dispatch順序caveat)。雙引擎(engine.js/sgz.py)/lint_tactics.py"
           "KNOWN_EFFECT_FIELDS(scaleBase/victimSel)同步實作。")
+
+    # =====================================================================
+    # 批177 斷言#575: 仁德載世mitig段(6.19%量級)校準驗證 —— user裁決2026-08-08「那個6.19是
+    # 仁德載世的減傷」訂正批176把戰報8行減傷全數誤掛援其必攻的「雙層結構」誤讀。仁德載世
+    # effects[1](mitig, who:ally, val:0.04, scale:intel, n:2/nMax:3, scaleAtPrep, everyRound)
+    # 早已存在(批28/82/114), 本測試驗證: (a)結構未回歸; (b)scale_of(caster,"intel")在
+    # caster.eff("intel")≈291.6(6.19%/4%反推值)時精確得1.5475, val×scale=0.0619與戰報吻合;
+    # (c)端到端apply_effects(own_turn=True通道, everyRound效果專屬)得到的實際套用值與(b)
+    # 白箱計算一致; (d)mutation對照: 同一caster若改div=375(現行_note2揭露的另一候選曲線族)
+    # 會得到不同數值, 證明測試確實鎖定350(現行預設)而非隨便什麼常數都能通過。
+    # =====================================================================
+    print("\n--- 批177 斷言#575: 仁德載世mitig段(6.19%量級)校準驗證 ---")
+
+    rdzs575_tac = TACTICS["仁德載世"]
+    rdzs575_mitig_e = next(e for e in rdzs575_tac["effects"] if e["k"] == "mitig")
+
+    # (a) 結構前置: val/scale/n/nMax/everyRound/scaleAtPrep未回歸(批28/82/114既有建置)。
+    assert abs(rdzs575_mitig_e.get("val", -1) - 0.04) < 1e-9, \
+        f"575前置a: 仁德載世mitig段val應為本文基礎值0.04(4%), 實得{rdzs575_mitig_e.get('val')}"
+    assert rdzs575_mitig_e.get("scale") == "intel" and rdzs575_mitig_e.get("scaleAtPrep") is True, \
+        "575前置a: 仁德載世mitig段應scale:\"intel\"+scaleAtPrep:true(批114指揮戰法增減益prep鎖定定則)"
+    assert rdzs575_mitig_e.get("n") == 2 and rdzs575_mitig_e.get("nMax") == 3 and rdzs575_mitig_e.get("everyRound") is True, \
+        "575前置a: 仁德載世mitig段應n:2/nMax:3(對齊heal段同批82)+everyRound:true(每回合自參照時序修正批)"
+
+    # (b) 白箱公式驗證: 6.19%/4%=1.5475反推intel≈291.625(見calibration_anchors
+    #     rendezaishi_mitig_scale_20260808), 代入現行scale_of(未傳scale_div/base時預設
+    #     div=350/base=100)應精確得1.5475, val×scale應精確得0.0619(與戰報tight tolerance)。
+    _rdzs575_caster = _b59_mk_unit("_b575_rdzs_caster", 智力=291.625 - CITY)  # CITY為pipe()常數offset, 扣除以使eff("intel")精確落在291.625
+    _rdzs575_intel_eff = _rdzs575_caster.eff("intel")
+    assert abs(_rdzs575_intel_eff - 291.625) < 1e-6, \
+        f"575前置b: 測試用caster.eff(\"intel\")應精確為291.625, 實得{_rdzs575_intel_eff:.4f}(CITY常數offset計算有誤)"
+    _rdzs575_scale = scale_of(_rdzs575_caster, "intel")
+    assert abs(_rdzs575_scale - 1.5475) < 1e-9, \
+        f"575b: scale_of(caster,\"intel\")於intel=291.625時應精確得1.5475(=1+(291.625-100)/350), 實得{_rdzs575_scale:.6f}"
+    _rdzs575_expected = rdzs575_mitig_e["val"] * _rdzs575_scale
+    assert abs(_rdzs575_expected - 0.0619) < 1e-9, \
+        f"575b: val×scale應精確得0.0619(與戰報6.19%吻合), 實得{_rdzs575_expected:.6f}"
+
+    # (c) mutation對照組: 同一caster若改用_note2揭露的候選曲線族375(現行不採用), 應得到
+    #     「同樣落在合理值域, 但數值與戰報實測6.19%不同」的另一結果——證明本測試確實在鎖定
+    #     350這條現行曲線, 而非鬆散到任何div都能通過。
+    _rdzs575_scale_375 = scale_of(_rdzs575_caster, "intel", 375)
+    _rdzs575_expected_375 = rdzs575_mitig_e["val"] * _rdzs575_scale_375
+    assert abs(_rdzs575_expected_375 - 0.0619) > 1e-4, \
+        (f"575c(mutation對照): div=375時應得到與戰報6.19%不同的數值(此caster.intel是專為350曲線"
+         f"反推校準, 非375), 實得{_rdzs575_expected_375:.6f}——若這裡意外吻合代表575b的區辨力不足")
+
+    # (d) 端到端: 透過apply_effects(own_turn=True, everyRound效果專屬通道, 對稱fight()主迴圈
+    #     apply_own_turn_effects()呼叫慣例)實際套用, 驗證白箱公式(b)與黑箱套用結果一致——
+    #     目標選標本身(who:ally,n:2/nMax:3,無targetSel)沿用既有隨機3取2~3機制(批52, 非本批
+    #     範圍/未變更), 故只驗證「凡是有命中的目標, 數值必精確等於0.0619」, 不強制要求每次
+    #     都命中全部3人(該隨機性是既有heal/mitig共用selection機制, 不屬本批校準對象)。
+    _rdzs575_a2 = _b59_mk_unit("_b575_rdzs_a2")
+    _rdzs575_a3 = _b59_mk_unit("_b575_rdzs_a3")
+    _rdzs575_caster.own_round = 1
+    apply_effects(_rdzs575_caster, None, {"effects": [rdzs575_mitig_e], "kind": "phys", "nameZh": "仁德載世"},
+                  [_rdzs575_caster, _rdzs575_a2, _rdzs575_a3], [], own_turn=True)
+    _rdzs575_hit = [u for u in (_rdzs575_caster, _rdzs575_a2, _rdzs575_a3) if u.addbonus("mitig") != 0]
+    assert len(_rdzs575_hit) >= 2, f"575d前置: n:2(最少2人)應至少命中2位受療者, 實得{len(_rdzs575_hit)}位"
+    for _u in _rdzs575_hit:
+        assert abs(_u.addbonus("mitig") - 0.0619) < 1e-9, \
+            f"575d: {_u.g.name}命中時mitig應精確等於0.0619(與白箱公式(b)一致, 不因目標不同而異, 因scale純基於caster), 實得{_u.addbonus('mitig'):.6f}"
+
+    print(f"    [批177 575] 仁德載世mitig段(6.19%): 結構未回歸(val:0.04/scale:intel/n:2·nMax:3/"
+          f"everyRound/scaleAtPrep, a)/白箱公式div=350時精確得0.0619=戰報實測值, 反推intel≈291.6落"
+          f"在合理值域(b)/mutation對照組div=375得{_rdzs575_expected_375:.4f}≠0.0619證明測試有區辨力"
+          f"(c)/端到端apply_effects命中目標精確得0.0619, 與caster自身(非個別目標)屬性掛鉤(d) 驗證通過")
+
+    # =====================================================================
+    # 批177 斷言#576: 援其必攻單層/mostDamaged單一受益者/event-driven/hitFlags去重驗證 ——
+    # user裁決2026-08-08訂正批176「雙層結構」誤讀, 追加細則「援其必攻單一受益者, 非全體受療者,
+    # 選擇規則=被標記者/首位」。本文「為損失兵力最多的友軍恢復兵力時，使其受到傷害降低」——
+    # 「其」=損失兵力最多的友軍(mostDamaged, 本文自帶單一受益者選標準則)。本批新增兵書層級
+    # dealtHeal反應式管線(onDealHealBs/on_deal_heal_bs, 對稱既有onDealBs/dealtDamage方向)。
+    # =====================================================================
+    print("\n--- 批177 斷言#576: 援其必攻單層/mostDamaged/event-driven驗證 ---")
+
+    _yqbg576_key = next(k for k in BINGSHU if k.endswith("援其必攻"))
+    _yqbg576_tac = BINGSHU[_yqbg576_key]
+    _yqbg576_e = _yqbg576_tac["effects"][0]
+
+    # (a) 結構前置: who:ally/val:0.12/targetSel:mostDamaged/when.on:dealtHeal, 且不應再帶
+    #     批176舊版的rate:0.4/everyRound(已被event-driven真觸發取代)。
+    assert _yqbg576_e.get("who") == "ally" and abs(_yqbg576_e.get("val", -1) - 0.12) < 1e-9, \
+        f"576前置a: 援其必攻應who:\"ally\"+val:0.12(逐位元吻合戰報12.00%), 實得{_yqbg576_e}"
+    assert _yqbg576_e.get("targetSel") == "mostDamaged", \
+        "576前置a: 援其必攻應targetSel:\"mostDamaged\"(本文「損失兵力最多的友軍」明文單一受益者選標)"
+    assert (_yqbg576_e.get("when") or {}).get("on") == "dealtHeal", \
+        "576前置a: 援其必攻應when:{on:\"dealtHeal\"}真事件觸發(批177新建onDealHealBs管線), 取代批176舊版rate機率softfix"
+    assert _yqbg576_e.get("rate") is None and _yqbg576_e.get("everyRound") is None, \
+        "576前置a: 援其必攻不應再帶rate/everyRound(批176舊softfix已被event-driven取代, 零殘留)"
+
+    # (b) on_deal_heal_bs收錄驗證(關鍵架構點): 持有援其必攻的單位應被Unit建構式的
+    #     on_deal_heal_bs陣列收錄(對稱on_deal_bs既有架構, 首次補上heal方向)。
+    def _mk576(name, bs=None, **stats):
+        base = {"武力": 80, "智力": 80, "統率": 80, "速度": 80, "魅力": 60}
+        base.update(stats)
+        g = General({"name": name, "faction": "test", "gender": "Male",
+                     "affinity": {"騎": "A", "盾": "A", "弓": "A", "槍": "A", "器": "A"},
+                     "stats": base})
+        return Unit(g, "盾", bingshu=bs)
+
+    _yqbg576_caster = _mk576("_b576_caster", bs=_yqbg576_key)
+    assert len(_yqbg576_caster.on_deal_heal_bs) == 1, \
+        f"576b: 持有援其必攻的單位應被on_deal_heal_bs收錄(對稱on_deal_bs既有架構), 實得{_yqbg576_caster.on_deal_heal_bs}"
+
+    # (c) 單一受益者=mostDamaged, 非「觸發本次dealtHeal事件的hurt」, 也非硬編caster自己——
+    #     用ally3(非mostDamaged)觸發dealtHeal事件, 驗證受益者仍正確收斂到ally2(mostDamaged),
+    #     證明targetSel在每次觸發時獨立重新evaluate整個ally pool(不受hurt影響, 見_note設計)。
+    _yqbg576_ally2 = _mk576("_b576_ally2")   # troop最低 → mostDamaged
+    _yqbg576_ally3 = _mk576("_b576_ally3")
+    _yqbg576_allies = [_yqbg576_caster, _yqbg576_ally2, _yqbg576_ally3]
+    _yqbg576_caster.own_round = 1
+    _yqbg576_ally2.troop = 5000
+    _yqbg576_ally3.troop = 9000
+    _yqbg576_caster.troop = 9500
+    assert all(u.addbonus("mitig") == 0 for u in _yqbg576_allies), "576c前置: 觸發前不應有任何mitig"
+    dealt_heal_for(_yqbg576_ally3, _yqbg576_caster, 300, _yqbg576_allies, [])  # 觸發者是ally3(非mostDamaged)
+    assert abs(_yqbg576_ally2.addbonus("mitig") - 0.12) < 1e-9, \
+        f"576c: 受益者應正確收斂到mostDamaged(ally2), 即使觸發本次dealtHeal的是ally3(非mostDamaged), 實得ally2 mitig={_yqbg576_ally2.addbonus('mitig'):.4f}"
+    assert _yqbg576_caster.addbonus("mitig") == 0 and _yqbg576_ally3.addbonus("mitig") == 0, \
+        f"576c: 非mostDamaged的caster/ally3不應獲得mitig(單一受益者制, 非全體受療者/非硬編self), 實得caster={_yqbg576_caster.addbonus('mitig')}, ally3={_yqbg576_ally3.addbonus('mitig')}"
+
+    # (d) hitFlags去重: 同回合第二次dealtHeal事件(即使直接治療mostDamaged本人)不應重複疊加
+    #     ——援其必攻本文「持續1回合」語意上是單次施加, 非每次heal都疊一層。
+    dealt_heal_for(_yqbg576_ally2, _yqbg576_caster, 500, _yqbg576_allies, [])
+    assert abs(_yqbg576_ally2.addbonus("mitig") - 0.12) < 1e-9, \
+        f"576d: 同回合第二次dealtHeal事件不應重複疊加(hitFlags去重, 防無限鏈慣例), 實得{_yqbg576_ally2.addbonus('mitig'):.4f}(若為0.24代表去重失效)"
+
+    # (e) 雙來源並存(coexist, 非互斥): 同一單位若同時是仁德載世施法者(自身mitig 6.19%, 見#575)
+    #     與援其必攻持有者且恰為mostDamaged(額外12%), 兩者應加總疊加而非互斥覆蓋——重現戰報
+    #     劉備身上4行減傷(12.00%×2+6.19%×2)的最終效果。
+    _yqbg576_liubei = _mk576("_b576_liubei", bs=_yqbg576_key, 智力=291.625 - CITY)
+    _yqbg576_guanyu = _mk576("_b576_guanyu")
+    _yqbg576_fazheng = _mk576("_b576_fazheng")
+    _yqbg576_team = [_yqbg576_liubei, _yqbg576_guanyu, _yqbg576_fazheng]
+    _yqbg576_liubei.own_round = 1
+    _yqbg576_liubei.troop = 8784   # 剛承受856藤甲自傷+160灼燒DoT, troop全隊最低→mostDamaged(對稱戰報)
+    # (e-1) 仁德載世自身mitig段直接對liubei單體套用(繞開(d)驗證過的隨機n:2/3群體選標, 專注驗證
+    #       疊加行為本身, 對稱#575白箱驗證手法): 用只含liubei的effects呼叫, n:1確定命中。
+    _rdzs576_e_solo = dict(rdzs575_mitig_e, n=1, nMax=1)
+    apply_effects(_yqbg576_liubei, None, {"effects": [_rdzs576_e_solo], "kind": "phys", "nameZh": "仁德載世"},
+                  [_yqbg576_liubei], [], own_turn=True)
+    assert abs(_yqbg576_liubei.addbonus("mitig") - 0.0619) < 1e-9, \
+        f"576e前置: 仁德載世mitig段(n:1單體覆寫)應命中liubei得0.0619, 實得{_yqbg576_liubei.addbonus('mitig'):.6f}"
+    # (e-2) 援其必攻dealtHeal觸發(liubei為mostDamaged, 亦為caster/holder本人)——驗證targetSel
+    #       選標邏輯與(c)一致(不依賴holder是否為caster), 且兩來源疊加非覆蓋。
+    dealt_heal_for(_yqbg576_fazheng, _yqbg576_liubei, 219, _yqbg576_team, [])
+    _yqbg576_final = _yqbg576_liubei.addbonus("mitig")
+    assert abs(_yqbg576_final - 0.1819) < 1e-9, \
+        (f"576e: 劉備最終mitig應為兩來源疊加0.0619(仁德載世)+0.12(援其必攻)=0.1819(重現戰報4行"
+         f"減傷12.00%×2+6.19%×2的最終效果, 非互斥覆蓋), 實得{_yqbg576_final:.6f}")
+    assert _yqbg576_guanyu.addbonus("mitig") == 0 and _yqbg576_fazheng.addbonus("mitig") == 0, \
+        "576e: 關羽/法正(非mostDamaged)不應獲得援其必攻的12%(單一受益者制)"
+
+    print(f"    [批177 576] 援其必攻單層/mostDamaged/event-driven: 結構(who:ally/val:0.12/"
+          f"targetSel:mostDamaged/when.on:dealtHeal, 無殘留rate/everyRound, a)/on_deal_heal_bs"
+          f"架構收錄(b)/單一受益者收斂到mostDamaged而非觸發事件的hurt或硬編self(c)/hitFlags同回合"
+          f"去重防重複疊加(d)/與仁德載世mitig雙來源疊加非互斥, 劉備案例最終{_yqbg576_final:.4f}=0.1819"
+          f"重現戰報4行減傷(e) 驗證通過")
+
+    print("批177(仁德載世6.19%減傷歸屬訂正+援其必攻單層mostDamaged event-driven重建)demo自檢:"
+          " 575-576全數通過——user裁決2026-08-08「那個6.19是仁德載世的減傷」訂正批176"
+          "yuanqibigong_two_tier_20260808「雙層結構」誤讀(8行減傷實為兩獨立來源: 仁德載世自身"
+          "mitig段6.19%×6行[effects[1], 批28/82/114既有建置, 免修]+援其必攻12%×2行[單層,"
+          "targetSel:mostDamaged天然單一受益者]); 6.19%縮放反推intel≈291.6與div:350現行公式自洽"
+          "(350/375曲線族本樣本仍不可判別, 見rendezaishi_mitig_scale_20260808); 援其必攻新增兵書"
+          "層級dealtHeal反應式管線(onDealHealBs/on_deal_heal_bs, 對稱既有onDealBs方向), 取代"
+          "rate:0.4everyRound機率softfix, 改真event-driven+targetSel獨立於觸發事件的hurt。"
+          "user追加細則「單一受益者/被標記者/首位」措辭本樣本下與mostDamaged=劉備重合, 精確選標"
+          "規則待更多樣本裁決。雙引擎(engine.js/sgz.py)同步實作, docs/data/bingshu_parsed.json"
+          "/tactics_parsed.json/calibration_anchors.json同步訂正。詳見scratchpad/_b177_ledger.md。")
 
 
 def _team(s):

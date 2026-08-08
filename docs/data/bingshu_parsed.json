@@ -640,10 +640,11 @@
     "who": "ally",
     "val": 0.12,
     "dur": 1,
-    "everyRound": true,
     "targetSel": "mostDamaged",
-    "rate": 0.4,
-    "_note": "兵書softfix: dealtHeal無bs管線→每回合對最殘友軍機率減傷"
+    "when": {
+     "on": "dealtHeal"
+    },
+    "_note": "批177(user裁決2026-08-08「那個6.19是仁德載世的減傷」訂正批176誤讀「援其必攻雙層結構」; user追加細則: 「援其必攻單一受益者, 非全體受療者, 選擇規則=被標記者/首位」): 原文「為損失兵力最多的友軍恢復兵力時，使其受到傷害降低」——「其」=損失兵力最多的友軍(mostDamaged), 本文自帶單一受益者選標準則(targetSel:mostDamaged天然只選1人, 非批176誤讀的雙層/全體受療者結構; 6.19%那6行其實屬於仁德載世自己的mitig段, 詳見calibration_anchors訂正記錄)。val:0.12逐位元吻合戰報(劉備12.00%×2, 謀略/兵刃); 劉備即本場mostDamaged(剛承受856藤甲自傷+160灼燒DoT, troop全隊最低), 與user「首位受療者」措辭在本樣本下重合。批176舊實作(who:ally/targetSel:mostDamaged已對, 但rate:0.4+everyRound是「dealtHeal無bs管線」的機率softfix, 且_note誤稱「雙層」)——本批新增兵書層級dealtHeal反應式管線(onDealHealBs, 對稱既有onDealBs/dealtDamage方向, 見docs/engine.js dealtHealFor()/sgz.py dealt_heal_for()同批新增段落), 移除rate:0.4/everyRound, 改when:{on:\"dealtHeal\"}真事件觸發(自身造成治療時擲一次, 同回合每效果限1次, 見hitFlags慣例)。targetSel在每次觸發時皆獨立重新evaluate整個ally pool(不受「這次dealtHeal事件恰巧是哪個受療者觸發」影響, 見apply_effects/applyEffects pickByCriterion實作——與tgt/hurt參數無關), 故無論仁德載世治療group中哪個目標先觸發dealtHeal廣播, 皆會收斂到同一位mostDamaged受益者, 不依賴猜測heal目標陣列的內部疊代順序。精確選標規則(是否恆等於mostDamaged, 或另有「標記/首位」優先序與mostDamaged不一致的情況)待更多樣本才能完全排除歧義, 本批以本文明文「損失兵力最多的友軍」為準。"
    }
   ]
  },
